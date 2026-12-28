@@ -10341,6 +10341,36 @@ matching can compare that value with a `false` template argument
 ([temp.spec.partial.match]/2, WP-4274). Checking the formed concept-id's
 satisfaction runs after that frame closes.
 
+A scalar list such as `int{{i}}` with an `int` parameter `i` can be
+checked in a pattern. The pattern keeps its inner braces (spec/ast.md
+§21.2), and substitution forms the list again from them to preserve the
+initializer. Such a list has `InitList::kept` set, which
+`Substituter::braced_list` does for a kept-braces node
+(`ExprArena::is_braced_element`) and nothing else does. The warning about
+too many braces repeats for it, as `sema_many_braces_around_scalar_kept`:
+the text and group of `sema_many_braces_around_scalar`, but not a
+substitution failure (§5.7), in a requirement or in an exception
+specification. The mark belongs to one list, not to a place in the source,
+so the answer for one specialization does not depend on those made before
+it, or on whether they came from a precompiled header or a module. A list
+written with a type-dependent type or element is checked for the first
+time at substitution, and too many braces fail the requirement, as in
+`int{{t}}` for `T t` and `T{{i}}` with `T = int` (WP-6441). An element
+whose value depends on a template parameter but whose type does not is
+checked in the pattern. For example, `requires { int{{(int)sizeof(T)}}; }`
+holds for `T = int` in kiln and fails in clang.
+
+This leaves a difference from clang. Kiln accepts the checked list even
+in a mixed requirement such as `g(t, int{{i}})` or
+`{ int{{i}} } -> Same<T>`, where clang substitutes the requirement
+again and treats the warning as a failure. For the same reason
+`decltype(int{{1}})` in a return type does not fail the substitution in
+Kiln and does in clang; in a default template argument it fails in
+neither. See `dcl.init.list/template-requirement-braces-run.cpp`, `-mixed-run.cpp`,
+`-global-run.cpp`, `-pack-run.cpp`, `-lambda-run.cpp`, `-order-run.cpp`,
+`-order-first-run.cpp`, `-pch-run.cpp`, `-module-run.cpp` and
+`template-noexcept-braces-run.cpp`.
+
 A `requires`-expression outside any template whose requirement is
 ill-formed is a hard error ([expr.prim.req.general]/5, clang).
 

@@ -580,7 +580,10 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// hash).
 /// Version 409 (WP-5941) carries where a module unit's private module fragment
 /// begins (`UnitInfo::private_from`).
-pub(crate) const FORMAT_VERSION: u32 = 409;
+/// Version 410 (WP-6441) carries whether a stored braced-init-list was
+/// formed again from the braces a pattern kept (`InitList::kept`), and adds
+/// a diagnostic id.
+pub(crate) const FORMAT_VERSION: u32 = 410;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 

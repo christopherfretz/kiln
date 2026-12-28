@@ -2668,6 +2668,17 @@ an error (§3.4).
   `ConvCtx::Argument` (WP-310; before that fix the parameter of `f({1, 2})`
   was never destroyed;
   `tests/conformance/expr.call/run-braced-arg-temporary-destroyed.cpp`).
+- A list whose single element is a prvalue of the class initializes the object
+  from that prvalue ([dcl.init.list]/3.2, [dcl.init.general]/16.6.1), and the
+  list uses `maybe_bind_temporary` on the result. The same object can
+  already be bound in the element, including under a conversion in
+  `(C){W{i}}` with `W::operator C()`. An immediate invocation instead
+  supplies a constant. Its object needs a binding even under a cast or
+  in just one arm of a conditional, as above (WP-6441). Clang 22 and 19
+  omit destruction for `f({make(1)})` with a `consteval` function but
+  destroy the result of a cast over a `consteval` conversion function.
+  See `tests/conformance/dcl.init.list/braced-argument-immediate-run.cpp`
+  and `braced-compound-conversion-run.cpp`.
 - `materialize_temporary(e, bound_to_lvalue_ref)` (temporary
   materialization, [conv.rval]; WP-067b owns it and the
   `MaterializeTemporaryExpr`/`CXXBindTemporaryExpr`/`ExprWithCleanups`

@@ -32328,8 +32328,23 @@ This section is the promise kiln makes, and where it makes none.
   clang's: a reference bound directly to a list's single element
   (`f({x})` for `const O&`) and a prvalue element of the class
   (`g({O{x}})`), where clang keeps a transparent `InitListExpr` around
-  the element and kiln has the element only, so the argument is `x`
-  (resp. `O{x}`), not `{x}`.
+  the element. kiln has the element only, so the argument's extent is `x`
+  (resp. `O{x}`), not `{x}`. In a template pattern the element is under an
+  implicit no-op cast that keeps the braces (WP-6441,
+  `ExprArena::is_braced_element`: its location is the `{`, its stored end
+  the `}`), because instantiation starts again from the written list
+  ([dcl.init.list]/3.9, /3.10): without them `{{x}}` would be `{x}`, and
+  `{x}` the expression `x`. The element of a scalar's inner list
+  (`const int &r = {{i}};`, `int k{{i}};`), which the scalar's one
+  `InitListExpr` holds, is under such a cast too. So is the one element, of
+  class type, of a list that initializes a reference member alone in its
+  aggregate's list: for `struct A { const A &r; };`, `A x = {{a}};` binds `r`
+  to `a` and `A x = {a};` copies `a`. No tree outside a template
+  has one; an instantiated tree has one only inside a subtree that it shares
+  with the pattern (or copies from it) because nothing in it is substituted.
+  The cast is printed by `-fdump-ast`. It is not a written expression:
+  `dump::written_exprs` leaves it out, so it has no row in §21.4, and
+  `Ast::end_loc` does not use its end.
 - **Substituted template arguments**: a `SubstNonTypeTemplateParmExpr`
   (the value of a non-type template argument in an instantiated
   member's initializer) is the one token of the parameter's name it
