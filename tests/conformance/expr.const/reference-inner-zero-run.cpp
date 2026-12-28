@@ -1,9 +1,8 @@
-// [expr.const] (WP-5584): at level 22 main and clang 22 select the
-// fallback for both GNU zero-length arrays inside an unbounded array.
+// [expr.const] (WP-5584, WP-6481): at level 22 both inner zero bounds
+// prevent constant evaluation, selecting the fallback overloads.
 //@ expect: run
 //@ std: c++20
 //@ requires: clang>=22
-//@ xfail(kiln): WP-5584, these inner zero bounds leave the pointer's past bit clear
 extern "C" int printf(const char *, ...);
 struct B { int y; int z[0]; };
 extern B b[];

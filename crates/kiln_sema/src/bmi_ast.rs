@@ -785,8 +785,10 @@ const VERSIONED: u32 = u32::MAX;
 /// fold (WP-5584).
 /// Version 37 also requires a friend to redeclare the function an earlier
 /// block-scope declaration declared (WP-5751).
-const VERSION: u32 = 37;
-const EVAL_POLICY_VERSION: u32 = 37;
+/// Version 38 also requires the reference check for zero-length arrays
+/// inside an array of unknown bound (WP-6481).
+const VERSION: u32 = 38;
+const EVAL_POLICY_VERSION: u32 = 38;
 
 fn put_u32(out: &mut Vec<u8>, v: u32) {
     out.extend_from_slice(&v.to_le_bytes());

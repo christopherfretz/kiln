@@ -1986,6 +1986,94 @@ impl Types {
         }
     }
 
+    /// A reference into an array of unknown bound has only a byte offset
+    /// and a type. Could it name a subobject of element 0 of an empty array?
+    /// That element takes no space in its enclosing record, yet its second
+    /// base, or another empty array in it, can start well beyond the record.
+    pub(crate) fn empty_array_at(&self, elem: OTy, off: u64, p: OTy) -> bool {
+        let mut ends = FxHashMap::default();
+        self.empty_array_end(elem, &mut ends);
+        let mut seen = FxHashSet::default();
+        self.empty_in_elements(elem, u64::MAX, off, p, &ends, &mut seen)
+    }
+
+    /// Exclusive upper bound on the bytes reached through an empty array
+    /// in `t`. Count its first element for this purpose only. The stride of
+    /// an array of enclosing records is still their actual size.
+    fn empty_array_end(&self, t: OTy, ends: &mut FxHashMap<OTy, u64>) -> u64 {
+        if let Some(&end) = ends.get(&t) {
+            return end;
+        }
+        let end = match self.kind(t) {
+            TyKind::Array { elem, n: 0 } => self.size(elem).max(self.empty_array_end(elem, ends)),
+            TyKind::Array { elem, n } => {
+                let end = self.empty_array_end(elem, ends);
+                if end == 0 { 0 } else { ((n - 1) * self.size(elem)).saturating_add(end) }
+            }
+            TyKind::Record { .. } => self
+                .fields(t)
+                .iter()
+                .map(|f| {
+                    let end = self.empty_array_end(f.ty, ends);
+                    if end == 0 { 0 } else { f.offset.saturating_add(end) }
+                })
+                .max()
+                .unwrap_or(0),
+            _ => 0,
+        };
+        ends.insert(t, end);
+        end
+    }
+
+    /// Try only elements whose empty arrays could reach `off`. At a
+    /// shared boundary this includes the preceding element as well.
+    fn empty_in_elements(
+        &self,
+        elem: OTy,
+        n: u64,
+        off: u64,
+        p: OTy,
+        ends: &FxHashMap<OTy, u64>,
+        seen: &mut FxHashSet<(OTy, u64)>,
+    ) -> bool {
+        let es = self.size(elem);
+        let end = ends[&elem];
+        if end == 0 {
+            return false;
+        }
+        if es == 0 {
+            return self.empty_in_object(elem, off, p, ends, seen);
+        }
+        let first = off.saturating_sub(end - 1).div_ceil(es);
+        let last = (off / es).min(n - 1);
+        (first..=last).any(|i| self.empty_in_object(elem, off - i * es, p, ends, seen))
+    }
+
+    fn empty_in_object(
+        &self,
+        t: OTy,
+        off: u64,
+        p: OTy,
+        ends: &FxHashMap<OTy, u64>,
+        seen: &mut FxHashSet<(OTy, u64)>,
+    ) -> bool {
+        // Nested unions can reach the same type and offset many ways.
+        if off >= ends[&t] || !seen.insert((t, off)) {
+            return false;
+        }
+        match self.kind(t) {
+            TyKind::Array { elem, n: 0 } => {
+                self.subobject_in(elem, off, p) || self.empty_in_object(elem, off, p, ends, seen)
+            }
+            TyKind::Array { elem, n } => self.empty_in_elements(elem, n, off, p, ends, seen),
+            TyKind::Record { .. } => self.fields(t).iter().any(|f| {
+                off.checked_sub(f.offset)
+                    .is_some_and(|o| self.empty_in_object(f.ty, o, p, ends, seen))
+            }),
+            _ => false,
+        }
+    }
+
     /// Whether the storage unit of a bit-field of type `p` lies at `off`
     /// inside `root` (a bit-field is not a subobject that a pointer can
     /// designate, but its accesses still go through the unions above it).
