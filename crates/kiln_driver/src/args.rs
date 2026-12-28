@@ -1955,8 +1955,7 @@ impl Args {
             ..Args::default()
         };
         let gcc_options = crate::gcc_options::of_command(argv0, directory, env);
-        // The words of `argv` that are ignored as options of GCC.
-        let mut ignored: Vec<usize> = Vec::new();
+        let mut gcc_words = Vec::new();
         if let Some(error) = clang_cl_error {
             a.errors.push(error);
         } else if windows_response {
@@ -2169,8 +2168,18 @@ impl Args {
                 && !a.contract_semantic_flag(arg)
                 && !a.visibility_flag(arg)
                 && !a.predef_flag(arg)
-                && !a.diag_flag(arg)
             {
+                let mut probe = kiln_diag::DiagOptions::default();
+                if probe.parse_arg(arg) {
+                    if direct
+                        && !xclang
+                        && let Some(warning) = probe.warnings.pop()
+                    {
+                        gcc_words.push((i - 1, GccWord::Warning(a.diag_args.len(), warning)));
+                    }
+                    a.diag_args.push(arg.to_owned());
+                    continue;
+                }
                 // An option of clang's front end or of the preprocessor is
                 // not one of the GCC driver's.
                 let read = (direct && !xclang).then(|| {
@@ -2185,21 +2194,14 @@ impl Args {
                     // It stays in the command, which it changes.
                     Some(GccOption::Honoured(option)) => option.set(&mut a.codegen),
                     Some(GccOption::Ignored(option)) => {
-                        ignored.push(i - 1);
-                        a.gcc_ignored_options.push(option);
+                        gcc_words.push((i - 1, GccWord::Ignored(option, 1)));
                     }
                     Some(GccOption::IgnoredWithNext(option)) => {
-                        ignored.extend([i - 1, i]);
+                        gcc_words.push((i - 1, GccWord::Ignored(option, 2)));
                         i += 1;
-                        a.gcc_ignored_options.push(option);
                     }
                 }
             }
-        }
-        // The rest of kiln sees the command without them.
-        a.gcc_ignored_words = ignored.iter().map(|&at| skipped + origins[at]).collect();
-        for at in ignored.into_iter().rev() {
-            a.argv.remove(at);
         }
         if let Some(m) = quiet_from.take() {
             a.claim_no_unused(m, &argv[m.0..]);
@@ -2218,6 +2220,8 @@ impl Args {
                 a.predef.clang_compat_source = ClangCompatSource::ProgramName;
             }
         }
+        // A later -fclang-compat can change which warning names are known.
+        a.apply_gcc_words(gcc_words, &gcc_options, &origins, skipped);
         a.verify = verify.finish(&mut a.errors);
         // WP-1745: `-fdump-ast` is the job's action, as clang's `-cc1
         // -ast-dump` replaces `-E`, `-M`, `-c`, `-S` and a link's compile
@@ -3462,16 +3466,46 @@ impl Args {
         true
     }
 
-    /// Diagnostic options (validated by `kiln_diag`).
-    fn diag_flag(&mut self, arg: &str) -> bool {
-        let mut probe = kiln_diag::DiagOptions::default();
-        if probe.parse_arg(arg) {
-            self.diag_args.push(arg.to_owned());
-            true
-        } else {
-            false
+    /// Remove GCC-only settings from both the effective command and the
+    /// diagnostic policy. Keep their original positions for command replay.
+    fn apply_gcc_words(
+        &mut self,
+        words: Vec<(usize, GccWord)>,
+        gcc: &crate::gcc_options::GccOptions<impl FnOnce() -> bool>,
+        origins: &[usize],
+        skipped: usize,
+    ) {
+        let mut ignored = Vec::new();
+        let mut discarded = Vec::new();
+        for (at, word) in words {
+            let (option, len) = match word {
+                GccWord::Ignored(option, len) => (option, len),
+                GccWord::Warning(diag, warning) => {
+                    if !gcc.ignore_warning(&warning, self.predef.clang_compat.major()) {
+                        continue;
+                    }
+                    discarded.push(diag);
+                    (std::mem::take(&mut self.diag_args[diag]), 1)
+                }
+            };
+            ignored.extend(at..at + len);
+            self.gcc_ignored_options.push(option);
+        }
+        for diag in discarded.into_iter().rev() {
+            self.diag_args.remove(diag);
+        }
+        self.gcc_ignored_words = ignored.iter().map(|&at| skipped + origins[at]).collect();
+        for at in ignored.into_iter().rev() {
+            self.argv.remove(at);
         }
     }
+}
+
+/// A GCC option and its word count, or a possible GCC warning with its
+/// index in the diagnostic options and its normalized spelling.
+enum GccWord {
+    Ignored(String, usize),
+    Warning(usize, String),
 }
 
 /// The `-verify` family as given (clang `ParseDiagnosticArgs`).

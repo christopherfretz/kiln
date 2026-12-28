@@ -73,18 +73,19 @@ use super::{
     AdlReach, AdlSet, AdlSetId, CallerEvent, CauseIndices, DeclGroupRec, DeduceRegion,
     DeduceRegions, DeductionExtra, DeductionInput, DeductionInputId, DeductionParamInput,
     DeductionParamKind, DefOnlyRoutes, DelegationRole, ExemptReach, ExtentChargeEvent,
-    ExtentDropDeclKind, ExtentDropHolder, FailReason, FoundDecl, FoundKey, FoundSetId, FoundSetRec,
-    InstReach, KeySpelling, KnownDivergence, ObjectSite, OperSearch, OperSearchId, OuterBoundEntry,
-    PatternNode, PlaceIncomplete, QualLink, QualPath, QualStep, REF_ADL_REACH_MASK, REF_CALL_HELD,
-    REF_DEPENDENT, REF_DEPENDENT_CALL, REF_DEPENDENT_TYPE_MEMBER, REF_EXTRA_MASK,
-    REF_FOLDED_OPERAND, REF_GROUP, REF_WOULD_BE_DEPENDENT, ROUTES_AMBIGUOUS, ROUTES_COMPLETE,
-    RefExtra, RefLead, RefRole, RefUdirPath, RegionSpan, RootSlot, RootTag, Route, RouteKind,
-    RouteSetId, RouteSetKey, RouteSetRec, SPEC_DEAD, SelectionCoverageState, SelectionPlace,
-    SkipStop, SkippedName, SmallIds, SpecMiss, SpecRef, SpecRefId, SubstDelegation, SubstFail,
-    SubstKey, SubstKeyId, SubstKind, SubstOutcome, SubstRef, SubstTable, TID_FLAGS_MASK,
-    TOKEN_LESS_DEAD, TOKEN_LESS_DEPENDENT, TemplateIdRecognition, TokenLessCause, TokenLessId,
-    TokenLessKey, TokenLessSelection, UdirChainId, UdirChainRec, UdirPath, Unrecorded, WrittenRef,
-    WrittenRefId, WrittenRefs,
+    ExtentDropDeclKind, ExtentDropHolder, FOUND_INCOMPLETE_UNSEARCHED, FailReason, FoundDecl,
+    FoundKey, FoundSetId, FoundSetRec, InstReach, KeySpelling, KnownDivergence, ObjectSite,
+    OperSearch, OperSearchId, OuterBoundEntry, PatternNode, PlaceIncomplete, QualLink, QualPath,
+    QualStep, REF_ADL_REACH_MASK, REF_CALL_HELD, REF_DEPENDENT, REF_DEPENDENT_CALL,
+    REF_DEPENDENT_TYPE_MEMBER, REF_EXTRA_MASK, REF_FOLDED_OPERAND, REF_GROUP,
+    REF_WOULD_BE_DEPENDENT, ROUTES_AMBIGUOUS, ROUTES_COMPLETE, RefExtra, RefLead, RefRole,
+    RefUdirPath, RegionSpan, RootSlot, RootTag, Route, RouteKind, RouteSetId, RouteSetKey,
+    RouteSetRec, SPEC_DEAD, SelectionCoverageState, SelectionPlace, SkipStop, SkippedName,
+    SmallIds, SpecMiss, SpecRef, SpecRefId, SubstDelegation, SubstFail, SubstKey, SubstKeyId,
+    SubstKind, SubstOutcome, SubstRef, SubstTable, TID_FLAGS_MASK, TOKEN_LESS_DEAD,
+    TOKEN_LESS_DEPENDENT, TemplateIdRecognition, TokenLessCause, TokenLessId, TokenLessKey,
+    TokenLessSelection, UdirChainId, UdirChainRec, UdirPath, Unrecorded, WrittenRef, WrittenRefId,
+    WrittenRefs,
 };
 use crate::Ast;
 use crate::decl::DeclKind;
@@ -1511,7 +1512,7 @@ impl WrittenRefs {
         if !ok {
             return Err("a written-reference id out of range");
         }
-        let adl_index = Self::validate_adl_sets(&s.adl_sets, s.found_sets.len())?;
+        let adl_index = Self::validate_adl_sets(&s.adl_sets, &s.found_sets)?;
         let udir_chain_index = Self::validate_udir_chains(&s)?;
         let qual_path_index = Self::validate_qual_paths(&s)?;
         let (single_route_index, empty_route_index, route_index) = Self::validate_routes(&s)?;
@@ -1623,12 +1624,17 @@ impl WrittenRefs {
 
     fn validate_adl_sets(
         adl_sets: &[AdlSet],
-        found_sets: usize,
+        found_sets: &[FoundSetRec],
     ) -> Result<HashMap<AdlSet, AdlSetId>, &'static str> {
         let mut adl_index = HashMap::with_capacity(adl_sets.len());
         for (i, set) in adl_sets.iter().enumerate() {
-            if set.found().is_some_and(|f| f.index() >= found_sets) {
+            let found = set.found().map(|f| found_sets.get(f.index()));
+            if found == Some(None) {
                 return Err("an argument-dependent set's candidates out of range");
+            }
+            let marked = |f: &FoundSetRec| f.flags & FOUND_INCOMPLETE_UNSEARCHED != 0;
+            if !set.unsearched().is_empty() && !found.flatten().is_some_and(marked) {
+                return Err("unsearched places without their mark");
             }
             if !Self::adl_set_ok(set) {
                 return Err("an argument-dependent set's bringer slices are malformed");
@@ -6023,6 +6029,38 @@ mod tests {
         let _ = tl_live;
     }
 
+    /// The places left unsearched are part of the interned set and go with
+    /// the candidates; a union has those of both, and none when either's are
+    /// not known (spec/ast.md §18.13.11, WP-6865).
+    #[test]
+    fn unsearched_places_are_interned_and_united() {
+        let mut refs = WrittenRefs::default();
+        let [tu, d1, d2] = [1, 2, 3].map(DeclId::new);
+        let base = AdlSet::new(&[tu], &[], &[]);
+        let unfound = refs.intern_adl(base.clone());
+        let gap = refs.intern_found(&[], RefLookup::Adl, FOUND_INCOMPLETE_UNSEARCHED);
+        let none = refs.intern_found(&[], RefLookup::Adl, 0);
+        let whole = refs.intern_adl(base.clone().with_found(Some(none)));
+        let mut place =
+            |v: Vec<DeclId>| refs.intern_adl(base.clone().with_found(Some(gap)).with_unsearched(v));
+        let (one, two, open) = (place(vec![d1]), place(vec![d2, d1]), place(Vec::new()));
+        assert!(one != two && one != open && two != open);
+        assert!(refs.adl_equal_but_candidates(Some(one), Some(two)));
+        assert_eq!(refs.adl_without_candidates(one), unfound);
+        for (a, b, want) in [
+            (one, two, &[d1, d2][..]),
+            (two, whole, &[d2, d1]),
+            (whole, one, &[d1]),
+            (one, open, &[]),
+            (open, one, &[]),
+        ] {
+            let u = refs.union_adl_candidates(a, b);
+            let set = refs.adl_set_of(u);
+            assert_eq!(set.unsearched(), want);
+            assert_eq!(refs.found_set(set.found().unwrap()).flags, FOUND_INCOMPLETE_UNSEARCHED);
+        }
+    }
+
     /// spec/ast.md §18.13.11, WP-5763: the ordinary candidates of rows and
     /// token-less selections follow rollback and compaction, the
     /// argument-dependent ones are part of the interned associated set, and
@@ -6137,5 +6175,9 @@ mod tests {
         assert!(refused(&|s| s.candidate_token_less.push((TokenLessId::from_index(5), ord))));
         assert!(refused(&|s| s.candidate_token_less[0].1 = wild));
         assert!(refused(&|s| s.adl_sets.push(AdlSet::new(&[], &[], &[]).with_found(Some(wild)))));
+        assert!(refused(&|s| {
+            let set = AdlSet::new(&[], &[], &[]).with_found(Some(some));
+            s.adl_sets.push(set.with_unsearched(vec![tu]));
+        }));
     }
 }

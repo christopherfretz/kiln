@@ -6427,7 +6427,13 @@ unit-level reason prints "image census for '<module>': no image:
 refused top-level declaration in source order, "refused: <example>:
 <reason>", for per-header tables.
 
-**Versioning and the fingerprint.** Version 297 (WP-5751) has the layout of
+**Versioning and the fingerprint.** Version 299 (WP-6865) carries the places
+an argument-dependent lookup left unsearched, beside its candidates
+(spec/ast.md §18.13.11). An older image has the mark alone, which would read
+as "anywhere". A place the image does not carry or the importer cannot map
+empties the list.
+
+Version 297 (WP-5751) has the layout of
 version 294 and requires a friend declaration to redeclare the function an
 earlier block-scope declaration declared (spec/sema.md, block-scope `extern`
 declarations): an older image can hold the friend without the attributes of

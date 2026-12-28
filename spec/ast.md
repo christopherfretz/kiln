@@ -15466,7 +15466,8 @@ chosen:
   function adds its parameter and return types' entities, a template
   specialization its own template arguments' (not a base's), an
   overload-set argument every candidate's;
-  The set also holds the functions the lookup found in it (§18.13.11);
+  The set also holds the functions the lookup found in it, and the
+  places it left unsearched (§18.13.11);
 - a **hidden friend** adds no associated entity: it is found because its
   class is an associated class (/4.2) and is invisible to ordinary
   lookup, so a call that selects it is always `Adl`;
@@ -15513,6 +15514,8 @@ After `exp=` (§18.6), in this order and each only when present:
   comma-separated `ord(<scope>[,udir=<u@l:c>[><u@l:c>...]]-><found>)`
   (a directive chain joined by `>`, §18.16.4, WP-3961),
   `adl-ns(<ns>-><found>)`, `adl-friend(<class>-><found>)`;
+- `cand=...` and `unsearched=<place>,...` (§18.13.11, WP-5763, WP-6865):
+  the candidates of a resolved call and the places that were not searched;
 - `def-only=<site>,base=<answer>:<routes>` (§18.16.9, WP-5764): the entry's
   definition-only routes. `<site>` is `dependent-object`,
   `templated-class` or `dependent-base`; `<answer>`, whether the object's
@@ -17571,7 +17574,9 @@ names to be carried.
   and the candidates of the resolved calls and operators
   (`AdlSet::found`, `candidate_rows` and
   `candidate_token_less`, §18.13.11, WP-5763, PCH
-  `FORMAT_VERSION` 392);
+  `FORMAT_VERSION` 392) with the places left unsearched
+  (`AdlSet::unsearched`, WP-6865, PCH `FORMAT_VERSION` 413: refused on
+  restore without their mark);
   and the misses (`spec_misses`, §18.9.4, WP-3919, PCH
   `FORMAT_VERSION` 229; extended with `SpecMiss::frame: SpecMissFrame`,
   WP-4788, PCH `FORMAT_VERSION` 273); and `WrittenRef::extra_flags`
@@ -17646,7 +17651,8 @@ names to be carried.
   entry and row lists (§18.13.10, WP-3849, `IMAGE_VERSION` 117), the
   candidates of the resolved calls and operators (§18.13.11, WP-5763,
   `IMAGE_VERSION` 263: a candidate the image does not carry or the
-  importer cannot map marks its set incomplete), and
+  importer cannot map marks its set incomplete; since WP-6865,
+  `IMAGE_VERSION` 299, with the places left unsearched, all or none), and
   the misses of its carried specializations (§18.9.4, WP-3919,
   `IMAGE_VERSION` 125; extended with `frame: u8` validated via
   `SpecMissFrame::from_u8`, WP-4788, `IMAGE_VERSION` 181), plus `WrittenRef::extra_flags`
@@ -20642,8 +20648,8 @@ which defines `probe`. With `E` declared in another namespace
 `acme::touch` is not found, `K<int>` is not instantiated, and every
 other field of the row is as before.
 
-**The set.** `CallCandidates { ordinary, argument_dependent }`, two
-optional found sets (§18.12.3: `decl` a first declaration, `found` what
+**The set.** `CallCandidates { ordinary, argument_dependent, unsearched }`:
+the places left unsearched (below), and two optional found sets (§18.12.3: `decl` a first declaration, `found` what
 lookup met when that differs, as a using-shadow):
 
 - `ordinary`: what the unqualified or qualified lookup of the name found
@@ -20755,15 +20761,18 @@ that finds one must not conclude from what is absent.
     return type is deduced, or `S::m` where the static one is meant: g++
     searches the namespace of the class
     (`an_overload_set_that_names_more_is_marked`);
-  - an associated class befriends a function or function template of the
-    searched name that the set does not hold, in a namespace that is
-    not associated,
+  - a class in the associated set or reached only through the named
+    types befriends a function or function template of the searched name
+    that the set does not hold, in a namespace that is not associated,
     `friend int o::touch(E)`: /4.2 finds it ("are declared as a friend of
     any class with a reachable definition in the set of associated
     entities"), of the compilers g++ 16.1 alone does
-    (`a_friend_of_another_namespace_is_marked`). In a module the friend
-    of an exported class can also be missed in a namespace that is
-    associated; clang 22 finds it there, see the limits below;
+    (`a_friend_of_another_namespace_is_marked`). For example, a class named
+    only by a function template's parameter type can bring the namespace
+    of its friend too (`a_named_class_brings_its_foreign_friend`).
+    In a module the friend of an exported class can also be missed in a
+    namespace that is associated; clang 22 finds it there, see the limits
+    below;
   - an argument has the closure type of a lambda in an alias template:
     g++ associates the namespace of the alias template, clang and kiln
     that of the place where the alias is used
@@ -20778,6 +20787,54 @@ that finds one must not conclude from what is absent.
 Only for a friend: when the lookups found the befriended function already,
 no mark is set. The other causes are marked whether or not the unsearched
 place holds a function of the name.
+
+**The places left unsearched** (WP-6865). `AdlSet::unsearched()`, also in
+`CallCandidates::unsearched`, names what is behind
+`FOUND_INCOMPLETE_UNSEARCHED`:
+
+- A place is a namespace (its primary context; the translation unit for the
+  global one) or a class (its first declaration). A namespace stands for its
+  inline namespaces too, and an inline namespace is never listed: the
+  outermost namespace it is an inline namespace of is
+  ([basic.lookup.argdep]/3 associates them together). So a function of the
+  C++ library is behind the one place `std`, whichever inline namespace the
+  library declares it in.
+- A listed namespace: its functions of the name were not looked for by
+  argument-dependent lookup. A listed class: its friends of the name were
+  not, whatever namespace they are members of.
+- The order: the namespaces, then the classes. In each part the entities
+  the arguments name, in argument order, then the text of closure types,
+  including closures reached only through the named types, and among the
+  namespaces last those of befriended functions. No place is listed twice,
+  and none that the lookup searched.
+- **The list is whole or empty.** It holds every place the causes above
+  give, or, when one of them is not known, none. That is so when the walk
+  over what the arguments name is itself incomplete
+  (`AssocSet::incomplete_reasons()`), for example because it names an implicit
+  specialization of a class template that is not instantiated, so that its
+  bases are not known, and when a module image does not carry a place or
+  the importer cannot map it. **The mark without a list means "anywhere".**
+- A list that is not empty is always behind the mark. Without the mark the
+  list is empty.
+- An enumeration is no place, since no lookup searches one. An argument that
+  names an enumeration outside the associated set gives the namespace or
+  class the enumeration is a member of, and no mark when that was searched.
+- The other causes are not in the list. A set that has one of them too can
+  lack candidates of other places.
+
+The shapes under "Limits" have no place in the list either, as they have no
+mark.
+
+For example, in this program the call of `<<`
+
+```cpp
+#include <ostream>
+namespace legacy { struct Log { Log& operator<<(std::ostream& (*)(std::ostream&)); }; }
+void f(legacy::Log& l) { l << std::endl; }
+```
+
+has the place `std`: `std::endl` is a function template, whose type names
+`std::basic_ostream`.
 
 **Limits.** In four known shapes a candidate is missing and the row has no
 mark (WP-6193). Each has an `xfail(kiln)` test in `written_refs/` whose golden
@@ -20811,11 +20868,13 @@ needs a layout change.
 associated set (`AdlSet::found`), so that every kind of row carries it;
 the interning compares it, since two calls with equal arguments and
 different names, or the same call at another point of the unit, find
-different functions. The ordinary part of a main row and of a token-less
+different functions. The places left unsearched are a field beside it
+(`AdlSet::unsearched`), compared likewise. The ordinary part of a main row and of a token-less
 selection is a side table of `(row, found set)`, sorted by row
 (`written_refs_candidates.rs`). A repeat of a committed substitution key
-is compared without the candidates; those its lookups found are added to
-the committed rows (§18.14.12).
+is compared without the candidates and the places; those of its lookups
+are added to the committed rows (§18.14.12), and the list of places is
+emptied when either side has the mark without one.
 
 **Where.** `resolve_unresolved_call_inner` records both lookups of a named
 call before the candidates are tried. An operator's row is made from the
@@ -20837,10 +20896,13 @@ candidate other than the selected function or is incomplete:
 cand=[ord(<decl>,...)][+adl(<decl>,...)][+incomplete:unmapped]
      [+incomplete:unrecorded][+incomplete:template-id]
      [+incomplete:depth][+incomplete:unsearched]
+[ unsearched=<place>,...]
 ```
 
 each list sorted, a candidate found through a using-declaration as
-`<decl>~<found>`. A name can hold a space or a comma (`operator co_await`,
+`<decl>~<found>`. ` unsearched=` is a field of its own, printed only when
+the places are known, in their order and written as in `adl-ns=` and
+`adl-cls=` (§18.7.5). A name can hold a space or a comma (`operator co_await`,
 `operator,`), so the field ends at the first space outside parentheses or
 at the end of the line, and a list element at the comma after its
 `@<place>`. File names are not escaped in any field of the dump, so a name
@@ -35038,7 +35100,8 @@ finished unit cannot answer (now flagged on `AssocSet::incomplete_reasons()`):
   function template's type names in an overload-set argument as g++ 13,
   14 and 16 search it: per template-id its template's namespace, a
   non-template class around it, and its arguments' entities; no bases, no
-  member types. It decides a mark of §18.13.11, never a lookup.
+  member types. For a closure type before an `auto` parameter it adds the
+  namespace and, when the lambda is written in a class, that class. It decides a mark of §18.13.11, never a lookup.
 - An associated class template specialization that was never
   instantiated (named only through a pointer or reference) has no
   definition, so its bases, and what they associate, are missing
