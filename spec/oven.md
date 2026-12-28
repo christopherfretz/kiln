@@ -4143,8 +4143,9 @@ checkpoint around its region:
   (WP-403: `x && __builtin_constant_p(x)` gets no
   `-Wconstant-logical-operand`,
   `tests/conformance/expr.log.and/constant-operand.cpp`), unless the
-  argument may have side effects (clang `Expr::HasSideEffects`: any call
-  has; aux 4), when it is 0 there too (WP-5584: `int s = (1.0 / 0.0 > 0) +
+  argument may have side effects (kiln's loose walk, spec/ast.md §28;
+  a call to a function not named plainly as `const` or `pure` has;
+  aux 4), when it is 0 there too (WP-5584: `int s = (1.0 / 0.0 > 0) +
   (__builtin_constant_p(late(1)) ? 1 : 2);` is 3).
   For a runtime expression, `Oven::fold_runtime_rvalue` leaves that
   side-effect decision to codegen even when aux 4 is set. A failed
@@ -4152,6 +4153,14 @@ checkpoint around its region:
   trial. Codegen examines the evaluated operands and call attributes
   before emitting 0 or `llvm.is.constant` (WP-5909). This mode does
   not change the fallback fold of a static initializer.
+  Known difference (WP-5584): the loose walk differs from the one
+  codegen uses for the same question. In
+  `choose_unselected_call` in `constant-p-fold-predicate-o2-run.cpp`,
+  only the unselected operand
+  of `__builtin_choose_expr` contains a call. The loose walk counts it
+  as a possible side effect and codegen does not, so a fold that does
+  not defer answers 0 where codegen would ask the optimizer
+  (docs/status/deviations.md).
   A nonscalar argument without side effects also fails a lax fold
   outside a constant context. In the trial a floating
   division by zero and a NaN are values (clang only notes them):
