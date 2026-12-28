@@ -284,8 +284,16 @@ A global-module shadow (a header's `using ::size_t;`) is exempt, like every
 implicit declaration, since an importer's own `#include` of the guarded
 header does not redeclare it (`module.import/import-std-compat.cpp`).
 
-ADL ([basic.lookup.argdep]/4, `Sema::module_adl_visible`) uses the same
-predicate plus: a function that is *exported*, attached to a named module
+For a namespace function, ADL and its written-reference route first
+search redeclarations as in ordinary lookup, testing each for ADL visibility. In particular,
+a definition in the private module fragment leaves the exported declaration
+available even when the argument type belongs to a header or another
+module. The private definition adds no default arguments for either lookup
+(`module.reach/private-adl{,-default}-run.cpp`, WP-5941).
+
+For a declaration outside the private fragment that ordinary lookup cannot
+see, ADL ([basic.lookup.argdep]/4,
+`Sema::module_adl_visible`) has an additional rule: a function that is *exported*, attached to a named module
 `M` and only reachable (its unit is not imported by the current one) is
 visible when it has the same innermost enclosing non-inline namespace as
 an associated entity attached to `M` (an associated class or enumeration;

@@ -457,8 +457,8 @@ static_assert(D().m(0) == 5);\n",
 }
 
 /// What a module adds in its private module fragment stays unseen when a
-/// precompiled header imports the module ([module.reach]/3), whether the
-/// consumer restores the header or reads it again.
+/// precompiled header imports the module ([module.reach]/3). Importing a
+/// module prevents a header snapshot, so the consumer replays the header.
 #[test]
 fn a_header_s_import_does_not_see_the_private_fragment() {
     let dir = scratch("redeclared-after-using-private-pch");
@@ -493,5 +493,40 @@ static_assert(sizeof(D().m(0)) == sizeof(int));
         let with = [file, "-fsyntax-only", "-include-pch", "p.pch", "m.cpp"];
         let (code, err) = kiln(&dir, &[&common[..], &with].concat());
         assert_eq!(code, 0, "{err}");
+    }
+}
+
+/// [basic.lookup.argdep]/4, [module.reach]/3. The namespace route must
+/// name the exported declaration, even when the namespace table now
+/// holds the definition in the private fragment.
+#[test]
+fn adl_route_names_the_exported_redeclaration() {
+    let dir = scratch("private-fragment-adl-route");
+    std::fs::write(dir.join("s.h"), "#pragma once\nnamespace n { struct S {}; }\n").unwrap();
+    std::fs::write(
+        dir.join("x.cppm"),
+        "module;\n#include \"s.h\"\nexport module x;\nexport namespace n { int f(S); }\nmodule :private;\nnamespace n { int f(S) { return 7; } }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("use.cpp"),
+        "#include \"s.h\"\nimport x;\nint use(n::S s) { return f(s); }\n",
+    )
+    .unwrap();
+    for compat in ["-fclang-compat=22", "-fclang-compat=19"] {
+        let (code, out, err) = kiln_out(
+            &dir,
+            &[
+                "-std=c++20",
+                compat,
+                "-fsyntax-only",
+                "-fkiln-dump-written-refs",
+                "-fmodule-file=x=x.cppm",
+                "use.cpp",
+            ],
+        );
+        assert_eq!(code, 0, "{err}");
+        let row = out.lines().find(|line| line.contains("expr  'f' ->")).unwrap();
+        assert!(row.contains("routes=adl-ns(") && row.contains("->n::f@x.cppm:4:"), "{row}");
     }
 }

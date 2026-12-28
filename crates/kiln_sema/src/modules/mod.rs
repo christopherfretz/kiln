@@ -1098,8 +1098,7 @@ impl Sema<'_, '_> {
         let o = mt.owner(raw);
         let ma = &self.ambient().module_ambient;
         let unit = usize::from(o.unit);
-        let private =
-            o.unit != ma.cur() && mt.units.get(unit).is_some_and(|u| u.in_private_fragment(raw));
+        let private = mt.units.get(unit).is_some_and(|u| u.in_private_fragment(raw));
         ma.visible.get(unit).copied().unwrap_or(false) && !private
             || self.module_visible_owner(raw, o)
     }
@@ -1107,6 +1106,19 @@ impl Sema<'_, '_> {
     fn module_visible_owner(&self, d: DeclId, o: Owner) -> bool {
         let ma = &self.ambient().module_ambient;
         self.ast.module_visible_owner(d, o, ma.cur(), &ma.visible, &ma.same)
+    }
+
+    /// Namespace lookup stores only the latest declaration, which can be
+    /// in a private module fragment. As in ordinary lookup, take a visible
+    /// redeclaration for overload resolution and its written lookup route.
+    /// Apply ADL's associated-module rule to each declaration, so this
+    /// works even through a non-exported import ([basic.lookup.argdep]/4).
+    pub(crate) fn module_adl_redecl(
+        &self,
+        raw: DeclId,
+        assoc: &crate::overload::adl::AssocSet,
+    ) -> Option<DeclId> {
+        self.ast.module_visible_redecl_with(raw, |d| self.module_adl_visible(d, assoc))
     }
 
     /// ADL ([basic.lookup.argdep]/4): `raw` is found when it is visible,
@@ -1122,11 +1134,7 @@ impl Sema<'_, '_> {
     /// (internal-linkage) declaration of another module unit (not a header
     /// unit): naming it would be ill-formed ([basic.link]/14), and clang 22
     /// does not find it.
-    pub(crate) fn module_adl_visible(
-        &self,
-        raw: DeclId,
-        assoc: &crate::overload::adl::AssocSet,
-    ) -> bool {
+    fn module_adl_visible(&self, raw: DeclId, assoc: &crate::overload::adl::AssocSet) -> bool {
         let mt = &self.ast.modules;
         if mt.active
             && !self.inst.stack.is_empty()
@@ -1141,10 +1149,13 @@ impl Sema<'_, '_> {
         if self.module_visible(raw) {
             return true;
         }
-        let exported = self
-            .module_scope_decl(raw)
-            .is_some_and(|d| mt.owner(d).exported || self.ast.entity_is_exported(d));
-        if !exported {
+        let Some(d) = self.module_scope_decl(raw) else { return false };
+        let owner = mt.owner(d);
+        // The entity can be exported even though this declaration is
+        // unreachable ([module.reach]/3). Look for its interface declaration.
+        if mt.units.get(usize::from(owner.unit)).is_some_and(|u| u.in_private_fragment(d))
+            || !(owner.exported || self.ast.entity_is_exported(d))
+        {
             return false;
         }
         let Some(m) = mt.purview_module(raw) else { return false };
