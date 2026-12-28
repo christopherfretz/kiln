@@ -17,11 +17,12 @@ int discarded() {
   }
   return 1;
 }
-int main() {
 #if defined(__clang__) && __clang_major__ >= 22
-  constexpr int expected = 0;
+#define EXPECTED_STARTS 0
 #else
-  constexpr int expected = 1;
+#define EXPECTED_STARTS 1
 #endif
+int main() {
+  constexpr int expected = EXPECTED_STARTS;
   return discarded() != 1 || started != expected;
 }

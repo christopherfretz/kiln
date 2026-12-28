@@ -17,12 +17,13 @@ int discarded() {
   }
   return 0;
 }
-int main() {
 #if __clang_major__ >= 22
-  constexpr int want[] = {3};
+#define EXPECTED_ORDER {3}
 #else
-  constexpr int want[] = {1, 2, 3, 4, 5};
+#define EXPECTED_ORDER {1, 2, 3, 4, 5}
 #endif
+int main() {
+  constexpr int want[] = EXPECTED_ORDER;
   for (int i = 0; i < n; ++i) printf("%d ", order[i]);
   if (n != int(sizeof(want) / sizeof(int))) return 1;
   for (int i = 0; i < n; ++i)
