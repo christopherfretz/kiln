@@ -157,7 +157,7 @@ fn all_text(fe: &FrontEnd<'_, '_>) -> String {
 /// A unit processed to its end has every table byte for byte as before
 /// WP-5444: the digests of `front_end_cut_rows.digests` were taken with
 /// the build of its first round, before any table was cut, and match it.
-/// Re-taken since for fourteen earlier packages and WP-6602, each time for
+/// Re-taken since for fifteen earlier packages and WP-6865, each time for
 /// new written-reference fields and in `refs.lines` only:
 /// WP-5457's `ns_layout_choice` line, WP-5450's
 /// `formed` table (without its lines `refs.lines` has the earlier digest on
@@ -179,8 +179,11 @@ fn all_text(fe: &FrontEnd<'_, '_>) -> String {
 /// `reflect_operands` field, empty here (+26 bytes on all four units),
 /// WP-6333's four maps in `attempts`, all empty (+99 bytes on all four),
 /// WP-5770's empty `object_lookups` table (+105 bytes on all four units),
-/// and WP-6602's `unattached_from` field on `WrittenRefs`, `None` on all
-/// four (+27 bytes in `refs.lines` on each).
+/// WP-6602's `unattached_from` field on `WrittenRefs`, `None` on all
+/// four (+27 bytes in `refs.lines` on each), and WP-6865's
+/// `AdlSet::unsearched`, empty on every set (+28 bytes in `refs.lines` for
+/// each of the two sets of `templates.cpp` and of `errors.cpp`; the other
+/// two units have none).
 /// `KILN_CUT_ROWS_BLESS=1` rewrites the file. The target is pinned: the
 /// tables' debug text holds
 /// declaration ids, which follow the target's predeclared entities, so the

@@ -6427,11 +6427,17 @@ unit-level reason prints "image census for '<module>': no image:
 refused top-level declaration in source order, "refused: <example>:
 <reason>", for per-header tables.
 
-**Versioning and the fingerprint.** Version 300 (WP-6864) carries the
+**Versioning and the fingerprint.** Version 301 (WP-6864) carries the
 written qualifier of a qualified `CXXPseudoDestructorExpr` when a single
 type-name names the destroyed type (spec/ast.md §5.10). Expression bit 27
 (`COLD_DTOR_FIRST`) adds a qualified type reference and a location.
 A resolved destructor member uses the existing lookup and begin fields.
+
+Version 299 (WP-6865) carries the places
+an argument-dependent lookup left unsearched, beside its candidates
+(spec/ast.md §18.13.11). An older image has the mark alone, which would read
+as "anywhere". A place the image does not carry or the importer cannot map
+empties the list.
 
 Version 297 (WP-5751) has the layout of
 version 294 and requires a friend declaration to redeclare the function an

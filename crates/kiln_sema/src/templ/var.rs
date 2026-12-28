@@ -890,6 +890,7 @@ impl Sema<'_, '_> {
         if !attrs.is_empty() {
             let _ = self.builder().attach_attrs(v, &attrs);
         }
+        self.note_lost_attrs(v, ds, d);
         // Its initializer follows (as `act_on_declarator`).
         self.lambda_mangle.var = Some(v);
         Some(v)
@@ -1275,7 +1276,7 @@ impl Sema<'_, '_> {
             }
             self.record_extra_spec_written_args(v, sid.loc, w);
             self.note_explicit_inst_named(v, declaration);
-            self.explicit_inst_attrs(v, attrs);
+            self.explicit_inst_attrs(v, attrs, d);
             let n = self.var_spec_inst_name(sid.template, info.print_args);
             self.check_explicit_inst_scope(sid.template, n, d.qualifier.is_some(), name_loc);
             // Checked in clang's order: the redeclaration, then (whatever
@@ -1406,7 +1407,7 @@ impl Sema<'_, '_> {
             self.builder().push_explicit_inst_type(m, inst_loc, declared.0);
         }
         self.note_written_inst_target(name_loc, m);
-        self.explicit_inst_attrs(m, attrs);
+        self.explicit_inst_attrs(m, attrs, d);
         let pattern = self.ast.instantiated_from(m).unwrap_or(m);
         let n = self.decl_name(m);
         self.check_explicit_inst_scope(pattern, n, true, name_loc);

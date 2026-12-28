@@ -1790,6 +1790,8 @@ impl<'a, W: io::Write> Dumper<'a, W> {
                 if f.late {
                     self.line.push_str(" static-init-late");
                 }
+                self.line.push_str(" static-plain=");
+                self.line.push_str(f.plain.name());
             }
         } else if let Some(p) = decls.param(d) {
             let p = *p;

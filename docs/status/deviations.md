@@ -519,3 +519,17 @@ there.
 | a use in an imported unit (`imported`) | `Used` | the importer may carry it (spec/ast.md §29.6.6) |
 | a trivial destructor | `Unknown(trivial-destructor)` | sema does not mark it; generated code never calls it |
 | an entity an imported unit owns and the importer does not use | `Unknown(not-recorded)` | the module image carries no records |
+
+## Limits of the plain grade
+
+`StaticInitFact::plain` (WP-5787) grades the chosen specialization.
+For addresses it checks recorded declaration attributes
+and marks for dropped attributes, pragmas as parsed, and file-scope
+`asm` texts. See spec/ast.md §25.8 for the rules and reduced programs.
+The test `measured_limits` pins these examples. WP-6167 tracks the missed
+symbol markings.
+
+| Measured example | kiln 22 and 19 | Measurements for the programs of §25.8 |
+|---|---|---|
+| A partial specialization matches only at the end of the unit ([temp.point]/7), with a constant member or an enumerator | `static-plain=yes` for `X<int>::m` in both | On AArch64 at `-O0` and `-O2`, g++ 14.2 ran start-up code for the member in both programs. Clang 22.1 and 19.1 did not. With the constant member and a read in place of the address, g++ 13 and 16.1 also ran start-up code for the member. |
+| A friend naming a function template specialization, a GNU attribute after a trailing return type, `.weak` in a function body, and a macro in `#pragma weak` | `static-plain=yes` for each pointer, should be `other` | For the friend and the function body, clang 22 and 19 and g++ 13, 14 and 16.1 emitted weak references. For the trailing return type and the pragma, g++ 13, 14 and 16.1 emitted weak references to `g` and `hh` respectively. The corresponding references from clang 22 and 19 were strong. |

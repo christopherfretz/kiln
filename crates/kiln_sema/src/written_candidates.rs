@@ -25,7 +25,7 @@ use kiln_ast::{DeclId, ExprId};
 use kiln_source::Loc;
 
 use crate::Sema;
-use crate::overload::adl::{AdlFacts, AssocSet};
+use crate::overload::adl::{AdlFacts, AdlGaps, AssocSet};
 
 /// A candidate and the declaration lookup found it as.
 pub(crate) type Cand = (DeclId, DeclId);
@@ -53,9 +53,9 @@ pub(crate) struct CallLookup {
     /// What the unqualified lookups found, over all searched names; `None`
     /// when a row's site has to look it up itself (`flags`).
     pub ordinary: Option<Vec<Cand>>,
-    /// `FOUND_INCOMPLETE_*` bits: [`FOUND_INCOMPLETE_UNRECORDED`] for a
-    /// lookup made at the row's site.
-    pub flags: u8,
+    /// Why a function can be missing: [`FOUND_INCOMPLETE_UNRECORDED`] is
+    /// set for a lookup made at the row's site.
+    pub gaps: AdlGaps,
 }
 
 impl CallLookup {
@@ -116,7 +116,7 @@ impl Sema<'_, '_> {
         name: DeclName,
         loc: Loc,
         args: &[ExprId],
-        (assoc, decls, flags): (AssocSet, usize, u8),
+        (assoc, decls, gaps): (AssocSet, usize, AdlGaps),
         adl: Vec<(DeclName, Vec<Cand>)>,
         ordinary: Vec<Cand>,
     ) {
@@ -130,7 +130,7 @@ impl Sema<'_, '_> {
             decls,
             adl,
             ordinary: Some(ordinary),
-            flags,
+            gaps,
         }));
     }
 
@@ -205,7 +205,8 @@ impl Sema<'_, '_> {
         // The set is marked in any case; the other causes are named beside
         // it for the reader, who tells them apart.
         let held: Vec<Cand> = adl.iter().flat_map(|(_, l)| l.iter().copied()).collect();
-        let flags = FOUND_INCOMPLETE_UNRECORDED | self.adl_unsearched(names, ops, &assoc, &held);
+        let mut gaps = self.adl_unsearched(names, ops, &assoc, &held);
+        gaps.flags |= FOUND_INCOMPLETE_UNRECORDED;
         Arc::new(CallLookup {
             depth: 0,
             loc,
@@ -215,7 +216,7 @@ impl Sema<'_, '_> {
             decls,
             adl,
             ordinary: None,
-            flags,
+            gaps,
         })
     }
 
@@ -241,7 +242,7 @@ impl Sema<'_, '_> {
             only,
             decls: l.decls,
             found: l.adl_found(),
-            flags: l.flags,
+            gaps: l.gaps.clone(),
         }
     }
 
@@ -254,20 +255,21 @@ impl Sema<'_, '_> {
         self.ast.written_refs.intern_found(&elems, how, flags)
     }
 
-    /// The associated set `assoc` with the candidates `found` in it.
-    pub(crate) fn adl_set(&mut self, assoc: &AssocSet, found: &[Cand], flags: u8) -> AdlSet {
-        let found = self.intern_cands(found, RefLookup::Adl, flags);
-        AdlSet::from_assoc(assoc).with_found(Some(found))
+    /// The associated set `assoc` with the candidates `found` in it and why
+    /// one can be missing.
+    pub(crate) fn adl_set(&mut self, assoc: &AssocSet, found: &[Cand], gaps: &AdlGaps) -> AdlSet {
+        let found = self.intern_cands(found, RefLookup::Adl, gaps.flags);
+        AdlSet::from_assoc(assoc).with_found(Some(found)).with_unsearched(gaps.unsearched.clone())
     }
 
     /// [`Self::adl_set`] of what an explained lookup saw.
     pub(crate) fn adl_set_of_facts(&mut self, f: &AdlFacts) -> AdlSet {
-        self.adl_set(&f.assoc, &f.found, f.flags)
+        self.adl_set(&f.assoc, &f.found, &f.gaps)
     }
 
     /// [`Self::adl_set`] of a kept lookup.
     pub(crate) fn adl_set_of_lookup(&mut self, l: &CallLookup) -> AdlSet {
-        self.adl_set(&l.assoc, &l.adl_found(), l.flags)
+        self.adl_set(&l.assoc, &l.adl_found(), &l.gaps)
     }
 
     /// Records the unqualified candidates of the operator lookup `l` on the
@@ -319,7 +321,7 @@ mod tests {
             let overloaded = operand(QualType::OVERLOAD, 5);
             let minus = DeclName::operator(OO::Minus);
             let mut keep = |operands: &[ExprId]| {
-                let facts = (AssocSet::default(), 0, 0);
+                let facts = (AssocSet::default(), 0, AdlGaps::default());
                 s.keep_call_lookup(minus, loc, operands, facts, Vec::new(), Vec::new());
             };
             keep(&[overloaded, y]);

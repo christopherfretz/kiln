@@ -4105,7 +4105,7 @@ impl WrittenRefs {
                         sr.entity.is_none() && sr.flags & (SPEC_BUILTIN | SUBST_DEPENDENT) == 0,
                     ),
                     ast,
-                    decl,
+                    (pos, decl),
                     &mut l,
                 );
                 if k.outcome == SubstOutcome::Unsatisfied {

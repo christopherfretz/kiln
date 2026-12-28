@@ -509,6 +509,7 @@ fn check(input: &Input, opt: u8, tally: &mut Tally, verbose: bool) -> Result<Vec
         &opts,
         ConstexprLimits::default(),
     );
+    assert_eq!(tu.ast.static_plain_mismatches(), 0);
     if let Some(d) = sink.take().into_iter().find(|d| d.level >= Level::Error) {
         return Err(d.message);
     }

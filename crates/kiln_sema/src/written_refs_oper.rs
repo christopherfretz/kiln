@@ -2486,7 +2486,7 @@ impl Sema<'_, '_> {
         for (i, name) in names.iter().enumerate() {
             let Some(name) = *name else { continue };
             let found = l.adl_named(DeclName::operator(name));
-            search.adl[i] = Some(self.intern_cands(found, RefLookup::Adl, l.flags));
+            search.adl[i] = Some(self.intern_cands(found, RefLookup::Adl, l.gaps.flags));
         }
         let seed = sel.map(|(n, seed)| (DeclName::operator(*n), seed.as_slice()));
         let facts = self.call_lookup_facts(&l, seed);

@@ -412,8 +412,10 @@ pub fn add_args_associated_concrete(
 /// comes from a base or a friend of the template, a member of a dependent
 /// type (`typename O<T>::I`), a template template parameter or a
 /// `decltype`. The namespace of a templated closure type or local class is
-/// added too: an argument of the type of one reaches the walk only when an
-/// instantiation did not make a type of its own.
+/// added too, and the class a templated closure type is a member of: an
+/// argument of the type of one reaches the walk only when an instantiation
+/// did not make a type of its own. When that class is a template's, it has
+/// no declaration to add and the set is left incomplete.
 pub fn add_type_named(
     ast: &Ast,
     t: QualType,
@@ -421,6 +423,15 @@ pub fn add_type_named(
     meta: &dyn Fn() -> Option<StdMeta>,
 ) {
     Assoc { ast, meta, mode: Mode::Named }.add_type(t, out, 0, true);
+}
+
+/// Adds the class the lambda-expression of closure type `c` is written in,
+/// outside of any function body, when there is one (WP-6865).
+pub fn add_closure_text_class(ast: &Ast, c: DeclId, out: &mut AssocSet) {
+    let class = ast.closure_owner(c).and_then(|o| {
+        if is_class_kind(ast.decls.get(o).kind()) { Some(o) } else { ast.decls.get(o).ctx() }
+    });
+    Assoc { ast, meta: &|| None, mode: Mode::Concrete }.add_closure_class(class, out);
 }
 
 /// Adds what a pointer to a member function of class `c` associates beside
@@ -464,6 +475,23 @@ impl Ast {
     pub fn closure_text_namespace(&self, c: DeclId) -> Option<DeclId> {
         self.closure_lambda(c)?;
         Some(self.enclosing_namespace_by_ctx(self.closure_owner(c)?))
+    }
+
+    /// The namespace `ns` (a primary context) is an inline namespace of,
+    /// through any number of them, or `ns` itself. An associated set holds
+    /// it and its inline namespaces together or none of them
+    /// ([basic.lookup.argdep]/3).
+    pub fn outermost_of_inline(&self, mut ns: DeclId) -> DeclId {
+        while self.decls.get(ns).kind() == DeclKind::Namespace
+            && self
+                .decls
+                .namespace(self.first(ns))
+                .is_some_and(crate::decl::NamespaceData::is_inline)
+            && let Some(p) = self.innermost_namespace(ns)
+        {
+            ns = p;
+        }
+        ns
     }
 
     /// The innermost namespace (or the translation unit) enclosing `d`,
@@ -714,6 +742,17 @@ impl Assoc<'_> {
                     out.mark_incomplete(AssocIncompleteReason::InvalidType);
                 }
             }
+        }
+    }
+
+    /// Adds `p`, what a closure type is a member of, when it is a class;
+    /// one that belongs to a template cannot be named.
+    fn add_closure_class(&self, p: Option<DeclId>, out: &mut AssocSet) {
+        let Some(p) = p.filter(|&p| is_class_kind(self.kind_of(p))) else { return };
+        if self.is_templated_entity(p, out) {
+            out.mark_incomplete(AssocIncompleteReason::UnresolvedDependentMember);
+        } else {
+            self.add_class_only(p, out);
         }
     }
 
@@ -2068,7 +2107,12 @@ impl Assoc<'_> {
                     match self.mode {
                         Mode::Concrete => out.skipped_dependent = true,
                         Mode::Guaranteed => self.add_templated_record(d, out, depth),
-                        Mode::Named => self.add_entity_ns(d, ast.first(d), out),
+                        Mode::Named => {
+                            self.add_entity_ns(d, ast.first(d), out);
+                            if ast.closure_lambda(d).is_some() {
+                                self.add_closure_class(ast.decls.get(d).ctx(), out);
+                            }
+                        }
                     }
                 } else {
                     self.add_class(d, out, depth);
@@ -2155,6 +2199,25 @@ mod tests {
     use crate::types::{ExcSpec, FuncInfo, Quals, TargetTypes, TemplateArg, TypeContext};
     use kiln_source::Loc;
     use kiln_source::symbol::Interner;
+
+    #[test]
+    fn a_templated_closure_owner_leaves_the_walk_incomplete() {
+        let symbols = Arc::new(Interner::new());
+        let name = DeclName::ident(symbols.intern("Owner"));
+        let mut ast = Ast::new(symbols, TypeContext::new(TargetTypes::default()));
+        let loc = Loc::from_raw(10);
+        let head = DeclHead::new(ast.tu, name, loc);
+        let owner = ast.builder().record(head, TagKind::Struct, None);
+        let params = ast.builder().template_param_list(loc, loc, loc, 0, &[], None);
+        ast.builder().template_decl(DeclKind::ClassTemplate, owner, params, None);
+        let mut out = AssocSet::default();
+        let walk = Assoc { ast: &ast, meta: &|| None, mode: Mode::Concrete };
+        walk.add_closure_class(Some(owner), &mut out);
+        assert!(out.classes.is_empty());
+        assert!(
+            out.incomplete_reasons().contains(AssocIncompleteReason::UnresolvedDependentMember)
+        );
+    }
 
     #[test]
     fn pack_expansion_unwraps_top_level_and_excludes_nested_and_concrete() {

@@ -51,21 +51,21 @@
 27:13-27:18  expr  'touch' -> touch@7:5 in=depth@27:5 how=both adl-ns=:: adl-cls=W@19:27,W@19:27,W@19:27,W@19:27,W@19:27,W@19:27,W@19:27,W@19:27,W@19:27,W@19:27,W@19:27,W@19:27,W@19:27,W@19:27,W@19:27,W@19:27,W@19:27,W@19:27,W@19:27,W@19:27,W@19:27,W@19:27,W@19:27,W@19:27,W@19:27,W@19:27,W@19:27,W@19:27,W@19:27,W@19:27,W@19:27,W@19:27,W@19:27 adl-bring=::<-W@19:27,W@19:27,W@19:27,W@19:27,W@19:27,W@19:27,W@19:27,W@19:27,W@19:27,W@19:27,W@19:27,W@19:27,W@19:27,W@19:27,W@19:27,W@19:27,W@19:27,W@19:27,W@19:27,W@19:27,W@19:27,W@19:27,W@19:27,W@19:27,W@19:27,W@19:27,W@19:27,W@19:27,W@19:27,W@19:27,W@19:27,W@19:27,W@19:27 routes=ord(::->touch@7:5),adl-ns(::->touch@7:5) cand=ord(touch@7:5,touch@8:5)+adl(touch@7:5,touch@8:5)+incomplete:depth
 27:19-27:23  nns  'Nest' -> Nest@20:25 in=depth@27:5 routes=ord(::->Nest@20:25)
 27:29-27:33  type  'type' -> Nest<33>::type@20:38 q=27:19 in=depth@27:5
-29:20-29:25  expr  'touch' -> touch@8:5 in=overload_set@29:5 adl-ns= routes=ord(::->touch@8:5) cand=ord(touch@7:5,touch@8:5)+adl()+incomplete:unsearched
+29:20-29:25  expr  'touch' -> touch@8:5 in=overload_set@29:5 adl-ns= routes=ord(::->touch@8:5) cand=ord(touch@7:5,touch@8:5)+adl()+incomplete:unsearched unsearched=acme@10:11
 29:26-29:28  expr  'od' -> od@22:6 in=overload_set@29:5 routes=ord(::->od@22:6)
 31:17-31:21  nns  'acme' -> acme@10:11 in=(anonymous)@31:27 routes=ord(::->acme@10:11)
 31:23-31:24  nns  'S' -> acme::S@14:8 q=31:17 in=(anonymous)@31:27 routes=qual(acme@10:11->acme::S@14:8)
-32:18-32:23  expr  'touch' -> touch@31:5 in=member_set@32:5 adl-ns= routes=ord(::->touch@31:5) cand=ord(touch@31:5,touch@7:5,touch@8:5)+adl()+incomplete:unsearched
+32:18-32:23  expr  'touch' -> touch@31:5 in=member_set@32:5 adl-ns= routes=ord(::->touch@31:5) cand=ord(touch@31:5,touch@7:5,touch@8:5)+adl()+incomplete:unsearched unsearched=acme@10:11,acme::S@14:8
 32:25-32:29  nns  'acme' -> acme@10:11 in=member_set@32:5 routes=ord(::->acme@10:11)
 32:31-32:32  nns  'S' -> acme::S@14:8 q=32:25 in=member_set@32:5 routes=qual(acme@10:11->acme::S@14:8)
 32:34-32:35  expr  'm' -> acme::S::m@14:17 q=32:31 in=member_set@32:5
-34:24-34:29  expr  'touch' -> touch@7:5 in=friend_elsewhere@34:5 adl-ns=acme@10:11 adl-cls=acme::F@15:8 adl-bring=acme@10:11<-acme::F@15:8 routes=ord(::->touch@7:5) cand=ord(touch@31:5,touch@7:5,touch@8:5)+adl(acme::touch@13:5)+incomplete:unsearched
+34:24-34:29  expr  'touch' -> touch@7:5 in=friend_elsewhere@34:5 adl-ns=acme@10:11 adl-cls=acme::F@15:8 adl-bring=acme@10:11<-acme::F@15:8 routes=ord(::->touch@7:5) cand=ord(touch@31:5,touch@7:5,touch@8:5)+adl(acme::touch@13:5)+incomplete:unsearched unsearched=o@9:11
 34:30-34:34  nns  'acme' -> acme@10:11 in=friend_elsewhere@34:5 routes=ord(::->acme@10:11)
 34:36-34:37  type  'F' -> acme::F@15:8 q=34:30 in=friend_elsewhere@34:5 routes=qual(acme@10:11->acme::F@15:8)
-36:21-36:26  expr  'touch' -> touch@7:5 in=alias_closure@36:5 how=both adl-ns=:: adl-cls=(anonymous)@16:43 adl-bring=::<-(anonymous)@16:43 routes=ord(::->touch@7:5),adl-ns(::->touch@7:5) cand=ord(touch@31:5,touch@7:5,touch@8:5)+adl(touch@31:5,touch@7:5,touch@8:5)+incomplete:unsearched
+36:21-36:26  expr  'touch' -> touch@7:5 in=alias_closure@36:5 how=both adl-ns=:: adl-cls=(anonymous)@16:43 adl-bring=::<-(anonymous)@16:43 routes=ord(::->touch@7:5),adl-ns(::->touch@7:5) cand=ord(touch@31:5,touch@7:5,touch@8:5)+adl(touch@31:5,touch@7:5,touch@8:5)+incomplete:unsearched unsearched=acme@10:11
 36:27-36:31  nns  'acme' -> acme@10:11 in=alias_closure@36:5 routes=ord(::->acme@10:11)
 36:33-36:38  template  'Alias' -> acme::Alias@16:26 q=36:27 in=alias_closure@36:5 routes=qual(acme@10:11->acme::Alias@16:26)
-39:25-39:30  expr  'touch' -> touch@7:5 in=parameter_closure@39:5 adl-ns= routes=ord(::->touch@7:5) cand=ord(touch@31:5,touch@7:5,touch@8:5)+adl()+incomplete:unsearched
+39:25-39:30  expr  'touch' -> touch@7:5 in=parameter_closure@39:5 adl-ns= routes=ord(::->touch@7:5) cand=ord(touch@31:5,touch@7:5,touch@8:5)+adl()+incomplete:unsearched unsearched=acme@10:11
 39:31-39:35  nns  'acme' -> acme@10:11 in=parameter_closure@39:5 routes=ord(::->acme@10:11)
 39:37-39:43  expr  'before' -> acme::before<int>@17:6 found=acme::before@17:6 q=39:31 in=parameter_closure@39:5 routes=qual(acme@10:11->acme::before@17:6)
 41:36-41:37  type  'T' -> T@41:17 in=t@41:38
@@ -73,10 +73,10 @@
 41:50-41:55  expr  'touch' def=touch@7:5
 41:50-41:55  expr  'touch' def=touch@8:5
 41:50-41:55  expr  'touch' def=touch@31:5
-41:50-41:55  expr  'touch' -> touch@7:5 spec=in_template<acme::F>@41:24 adl-ns=acme@10:11 adl-cls=acme::F@15:8 adl-bring=acme@10:11<-acme::F@15:8 routes=ord(::->touch@7:5) cand=adl(acme::touch@13:5)+incomplete:unsearched
+41:50-41:55  expr  'touch' -> touch@7:5 spec=in_template<acme::F>@41:24 adl-ns=acme@10:11 adl-cls=acme::F@15:8 adl-bring=acme@10:11<-acme::F@15:8 routes=ord(::->touch@7:5) cand=adl(acme::touch@13:5)+incomplete:unsearched unsearched=o@9:11
 41:50-41:55  expr  'touch' -> touch@7:5 spec=in_template<int>@41:24 adl-ns= routes=ord(::->touch@7:5)
 41:56-41:57  expr  't' -> t@41:38 in=in_template@41:24
-41:61-41:66  expr  'touch' -> touch@8:5 in=in_template@41:24 adl-ns= routes=ord(::->touch@8:5) cand=ord(touch@31:5,touch@7:5,touch@8:5)+adl()+incomplete:unsearched
+41:61-41:66  expr  'touch' -> touch@8:5 in=in_template@41:24 adl-ns= routes=ord(::->touch@8:5) cand=ord(touch@31:5,touch@7:5,touch@8:5)+adl()+incomplete:unsearched unsearched=acme@10:11
 41:67-41:69  expr  'od' -> od@22:6 in=in_template@41:24 routes=ord(::->od@22:6)
 41:78-41:79  expr  't' -> t@41:38 in=in_template@41:24
 41:59-41:60  operator  '+' -> (dependent) in=in_template@41:24 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl

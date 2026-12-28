@@ -15419,7 +15419,8 @@ chosen:
   function adds its parameter and return types' entities, a template
   specialization its own template arguments' (not a base's), an
   overload-set argument every candidate's;
-  The set also holds the functions the lookup found in it (§18.13.11);
+  The set also holds the functions the lookup found in it, and the
+  places it left unsearched (§18.13.11);
 - a **hidden friend** adds no associated entity: it is found because its
   class is an associated class (/4.2) and is invisible to ordinary
   lookup, so a call that selects it is always `Adl`;
@@ -15466,6 +15467,8 @@ After `exp=` (§18.6), in this order and each only when present:
   comma-separated `ord(<scope>[,udir=<u@l:c>[><u@l:c>...]]-><found>)`
   (a directive chain joined by `>`, §18.16.4, WP-3961),
   `adl-ns(<ns>-><found>)`, `adl-friend(<class>-><found>)`;
+- `cand=...` and `unsearched=<place>,...` (§18.13.11, WP-5763, WP-6865):
+  the candidates of a resolved call and the places that were not searched;
 - `def-only=<site>,base=<answer>:<routes>` (§18.16.9, WP-5764): the entry's
   definition-only routes. `<site>` is `dependent-object`,
   `templated-class` or `dependent-base`; `<answer>`, whether the object's
@@ -17524,7 +17527,9 @@ names to be carried.
   and the candidates of the resolved calls and operators
   (`AdlSet::found`, `candidate_rows` and
   `candidate_token_less`, §18.13.11, WP-5763, PCH
-  `FORMAT_VERSION` 392);
+  `FORMAT_VERSION` 392) with the places left unsearched
+  (`AdlSet::unsearched`, WP-6865, PCH `FORMAT_VERSION` 413: refused on
+  restore without their mark);
   and the misses (`spec_misses`, §18.9.4, WP-3919, PCH
   `FORMAT_VERSION` 229; extended with `SpecMiss::frame: SpecMissFrame`,
   WP-4788, PCH `FORMAT_VERSION` 273); and `WrittenRef::extra_flags`
@@ -17599,7 +17604,8 @@ names to be carried.
   entry and row lists (§18.13.10, WP-3849, `IMAGE_VERSION` 117), the
   candidates of the resolved calls and operators (§18.13.11, WP-5763,
   `IMAGE_VERSION` 263: a candidate the image does not carry or the
-  importer cannot map marks its set incomplete), and
+  importer cannot map marks its set incomplete; since WP-6865,
+  `IMAGE_VERSION` 299, with the places left unsearched, all or none), and
   the misses of its carried specializations (§18.9.4, WP-3919,
   `IMAGE_VERSION` 125; extended with `frame: u8` validated via
   `SpecMissFrame::from_u8`, WP-4788, `IMAGE_VERSION` 181), plus `WrittenRef::extra_flags`
@@ -20595,8 +20601,8 @@ which defines `probe`. With `E` declared in another namespace
 `acme::touch` is not found, `K<int>` is not instantiated, and every
 other field of the row is as before.
 
-**The set.** `CallCandidates { ordinary, argument_dependent }`, two
-optional found sets (§18.12.3: `decl` a first declaration, `found` what
+**The set.** `CallCandidates { ordinary, argument_dependent, unsearched }`:
+the places left unsearched (below), and two optional found sets (§18.12.3: `decl` a first declaration, `found` what
 lookup met when that differs, as a using-shadow):
 
 - `ordinary`: what the unqualified or qualified lookup of the name found
@@ -20708,15 +20714,18 @@ that finds one must not conclude from what is absent.
     return type is deduced, or `S::m` where the static one is meant: g++
     searches the namespace of the class
     (`an_overload_set_that_names_more_is_marked`);
-  - an associated class befriends a function or function template of the
-    searched name that the set does not hold, in a namespace that is
-    not associated,
+  - a class in the associated set or reached only through the named
+    types befriends a function or function template of the searched name
+    that the set does not hold, in a namespace that is not associated,
     `friend int o::touch(E)`: /4.2 finds it ("are declared as a friend of
     any class with a reachable definition in the set of associated
     entities"), of the compilers g++ 16.1 alone does
-    (`a_friend_of_another_namespace_is_marked`). In a module the friend
-    of an exported class can also be missed in a namespace that is
-    associated; clang 22 finds it there, see the limits below;
+    (`a_friend_of_another_namespace_is_marked`). For example, a class named
+    only by a function template's parameter type can bring the namespace
+    of its friend too (`a_named_class_brings_its_foreign_friend`).
+    In a module the friend of an exported class can also be missed in a
+    namespace that is associated; clang 22 finds it there, see the limits
+    below;
   - an argument has the closure type of a lambda in an alias template:
     g++ associates the namespace of the alias template, clang and kiln
     that of the place where the alias is used
@@ -20731,6 +20740,54 @@ that finds one must not conclude from what is absent.
 Only for a friend: when the lookups found the befriended function already,
 no mark is set. The other causes are marked whether or not the unsearched
 place holds a function of the name.
+
+**The places left unsearched** (WP-6865). `AdlSet::unsearched()`, also in
+`CallCandidates::unsearched`, names what is behind
+`FOUND_INCOMPLETE_UNSEARCHED`:
+
+- A place is a namespace (its primary context; the translation unit for the
+  global one) or a class (its first declaration). A namespace stands for its
+  inline namespaces too, and an inline namespace is never listed: the
+  outermost namespace it is an inline namespace of is
+  ([basic.lookup.argdep]/3 associates them together). So a function of the
+  C++ library is behind the one place `std`, whichever inline namespace the
+  library declares it in.
+- A listed namespace: its functions of the name were not looked for by
+  argument-dependent lookup. A listed class: its friends of the name were
+  not, whatever namespace they are members of.
+- The order: the namespaces, then the classes. In each part the entities
+  the arguments name, in argument order, then the text of closure types,
+  including closures reached only through the named types, and among the
+  namespaces last those of befriended functions. No place is listed twice,
+  and none that the lookup searched.
+- **The list is whole or empty.** It holds every place the causes above
+  give, or, when one of them is not known, none. That is so when the walk
+  over what the arguments name is itself incomplete
+  (`AssocSet::incomplete_reasons()`), for example because it names an implicit
+  specialization of a class template that is not instantiated, so that its
+  bases are not known, and when a module image does not carry a place or
+  the importer cannot map it. **The mark without a list means "anywhere".**
+- A list that is not empty is always behind the mark. Without the mark the
+  list is empty.
+- An enumeration is no place, since no lookup searches one. An argument that
+  names an enumeration outside the associated set gives the namespace or
+  class the enumeration is a member of, and no mark when that was searched.
+- The other causes are not in the list. A set that has one of them too can
+  lack candidates of other places.
+
+The shapes under "Limits" have no place in the list either, as they have no
+mark.
+
+For example, in this program the call of `<<`
+
+```cpp
+#include <ostream>
+namespace legacy { struct Log { Log& operator<<(std::ostream& (*)(std::ostream&)); }; }
+void f(legacy::Log& l) { l << std::endl; }
+```
+
+has the place `std`: `std::endl` is a function template, whose type names
+`std::basic_ostream`.
 
 **Limits.** In four known shapes a candidate is missing and the row has no
 mark (WP-6193). Each has an `xfail(kiln)` test in `written_refs/` whose golden
@@ -20764,11 +20821,13 @@ needs a layout change.
 associated set (`AdlSet::found`), so that every kind of row carries it;
 the interning compares it, since two calls with equal arguments and
 different names, or the same call at another point of the unit, find
-different functions. The ordinary part of a main row and of a token-less
+different functions. The places left unsearched are a field beside it
+(`AdlSet::unsearched`), compared likewise. The ordinary part of a main row and of a token-less
 selection is a side table of `(row, found set)`, sorted by row
 (`written_refs_candidates.rs`). A repeat of a committed substitution key
-is compared without the candidates; those its lookups found are added to
-the committed rows (§18.14.12).
+is compared without the candidates and the places; those of its lookups
+are added to the committed rows (§18.14.12), and the list of places is
+emptied when either side has the mark without one.
 
 **Where.** `resolve_unresolved_call_inner` records both lookups of a named
 call before the candidates are tried. An operator's row is made from the
@@ -20790,10 +20849,13 @@ candidate other than the selected function or is incomplete:
 cand=[ord(<decl>,...)][+adl(<decl>,...)][+incomplete:unmapped]
      [+incomplete:unrecorded][+incomplete:template-id]
      [+incomplete:depth][+incomplete:unsearched]
+[ unsearched=<place>,...]
 ```
 
 each list sorted, a candidate found through a using-declaration as
-`<decl>~<found>`. A name can hold a space or a comma (`operator co_await`,
+`<decl>~<found>`. ` unsearched=` is a field of its own, printed only when
+the places are known, in their order and written as in `adl-ns=` and
+`adl-cls=` (§18.7.5). A name can hold a space or a comma (`operator co_await`,
 `operator,`), so the field ends at the first space outside parentheses or
 at the end of the line, and a list element at the comma after its
 `@<place>`. File names are not escaped in any field of the dump, so a name
@@ -34005,7 +34067,7 @@ state). A value-dependent initializer has no fact.
 ### 25.3 Storage
 
 `kiln_ast::static_init::StaticInitFact { init: StaticInit, late: bool, destruction:
-Option<StaticDestruction> }`, in a side table of the `Ast` with one
+Option<StaticDestruction>, plain: StaticPlain }`, in a side table of the `Ast` with one
 `StaticInitRecord { fact, value, rejected }` per entity, keyed by the
 declaration that holds the initializer (else the definition):
 
@@ -34038,9 +34100,9 @@ These verdicts are set with the option on or off.
 
 With the option on, a `VarDecl` line with a fact ends in
 ` static-init=<constant|early-static|dynamic|not-evaluated(<why>)>`,
-when decided ` static-destroy=<trivial|constant|registered>`, and
-` static-init-late` for a *constant* with the mark. Off, the
-dump is unchanged.
+when decided ` static-destroy=<trivial|constant|registered>`,
+` static-init-late` for a *constant* with the mark, and
+` static-plain=<yes|reason>` (§25.8). Off, the dump is unchanged.
 
 ### 25.5 Snapshots and modules
 
@@ -34099,7 +34161,11 @@ initializer uses something defined later, with clang's IR and exit code,
 the words and the marks, each program split into a precompiled header
 with the option off and, for the marks, on,
 module units), `crates/kiln_driver/tests/static_init_rejected.rs` (the
-second fold).
+second fold),
+`crates/kiln_driver/tests/static_init_plain.rs` (§25.8: every form of the
+closed list, the forms beside them with their reasons, constants declared
+more than once, attributes of templates, the answers through
+a precompiled header, a replayed module and its image).
 
 ### 25.7 The facts and the start order from a parsed unit (WP-5687)
 
@@ -34284,6 +34350,321 @@ differences for the check of §25.6),
 second call, evaluates nothing; a unit without its state; the example that
 must not compile),
 `crates/kiln_abi/src/startup.rs` (the version).
+
+### 25.8 The plain grade of a constant (WP-5787)
+
+Kiln records `StaticInitFact::plain` as `yes` only for a *constant*
+(§25.1) without the `static-init-late` mark whose initializer uses the
+listed forms below. `StaticInitFact::is_plain()` checks all three
+conditions. A marked constant gets `other`. A read of a marked constant
+also rules out `yes`. Through a precompiled header more variables can
+carry the mark (§25.1).
+
+For a `yes` initializer that names no entity and measures no class or
+enumeration type, initialization needs no code at program start or on
+first use. Otherwise the same guarantee holds for a compiler that reads
+the unit as kiln does in these three respects:
+
+1. Every point of instantiation gives a specialization the same meaning
+   ([temp.point]/7).
+2. Each measured type has the size and alignment kiln gives it.
+3. Weak, alias and `ifunc` markings apply where kiln records them.
+
+See *Limits* for measured examples. A word other than `yes` makes no
+promise about start-up code. It does not determine whether the variable
+is constant. The grade covers initialization alone. A destructor that
+needs registration has its own answer in `StaticInitFact::destruction`.
+
+**The closed list.** After instantiation the initializer, node by node, is
+one of:
+
+- nothing, for a scalar or an array of scalars (zero-initialization), or
+  `{}` for one;
+- an integer, `bool`, or `nullptr` literal, a character literal of one
+  character, an enumerator (however it is named), a template argument;
+- unary `+ - ~` and binary `* / % + - << >> & ^ |` on integers, when every
+  operand and result, node by node, is the mathematical value and fits its
+  type. A `>>` or `<<` of a negative value is not listed; `~` of an
+  unsigned value is;
+- `sizeof` a type or expression and `alignof` a type, when every array
+  bound in the operand's type is listed, and is a constant by the rule
+  below where it reads one (*bounds*, below). For an opaque enumeration
+  the walk uses the alignment saved on the `alignof` expression, even
+  when a later definition changes the alignment (spec/sema.md §4.2);
+- `&f` or `f` for a function, `&x` for an object of static storage
+  duration, a member `x.m` or an element `x[i]` of one with `i` listed and
+  less than the bound, an array decaying to a pointer. Not for a reference
+  or a `thread_local` variable, and not when anything written can let the
+  address be chosen, or be null, at load time (*attributes, pragmas and
+  `asm`*, below);
+- an initializer list of an array, an aggregate class, a union or a scalar
+  whose elements are listed, with the rest zero-filled; a bit-field's
+  value fits its width;
+- a read of a constant (below);
+- an implicit conversion: an integer to an integer type or `bool` that
+  holds its value, `nullptr` or a literal zero to a pointer type, a
+  qualification conversion, a pointer to a `noexcept` function to one
+  without, a derived class pointer to a non-virtual base;
+- a closure without captures and without a capture-default, as the whole
+  initializer, not called or converted, from C++17 on (before, the variable
+  is initialized by a constructor call that compilers elide).
+
+Everything else is off the list: explicit casts, comparisons, `!`, `&&`,
+`||`, `?:`, the comma, floating values, string literals, constructors
+(a trivial default constructor too, `S s;`), every call, conversions to
+`void *`, pointers to members, a read of a member or an element, default
+member initializers. Kiln can still report *constant* for these forms.
+A `thread_local` variable
+and a reference are never *yes*, nor is an initializer nested deeper than
+256 expressions.
+
+**A constant that is read** is a `constexpr` variable, or a non-volatile
+`const` one of integer or enumeration type, of static storage duration and
+itself *yes*, whose attributes are all harmless (below). **Every
+declaration of it in
+the unit must have the initializer**, for an instantiation also every
+declaration of the template it comes from. The one exception is a static
+data member with its initializer in the class: its definition outside the
+class repeats none. An explicit specialization of a member of a class
+template is never read as listed; one of a variable template is a constant
+of its own.
+
+Kiln checks the whole entity. For example, a declaration of `k`, `kk`
+or the specialized member below lacks the initializer. The reads do
+not qualify.
+
+```c++
+extern const int k = 5;
+int *f() { extern const int k; static int a = k; return &a; }
+
+namespace A { extern "C" const int kk = 4; }
+namespace B { extern "C" const int kk; }
+int b = B::kk;
+
+template <class T> struct X { static const int k = 3; };
+template <> const int X<char>::k;   // a declaration: no value
+int c = X<char>::k;
+```
+
+From the rule it also follows that `plain` is not *yes* whenever a
+constant that the initializer needs is defined after the variable's first
+point of instantiation, nor when a declaration without the initializer
+and the definition both come before it. When the first declaration itself
+comes after the point where the variable is first instantiated
+(`struct T; ... &X<T>::m; struct T { static const int k = 7; };`), it is
+not *yes* either.
+
+**Bounds.** A bound outside the list can make the size of an array a
+run-time computation where variable-length arrays are allowed. The
+bounds inside the operand are walked like the initializer, from the type of
+the operand or of the expression in it, through arrays, pointers and
+references. A bound counts wherever the size could need it, also under a
+pointer, whose own size does not. Three kinds of array cannot have a
+variable length and stay listed whatever the bound is: an object
+of static storage duration (`sizeof(ops) / sizeof(ops[0])`), a member, a
+type that is a template argument.
+
+**Attributes, pragmas and `asm`.** Whether an address can be null, or be
+chosen at load time, and whether a constant can be read at start-up, does
+not depend on what this compiler makes of an attribute: one that it
+ignores, drops or does not know can be the reason in another. So the rule
+is an allow-list. **A function or variable is on the list only if every
+attribute written on it is one of the harmless ones here.** Written on it
+means on any declaration in the unit, before or after the use, of the
+entity itself and of every template, partial specialization, member
+template or explicit instantiation it comes from; an explicit
+specialization counts its template's too. An address and a read ask the
+same question.
+
+| Harmless attributes | Why |
+|---------------------|-----|
+| `deprecated`, `unused`, `maybe_unused`, `nodiscard`, `warn_unused_result`, `nonstring`, `analyzer_noreturn`, `access`, `format`, `format_arg`, `sentinel`, `no_specializations`, `no_thread_safety_analysis`, `scoped_lockable`, `acquire_capability`, `release_capability`, `try_acquire_capability` (also with `_shared_`), `requires_capability` | They feed warnings and analyses. |
+| `noreturn`, `const`, `pure`, `cold`, `hot`, `nothrow`, `leaf`, `malloc`, `alloc_size`, `alloc_align`, `assume_aligned`, `nonnull`, `returns_nonnull`, `returns_twice` | They say what a call does. No call is on the list. |
+| `always_inline`, `noinline`, `flatten`, `artificial`, `nodebug`, `min_vector_width`, `noclone`, `noipa`, `no_icf`, `optimize` | They say how the function's code is made. The function stays one symbol. |
+| `used`, `externally_visible` | The symbol is kept in the object file. |
+| `visibility` | The symbol stays strong: without a definition the program does not link. |
+| `abi_tag`, `internal_linkage`, `gnu_inline`, `exclude_from_explicit_instantiation` | They change the symbol's name or linkage, and which unit defines it, never whether it is there. |
+| `aligned`, `alignas` | An address with a stricter alignment is as constant. |
+| `require_constant_initialization`, `no_destroy` | They restrict the variable's initialization and leave out its destruction. |
+| builtin functions (`builtin`) | The mark of a function the compiler knows itself. |
+
+Every other attribute, known or not, takes the entity off the list,
+harmless though it may be (`section`, `no_sanitize`, `target` on a function
+with one version). An `alias` does, since its target can be anything.
+`<immintrin.h>` and its like lose the addresses of their own functions,
+which carry `target`, and nothing else in the unit. A declaration records
+that it lost such an attribute (`AttrArena::mark_dropped`), with or without
+the option that asks for the facts: it is in precompiled headers and in the
+declaration image. Nothing else reads the record: dumps, diagnostics and
+the lists of attributes are as they were.
+
+A member template that was specialized itself (`template<> template<class
+U> int X<int>::v`) no longer records the member of the class template it
+replaces, whose attributes it can take over: it counts those of every
+member template of that name.
+
+Kiln excludes type attributes from this check. Their effects on layout
+matter under condition 2 above. A read of a member is outside the list,
+including a member with reversed storage order.
+
+The attributes that make several versions of one function
+(`target_clones`, `target_version`, `cpu_dispatch`, `cpu_specific`) take
+every address of the unit off the list, wherever they are: this compiler
+does not join each such declaration to every other of its name (a friend, a
+block-scope declaration, an `extern "C"` name in two namespaces, a
+`target_version` twin it hides), and a resolver then chooses the address
+when the program is loaded. A friend with `target` does the same.
+
+An `asm("name")` label takes the address off the list, for the name can be
+that of a weak symbol; a read of the constant stays. A label that this
+compiler ignores (on a friend, a specialization or an explicit
+instantiation) counts as a lost attribute, for reads too.
+
+Pragmas and file-scope `asm` texts can name an entity by its symbol, in a
+form no lookup here finds, for example `#pragma weak _Z1gv`. They
+count for the whole unit, wherever they are, the units it imports and its
+precompiled header included:
+
+- `#pragma weak name` makes the declaration it applies to weak, which is off
+  the list like the attribute. It takes every address of the unit off the
+  list when no declaration in the unit is known to have the symbol `name`: it
+  found none (it is still waiting at the end of the unit), or found
+  something other than one variable or one `extern "C"` function. The form
+  `#pragma weak alias = name` always does;
+- `#pragma redefine_extname` and a file-scope `asm` take every address off
+  the list. The `asm` texts that only name symbols after `.globl` or
+  `.global`, like the one of libstdc++'s `<iostream>`, do not. An `asm`
+  *statement* in a function body is not looked at (*limits*, below);
+- harmless are the preprocessor's own pragmas and `STDC`, `align`,
+  `bss_seg`, `code_seg`, `comment`, `const_seg`, `data_seg`, `region`,
+  `endregion`, `float_control`, `intrinsic`, `mark`, `ms_struct`,
+  `options`, `pack`, `section`, `unroll`, `nounroll`, `unroll_and_jam`,
+  `nounroll_and_jam`, `unused`, `warning`; after `GCC`: `aarch64`,
+  `diagnostic`, `ivdep`, `nounroll`, `novector`, `optimize`,
+  `push_options`, `pop_options`, `reset_options`, `target`, `unroll`,
+  `visibility`; after `clang`: `__debug`, `attribute`, `diagnostic`, `fp`,
+  `loop`, `max_tokens_here`, `max_tokens_total`, `optimize`, `section`; and
+  the `omp` directives that belong to a statement. They concern layout,
+  the code of functions, sections or warnings; what `clang attribute` adds
+  is an attribute of its declarations;
+- every other pragma, `omp threadprivate`, `omp declare`, `init_seg` and
+  unknown ones among them, takes every address and every read of a constant
+  off the list.
+
+**Limits.** Kiln grades the specialization it instantiated. A partial
+specialization can match at the end of the unit even though it did not
+match at the first point of instantiation (§25.1, *Not seen*). For
+example, kiln at levels 22 and 19 gives `X<int>::m` the word `yes` in
+this program and also with `enum { v = 1 };` in place of the partial
+specialization's `static constexpr int v = 1;`:
+
+```c++
+int dyn();
+template<class T> struct Late;
+template<class T, class = void> struct S { static const int v; };
+template<class T, class V> const int S<T, V>::v = dyn();
+template<class T> struct S<T, decltype(void(sizeof(Late<T>)))> {
+    static constexpr int v = 1;
+};
+template<class T> struct X { static int m; };
+template<class T> int X<T>::m = S<T>::v;
+int *r = &X<int>::m;
+template<class T> struct Late {};
+```
+
+The two points give the specialization different meanings, outside
+condition 1 ([temp.point]/7). In measurements on AArch64 at `-O0` and
+`-O2`, g++ 14.2 ran start-up code for `X<int>::m` in both examples.
+Clang 22.1 and 19.1 did not. With the `static constexpr` member and
+`int r = X<int>::m;` in place of the pointer, g++ 13 and 16.1 were
+also observed to run start-up code for the member.
+
+For an address, kiln checks the
+attributes it records on the declarations above, including marks for
+dropped attributes. It checks pragmas as the parser receives them and
+examines file-scope `asm` texts for the unit effects above. It does not
+inspect `asm` statements in function bodies.
+
+Measured examples where kiln misses a weak or `ifunc` marking follow.
+For each program below, kiln at levels 22 and 19 reported
+`static-plain=yes` for the pointer with `-std=c++20 -fsyntax-only
+-fkiln-static-init-facts -fdump-ast`. These examples fall outside condition 3.
+WP-6167 tracks the fix.
+
+- Measured on this friend naming a function template specialization:
+  clang 22 and 19 and g++ 13, 14 and 16.1 emitted a weak reference to
+  `gt<int>`.
+
+  ```c++
+  template<class T> int gt();
+  struct S { __attribute__((weak)) friend int gt<int>(); };
+  int (*y)() = gt<int>;
+  ```
+
+- Measured on this GNU attribute after the trailing return type:
+  g++ 13, 14 and 16.1 emitted a weak reference to `g`. The reference
+  from clang 22 and 19 was strong.
+
+  ```c++
+  auto g() -> int __attribute__((weak));
+  int (*y)() = g;
+  ```
+
+- Measured with this `.weak` in the body of `h`: clang 22 and 19 and
+  g++ 13, 14 and 16.1 emitted a weak reference to `g`.
+
+  ```c++
+  int g();
+  int (*y)() = g;
+  void h() { asm(".weak _Z1gv"); }
+  ```
+
+- Measured with this macro and `#pragma weak`: g++ 13, 14 and 16.1
+  emitted a weak reference to `hh`. In clang 22 and 19 the reference
+  to `hh` was strong. kiln read the expanded name `gg`.
+
+  ```c++
+  #define hh gg
+  #pragma weak hh
+  #undef hh
+  extern "C" int gg();
+  extern "C" int hh();
+  int (*z)() = hh;
+  ```
+
+**The reasons** (`NotPlain`) name the first cause in initializer order unless
+the late mark or a value mismatch requires `other`. They are given for *early static* and
+*dynamic* variables too; one that is *not evaluated* reads `other`.
+
+| Word | Cause |
+|------|-------|
+| `overflow` | integer arithmetic that is not a constant expression: a signed result that does not fit its type, a shift by a negative amount or by the width or more, before C++20 a `<<` of a negative value or past the unsigned type |
+| `non_finite` | a floating operation or conversion where the variable itself is an infinity or a NaN (not inside an aggregate) |
+| `depends_on_later_constant` | a constant defined after the variable, or after its first point of instantiation |
+| `builtin_call` | a call of a compiler builtin |
+| `loop_budget` | reserved: another compiler's evaluation budget. Never recorded |
+| `asks_constant_evaluated` | reserved: a constructor or function that asks whether it is constant-evaluated. Never recorded |
+| `other` | anything else, and the answer in doubt |
+
+A conversion that changes the value (`unsigned x = -1`, `char c = 300`)
+and unsigned arithmetic that wraps are defined, so they are `other`, as is
+a division by zero.
+
+**How.** `Sema::static_plain` (`static_init_plain.rs`) walks the AST when
+the fact is recorded, and only then; nothing runs with the option off. It
+does not ask the evaluator: what this one can evaluate says nothing about
+another, and its cost of an evaluation does not either, since a constant
+whose own initializer made a call reads as no calls. It computes the
+integers itself for the range of every node. A different recorded integer
+for the variable or a constant it reads gives `other` and increments
+`Ast::static_plain_mismatches()` in the unit's side table in every build.
+The count is not serialized. Numbers inside aggregates are not compared
+with the record. Each variable is walked once
+per unit; a chain of constants has no length limit. The answer is never
+stored in a snapshot or a module file: like the rest of the fact, the unit
+that includes or imports the variable computes it. What it needs of the
+written attributes and pragmas is stored there, whichever options wrote the
+file, and a file of an older format is refused.
 
 ## 26. Written extents of statements (WP-3702)
 
@@ -34581,7 +34962,10 @@ to a one-file half-open byte range `(FileId, u32, u32)` using
      written attribute item (`first` from scope if scoped or name/keyword to
      `last` through arguments/`...`, plus `,` inside the specifier), the kept
      `Option<AttrId>` (`None` when sema dropped the attribute, e.g. unknown or
-     ignored attributes or P3394 annotations), and `target: AttrTarget`:
+     ignored attributes or P3394 annotations), and `target: AttrTarget`.
+     A marker for a dropped attribute (`Sema::is_dropped_attr`, §25.8)
+     reaches the declaration for grading but supplies no item id (WP-5787).
+     The possible targets are listed below.
      - `AttrTarget::Decl(DeclId)` — declarations (leading, tag-key,
        class/enum trailing, declarator-id, trailing GNU, parameters,
        enumerators, namespaces, aliases, lambda call operators, and block
@@ -34991,7 +35375,8 @@ finished unit cannot answer (now flagged on `AssocSet::incomplete_reasons()`):
   function template's type names in an overload-set argument as g++ 13,
   14 and 16 search it: per template-id its template's namespace, a
   non-template class around it, and its arguments' entities; no bases, no
-  member types. It decides a mark of §18.13.11, never a lookup.
+  member types. For a closure type before an `auto` parameter it adds the
+  namespace and, when the lambda is written in a class, that class. It decides a mark of §18.13.11, never a lookup.
 - An associated class template specialization that was never
   instantiated (named only through a pointer or reference) has no
   definition, so its bases, and what they associate, are missing

@@ -371,6 +371,7 @@ impl Sema<'_, '_> {
     /// A namespace-scope `asm ( string-literal ) ;` ([dcl.asm]; clang's
     /// `FileScopeAsmDecl`).
     pub fn act_on_file_scope_asm(&mut self, string: ExprId, loc: Loc) -> DeclId {
+        self.note_file_scope_asm(string);
         let ctx = self.ctx;
         self.builder().file_scope_asm(ctx, loc, string)
     }

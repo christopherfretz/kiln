@@ -5819,6 +5819,7 @@ impl Sema<'_, '_> {
         if !attrs.is_empty() {
             let _ = self.builder().attach_attrs(decl, &attrs);
         }
+        self.note_lost_attrs(decl, ds, d);
         if d.qualifier.is_none() && d.op_name.is_none() && d.lit_suffix.is_none() {
             self.record_extern_c(name, decl);
         }
@@ -5919,6 +5920,7 @@ impl Sema<'_, '_> {
         if !attrs.is_empty() {
             let _ = self.builder().attach_attrs(decl, &attrs);
         }
+        self.note_lost_attrs(decl, ds, d);
         Some(decl)
     }
 
@@ -20020,7 +20022,9 @@ impl Sema<'_, '_> {
         if scope.is_some() || raw.starts_with("__") {
             self.attr_spellings.insert(loc, (scope, name));
         }
-        let a = self.attribute_node(syntax, scope, name, args, loc)?;
+        let Some(a) = self.attribute_node(syntax, scope, name, args, loc) else {
+            return self.dropped_attr(syntax, name, loc);
+        };
         if scope.is_some_and(|s| norm_attr_scope(&sym_str(self, s)) == "gnu") {
             self.ast.attrs.set_flags(a, AttrNode::GNU_SCOPED);
         }

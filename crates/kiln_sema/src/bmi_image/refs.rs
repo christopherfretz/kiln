@@ -38,9 +38,9 @@ use kiln_ast::types::{ArgView, TemplateArg, TemplateName};
 use kiln_ast::written_refs::{
     AdlReach, AdlSet, AdlSetId, AssumedTemplateLookup, DeduceRegion, DeduceRegions, DeductionExtra,
     DeductionParamKind, DelegationRole, ExemptReach, ExemptReason, FOUND_INCOMPLETE_UNMAPPED,
-    FailReason, FoundDecl, FoundSetId, KnownDivergence, KnownDivergenceKind, OperSearch,
-    OuterBoundEntry, PatternNode, PlaceIncomplete, QualLink, QualPath, QualStep,
-    REF_ADL_REACH_MASK, REF_CALL_HELD, REF_DEPENDENT, REF_DEPENDENT_CALL,
+    FOUND_INCOMPLETE_UNSEARCHED, FailReason, FoundDecl, FoundSetId, KnownDivergence,
+    KnownDivergenceKind, OperSearch, OuterBoundEntry, PatternNode, PlaceIncomplete, QualLink,
+    QualPath, QualStep, REF_ADL_REACH_MASK, REF_CALL_HELD, REF_DEPENDENT, REF_DEPENDENT_CALL,
     REF_DEPENDENT_TYPE_MEMBER, REF_EXTRA_MASK, REF_FOLDED_OPERAND, REF_GROUP,
     REF_PACK_INDEX_QUALIFIER, REF_REVERSED, REF_REWRITTEN, REF_WOULD_BE_DEPENDENT,
     ROUTES_AMBIGUOUS, ROUTES_COMPLETE, RefLookup, RefQualifier, RefRole, RefUdirPath, RegionPart,
@@ -72,7 +72,7 @@ const Q_SPEC: u32 = NONE - 2;
 const PROTO_PARAM: u32 = 0x1000_0000;
 
 /// The fixed size of an entry, a row and a node (for `count`).
-const ADL_SET_BYTES: usize = 6 * 4;
+const ADL_SET_BYTES: usize = 7 * 4;
 const ROUTE_SET_BYTES: usize = 1 + 2 * 4;
 const ROUTE_NAME_BYTES: usize = 1 + 4;
 const ROUTE_ITEM_BYTES: usize = 1 + 4 * 4;
@@ -178,6 +178,20 @@ pub(super) struct AdlSetRec {
     /// What the lookup found (an index into `found_sets`), or [`NONE`]
     /// (spec/ast.md §18.13.11, WP-5763).
     found: u32,
+    /// The places the lookup left unsearched, declaration words (WP-6865).
+    unsearched: Vec<u32>,
+}
+
+impl AdlSetRec {
+    // A partial list would rule out places that were never searched.
+    // Keep the mark alone if either side cannot map every place.
+    fn encode_places(places: &[DeclId], word: impl FnMut(DeclId) -> Option<u32>) -> Vec<u32> {
+        places.iter().copied().map(word).collect::<Option<Vec<_>>>().unwrap_or_default()
+    }
+
+    fn decode_places(&self, dec: impl FnMut(u32) -> Option<DeclId>) -> Vec<DeclId> {
+        self.unsearched.iter().copied().map(dec).collect::<Option<Vec<_>>>().unwrap_or_default()
+    }
 }
 
 /// The definition-only routes of one entry (spec/ast.md §18.16.9,
@@ -971,6 +985,7 @@ impl Writer<'_, '_, '_> {
         let bringers =
             set.bringers_raw().iter().map(|&d| self.ref_word(d)).collect::<Option<Vec<u32>>>()?;
         let found = set.found().map_or(NONE, |f| self.ref_candidates(f, memos, out));
+        let unsearched = AdlSetRec::encode_places(set.unsearched(), |d| self.ref_word(d));
         let i = out.sets.len() as u32;
         out.sets.push(AdlSetRec {
             ns: set.namespaces().len() as u32,
@@ -979,6 +994,7 @@ impl Writer<'_, '_, '_> {
             bringer_ends,
             bringers,
             found,
+            unsearched,
         });
         memos.adl.insert(s, i);
         Some(i)
@@ -1051,12 +1067,14 @@ impl Writer<'_, '_, '_> {
         let bringer_ends = set.bringer_ends_raw().to_vec();
         let bringer_ids: Vec<DeclId> = set.bringers_raw().to_vec();
         let found = set.found();
+        let places = set.unsearched().to_vec();
         let list = all.into_iter().map(|d| self.ref_key_word(d)).collect::<Option<Vec<u32>>>()?;
         let bringers =
             bringer_ids.into_iter().map(|d| self.ref_key_word(d)).collect::<Option<Vec<u32>>>()?;
         let found = found.map_or(NONE, |f| self.ref_candidates(f, memos, out));
+        let unsearched = AdlSetRec::encode_places(&places, |d| self.ref_key_word(d));
         let i = out.sets.len() as u32;
-        out.sets.push(AdlSetRec { ns, cls, list, bringer_ends, bringers, found });
+        out.sets.push(AdlSetRec { ns, cls, list, bringer_ends, bringers, found, unsearched });
         memos.adl.insert(s, i);
         Some(i)
     }
@@ -3102,6 +3120,10 @@ fn encode_sets_and_routes(b: &mut Wr, t: &RefsRec) {
             b.u32(d);
         }
         b.u32(set.found);
+        b.len(set.unsearched.len());
+        for &d in &set.unsearched {
+            b.u32(d);
+        }
     }
     b.len(t.route_strings.len());
     for s in &t.route_strings {
@@ -3793,7 +3815,12 @@ fn decode_sets_and_routes(r: &mut Rd<'_>, t: &mut RefsRec) -> Res<()> {
             bringers.push(r.u32()?);
         }
         let found = r.u32()?;
-        t.sets.push(AdlSetRec { ns, cls, list, bringer_ends, bringers, found });
+        let mu = r.count(4)?;
+        let mut unsearched = Vec::with_capacity(mu);
+        for _ in 0..mu {
+            unsearched.push(r.u32()?);
+        }
+        t.sets.push(AdlSetRec { ns, cls, list, bringer_ends, bringers, found, unsearched });
     }
     for _ in 0..r.count(4)? {
         t.route_strings.push(r.str()?);
@@ -4491,7 +4518,12 @@ fn sets_and_routes_ok(t: &RefsRec, word_ok: &dyn Fn(u32) -> bool) -> bool {
                 mono && prev as usize == s.bringers.len() && s.bringers.iter().all(|&w| word_ok(w))
             }
         };
-        base_ok && bringers_ok
+        // Places belong to a candidate set that has the mark.
+        let marked = |f: &FoundRec| f.flags & FOUND_INCOMPLETE_UNSEARCHED != 0;
+        let unsearched_ok = s.unsearched.is_empty()
+            || t.found_sets.get(s.found as usize).is_some_and(marked)
+                && s.unsearched.iter().all(|&w| word_ok(w));
+        base_ok && bringers_ok && unsearched_ok
     });
     let ok_route_sets = t.route_sets.iter().all(|rs| {
         rs.flags & !(ROUTES_COMPLETE | ROUTES_AMBIGUOUS) == 0
@@ -5624,7 +5656,8 @@ impl Sema<'_, '_> {
                 s.bringer_ends.clone(),
                 bringers,
             );
-            Some(set.with_found(candidates[w as usize]))
+            let places = s.decode_places(dec);
+            Some(set.with_found(candidates[w as usize]).with_unsearched(places))
         };
         let chains = self.image_udir_chains(t, &dec);
         let qual_paths = self.image_qual_paths(t, &dec);
@@ -7296,6 +7329,20 @@ mod tests {
     use kiln_ast::types::BuiltinType;
     use kiln_ast::written_refs::{DeductionStep, REF_UNRESOLVED};
 
+    #[test]
+    fn image_writer_never_keeps_a_partial_place_list() {
+        let places = [DeclId::new(1), DeclId::new(2), DeclId::new(3)];
+        let words = AdlSetRec::encode_places(&places, |d| (d != places[1]).then_some(0));
+        assert!(words.is_empty());
+    }
+
+    #[test]
+    fn image_reader_never_keeps_a_partial_place_list() {
+        let set = AdlSetRec { unsearched: vec![1, 2, 3], ..AdlSetRec::default() };
+        let places = set.decode_places(|w| (w != 2).then(|| DeclId::new(w)));
+        assert!(places.is_empty());
+    }
+
     /// `sample` with a table: entry 0 names record 1 (with a type pattern
     /// node), entry 1 the first parameter, qualified by entry 0, with a
     /// set naming record 0, a row for record 7, a using-declarator node
@@ -7406,6 +7453,7 @@ mod tests {
                 bringer_ends: vec![1],
                 bringers: vec![1],
                 found: 1,
+                unsearched: Vec::new(),
             }],
             route_strings: vec!["f".into()],
             route_chains: vec![vec![1, 7]],
@@ -8749,7 +8797,7 @@ mod tests {
     }
 
     #[test]
-    #[allow(clippy::too_many_lines, reason = "table of 63 corruption cases")]
+    #[allow(clippy::too_many_lines, reason = "table of 65 corruption cases")]
     fn written_refs_section_is_validated() {
         type Corrupt = (&'static str, fn(&mut RefsRec));
         let corrupt: &[Corrupt] = &[
@@ -8763,6 +8811,11 @@ mod tests {
             ("set counts past its list", |t| t.sets[0].ns = 2),
             ("set bringer ends empty span", |t| t.sets[0].bringer_ends = vec![0]),
             ("set bringer past records", |t| t.sets[0].bringers[0] = 1000),
+            ("unsearched place without the mark", |t| t.sets[0].unsearched = vec![0]),
+            ("unsearched place past records", |t| {
+                t.found_sets[1].flags |= FOUND_INCOMPLETE_UNSEARCHED;
+                t.sets[0].unsearched = vec![1000];
+            }),
             ("route set unknown flag", |t| t.route_sets[0].flags = 0x80),
             ("route set bad name string", |t| t.route_sets[0].names[0] = (0, 9)),
             ("route set bad route tag", |t| t.route_sets[0].routes[0].tag = 9),
@@ -8987,6 +9040,7 @@ mod tests {
                 bringer_ends: Vec::new(),
                 bringers: Vec::new(),
                 found: NONE,
+                unsearched: Vec::new(),
             }],
             found_sets: vec![FoundRec { how: 1, flags: 0, decls: vec![[1, 1]] }],
             token_less_cand_rows: vec![[0, 0]],
