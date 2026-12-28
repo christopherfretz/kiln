@@ -181,6 +181,18 @@ pub(crate) struct BmiState {
     /// The main unit's declaration image is wanted
     /// ([`Sema::record_module_image`], spec/modules.md §11.11 "Part 2a").
     pub(crate) record_image: bool,
+    /// A specialization the imported unit formed is being formed again
+    /// from its declaration image, whose bodies are not read yet
+    /// ([`Sema::image_spec`]).
+    pub(crate) reforming_spec: bool,
+    /// The main unit has an attribute argument that no declaration image
+    /// can be written with ([`Sema::watch_image_argument`]).
+    pub(crate) argument_made: bool,
+    /// How many instantiations and substitutions [`Sema::push_inst_frame`]
+    /// let start, and exception specifications of defaulted members were
+    /// computed. Only a difference within one parse is read
+    /// ([`Sema::watch_image_argument`]).
+    pub(crate) started: u32,
 }
 
 impl std::fmt::Debug for BmiState {
@@ -190,6 +202,7 @@ impl std::fmt::Debug for BmiState {
             .field("tables", &self.tables.iter().map(|t| (t.unit, t.map.len())).collect::<Vec<_>>())
             .field("hits", &self.hits)
             .field("record_image", &self.record_image)
+            .field("argument_made", &self.argument_made)
             .finish_non_exhaustive()
     }
 }
@@ -748,12 +761,32 @@ const VERSIONED: u32 = u32::MAX;
 /// substituted type check for deduced array bounds (WP-4562).
 /// Version 10 also requires lexical namespace lookup for block-scope
 /// using-directives (WP-4655).
-/// Version 11 is WP-5556's. Version 12 also requires the unqualified
-/// lookup of a template's defaulted comparison (WP-5557). Version 16 also
-/// requires a friend to redeclare the function an earlier block-scope
-/// declaration declared (WP-5751).
-const VERSION: u32 = 16;
-const EVAL_POLICY_VERSION: u32 = 16;
+/// Version 12 also requires the unqualified lookup of a template's defaulted
+/// comparison (WP-5557).
+/// Version 17 also requires the position of a source-location builtin in a
+/// macro invocation to be that of the invocation's last token (WP-5556).
+/// Version 28 tells `T{y}` with a prvalue `y` of the class from `y` in the
+/// written expressions of an instantiation key (WP-6087).
+/// Version 30 also requires the bound of a static data member template's
+/// later definition for an array declared with an unknown one and used
+/// before it (WP-5674).
+/// Version 31 also requires the lookup of a member access's qualifier in the
+/// object's class at the instantiation (WP-5792).
+/// Version 32 also requires the layouts of arrays, atomic types and
+/// enumerations completed after their first use, and the alignment of an
+/// array of unknown bound (WP-5906).
+/// Version 33 also requires that a name of an enumeration in its own list
+/// means the instantiated enumeration (WP-5944).
+/// Version 34 also requires the size of
+/// an array of enumerations written before the enumeration was aligned
+/// (WP-6345).
+/// Version 35 also requires a variable's initializer to be decided at its
+/// declaration, and arithmetic on addresses in an array of unknown bound to
+/// fold (WP-5584).
+/// Version 37 also requires a friend to redeclare the function an earlier
+/// block-scope declaration declared (WP-5751).
+const VERSION: u32 = 37;
+const EVAL_POLICY_VERSION: u32 = 37;
 
 fn put_u32(out: &mut Vec<u8>, v: u32) {
     out.extend_from_slice(&v.to_le_bytes());

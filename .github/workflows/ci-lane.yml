@@ -42,7 +42,8 @@ defaults:
 # Every job has a `timeout-minutes` of about three times its usual
 # duration (WP-1600; the data and what a timeout does to a merge-group run
 # are in docs/VALIDATION.md "Job timeouts"): a hung runner then fails the
-# job instead of holding the merge queue.
+# job instead of holding the merge queue. The kiln-22 and kiln-19 shards
+# have a rule of their own, beside their limits below (WP-6766).
 jobs:
   # The reference environment (docs/VALIDATION.md "GitHub Actions"): Debian
   # 13 with Debian's clang 22.1.8 (the oracle) and 19.1.7 (the second
@@ -157,7 +158,13 @@ jobs:
     name: kiln-22 ${{ matrix.shard }}/${{ strategy.job-total }}
     if: ${{ !inputs.quick }}
     runs-on: ${{ inputs.runner }}
-    timeout-minutes: 40
+    # At least 1.5 times the longest shard measured on main, rounded up to 5
+    # minutes (WP-6766). Measured 2026-12-26 over the last five completed
+    # runs on main (2026-12-25 to 12-26): median 27 minutes on both
+    # architectures; longest 40.1 on x86_64 (1/6, cancelled by the old limit
+    # of 40, so its full length is not known) and 33.5 on arm (1/6).
+    # 1.5 x 40.1 = 60.2. Measure again when a shard on main passes 43 minutes.
+    timeout-minutes: 65
     container: *debugger-container
     strategy:
       fail-fast: false
@@ -182,7 +189,10 @@ jobs:
     name: kiln-19 ${{ matrix.shard }}/${{ strategy.job-total }}
     if: ${{ !inputs.quick }}
     runs-on: ${{ inputs.runner }}
-    timeout-minutes: 25
+    # The rule of kiln-22 above; same runs (WP-6766): median 13 minutes on
+    # x86_64 and 14 on arm; longest 19.2 on x86_64 (1/6) and 17.6 on arm
+    # (1/6). The limit is set to 40 by ruling; floor 1.5 x 19.2 = 28.8.
+    timeout-minutes: 40
     container: *debugger-container
     strategy:
       fail-fast: false

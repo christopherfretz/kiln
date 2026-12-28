@@ -192,6 +192,8 @@ impl Sema<'_, '_> {
     /// namespace-scope function or variable with external linkage, or a
     /// class (`tag`), that has no visibility attribute here or on a
     /// previous declaration takes the pragma's as an implicit attribute.
+    /// An explicit or partial specialization of a class template has no
+    /// previous declaration here (`Ast::class_keeps_own_attrs`, WP-5800).
     pub(crate) fn finish_visibility_attrs(
         &mut self,
         decl: DeclId,
@@ -206,7 +208,11 @@ impl Sema<'_, '_> {
         if own.is_none() && (!pragma || !matches!(self.ambient().vis_stack.last(), Some(Some(_)))) {
             return;
         }
-        let prior = self.prior_visibility_attr(decl);
+        let keeps_own = self.ast.class_keeps_own_attrs(decl);
+        if keeps_own && own.is_some() {
+            return;
+        }
+        let prior = if keeps_own { None } else { self.prior_visibility_attr(decl) };
         if let Some(i) = own {
             let node = *self.ast.attrs.get(attrs[i]);
             if let Some(def) = self.ast.definition(decl)
@@ -388,7 +394,7 @@ impl Sema<'_, '_> {
                     self.ambient_mut().vis_stack.pop();
                 }
                 Some(None) => {
-                    let ns = self.vis_namespaces.last().copied();
+                    let ns = self.vis_namespaces.vis.last().copied();
                     let mut d = self.diag(DiagId::sema_visibility_pop_mismatch, loc);
                     if let Some(ns) = ns {
                         let at = self.ast.decls.get(ns).loc();
@@ -417,7 +423,7 @@ impl Sema<'_, '_> {
     /// stack is suspended in its body (clang `PushNamespaceVisibilityAttr`).
     pub(crate) fn push_namespace_visibility(&mut self, ns: DeclId) {
         self.ambient_mut().vis_stack.push(None);
-        self.vis_namespaces.push(ns);
+        self.vis_namespaces.vis.push(ns);
     }
 
     /// The end (`}` at `end`) of namespace definition `ns`: pops its
@@ -426,10 +432,10 @@ impl Sema<'_, '_> {
     /// the note at `end`, and is popped too (clang's recovery). A no-op
     /// when `ns` has no marker or it is already popped.
     pub fn pop_namespace_visibility(&mut self, ns: DeclId, end: Loc) {
-        if self.vis_namespaces.last() != Some(&ns) {
+        if self.vis_namespaces.vis.last() != Some(&ns) {
             return;
         }
-        self.vis_namespaces.pop();
+        self.vis_namespaces.vis.pop();
         if let Some(Some((_, at))) = self.ambient().vis_stack.last().copied() {
             let note = self.diag(DiagId::note_surrounding_namespace_ends_here, end);
             let d = self.diag(DiagId::sema_visibility_push_mismatch, at).with_note(note);

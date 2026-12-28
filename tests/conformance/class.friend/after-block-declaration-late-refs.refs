@@ -6,12 +6,12 @@
 14:32-14:33  operator  '(' -> (lambda)::operator()<int>@10:29 found=(lambda)::operator()@10:29 close=14:34 in=size@14:15 how=member routes=none search=operator():member+conversions
 16:30-16:35  type  'Token' -> Token@9:8 in=(anonymous)@16:35 routes=ord(::->Token@9:8)
 19:35-19:41  template  'Holder' -> Holder@15:27 in=(anonymous)@19:48 routes=ord(::->Holder@15:27)
-21:29-21:35  expr  'accept' -> accept@18:5 in=pick@21:15 adl-ns=shop@19:11 adl-cls=shop::Item@20:25 adl-bring=shop@19:11<-shop::Item@20:25 routes=ord(::->accept@18:5)
+21:29-21:35  expr  'accept' -> accept@18:5 in=pick@21:15 adl-ns=shop@19:11 adl-cls=shop::Item@20:25 adl-bring=shop@19:11<-shop::Item@20:25 routes=ord(::->accept@18:5) cand=ord(accept@18:5)+adl(shop::accept@19:22)
 21:36-21:40  nns  'shop' -> shop@19:11 in=pick@21:15 routes=ord(::->shop@20:11)
 21:42-21:46  type  'Item' -> shop::Item@20:25 q=21:36 in=pick@21:15 routes=qual(shop@19:11->shop::Item@20:25)
 22:21-22:26  type  'Token' -> Token@9:8 in=(anonymous)@22:26 routes=ord(::->Token@9:8)
 22:15-22:20  redecl  'ready' -> (lambda)::operator()(int)::ready@11:17 in=ready@22:15
-23:12-23:17  expr  'ready' -> ready@22:15 in=late@23:5 how=both adl-ns=:: adl-cls=Token@9:8 adl-bring=::<-Token@9:8 routes=ord(::->ready@22:15),adl-ns(::->ready@22:15)
+23:12-23:17  expr  'ready' -> ready@22:15 in=late@23:5 how=both adl-ns=:: adl-cls=Token@9:8 adl-bring=::<-Token@9:8 routes=ord(::->ready@22:15),adl-ns(::->ready@22:15) cand=ord((lambda)::operator()(int)::ready@11:17~ready@22:15)+adl((lambda)::operator()(int)::ready@11:17~ready@22:15)
 23:18-23:23  type  'Token' -> Token@9:8 in=late@23:5 routes=ord(::->Token@9:8)
 token-less  12:10  builtin-conversion -> (builtin) in=(lambda)::operator()@10:29 spec=(lambda)::operator()<int>@10:29 how=builtin
 token-less  12:30  builtin-conversion -> (builtin) in=(lambda)::operator()@10:29 how=builtin

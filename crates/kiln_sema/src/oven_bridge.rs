@@ -136,6 +136,8 @@ impl EvalAnswer for kiln_oven::StaticInitEval {
             Self::NotConstant(k) => {
                 out.mix_val_u64(0x12, k as u64);
             }
+            // No `FailKind` has this number.
+            Self::Noted => out.mix_val_u64(0x12, u64::MAX),
         }
     }
 }
@@ -247,6 +249,12 @@ enum EvalRoot {
     Var(DeclId),
     /// Function call evaluation root.
     Call(DeclId),
+    /// Static initialization verdict of a variable (spec/ast.md §25): how
+    /// it is initialized or destroyed when the program runs. No type, value
+    /// or substitution key reads it, so no extent or key is charged for it
+    /// (a read of the variable's value accounts its initializer itself) and
+    /// it is no answer of the declaration for the exact map.
+    Verdict,
     /// Sub-step or test gate with no standalone root expression.
     Continuation,
 }
@@ -266,6 +274,9 @@ pub(crate) struct Bridge<'s, 'a, 'sm> {
     pub(crate) sema: &'s mut Sema<'a, 'sm>,
     pub(crate) run: Option<&'s mut crate::session::RunCtx<'s>>,
     pub(crate) required_eval: bool,
+    /// The evaluation decides how a variable is initialized or destroyed
+    /// ([`EvalRoot::Verdict`]).
+    pub(crate) verdict: bool,
 }
 
 impl SemaBridge for Bridge<'_, '_, '_> {
@@ -311,7 +322,13 @@ impl SemaBridge for Bridge<'_, '_, '_> {
 
     fn set_temporary_value(&mut self, t: DeclId, v: ConstValueId) {
         // Write-once: a re-evaluation of the same initializer (a fold,
-        // then the check) computes the same value.
+        // then the check) computes the same value. One that only the
+        // static-initialization facts ask for changes no declaration
+        // (spec/ast.md §25.3).
+        if self.sema.is_static_init_temporary(t) {
+            self.sema.ast.set_static_init_temporary(t, v);
+            return;
+        }
         let _ = self.sema.ast.decls.set_lifetime_extended_value(t, v);
     }
 
@@ -371,7 +388,11 @@ impl SemaBridge for Bridge<'_, '_, '_> {
         if let Some(b) = self.sema.lend_oven(oven, |s| s.meta_intrinsic_thunk(f)) {
             return Some(b);
         }
-        self.sema.instantiate_for_oven(f, oven)
+        self.sema.instantiate_for_oven(f, oven, self.verdict)
+    }
+
+    fn body_done(&mut self, f: DeclId, body: StmtId) {
+        self.sema.retire_meta_thunk(f, body);
     }
 
     fn observe_indirect_call(&mut self, f: DeclId) {
@@ -410,6 +431,14 @@ impl SemaBridge for Bridge<'_, '_, '_> {
         self.sema.query_ensure_layout(record)
     }
 
+    fn layout_behind_pointer(&mut self, record: DeclId) -> Option<&RecordLayout> {
+        self.sema.query_layout_behind_pointer(record)
+    }
+
+    fn awaits_layout_use(&self, record: DeclId) -> bool {
+        self.sema.opaque_enum_uses.is_new(self.sema.ast.first(record))
+    }
+
     fn member_layout(
         &mut self,
         s1: QualType,
@@ -421,9 +450,11 @@ impl SemaBridge for Bridge<'_, '_, '_> {
     }
 
     fn opaque_size_align(&mut self, ty: QualType) -> (u64, u32) {
-        self.sema
-            .query_type_size_align(ty)
-            .map_or((0, 1), |(size, align)| (size, u32::try_from(align).unwrap_or(1)))
+        let (size, align) = match self.sema.query_type_size_align(ty) {
+            Some(answer) => answer,
+            None => (0, self.sema.query_unbounded_array_align(ty).unwrap_or(1)),
+        };
+        (size, u32::try_from(align).unwrap_or(1))
     }
 
     // clang `getDeclAlign(D, /*ForAlignof=*/false)` (spec/abi.md §3.2).
@@ -618,7 +649,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
     /// Runs `f` with a bridge over `self`, for an Oven call a reflection
     /// intrinsic makes on the running Oven (WP-479's freezes).
     pub(crate) fn bridge<R>(&mut self, f: impl FnOnce(&mut dyn SemaBridge) -> R) -> R {
-        f(&mut Bridge { sema: self, run: None, required_eval: false })
+        f(&mut Bridge { sema: self, run: None, required_eval: false, verdict: false })
     }
 
     /// Runs `f` with the running Oven (`oven`, from a bridge callback)
@@ -659,8 +690,11 @@ impl<'a, 'sm> Sema<'a, 'sm> {
         f: impl FnOnce(&mut Oven, &mut Bridge<'_, 'a, 'sm>) -> R,
     ) -> R {
         match root {
-            EvalRoot::Expr(e) => self.note_key_constexpr_eval(e),
-            EvalRoot::RequiredNoted | EvalRoot::Continuation => {}
+            EvalRoot::Expr(e) => {
+                self.note_key_constexpr_eval(e);
+                self.note_computed(e, true);
+            }
+            EvalRoot::RequiredNoted | EvalRoot::Verdict | EvalRoot::Continuation => {}
             EvalRoot::Var(v) => self.with_body_extents_hidden(|this| {
                 this.reach_part(crate::written_keys::OnDemandPart::Initializer, v);
             }),
@@ -676,17 +710,20 @@ impl<'a, 'sm> Sema<'a, 'sm> {
         oven.set_clang_compat(self.clang_compat);
         // As is the language mode, for codegen's folds (WP-407).
         let required_eval = matches!(root, EvalRoot::RequiredNoted);
-        let year = Bridge { sema: self, run: None, required_eval }.cxx_year();
+        let verdict = matches!(root, EvalRoot::Verdict);
+        let year = Bridge { sema: self, run: None, required_eval, verdict }.cxx_year();
         oven.set_cxx_year(year);
         let observation = oven.set_indirect_call_observation(self.observe_indirect_lambda_calls());
         let saved = std::mem::replace(&mut self.inst.eval_loc, eval_loc);
         let r = self.with_sub_engine_frame(|s| {
-            f(&mut oven, &mut Bridge { sema: s, run: None, required_eval })
+            f(&mut oven, &mut Bridge { sema: s, run: None, required_eval, verdict })
         });
         self.inst.eval_loc = saved;
         let _ = oven.set_indirect_call_observation(observation);
         self.oven = Some(oven);
-        self.record_eval_answer(&r);
+        if !verdict {
+            self.record_eval_answer(&r);
+        }
         r
     }
 
@@ -730,9 +767,18 @@ impl<'a, 'sm> Sema<'a, 'sm> {
     /// undefined). A pattern still undefined here keeps "undefined
     /// function 'f' cannot be used in a constant expression"; a queued
     /// non-constexpr function stays queued; nothing is instantiated
-    /// during a speculative fold.
-    fn instantiate_for_oven(&mut self, f: DeclId, oven: &mut Oven) -> Option<StmtId> {
-        let poi = self.inst.eval_loc?;
+    /// during a speculative fold. The evaluation of a static variable's
+    /// initializer (`verdict`) is one, but it instantiates what clang has
+    /// by then: [`Sema::instantiate_for_verdict`].
+    fn instantiate_for_oven(
+        &mut self,
+        f: DeclId,
+        oven: &mut Oven,
+        verdict: bool,
+    ) -> Option<StmtId> {
+        let Some(poi) = self.inst.eval_loc else {
+            return if verdict { self.instantiate_for_verdict(f, oven) } else { None };
+        };
         let pattern = self.ast.instantiated_from(f)?;
         if self.inst.fatal {
             return None;
@@ -752,6 +798,21 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             s.note_part_key_use(f, kiln_ast::written_refs::SubstKind::ConstexprBody);
         });
         self.key_scopes.constexpr_eval_instantiations -= 1;
+        self.defined_body(f)
+    }
+
+    /// A `constexpr` virtual member of a class template specialization that
+    /// a static variable's initializer calls: clang instantiates it where
+    /// the vtable that holds it is first used, kiln with the vtables at the
+    /// end of the unit, or here. The point of instantiation is that use, and
+    /// no key is charged, as at the end of the unit (spec/ast.md §25.1).
+    fn instantiate_for_verdict(&mut self, f: DeclId, oven: &mut Oven) -> Option<StmtId> {
+        let pattern = self.ast.instantiated_from(f)?;
+        if self.inst.fatal || self.inst.queued.contains(&f) {
+            return None;
+        }
+        let poi = self.vtable_use_after(pattern, f)?;
+        self.lend_oven(oven, |s| s.instantiate_function_definition(f, poi));
         self.defined_body(f)
     }
 
@@ -809,6 +870,10 @@ impl<'a, 'sm> Sema<'a, 'sm> {
         self.flush_member_refs();
         self.flush_pending_deleted_in(&[e]);
         self.note_required_constexpr_eval(e);
+        // An initializer is found by the variable's name.
+        if ctx.object.is_none() {
+            self.note_computed(e, ctx.kind == kiln_oven::EvalKind::Constraint);
+        }
         // A carried value does not describe its indirect calls.
         if !self.observe_indirect_lambda_calls()
             && let Some(v) = self.carried_lookup(e, &ctx)
@@ -868,6 +933,10 @@ impl<'a, 'sm> Sema<'a, 'sm> {
         self.flush_member_refs();
         self.flush_pending_deleted_in(&[e]);
         self.note_required_constexpr_eval(e);
+        // An initializer is found by the variable's name.
+        if ctx.object.is_none() {
+            self.note_computed(e, ctx.kind == kiln_oven::EvalKind::Constraint);
+        }
         self.clear_host_call_failed();
         let r = self.with_oven(Some(ctx.loc), EvalRoot::RequiredNoted, |oven, b| {
             oven.evaluate_in(b, e, ctx, Some(at))
@@ -1031,20 +1100,23 @@ impl<'a, 'sm> Sema<'a, 'sm> {
         &mut self,
         e: ExprId,
         var: DeclId,
+        refolds: bool,
         fallback: bool,
     ) -> kiln_oven::StaticInitEval {
         self.clear_last_eval_rejected();
-        self.with_oven(None, EvalRoot::Expr(e), |oven, b| oven.static_init(b, e, var, fallback))
+        self.with_oven(None, EvalRoot::Verdict, |oven, b| {
+            oven.static_init(b, e, var, refolds, fallback)
+        })
     }
 
-    /// Code generation's fold of a static variable's scalar or
-    /// initializer-list initializer `e` that is not a constant initializer
+    /// Code generation's fold of the scalar or initializer-list
+    /// initializer `e` of static variable `var` that is not a constant initializer
     /// ([`Oven::fold_static_fallback`]; spec/ast.md §25). Silent.
-    pub(crate) fn fold_static_fallback(&mut self, e: ExprId) -> Option<ConstValueId> {
+    pub(crate) fn fold_static_fallback(&mut self, e: ExprId, var: DeclId) -> Option<ConstValueId> {
         if !self.eval_stack_ok(e) {
             return None;
         }
-        self.with_oven(None, EvalRoot::Expr(e), |oven, b| oven.fold_static_fallback(b, e))
+        self.with_oven(None, EvalRoot::Verdict, |oven, b| oven.fold_static_fallback(b, e, var))
     }
 
     /// Whether the native stack allows evaluating `e` (without the
@@ -1063,7 +1135,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
         value: Option<ConstValueId>,
         const_context: bool,
     ) -> bool {
-        self.with_oven(None, EvalRoot::Var(var), |oven, b| {
+        self.with_oven(None, EvalRoot::Verdict, |oven, b| {
             oven.has_constant_destruction(b, var, value, const_context)
         })
     }

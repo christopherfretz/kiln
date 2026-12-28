@@ -92,10 +92,13 @@ impl Sema<'_, '_> {
             }
             self.read_sat_memo_bit(key);
             self.record_sat_result(id, hint_decl, hint_args);
+            self.note_satisfaction_reused(key);
             return id;
         }
         let account = cacheable.then(|| self.begin_memo_account(key.0)).flatten();
+        let found = self.enter_satisfaction();
         let (id, should_cache, facts) = self.with_sub_engine_frame(compute);
+        self.leave_satisfaction(key, found);
         let (charged, waits) = self.end_memo_account(account);
         if charged {
             let target = SubstDelegation {

@@ -1863,21 +1863,33 @@ fn validate_new_root(
     {
         return Err(SplitSegmentRefusal::new(None, None, None, None, R::UnsupportedForm));
     }
-    // The new name must be fresh in the namespace that encloses the renamed
-    // one, including its inline namespace set, hidden friends
-    // ([namespace.memdef]/3, [temp.friend]/1), and block-scope `extern`
-    // variable or function declarations targeting that scope ([basic.link]/6,
-    // [dcl.meaning.general]/3.5, [namespace.def.general]/2, [basic.scope.scope]):
-    // `namespace new_root {` there would otherwise reopen or collide with that
-    // declaration.
+    // The namespace that encloses the renamed one may already have the new
+    // name only as an ordinary namespace, which the renamed openings then
+    // reopen: the projection joins the two. `namespace new_root {` collides
+    // with any other declaration of that name, including one in the inline
+    // namespace set, a hidden friend ([namespace.memdef]/3, [temp.friend]/1),
+    // and a block-scope `extern` variable or function that targets the scope
+    // ([basic.link]/6, [dcl.meaning.general]/3.5, [namespace.def.general]/2,
+    // [basic.scope.scope]).
     let enclosing = super::in_place::namespace_parent(ast, old_root_primary, false)
         .ok_or_else(|| SplitSegmentRefusal::new(None, None, None, None, R::NoEvidence))?;
-    if ast.lookup_local(enclosing, DeclName::ident(new_root)).iter().next().is_some()
+    if !new_root_is_free(ast, enclosing, new_root)
         || has_block_scope_extern_collision(ast, enclosing, new_root)
     {
         return Err(SplitSegmentRefusal::new(None, None, None, None, R::QualifierUnstable));
     }
     Ok(())
+}
+
+/// Whether `namespace new_root {` in `enclosing` opens a new namespace, or
+/// reopens an ordinary one that is a direct member of `enclosing`
+/// ([namespace.def.general]/2).
+pub(super) fn new_root_is_free(ast: &Ast, enclosing: DeclId, new_root: Symbol) -> bool {
+    ast.lookup_local(enclosing, DeclName::ident(new_root)).iter_with_flags().all(|(d, flags)| {
+        ast.decls.get(d).kind() == DeclKind::Namespace
+            && !flags.contains(LookupFlags::VIA_INLINE)
+            && !ast.is_inline_namespace(d)
+    })
 }
 
 pub(super) fn has_block_scope_extern_collision(

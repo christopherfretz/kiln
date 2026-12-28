@@ -1463,6 +1463,7 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
     pub fn enter_main_file(&mut self, file: FileId) {
         use std::fmt::Write as _;
         self.main_file = Some(file);
+        self.sm.set_main_file(file);
         if let Some(r) = self.record.as_deref_mut() {
             r.set_main_file(file);
         }
@@ -1480,6 +1481,7 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
         }
         if let Ok(b) = self.sm.add_virtual("<built-in>", text) {
             self.push_file(b, None, None, None, false, false);
+            self.sm.add_command_line_buffer(b);
             self.predef_file = Some(b);
             if let Some(r) = self.record.as_deref_mut() {
                 r.predef_tail = Some((b, tail));
@@ -1545,6 +1547,13 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
         } else {
             None
         };
+        match base {
+            // Only a directive has an include position; its `#` was the
+            // last one read.
+            Some(base) if inc.is_some() => self.sm.set_inclusion_directive(base, self.dir_hash),
+            None if from.is_some() => self.sm.note_own_range_entry(file),
+            _ => {}
+        }
         let base = base.unwrap_or_else(|| {
             if inc.is_some()
                 && let Some(r) = self.record.as_deref_mut()

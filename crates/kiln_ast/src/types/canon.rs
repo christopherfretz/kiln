@@ -8,8 +8,8 @@ use super::context::{
 };
 use super::func::{ExcSpec, FuncInfo, FuncProto, NoexceptValue};
 use super::kinds::{
-    AddrSpace, AutoKeyword, BuiltinType, Quals, TagKeyword, TypeAttrKind, TypeFlags, TypeKind,
-    UnaryTransformKind, VectorKind,
+    AddrSpace, AutoKeyword, BuiltinType, Quals, RefQual, TagKeyword, TypeAttrKind, TypeFlags,
+    TypeKind, UnaryTransformKind, VectorKind,
 };
 use super::names::TemplateName;
 use super::node::{ConstArray, ExcKey, Key};
@@ -474,6 +474,45 @@ impl TypeContext {
     /// arithmetic to `_Complex float` (`complex` interns it).
     pub fn find_complex(&self, elem: QualType) -> Option<QualType> {
         self.lookup(&Key::inline(TypeKind::Complex, 0, raw(elem))).ok().map(QualType::from)
+    }
+
+    /// The already-interned `T*` over exactly `pointee`, if any: a
+    /// read-only lookup like [`Self::find_complex`].
+    pub fn find_pointer_to(&self, pointee: QualType) -> Option<QualType> {
+        self.lookup(&Key::inline(TypeKind::Pointer, 0, raw(pointee))).ok().map(QualType::from)
+    }
+
+    /// The canonical type of `q` without its top-level qualifiers, those of
+    /// an array's elements included ([`Self::unqualified`]), if it is
+    /// interned already: a read-only lookup like [`Self::find_complex`].
+    pub fn find_unqualified(&self, q: QualType) -> Option<QualType> {
+        let c = self.canonical(q).without_quals();
+        let key = match self.view(c.ty()) {
+            TypeView::ConstantArray(a) => {
+                let elem = self.find_unqualified(a.elem)?;
+                Key::Array(ConstArray { elem, size: a.size, size_expr: None })
+            }
+            TypeView::IncompleteArray(e) => {
+                Key::inline(TypeKind::IncompleteArray, 0, raw(self.find_unqualified(e)?))
+            }
+            _ => return Some(c),
+        };
+        self.lookup(&key).ok().map(QualType::from)
+    }
+
+    /// The canonical function type `q` without `noexcept`, and without the
+    /// qualifiers of its object parameter (`const`, `volatile`, `&`, `&&`)
+    /// too if `unqualified`, if it is interned already: a read-only lookup
+    /// like [`Self::find_complex`]. `None` for any other type.
+    pub fn find_potentially_throwing(&self, q: QualType, unqualified: bool) -> Option<QualType> {
+        let TypeView::Function(p) = self.view(self.canonical(q).ty()) else { return None };
+        let mut info = p.info();
+        if unqualified {
+            info = info.with_this_quals(Quals::NONE).with_ref_qual(RefQual::None);
+        }
+        let exc = Self::exc_key(ExcSpec::None, &[])?;
+        let key = Key::Func { ret: p.ret(), params: self.params(&p), info, exc };
+        self.lookup(&key).ok().map(QualType::from)
     }
 
     /// `_Atomic(T)`.

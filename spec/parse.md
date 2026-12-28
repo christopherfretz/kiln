@@ -1464,7 +1464,10 @@ the first lex in a skipped group and at a split `>>`).
   - `_Atomic ( type-id )` (a clang extension in C++, C11 6.7.2.4) is a
     type specifier, built by `Sema::act_on_atomic_type` (array, function,
     reference, atomic and qualified operands are
-    `sema_atomic_specifier_bad_type`). The bare `_Atomic` qualifier
+    `sema_atomic_specifier_bad_type`). It instantiates the class template
+    specialization its operand names, as clang does, and an atomic type is
+    complete when its operand is (WP-5906): nothing that asks for the size
+    of the atomic type looks through it. The bare `_Atomic` qualifier
     (WP-154) is parsed with the cv-qualifiers (`tentative.rs` treats it as
     a decl-specifier when not followed by `(`) and applied as clang's
     `BuildQualifiedType`: `_Atomic T` is `_Atomic(T)`, with the same
@@ -2763,6 +2766,14 @@ the name.
     them (`takes_expr_args`): `deprecated`, `nodiscard`, `aligned`,
     `warn_unused_result`, with or without `__` around the name.
     `alignas` has its own parser.
+  - The argument of `preferred_type` (GNU and `[[clang::x]]`) is a
+    type-id (WP-6602; clang `ParseAttributeWithTypeArg`), looked up where
+    the attribute is written: a member declared later is not found, and a
+    name that is not found is the error of any type-id and drops the
+    attribute. Deviations: kiln does not report a missing argument, and
+    does not require the type to be complete. Tests:
+    `tests/conformance/dcl.attr/preferred-type{,-lookup}.cpp`,
+    `preferred-type-c.c`.
   - **Argument table** (WP-1879): the argument clause of any other GNU,
     `[[gnu::x]]` or `[[clang::x]]` attribute clang knows is parsed and
     counted as clang does, from a table generated from clang itself

@@ -537,6 +537,10 @@ impl Sema<'_, '_> {
                         f.private_loc = loc;
                         f.decl_seen = false;
                     }
+                    let next = self.ast.decls.next_id().index();
+                    if let Some(u) = self.ast.modules.units.get_mut(cur) {
+                        u.private_from = Some(next);
+                    }
                     self.module_owner_changed();
                 }
             }
@@ -671,6 +675,7 @@ impl Sema<'_, '_> {
     /// `export` declaration / `export { ... }` ([module.interface]/1):
     /// opens the transparent export context.
     pub fn act_on_start_export(&mut self, loc: Loc) -> DeclId {
+        self.open_emission_block();
         self.module_activate();
         let phase = self.ambient().module_ambient.phase();
         let f = self.modules.frames.last().cloned().unwrap_or_default();
@@ -697,6 +702,7 @@ impl Sema<'_, '_> {
         let e = self.builder().export_decl(ctx, loc);
         self.scopes.push(Scope::new(ScopeKind::LinkageSpec, Some(e)));
         self.ctx = e;
+        self.open_lexical_block(e);
         if let Some(f) = self.modules.frames.last_mut() {
             f.exports.push((e, loc));
         }
@@ -718,6 +724,7 @@ impl Sema<'_, '_> {
     /// ([module.interface]/3, /2). `block` is true for `export { ... }`
     /// (clang adds the "export block begins here" note only then).
     pub fn act_on_finish_export(&mut self, e: DeclId, block: bool) {
+        self.close_lexical_block();
         self.scopes.pop();
         self.ctx = self.ast.decls.get(e).ctx().unwrap_or(self.ast.tu);
         let mut loc = self.ast.decls.get(e).loc();
@@ -728,6 +735,7 @@ impl Sema<'_, '_> {
         }
         self.module_owner_changed();
         self.module_check_exported(e, block.then_some(loc));
+        self.close_emission_block();
     }
 
     /// True if the current context is an export declaration, seen
@@ -1079,9 +1087,41 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// Whether the current unit sees the unit of `raw`, a redeclaration of
+    /// a class member ([`Self::module_visible`] judges a member by its
+    /// class). A function of an imported unit does not see the importer's
+    /// own redeclaration, though that can precede the import, and an
+    /// importer sees none of a private module fragment ([module.reach]/3;
+    /// WP-5941).
+    pub(crate) fn member_unit_visible(&self, raw: DeclId) -> bool {
+        let mt = &self.ast.modules;
+        if !mt.active || self.modules.see_hidden.get() {
+            return true;
+        }
+        let o = mt.owner(raw);
+        let ma = &self.ambient().module_ambient;
+        let unit = usize::from(o.unit);
+        let private = mt.units.get(unit).is_some_and(|u| u.in_private_fragment(raw));
+        ma.visible.get(unit).copied().unwrap_or(false) && !private
+            || self.module_visible_owner(raw, o)
+    }
+
     fn module_visible_owner(&self, d: DeclId, o: Owner) -> bool {
         let ma = &self.ambient().module_ambient;
         self.ast.module_visible_owner(d, o, ma.cur(), &ma.visible, &ma.same)
+    }
+
+    /// Namespace lookup stores only the latest declaration, which can be
+    /// in a private module fragment. As in ordinary lookup, take a visible
+    /// redeclaration for overload resolution and its written lookup route.
+    /// Apply ADL's associated-module rule to each declaration, so this
+    /// works even through a non-exported import ([basic.lookup.argdep]/4).
+    pub(crate) fn module_adl_redecl(
+        &self,
+        raw: DeclId,
+        assoc: &crate::overload::adl::AssocSet,
+    ) -> Option<DeclId> {
+        self.ast.module_visible_redecl_with(raw, |d| self.module_adl_visible(d, assoc))
     }
 
     /// ADL ([basic.lookup.argdep]/4): `raw` is found when it is visible,
@@ -1097,11 +1137,7 @@ impl Sema<'_, '_> {
     /// (internal-linkage) declaration of another module unit (not a header
     /// unit): naming it would be ill-formed ([basic.link]/14), and clang 22
     /// does not find it.
-    pub(crate) fn module_adl_visible(
-        &self,
-        raw: DeclId,
-        assoc: &crate::overload::adl::AssocSet,
-    ) -> bool {
+    fn module_adl_visible(&self, raw: DeclId, assoc: &crate::overload::adl::AssocSet) -> bool {
         let mt = &self.ast.modules;
         if mt.active
             && !self.inst.stack.is_empty()
@@ -1116,10 +1152,13 @@ impl Sema<'_, '_> {
         if self.module_visible(raw) {
             return true;
         }
-        let exported = self
-            .module_scope_decl(raw)
-            .is_some_and(|d| mt.owner(d).exported || self.ast.entity_is_exported(d));
-        if !exported {
+        let Some(d) = self.module_scope_decl(raw) else { return false };
+        let owner = mt.owner(d);
+        // The entity can be exported even though this declaration is
+        // unreachable ([module.reach]/3). Look for its interface declaration.
+        if mt.units.get(usize::from(owner.unit)).is_some_and(|u| u.in_private_fragment(d))
+            || !(owner.exported || self.ast.entity_is_exported(d))
+        {
             return false;
         }
         let Some(m) = mt.purview_module(raw) else { return false };
@@ -1345,6 +1384,11 @@ impl Sema<'_, '_> {
     pub(crate) fn module_main_frame(&self) -> Option<(Loc, Loc, bool)> {
         let f = self.modules.frames.first()?;
         Some((f.module_kw, f.module_loc, f.private_loc.is_valid()))
+    }
+
+    /// The text being read is another unit's, replayed for an import.
+    pub(crate) fn replaying_import(&self) -> bool {
+        self.modules.frames.len() > 1
     }
 
     /// A module or import directive of the current unit ended at main-file
