@@ -6427,7 +6427,13 @@ unit-level reason prints "image census for '<module>': no image:
 refused top-level declaration in source order, "refused: <example>:
 <reason>", for per-header tables.
 
-**Versioning and the fingerprint.** Version 297 (WP-5751) has the layout of
+**Versioning and the fingerprint.** Version 300 (WP-6864) carries the
+written qualifier of a qualified `CXXPseudoDestructorExpr` when a single
+type-name names the destroyed type (spec/ast.md §5.10). Expression bit 27
+(`COLD_DTOR_FIRST`) adds a qualified type reference and a location.
+A resolved destructor member uses the existing lookup and begin fields.
+
+Version 297 (WP-5751) has the layout of
 version 294 and requires a friend declaration to redeclare the function an
 earlier block-scope declaration declared (spec/sema.md, block-scope `extern`
 declarations): an older image can hold the friend without the attributes of

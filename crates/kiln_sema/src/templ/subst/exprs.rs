@@ -4221,8 +4221,18 @@ impl Substituter<'_, '_, '_> {
         // `template`; a member-rooted `S` is looked up at the qualifier, and
         // a template-id's destructor member is diagnosed there, clang's
         // location of its type (WP-1192).
-        let first = self.sema.ast.templates.pseudo_dtor_first.get(e).copied();
         let begin = self.sema.ast.templates.expr_begin.get(e).copied();
+        // In `p->T::~T()` the qualifier adds a written location, not a
+        // second lookup or substitution of T. Reuse the rebuilt name below.
+        let repeated = self.sema.repeated_dtor_qualifier(e);
+        let first = self
+            .sema
+            .ast
+            .templates
+            .pseudo_dtor_first
+            .get(e)
+            .copied()
+            .filter(|_| repeated.is_none());
         let tid = matches!(
             self.sema.ast.types.view(destroyed.ty()),
             kiln_ast::types::TypeView::DependentTemplateSpecialization { .. }
@@ -4263,9 +4273,19 @@ impl Substituter<'_, '_, '_> {
             Some(dtor_place.unwrap_or(crate::performer::Performer::unswept(
                 crate::performer::SiteKind::TypeHead,
             )));
-        Ok(self.sema.with_selection_place(dtor_place, |s| {
+        let r = self.sema.with_selection_place(dtor_place, |s| {
             s.rebuild_member_destructor(base, destroyed, qualified, loc, op, arrow)
-        }))
+        });
+        if let Some(fl) = repeated {
+            let ast = &mut self.sema.ast;
+            if ast.exprs.get(r).kind() == ExprKind::CXXPseudoDestructorExpr {
+                let _ = ast.templates.pseudo_dtor_first.insert(r, (destroyed, fl));
+            } else if let Some(nns) = ast.member_access_name(r).and_then(|m| m.qualifier) {
+                let _ = ast.templates.expr_nns.insert(r, nns);
+                let _ = ast.templates.expr_begin.insert(r, fl);
+            }
+        }
+        Ok(r)
     }
 
     /// `p->S::F::~Q()` whose `S` the definition found where the expression

@@ -1845,7 +1845,7 @@ impl Sema<'_, '_> {
         let name_loc = if tilde.is_valid() { tilde } else { loc };
         let first = t1
             .map(|t| t.0)
-            .filter(|&f| dependent && (!self.same_unqual(f, destroyed) || qual.is_none()));
+            .filter(|&f| dependent && (qual.is_none() || !self.same_unqual(f, destroyed)));
         let r = self.finish_member_destructor(
             obj,
             destroyed,
@@ -1855,9 +1855,9 @@ impl Sema<'_, '_> {
             name_loc,
             op_loc,
         );
-        // `p->S::F::~Q()` on a dependent object with `F` other than `Q`:
-        // `F` is checked against the object at instantiation as with a
-        // dependent `S` (`rebuild_pseudo_destructor_first`; WP-1173).
+        // Keep the first type-name even in `p->T::~T()` (WP-6864).
+        // A distinct `F` in `p->S::F::~Q()` also needs a separate check
+        // against the object at instantiation (WP-1173).
         if let Some(f) = first
             && self.ast.exprs.get(r).kind() == ExprKind::CXXPseudoDestructorExpr
         {
@@ -2488,6 +2488,16 @@ impl Sema<'_, '_> {
         QualType::unqual(x.ty()) == QualType::unqual(y.ty())
     }
 
+    /// A single qualifier that names the destroyed type, for example
+    /// `T::~T`. A dependent prefix (recorded in `expr_begin`) still requires
+    /// its own lookup even when the types agree (WP-1155, WP-6864).
+    pub(crate) fn repeated_dtor_qualifier(&self, e: ExprId) -> Option<Loc> {
+        let &(first, at) = self.ast.templates.pseudo_dtor_first.get(e)?;
+        let (_, _, destroyed) = self.ast.exprs.pseudo_destructor(e);
+        (!self.ast.templates.expr_begin.contains(e) && self.same_unqual(first, destroyed))
+            .then_some(at)
+    }
+
     /// A pseudo-destructor `base.~T` / `base->~T` formed again at
     /// instantiation with the substituted object and destroyed type: a
     /// class type now names its destructor (clang's
@@ -2729,12 +2739,14 @@ impl Sema<'_, '_> {
             if op_loc != loc {
                 let _ = self.ast.templates.member_op_loc.insert(e, op_loc);
             }
-            if let DtorQual::Written(q) = qual {
-                if let kiln_ast::types::Nns::Type { prefix: None, ty, .. } =
+            // `this->X<T>::~X()`: the qualifier is the written template-id,
+            // while the destroyed type can be an injected-class-name.
+            if let DtorQual::Written(q) = qual
+                && let kiln_ast::types::Nns::Type { prefix: None, ty, .. } =
                     self.ast.types.nns_view(q.nns)
-                {
-                    let _ = self.ast.templates.pseudo_dtor_first.insert(e, (ty, q.loc));
-                }
+                && self.same_unqual(ty, destroyed)
+            {
+                let _ = self.ast.templates.pseudo_dtor_first.insert(e, (ty, q.loc));
             }
             // `p->S::TT<int>::~TT<int>()` (`F` not an identifier).
             if let DtorQual::Written(q) = qual

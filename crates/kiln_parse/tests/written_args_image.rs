@@ -281,22 +281,60 @@ fn source_report() -> Vec<(String, String)> {
 fn written_arguments_and_bounds_survive_the_module_image() {
     let want = source_report();
     let iface = format!("export module m;\n{}", shapes(true));
-    let (tu, capsule, _) = parse(&iface, true, Vec::new());
+    let got = through_image(&iface, &format!("import m;\n{USE}"), "written-args");
+    assert_eq!(report(&got), want);
+}
+
+fn through_image(iface: &str, user: &str, name: &str) -> Ast {
+    let (tu, capsule, _) = parse(iface, true, Vec::new());
     let image = tu.image.expect("an image");
     assert_eq!(image.fallback, None, "the interface is carried by its image");
     let mut capsule = capsule.expect("a module interface");
     capsule
         .sections
         .push(kiln_pp::bmi::Section { tag: kiln_pp::bmi::SECTION_IMAGE, bytes: image.bytes });
-    let dir = std::env::temp_dir().join(format!("kiln-written-args-image-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("kiln-{name}-image-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let pcm = dir.join("m.pcm");
     std::fs::write(&pcm, kiln_pp::bmi::write(&capsule)).unwrap();
-    let user = format!("import m;\n{USE}");
-    let (got, _, imports) = parse(&user, false, vec![("m".to_owned(), pcm)]);
+    let (got, _, imports) = parse(user, false, vec![("m".to_owned(), pcm)]);
     let _ = std::fs::remove_dir_all(&dir);
     assert_eq!(imports, [None], "built from the image");
-    assert_eq!(report(&got.ast), want);
+    got.ast
+}
+
+/// The first type-name of `T::~T` is carried with its location. The
+/// imported body can still be instantiated without replay (WP-6864).
+#[test]
+fn destructor_qualifier_survives_image_and_snapshot() {
+    let iface = "export module m;\nexport template<class T> void destroy(T& t) { t.T::~T(); }\n";
+    let user = "import m;\nstruct W { ~W(); }; void use(W& w) { destroy(w); }\n";
+    let ast = through_image(iface, user, "dtor-qualifier");
+    let check = |a: &Ast| {
+        let mut pattern = None;
+        let mut member = None;
+        for e in (1..=a.exprs.len() as u32).map(ExprId::new) {
+            if let Some(&(q, at)) = a.templates.pseudo_dtor_first.get(e) {
+                assert_eq!(ty(a, q), "T");
+                assert_eq!(at.to_raw() + 4, a.exprs.get(e).loc().to_raw());
+                pattern = Some(at);
+            }
+            if a.exprs.get(e).kind() == ExprKind::MemberExpr
+                && let Some(&n) = a.templates.expr_nns.get(e)
+            {
+                let kiln_ast::types::Nns::Type { ty: q, .. } = a.types.nns_view(n) else {
+                    panic!("expected a class qualifier");
+                };
+                assert_eq!(ty(a, q), "W");
+                member = a.templates.expr_begin.get(e).copied();
+            }
+        }
+        assert!(pattern.is_some());
+        assert_eq!(member, pattern);
+    };
+    check(&ast);
+    let restored = kiln_snap::from_bytes::<Ast>(&kiln_snap::to_bytes(&ast)).unwrap();
+    check(&restored);
 }
 
 /// spec/pch.md: a PCH snapshot carries the same table and bounds (the

@@ -1,114 +1,151 @@
 //! The qualifier on the callee of a dependent destructor call (WP-6864).
-use kiln_ast::{StmtId, types::Nns};
+use std::sync::Arc;
+
+use kiln_ast::StmtId;
+use kiln_ast::expr::ExprKind::{CXXPseudoDestructorExpr, MemberExpr};
+use kiln_ast::types::{Nns, PrintOptions, print_type};
 use kiln_diag::{DiagEngine, DiagOptions, MemorySink};
 use kiln_parse::{ConstexprLimits, ParseOptions, parse_tu};
 use kiln_sema::target::{Arch, Target};
 use kiln_source::SourceManager;
 use kiln_source::symbol::Interner;
-use std::sync::Arc;
 
-fn inspect(src: &str, method: &str) {
+/// Expected location and type are independent of written-reference recording.
+fn inspect(src: &str, method: &str, pattern: &str, instance: Option<&str>) {
     for clang_compat in [22, 19] {
-        let sm = SourceManager::new();
-        let file = sm.add_virtual("t.cpp", src.to_owned()).unwrap();
-        let interner = Arc::new(Interner::new());
-        let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
-        let opts = ParseOptions {
-            written_refs: true,
-            std: kiln_lex::Std::Cxx17,
-            clang_compat,
-            ..ParseOptions::default()
-        };
-        let tu = parse_tu(
-            &sm,
-            &interner,
-            file,
-            &engine,
-            Target::for_arch(Arch::X86_64),
-            &opts,
-            ConstexprLimits::default(),
-        );
-        let ast = &tu.ast;
-        assert_eq!(engine.error_count(), 0);
-        let mut count = 0;
-        for d in ast.decls.ids() {
-            if ast.decls.get(d).name().as_ident() != interner.get(method) {
-                continue;
-            }
-            let Some(body) = ast.decls.function(d).and_then(|f| f.body) else { continue };
-            let stmt = ast.lists.iter::<StmtId>(ast.stmts.compound_body(body)).last().unwrap();
-            let call = ast.stmts.expr_stmt_expr(stmt);
-            let e = ast.exprs.callee(call);
-            let at = |loc| sm.line_col(loc).map(|x| (x.line, x.col));
-            let nns = ast.templates.expr_nns.get(e).map(|&q| match ast.types.nns_view(q) {
-                Nns::Type { ty, .. } => kiln_ast::types::print_type(
+        for written_refs in [false, true] {
+            let sm = SourceManager::new();
+            let file = sm.add_virtual("t.cpp", src.to_owned()).unwrap();
+            let interner = Arc::new(Interner::new());
+            let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+            let opts = ParseOptions {
+                written_refs,
+                std: kiln_lex::Std::Cxx17,
+                clang_compat,
+                ..ParseOptions::default()
+            };
+            let tu = parse_tu(
+                &sm,
+                &interner,
+                file,
+                &engine,
+                Target::for_arch(Arch::X86_64),
+                &opts,
+                ConstexprLimits::default(),
+            );
+            let ast = &tu.ast;
+            assert_eq!(engine.error_count(), 0);
+
+            let mut seen = [false; 2];
+            let show = |ty| {
+                print_type(
                     &ast.types,
                     &kiln_ast::dump::AstNames::new(ast),
                     ty,
-                    kiln_ast::types::PrintOptions::SUGARED,
-                ),
-                _ => format!("{:?}", ast.types.nns_kind(q)),
-            });
-            let first = ast.templates.pseudo_dtor_first.get(e).map(|&(ty, loc)| {
-                (
-                    kiln_ast::types::print_type(
-                        &ast.types,
-                        &kiln_ast::dump::AstNames::new(ast),
-                        ty,
-                        kiln_ast::types::PrintOptions::SUGARED,
-                    ),
-                    at(loc),
+                    PrintOptions::SUGARED,
                 )
-            });
-            eprintln!(
-                "{method} {clang_compat} inst={} callee={:?} nns={nns:?} first={first:?} begin={:?}",
-                ast.instantiated_from(d).is_some(),
-                ast.exprs.get(e).kind(),
-                ast.templates.expr_begin.get(e).and_then(|&loc| at(loc))
-            );
-            count += 1;
+            };
+            for d in ast.decls.ids() {
+                if ast.decls.get(d).name().as_ident() != interner.get(method) {
+                    continue;
+                }
+                let Some(body) = ast.decls.function(d).and_then(|f| f.body) else { continue };
+                let instantiated = ast.instantiated_from(d).is_some();
+                let slot = usize::from(instantiated);
+                assert!(!seen[slot]);
+                seen[slot] = true;
+                let expected = if instantiated { instance.unwrap() } else { pattern };
+                let stmt = ast.lists.iter::<StmtId>(ast.stmts.compound_body(body)).last().unwrap();
+                let call = ast.stmts.expr_stmt_expr(stmt);
+                let e = ast.exprs.callee(call);
+                let kind = ast.exprs.get(e).kind();
+                let nns = ast.templates.expr_nns.get(e).copied();
+                let begin = ast.templates.expr_begin.get(e).copied();
+                let first = ast.templates.pseudo_dtor_first.get(e).copied();
+                eprintln!(
+                    "{method} {clang_compat} inst={instantiated} {kind:?} nns={nns:?} first={first:?} begin={begin:?}"
+                );
+                if expected.is_empty() {
+                    assert_eq!((nns, first, begin), (None, None, None));
+                    if instance.is_some() && !instantiated {
+                        assert_eq!(kind, CXXPseudoDestructorExpr);
+                        assert!(!ast.exprs.pseudo_destructor_qualified(e));
+                    } else {
+                        assert_eq!(kind, MemberExpr);
+                        // The ordinary non-template qualified access still
+                        // records its qualifier on the member itself.
+                        assert_eq!(
+                            ast.member_access_name(e).unwrap().qualifier.is_some(),
+                            instance.is_none()
+                        );
+                    }
+                    continue;
+                }
+                let offset = src.find(&format!("{pattern}::~")).unwrap();
+                let at = sm.loc(file, u32::try_from(offset).unwrap());
+                if !instantiated || expected == "int" {
+                    assert_eq!(kind, CXXPseudoDestructorExpr);
+                    assert!(ast.exprs.pseudo_destructor_qualified(e));
+                    assert_eq!(nns, None);
+                    let (ty, loc) = first.expect("written first type-name");
+                    assert_eq!(show(ty), expected);
+                    assert_eq!(loc, at);
+                } else {
+                    assert_eq!(kind, MemberExpr);
+                    assert_eq!(first, None);
+                    assert_eq!(begin, Some(at));
+                    assert_eq!(nns, ast.member_access_name(e).unwrap().qualifier);
+                    let Nns::Type { prefix: None, ty, .. } = ast.types.nns_view(nns.unwrap())
+                    else {
+                        panic!("expected a class qualifier");
+                    };
+                    assert_eq!(show(ty), expected);
+                }
+            }
+            assert_eq!(seen, [true, instance.is_some()]);
         }
-        assert!(count > 0);
     }
 }
 
 #[test]
-fn measure() {
-    inspect(
-        r"template <class T, class D> struct Rep { virtual ~Rep() {} void release(); };
+fn qualified_destructor_of_current_instantiation() {
+    let src = r"template <class T, class D> struct Rep { virtual ~Rep() {} void release(); };
 template <class T, class D> void Rep<T, D>::release() { this->Rep<T, D>::~Rep(); }
 struct W { ~W(); }; void use() { Rep<W, int>* r = nullptr; if (r) r->release(); }
-",
-        "release",
-    );
-    inspect(
-        r"template <class T> struct Opt { alignas(T) unsigned char buf[sizeof(T)]; T& ref() { return *reinterpret_cast<T*>(buf); } void destroy_impl() { ref().T::~T(); } };
-struct W { ~W(); }; void use() { Opt<W> o; o.destroy_impl(); }
-",
-        "destroy_impl",
-    );
-
-    for (expr, ty) in [
-        ("ref().T::~T()", "int"),
-        ("ref().~T()", "W"),
-        ("T* p=&ref(); p->T::~T()", "W"),
-        ("using U=T; ref().U::~U()", "W"),
-    ] {
-        eprintln!("---{expr} {ty}");
-        inspect(
-            &format!(
-                "template<class T> struct Opt {{ T& ref(); void destroy_impl() {{ {expr}; }} }}; struct W {{ ~W(); }}; void use() {{ Opt<{ty}> o; o.destroy_impl(); }}"
-            ),
-            "destroy_impl",
-        );
+";
+    for program in [src.to_owned(), src.replace("virtual ", ""), src.replace("this->", "(*this).")]
+    {
+        inspect(&program, "release", "Rep<T, D>", Some("Rep<W, int>"));
     }
-    inspect("namespace N {struct W { ~W(); };} N::W& ref(); void ns() {ref().N::W::~W();}", "ns");
+}
+
+#[test]
+fn qualified_destructor_of_parameter() {
+    let src = r"template <class T> struct Opt {
+  alignas(T) unsigned char buf[sizeof(T)];
+  T& ref() { return *reinterpret_cast<T*>(buf); }
+  void destroy_impl() { ref().T::~T(); }
+};
+struct W { ~W(); }; void use() { Opt<W> o; o.destroy_impl(); }
+";
+    inspect(src, "destroy_impl", "T", Some("W"));
+    inspect(&src.replace("Opt<W>", "Opt<int>"), "destroy_impl", "T", Some("int"));
+    inspect(&src.replace("ref().", "T* p = &ref(); p->"), "destroy_impl", "T", Some("W"));
     inspect(
-        "template<class T, class D> struct Rep {~Rep() {} void nv() { this->Rep<T,D>::~Rep(); } void obj() { Rep& r=*this; r.Rep<T,D>::~Rep(); } }; struct W {}; void use(Rep<W,int>& r) { r.nv(); r.obj(); }",
-        "nv",
+        &src.replace("ref().T::~T", "using U = T; ref().U::~U"),
+        "destroy_impl",
+        "U",
+        Some("W"),
     );
+    inspect(&src.replace("T::~T", "~T"), "destroy_impl", "", Some(""));
+}
+
+#[test]
+fn ordinary_namespace_qualifier_stays_on_the_member() {
     inspect(
-        "template<class T, class D> struct Rep {~Rep() {} void obj() { Rep& r=*this; r.Rep<T,D>::~Rep(); } }; struct W {}; void use(Rep<W,int>& r) { r.obj(); }",
-        "obj",
+        "namespace N {struct W { ~W(); };} N::W& ref(); void ns() {ref().N::W::~W();}",
+        "ns",
+        "",
+        None,
     );
 }

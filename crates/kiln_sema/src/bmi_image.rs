@@ -392,7 +392,9 @@ use locs::{FileRec, LocTable, SlocRec};
 /// Version 297 (WP-5751) has the layout of version 294 and requires a friend
 /// to redeclare the function an earlier block-scope declaration declared: an
 /// older image can hold the friend without that declaration's attributes.
-pub const IMAGE_VERSION: u32 = 297;
+/// Version 300 (WP-6864) carries a qualified pseudo-destructor's repeated
+/// type-name and its location in the expression record (bit 27).
+pub const IMAGE_VERSION: u32 = 300;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;

@@ -11824,6 +11824,17 @@ sema is gone) sees them in a template pattern:
   `CXXDependentScopeMemberExpr` its qualifier and arguments without a
   naming class; `None` for an expression that is not a member access.
   `ExprArena::member_overload(e)` reads the raw record.
+- For a dependent destructor call with a single type qualifier naming
+  the destroyed type (WP-6864), the callee's
+  `templates.pseudo_dtor_first` holds the qualifier as written and the
+  location of its first token. For example, `this->X<T>::~X()` keeps
+  `X<T>` and `p->T::~T()` keeps `T`. When substitution produces a
+  `MemberExpr`, `templates.expr_nns` holds the resolved member qualifier
+  and `templates.expr_begin` holds that original location. A result that
+  remains a `CXXPseudoDestructorExpr` keeps the substituted type and the
+  original location in `templates.pseudo_dtor_first`. An unqualified
+  destructor call acquires no qualifier. These entries are independent
+  of written-reference recording.
 - Snapshots carry the map (§17); memory row `cold.member_overload`.
 
 Tests: `crates/kiln_parse/tests/sema_facts.rs` (a non-dependent object, an
