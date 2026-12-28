@@ -272,7 +272,10 @@ impl Parser<'_, '_> {
             let mut attr = None;
             if supported {
                 let args = self.parse_attr_args(name)?;
-                attr = self.s.act_on_attribute(AttrSyntax::Gnu, None, name, &args, loc);
+                attr = self
+                    .s
+                    .act_on_attribute(AttrSyntax::Gnu, None, name, &args, loc)
+                    .filter(|&a| !self.s.is_dropped_attr(a));
             } else if self.eat(Punct::LParen).is_some() {
                 self.skip_until(&[Punct::RParen], false, true);
             }
@@ -337,7 +340,10 @@ impl Parser<'_, '_> {
                 let scope_ok = scope.is_none_or(|s| {
                     matches!(sym(s).as_str(), "gnu" | "__gnu__" | "clang" | "_Clang")
                 });
-                let attr = attrs.iter().copied().find(|&a| self.s.ast.attrs.get(a).loc == loc);
+                let attr = attrs
+                    .iter()
+                    .copied()
+                    .find(|&a| self.s.ast.attrs.get(a).loc == loc && !self.s.is_dropped_attr(a));
                 let avail = matches!(text.as_str(), "availability" | "__availability__");
                 Entry {
                     supported: scope_ok && attr_rules_of(&text).is_some(),

@@ -28,6 +28,10 @@ struct Parsed {
 }
 
 fn parse_clause(src: &str, std: Std, allow_errors: bool) -> Parsed {
+    parse_with_extents(src, std, allow_errors, false)
+}
+
+fn parse_with_extents(src: &str, std: Std, allow_errors: bool, decl_extents: bool) -> Parsed {
     let sm = SourceManager::new();
     let main = sm.add_virtual("clause.cpp", src.to_owned()).expect("location space");
     let interner = Arc::new(Interner::new());
@@ -37,6 +41,7 @@ fn parse_clause(src: &str, std: Std, allow_errors: bool) -> Parsed {
         std,
         gnu: true,
         clause_extents: true,
+        decl_extents,
         written_refs: true,
         ..ParseOptions::default()
     };
@@ -842,4 +847,26 @@ int call_res = caller(5);
     };
     let inst_tid = cx.template_args_of_expr(callee).expect("instantiated id<T> template args");
     assert_eq!(slice(&p, cx.template_arg_range(inst_tid, 0).unwrap()), "T");
+}
+
+#[test]
+fn unknown_attributes_leave_no_written_attribute_on_explicit_instantiations() {
+    let p = parse_with_extents(
+        "template<class T> void f(T) {};\n\
+         template void f<int> [[my_unknown_attr]] (int);\n\
+         template __attribute__((my_unknown_attr)) void f<long>(long);",
+        Std::Cxx20,
+        false,
+        true,
+    );
+    let ast = &p.tu.ast;
+    let rows: Vec<_> = find_decls(&p, DeclKind::Function, "f")
+        .into_iter()
+        .filter(|&d| ast.spec_info(d).is_some())
+        .map(|d| {
+            let last = ast.decl_extents.rows_of(d).count() - 1;
+            ast.decl_extents.row_attrs(d, last).count()
+        })
+        .collect();
+    assert_eq!(rows, [0, 0]);
 }
