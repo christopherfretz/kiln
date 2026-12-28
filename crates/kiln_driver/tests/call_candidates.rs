@@ -780,6 +780,122 @@ void h() {{ g(lib::f2); }}
     }
 }
 
+/// Read the call of the global g at both compatibility levels (WP-6876).
+fn check_closure_call(src: &str, check: impl Fn(&str) -> bool) {
+    let dir = scratch("wp6876-closure");
+    std::fs::write(dir.join("t.cpp"), src).unwrap();
+    for compat in ["-fclang-compat=22", "-fclang-compat=19"] {
+        let out = kiln(
+            &dir,
+            &["-std=c++20", compat, "-fsyntax-only", "-fkiln-dump-written-refs", "t.cpp"],
+        );
+        let row = out.stdout.lines().find(|l| l.contains("expr  'g' -> g@")).expect("call of g");
+        assert!(check(row), "{compat}: {row}\n{src}");
+    }
+}
+
+/// A closure in a parameter type can be left out as a template's by
+/// the concrete walk. The named walk brings both namespaces, without
+/// adding the outer closure to the list (WP-6876).
+#[test]
+fn a_parameter_closure_in_an_overload_brings_the_alias_namespace() {
+    let places = "lib@3:11,user@2:11,al@1:11";
+    for (expr, expected) in [
+        (
+            "[]{ struct S { static auto f(decltype([]{}) x) { return x; } }; return S::f({}); }()",
+            "lib@3:11,user@2:11,al@1:11,(anonymous)@1:91,S@1:64",
+        ),
+        (
+            "[]{ using C = decltype([]{}); using F = void(*)(C); return F{}; }()",
+            "lib@3:11,user@2:11,al@1:11,(anonymous)@1:76,(anonymous)@1:53",
+        ),
+        ("[](decltype([]{}) x) { return x; }({})", places),
+        ("[](auto, decltype([]{}) x) { return x; }(1, {})", places),
+        ("[]<class U>(U, decltype([]{}) x) { return x; }(1, {})", places),
+        ("[]{ return +[](decltype([]{})){}; }()", places),
+        ("[]{ using F = void(*)(decltype([]{})); return F{}; }()", places),
+    ] {
+        let suffix = format!("+incomplete:unsearched unsearched={expected}");
+        check_closure_call(&parameter_overload("", expr), |row| row.ends_with(&suffix));
+    }
+    let src = parameter_overload(
+        "namespace lib { template<class> struct B {}; }\n",
+        "[](lib::B<decltype([]{})> x) { return x; }({})",
+    );
+    check_closure_call(&src, |row| {
+        row.ends_with("+incomplete:unsearched unsearched=lib@1:11,user@3:11,al@2:11,lib::B@1:40")
+    });
+}
+
+fn parameter_overload(prelude: &str, expr: &str) -> String {
+    format!("\
+{prelude}namespace al {{ template<class T> using L = decltype({expr}); }}
+namespace user {{ using C = al::L<int>; }}
+namespace lib {{ template<class, class> struct W {{}}; template<class T> void f2(W<T, user::C>*) {{}} }}
+namespace al {{ void g(void(*)(lib::W<int, user::C>*)) {{}} }}
+void g(void(*)(lib::W<char, user::C>*)) {{}}
+void h() {{ g(lib::f2); }}
+")
+}
+
+/// The named walk already has lib and user when the text walk runs out
+/// of enclosing contexts. Neither can be reported alone (WP-6876).
+#[test]
+fn a_parameter_closure_at_the_limit_gives_all_places_or_none() {
+    for wrappers in [29, 30] {
+        let expr = format!(
+            "{}[](decltype([]{{}}) x) {{ return x; }}({{}}){}",
+            "[]{ return ".repeat(wrappers),
+            "; }()".repeat(wrappers),
+        );
+        let suffix = if wrappers == 29 {
+            "+incomplete:unsearched unsearched=lib@3:11,user@2:11,al@1:11"
+        } else {
+            "+incomplete:unsearched"
+        };
+        check_closure_call(&parameter_overload("", &expr), |row| row.ends_with(suffix));
+    }
+}
+
+#[test]
+fn a_parameter_closure_as_a_direct_argument_brings_the_alias_namespace() {
+    let src = "\
+namespace al { template<class T> using L = decltype([](decltype([]{}) x) { return x; }({})); }
+namespace user { using C = al::L<int>; }
+namespace al { char g(user::C) { return 0; } }
+int g(...) { return 1; }
+int main() { return g(user::C{}); }
+";
+    check_closure_call(src, |row| {
+        row.ends_with("cand=ord(g@4:5)+adl()+incomplete:unsearched unsearched=user@2:11,al@1:11")
+    });
+}
+
+/// Running out of enclosing contexts withholds every place but preserves
+/// the depth mark already recorded for the argument (WP-6876).
+#[test]
+fn an_unfinished_closure_walk_keeps_the_depth_mark() {
+    for levels in [32, 33] {
+        let outer = levels - 1;
+        let src = format!(
+            "namespace al {{ inline auto o = {}[]{{}}{}; }}\n\
+             int g(...) {{ return 1; }}\n\
+             int main() {{ return g(al::o{}); }}\n",
+            "[]{ return ".repeat(outer),
+            "; }".repeat(outer),
+            "()".repeat(outer),
+        );
+        check_closure_call(&src, |row| {
+            !row.contains(" unsearched=")
+                && if levels == 32 {
+                    !row.contains("+incomplete:")
+                } else {
+                    row.ends_with("+incomplete:depth+incomplete:unsearched")
+                }
+        });
+    }
+}
+
 /// A direct argument brings the inner class to the lookup. The outer
 /// class, like the alias's namespace, was left out (WP-6876).
 #[test]

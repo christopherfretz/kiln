@@ -2120,6 +2120,17 @@ impl Assoc<'_> {
                             self.add_entity_ns(d, ast.first(d), out);
                             if ast.closure_lambda(d).is_some() {
                                 self.add_closure_class(ast.decls.get(d).ctx(), out);
+                                // The named walk skips the closure itself. A lambda
+                                // in a parameter type can be written in a different
+                                // namespace from the one where the alias is used.
+                                if let Some(ns) = ast.closure_text_namespace(d) {
+                                    self.add_namespace(ns, Some(ast.first(d)), out);
+                                } else {
+                                    // Pass the unresolved closure to the text walk
+                                    // so it withholds the whole list even if the
+                                    // use-site namespace was already searched.
+                                    self.add_class_only(d, out);
+                                }
                             }
                         }
                     }
