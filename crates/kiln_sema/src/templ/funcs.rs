@@ -1761,6 +1761,7 @@ impl Sema<'_, '_> {
             if self.ast.decls.member_list(lexical).is_some() {
                 self.ast.decls.append_member(lexical, s);
             }
+            self.complete_std_fn_casts(s, name_loc);
             self.instantiate_function_definition(s, name_loc);
             if self.ast.definition(s).is_none() {
                 self.queue_instantiation(s, name_loc);
