@@ -6037,7 +6037,7 @@ mod tests {
         let mut refs = WrittenRefs::default();
         let [tu, d1, d2] = [1, 2, 3].map(DeclId::new);
         let base = AdlSet::new(&[tu], &[], &[]);
-        let bare = refs.intern_adl(base.clone());
+        let unfound = refs.intern_adl(base.clone());
         let gap = refs.intern_found(&[], RefLookup::Adl, FOUND_INCOMPLETE_UNSEARCHED);
         let none = refs.intern_found(&[], RefLookup::Adl, 0);
         let whole = refs.intern_adl(base.clone().with_found(Some(none)));
@@ -6046,7 +6046,7 @@ mod tests {
         let (one, two, open) = (place(vec![d1]), place(vec![d2, d1]), place(Vec::new()));
         assert!(one != two && one != open && two != open);
         assert!(refs.adl_equal_but_candidates(Some(one), Some(two)));
-        assert_eq!(refs.adl_without_candidates(one), bare);
+        assert_eq!(refs.adl_without_candidates(one), unfound);
         for (a, b, want) in [
             (one, two, &[d1, d2][..]),
             (two, whole, &[d2, d1]),
