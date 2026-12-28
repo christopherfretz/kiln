@@ -1356,11 +1356,14 @@ definition is "friend declaration specifying a default argument must be
 a definition" (`check_friend_default_args`, class/friend.rs, for the
 declaration as written); a later redeclaration of a function
 first declared by a friend declaration with a default argument is the
-first error at the later declaration's name. An earlier declaration at block
-scope counts too (WP-5751). A friend adding a default argument is rejected
-in a class and, upon instantiation, in a class template. Repeating a default
-argument gives "redefinition of default argument". GCC rejects both
-class-template forms. Clang accepts them (docs/status/deviations.md).
+first error at the later declaration's name.
+An earlier declaration at block scope counts too (WP-5751), except one in a
+template that is never instantiated. An added or repeated default is then
+rejected: in a class as "must be the only declaration"; in a class template
+upon instantiation, with that message for an added one and "redefinition of
+default argument" for a repeated one. GCC rejects these too. Clang rejects
+them in a class; in a class template it accepts them when the friend's type is
+dependent and rejects them otherwise.
 A friend that is not a definition and names a template specialization or
 a constructor (`friend int p<>(T, int = 1);`, `friend Z::Z(T, int = 1);`)
 still escapes this check in a class or a class template (WP-5808).
