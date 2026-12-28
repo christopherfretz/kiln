@@ -50,8 +50,9 @@ pub struct NameGapInfo {
 pub enum NameGapError {
     /// The unit has no [`kiln_pp::PpRecordScope::Full`] preprocessing
     /// record, or the record has a gap at the name, so a macro cannot be
-    /// excluded. Also when preprocessing stopped at a fatal error, and for
-    /// text that a precompiled header or module restored.
+    /// excluded. Also when preprocessing stopped at a fatal error, a record
+    /// table filled up, source locations ran out, or a precompiled header or module
+    /// restored the text.
     NoRecord,
     /// No instance of the file in this unit read the text at the extent's
     /// start (the file was not entered here, or a conditional skipped it).
@@ -98,8 +99,11 @@ enum Home {
 /// The `::` tokens are not passed. `leading_colons` says that the name
 /// starts with `::`. All offsets, including the returned separator ranges,
 /// count bytes in the file's text as kiln loaded it ([`SourceManager::text`]).
-/// Each invalid UTF-8 byte becomes a three-byte U+FFFD, so offsets after
-/// it differ from the offsets on disk.
+/// Each maximal invalid UTF-8 sequence of one, two or three bytes becomes
+/// one three-byte U+FFFD, adding two, one or zero bytes respectively.
+/// For example, in `offsets_are_in_the_loaded_text` the first `::` after
+/// `E2 82` is at byte 70 on disk and 71 in memory. After `F0 9F 98` it
+/// is at byte 71 in both.
 ///
 /// The answer has one element for each pair of neighbouring components, in
 /// source order, so `n - 1` for `n` components. With `leading_colons` one
@@ -121,7 +125,8 @@ enum Home {
 /// text after the last one.
 ///
 /// A name written whole in one macro argument or in one replacement list
-/// is read as text even when the extent starts just after a line splice.
+/// is read as text. Line splices just before the extent are outside the
+/// gaps, even if the first token is a leading `::`.
 /// If the unit read the text several times (a header without a guard), a gap that
 /// is [`NameGap::Macro`] in one of the readings is `Macro`.
 ///
@@ -133,6 +138,10 @@ enum Home {
 /// at the extent's start; the unit's record can tell macros; the unit read
 /// the text; each component starts and ends with a token of the extent's
 /// own lexing. The extent itself may cut a token of the file. See [`NameGapError`].
+///
+/// Tests cover the two flags in the shared check only, since reaching
+/// `TRUNCATED` here requires 0x0FFF_FFFF entries in a record table and
+/// `LOC_SPACE_EXHAUSTED` requires a full source location space.
 pub fn qualified_name_gaps(
     ast: &Ast,
     sm: &SourceManager,
@@ -179,13 +188,11 @@ pub fn qualified_name_gaps(
     let comments: Vec<_> =
         lexer.take_comments().iter().map(|c| (offset(c.lo), offset(c.hi))).collect();
     let owned = component_tokens(&toks, components)?;
-    // The extent can start just after a splice that the preprocessor
-    // included in the first component's token. Match its recorded start
-    // only after checking the caller's ranges against the extent's lexing.
-    if !leading_colons {
-        let first = &mut toks[owned[0].0];
-        first.lo = offset(sm.before_splices(base.with_offset(first.lo), opts.trigraphs));
-    }
+    // The preprocessor includes preceding splices in the first token,
+    // which may be a leading `::`. Match its recorded start only after
+    // validating the components. Keep the spelling inside the extent.
+    let first = &mut toks[0];
+    first.lo = offset(sm.before_splices(base.with_offset(first.lo), opts.trigraphs));
 
     let mut out = Vec::with_capacity(components.len());
     let first = usize::from(!leading_colons);
@@ -286,7 +293,7 @@ fn text_gap(
     let mut next = comments.partition_point(|&(lo, _)| lo < start);
     let mut kind = NameGap::WhiteSpace;
     while at < end as usize {
-        if at == token.lo as usize {
+        if at == token.text as usize {
             at = token.hi as usize;
         } else if let Some(&(lo, hi)) = comments.get(next)
             && at == lo as usize
@@ -307,7 +314,7 @@ fn text_gap(
     if gap.match_indices(['\r', '\n']).any(|(o, _)| precedes_line_splice(gap, o, trigraphs)) {
         return NameGapInfo { kind: NameGap::Splice, colons: None };
     }
-    NameGapInfo { kind, colons: Some((token.lo, token.hi)) }
+    NameGapInfo { kind, colons: Some((token.text, token.hi)) }
 }
 
 /// Whether the components around a gap and the gap are not one range of

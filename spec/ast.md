@@ -7335,8 +7335,11 @@ with `leading_colons` one more, first, from the extent's start to the first
 component. Each entry gives `kind: NameGap` and `colons: Option<(u32, u32)>`.
 Exactly for `WhiteSpace` and `Comment`, `colons` is `Some((lo, hi))`, the
 lexer's range of the gap's one `::` token. All offsets count bytes in the
-file's text as kiln loaded it. Each invalid UTF-8 byte becomes a three-byte
-U+FFFD, so later offsets differ from those on disk. The range has
+file's text as kiln loaded it. Each maximal invalid UTF-8 sequence of one,
+two or three bytes becomes one three-byte U+FFFD, adding two, one or zero
+bytes respectively. For example, in `offsets_are_in_the_loaded_text` the
+first `::` after `E2 82` is at byte 70 on disk and 71 in the loaded text.
+After `F0 9F 98` it is at byte 71 in both. The range has
 `hi == lo + 2` and `::` at `[lo, hi)` in the loaded text.
 It starts at or after the previous component's end
 (the extent's start for a leading gap) and ends at or before the next
@@ -7352,9 +7355,10 @@ kind in this order wins.
   stands in the gap. A name written whole in one macro argument or one
   replacement list is read as text. If the extent starts just after line
   splices, `SourceManager::before_splices` backs up over them to match the
-  preprocessor's first component token. The splices outside the extent
-  belong to no gap. If the unit read the text several times, one reading
-  that gives `Macro` suffices.
+  preprocessor's first token of the extent, including a leading `::`.
+  The splices outside the extent belong to no gap and the range of a
+  leading `::` starts at its first colon (WP-6872). If the unit read the
+  text several times, one reading that gives `Macro` suffices.
 - `Other`: a token other than the one `::` (a second `::`, the keyword
   `template` outside the component's range, a directive), no `::`, or any
   byte outside that token, comments and line splices that is not ASCII
@@ -7378,9 +7382,9 @@ start). The extent itself can cut a file token. For example, an extent
 ending after `Re` in `legacy::proj::Rec` can have `Re` as its last component.
 `NoRecord` means that
 the unit has no `Full` record or that the record has a gap there, that
-preprocessing stopped at a fatal error, or that a precompiled header or
-module restored the text; `NotRead` means that no instance of the file in
-the unit read it.
+preprocessing stopped at a fatal error, that a record table or the source
+location space filled up, or that a precompiled header or module restored
+the text. `NotRead` means that no instance of the file in the unit read it.
 Tests: `crates/kiln_driver/tests/name_gaps.rs`.
 
 **Placement certificates (KM-3).** A name received from a macro
