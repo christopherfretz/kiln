@@ -586,7 +586,14 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// Version 411 (WP-5584) renames the Oven memo key's `func` to `func_ctx`:
 /// bit 29 of it marks the entries of a client's checked folds, which report
 /// what a `__builtin_constant_p` conditional relied on.
-pub(crate) const FORMAT_VERSION: u32 = 413;
+/// Version 412 (WP-5787) carries the declarations that lost a written
+/// attribute and what the unit's pragmas and file-scope `asm` texts can do
+/// (`AttrArena::dropped`, `AttrArena::unit_effects`).
+/// Version 413 (WP-6865) carries the places left unsearched by
+/// argument-dependent lookup (`AdlSet::unsearched`).
+/// Version 414 (WP-5787) adds the attribute and unit effects of version 412
+/// to the layout of version 413.
+pub(crate) const FORMAT_VERSION: u32 = 414;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 
@@ -3059,10 +3066,14 @@ mod tests {
         let mut foreign = ok.clone();
         foreign[..8].copy_from_slice(b"KILNBMI\0");
         assert!(check_header(&foreign).unwrap_err().contains("bad magic"));
-        let mut old = MAGIC.to_vec();
-        old.extend_from_slice(&0u32.to_le_bytes());
-        let want = format!("its section has format version 0, expected {FORMAT_VERSION}");
-        assert_eq!(check_header(&old).unwrap_err(), want);
+        // Version 363 did not carry the declarations that lost an attribute
+        // (WP-5787): it is not read as one where none did.
+        for version in [0, 363, FORMAT_VERSION - 1] {
+            let old = [&MAGIC[..], &version.to_le_bytes()].concat();
+            let want =
+                format!("its section has format version {version}, expected {FORMAT_VERSION}");
+            assert_eq!(check_header(&old).unwrap_err(), want);
+        }
     }
 
     /// The checked-in format record (spec/pch.md "Format versioning").
@@ -3946,6 +3957,91 @@ int g = a + b;
         ) -> R,
     ) -> R {
         with_restored_pch_layout(pch_s, use_s, flags, true, inspect)
+    }
+
+    /// WP-5787: whether a variable is plain (spec/ast.md §25.8) is computed
+    /// by the unit that asks: the same answers with the header restored
+    /// from a snapshot, which holds none, as with it included as text. The
+    /// producer's option makes no difference.
+    #[test]
+    fn static_plain_survives_real_pch_restore() {
+        use super::Capture;
+        use crate::SharedWriter;
+        use crate::front_end::{FrontEndOptions, run_front_end};
+
+        const FACTS: &str = "-fkiln-static-init-facts";
+        fn words(ast: &kiln_ast::Ast) -> Vec<String> {
+            let word = |d| {
+                let fact = ast.static_init_fact(d)?;
+                if ast.decls.var(d)?.init.is_none()
+                    && (!ast.is_var_definition(d)
+                        || ast
+                            .redecls_of(d)
+                            .any(|r| ast.decls.var(r).is_some_and(|v| v.init.is_some())))
+                {
+                    return None;
+                }
+                let name = ast.symbols().as_str(ast.decls.get(d).name().as_ident()?).to_owned();
+                Some(format!("{name} {} {}", fact.init.name(), fact.plain.name()))
+            };
+            ast.decls.ids().filter_map(word).collect()
+        }
+
+        let d = std::env::temp_dir().join(format!("kiln-wp5787-pch-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let pch = d.join("carried.pch").to_str().unwrap().to_owned();
+        let programs = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/static_init_plain");
+        let mut pairs = vec![["h", "cpp"].map(|ext| format!("{programs}/carried.{ext}"))];
+        // A pragma of the header counts for the unit.
+        for (i, pragma) in ["#pragma weak nowhere", "#pragma nosuch"].into_iter().enumerate() {
+            let pair = ["h", "cpp"].map(|e| d.join(format!("p{i}.{e}")).to_str().unwrap().into());
+            std::fs::write(&pair[0], format!("extern int x;\n{pragma}\n")).unwrap();
+            std::fs::write(&pair[1], "int *to_x = &x;\n").unwrap();
+            pairs.push(pair);
+        }
+        for (compat, [header, source]) in ["-fclang-compat=19", "-fclang-compat=22"]
+            .into_iter()
+            .flat_map(|c| pairs.iter().map(move |p| (c, p.clone())))
+        {
+            let cl = ["-std=c++20", "-fsyntax-only", "-w", compat, FACTS, "-include"];
+            let cl: Vec<String> =
+                cl.iter().chain(&[&*header, &source]).map(|&a| a.into()).collect();
+            let text = run_front_end("kiln++", &cl, FrontEndOptions::default(), |fe| words(fe.ast));
+            let text = text.unwrap().value.unwrap();
+            let carried = header.ends_with("carried.h");
+            let only = &["to_x constant other"][..];
+            let all = &[
+                "m constant yes",
+                "n dynamic overflow",
+                "v early-static non_finite",
+                "to_later constant other",
+                "to_lost constant other",
+                "to_lost_template constant other",
+                "to_kept constant yes",
+            ][..];
+            for want in if carried { all } else { only } {
+                assert!(text.iter().any(|w| w == want), "{want}: {text:?}");
+            }
+            for producer in [&[][..], &[FACTS]] {
+                let cl = ["-std=c++20", "-fkiln-pp-record", "-w", compat, "-fkiln-pch-snapshot"];
+                let cl = [&cl[..], producer, &["-x", "c++-header", &header, "-o", &pch]].concat();
+                let err = Capture::default();
+                let rc = crate::run_as(
+                    "kiln++",
+                    &cl.into_iter().map(String::from).collect::<Vec<_>>(),
+                    crate::Io {
+                        stdout: Box::new(Capture::default()),
+                        stderr: SharedWriter::new(err.clone()),
+                        stdin: Box::new(std::io::empty()),
+                    },
+                );
+                assert_eq!(rc, 0, "{}", err.text());
+                let flags = ["-w", compat, "-fkiln-pch-snapshot", FACTS];
+                let restored = with_restored_pch(&pch, &source, &flags, |_, _, ast, _| words(ast));
+                assert_eq!(restored, text, "{compat} {producer:?}");
+            }
+        }
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     /// Produces the declaration image `pcm` of the module interface

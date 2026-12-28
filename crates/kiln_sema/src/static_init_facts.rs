@@ -20,7 +20,8 @@ use kiln_ast::decl::{ConstexprKind, DeclFlags, DeclKind, TlsKind, VarEvalState};
 use kiln_ast::expr::{ExprKind, StorageDuration};
 use kiln_ast::modules::UnitKind;
 use kiln_ast::static_init::{
-    NotEvaluatedWhy, StaticDestruction, StaticInit, StaticInitFact, StaticInitRecord,
+    NotEvaluatedWhy, NotPlain, StaticDestruction, StaticInit, StaticInitFact, StaticInitRecord,
+    StaticPlain,
 };
 use kiln_ast::templates::SpecKind;
 use kiln_ast::types::TypeView;
@@ -31,6 +32,7 @@ use kiln_source::fx::FxHashSet;
 use crate::Sema;
 use crate::modules::ModulePhase;
 use crate::static_init_mark::spec_kind;
+use crate::static_init_plain::PlainMemo;
 
 /// Where clang emits a variable ([`Sema::emission`]).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -78,6 +80,7 @@ fn not_evaluated(why: NotEvaluatedWhy) -> StaticInitRecord {
         fact: StaticInitFact {
             init: StaticInit::NotEvaluated(why),
             late: false,
+            plain: StaticPlain::No(NotPlain::Other),
             destruction: None,
         },
         value: None,
@@ -113,13 +116,14 @@ impl Sema<'_, '_> {
             })
             .collect();
         let mut done = FxHashSet::default();
+        let mut plain = PlainMemo::default();
         self.ast.set_recording_static_init(true);
         for d in candidates {
             if !self.static_init_eligible(d) || !done.insert(self.ast.first(d)) {
                 continue;
             }
             self.push_explicit_reader(d);
-            self.record_static_init_fact(d, fp_env);
+            self.record_static_init_fact(d, fp_env, &mut plain);
             self.pop_explicit_reader();
         }
         self.ast.set_recording_static_init(false);
@@ -498,7 +502,7 @@ impl Sema<'_, '_> {
 
     /// Records the fact of definition `d` on the declaration holding its
     /// initializer (else on `d`).
-    fn record_static_init_fact(&mut self, d: DeclId, fp_env: bool) {
+    fn record_static_init_fact(&mut self, d: DeclId, fp_env: bool, plain: &mut PlainMemo) {
         let holder = std::iter::once(d)
             .chain(self.ast.redecls_of(d))
             .find(|&r| self.ast.decls.var(r).is_some_and(|v| v.init.is_some()))
@@ -511,12 +515,13 @@ impl Sema<'_, '_> {
         } else {
             match init {
                 Some(e) if self.expr_is_value_dependent(e) => return,
-                Some(e) => self.static_init_record_of(d, holder, e, ty, fp_env),
+                Some(e) => self.static_init_record_of(d, holder, e, ty, fp_env, plain),
                 // Zero-initialization only ([basic.start.static]/2).
                 None => StaticInitRecord {
                     fact: StaticInitFact {
                         init: StaticInit::Constant,
                         late: false,
+                        plain: self.static_plain(holder, StaticInit::Constant, None, plain),
                         destruction: Some(self.static_destruction(holder, ty, None, true)),
                     },
                     value: None,
@@ -525,7 +530,10 @@ impl Sema<'_, '_> {
             }
         };
         record.fact.late = record.fact.init == StaticInit::Constant
-            && init.is_some_and(|e| self.decided_late(holder, e));
+            && init.is_some_and(|e| plain.decided_late(self, holder, e));
+        if record.fact.late {
+            record.fact.plain = StaticPlain::No(NotPlain::Other);
+        }
         self.ast.set_static_init_record(holder, record);
     }
 
@@ -538,6 +546,7 @@ impl Sema<'_, '_> {
         e: ExprId,
         ty: QualType,
         fp_env: bool,
+        plain: &mut PlainMemo,
     ) -> StaticInitRecord {
         if self.has_errors_in(e) {
             return not_evaluated(NotEvaluatedWhy::InitErrors);
@@ -621,7 +630,12 @@ impl Sema<'_, '_> {
             self.static_destruction(holder, ty, value, constant)
         };
         StaticInitRecord {
-            fact: StaticInitFact { init, late: false, destruction: Some(destruction) },
+            fact: StaticInitFact {
+                init,
+                late: false,
+                destruction: Some(destruction),
+                plain: self.static_plain(holder, init, value, plain),
+            },
             value: if init == StaticInit::Constant { value } else { None },
             rejected,
         }

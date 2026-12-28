@@ -116,7 +116,7 @@ pub fn format_float(kind: FloatKind, bits: u128, out: &mut String) {
 
 /// Whether the `kind` value with encoding `bits` is non-finite (infinity or
 /// NaN, including x87 pseudo-infinities, pseudo-NaNs, and unnormals).
-pub(crate) fn is_non_finite(kind: FloatKind, bits: u128) -> bool {
+pub fn is_non_finite(kind: FloatKind, bits: u128) -> bool {
     matches!(decode_float(kind, bits).1, DecodedFloat::Inf | DecodedFloat::Nan { .. })
 }
 

@@ -392,10 +392,15 @@ use locs::{FileRec, LocTable, SlocRec};
 /// Version 297 (WP-5751) has the layout of version 294 and requires a friend
 /// to redeclare the function an earlier block-scope declaration declared: an
 /// older image can hold the friend without that declaration's attributes.
+/// Version 298 (WP-5787) carries, in `attrs`, the declarations that lost a
+/// written attribute and what the unit's pragmas and file-scope `asm` texts
+/// can do.
 /// Version 299 (WP-6865) carries the places an argument-dependent lookup left
 /// unsearched (`AdlSetRec::unsearched`) in `refs`: an older image has none,
 /// which would read as "anywhere".
-pub const IMAGE_VERSION: u32 = 299;
+/// Version 300 (WP-5787) adds the `attrs` fields of version 298 to the
+/// layout of version 299.
+pub const IMAGE_VERSION: u32 = 300;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;
@@ -6979,6 +6984,7 @@ impl Sema<'_, '_> {
         }
         (w.img.files, w.img.slocs) = w.lt.into_inner().finish();
         w.img.gated = gated_names(&w.img);
+        w.img.attrs.effects = self.unit_effects();
         let decls = w.img.decls.len();
         let bytes = encode(&w.img);
         // The writer's own output must pass the reader's checks (a body
@@ -7146,6 +7152,7 @@ impl Sema<'_, '_> {
         // The records do not say where a class is written (spec/ast.md §6.1).
         let mark = self.ast.image_mark();
         self.build_image_records(img, main, files);
+        self.ast.attrs.add_unit_effects(img.attrs.effects);
         self.ast.note_restored_from_image(mark);
         self.key_scopes.image_builds -= 1;
         if self.key_scopes.image_builds == 0 && !self.key_scopes.image_alias_cache.is_empty() {

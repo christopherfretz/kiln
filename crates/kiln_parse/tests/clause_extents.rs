@@ -28,6 +28,10 @@ struct Parsed {
 }
 
 fn parse_clause(src: &str, std: Std, allow_errors: bool) -> Parsed {
+    parse_with_extents(src, std, allow_errors, false)
+}
+
+fn parse_with_extents(src: &str, std: Std, allow_errors: bool, decl_extents: bool) -> Parsed {
     let sm = SourceManager::new();
     let main = sm.add_virtual("clause.cpp", src.to_owned()).expect("location space");
     let interner = Arc::new(Interner::new());
@@ -37,6 +41,7 @@ fn parse_clause(src: &str, std: Std, allow_errors: bool) -> Parsed {
         std,
         gnu: true,
         clause_extents: true,
+        decl_extents,
         written_refs: true,
         ..ParseOptions::default()
     };
@@ -529,12 +534,14 @@ int f4(bool c) {
     assert_eq!(slice(&p, cx.attr_specifier_range(s4[0]).unwrap()), "[[my_unknown_attr(1, 2)]]");
     assert_eq!(slice(&p, cx.attr_item_range(s4[0], 0).unwrap()), "my_unknown_attr(1, 2)");
     assert_eq!(cx.attr_item_id(s4[0], 0), None);
+    assert!(p.tu.ast.attrs.has_dropped(f3));
 
     // 5. Declarator-part attribute `int * [[my_ptr_attr]] p = 0;`.
     let p_var = find_decls(&p, DeclKind::Var, "p")[0];
     let s5 = cx.attr_specifiers_of_decl(p_var);
     assert_eq!(s5.len(), 1);
     assert_eq!(slice(&p, cx.attr_specifier_range(s5[0]).unwrap()), "[[my_ptr_attr]]");
+    assert_eq!(cx.attr_item_id(s5[0], 0), None);
     assert!(matches!(
         cx.attr_specifier_target(s5[0]),
         Some(AttrTarget::DeclaratorPart { decl: Some(d), .. }) if d == p_var
@@ -549,6 +556,24 @@ int f4(bool c) {
     assert_eq!(s6.len(), 1);
     assert_eq!(slice(&p, cx.attr_specifier_range(s6[0]).unwrap()), "[[likely]]");
     assert_eq!(slice(&p, cx.attr_item_range(s6[0], 0).unwrap()), "likely");
+}
+
+#[test]
+fn dropped_gnu_attribute_keeps_its_extent_but_no_id() {
+    let p = parse_clause(
+        "__attribute__((unused, my_unknown_attr(1, 2), noinline)) void f() {}",
+        Std::Cxx20,
+        false,
+    );
+    let cx = view(&p);
+    let f = find_decls(&p, DeclKind::Function, "f")[0];
+    let spec = cx.attr_specifiers_of_decl(f)[0];
+    assert_eq!(slice(&p, cx.attr_item_range(spec, 1).unwrap()), "my_unknown_attr(1, 2)");
+    assert_eq!(cx.attr_item_id(spec, 1), None);
+    assert!(p.tu.ast.attrs.has_dropped(f));
+    for i in [0, 2] {
+        assert_eq!(cx.attr_of_id(cx.attr_item_id(spec, i).unwrap()), Some((spec, i)));
+    }
 }
 
 #[test]
@@ -822,4 +847,26 @@ int call_res = caller(5);
     };
     let inst_tid = cx.template_args_of_expr(callee).expect("instantiated id<T> template args");
     assert_eq!(slice(&p, cx.template_arg_range(inst_tid, 0).unwrap()), "T");
+}
+
+#[test]
+fn unknown_attributes_leave_no_written_attribute_on_explicit_instantiations() {
+    let p = parse_with_extents(
+        "template<class T> void f(T) {};\n\
+         template void f<int> [[my_unknown_attr]] (int);\n\
+         template __attribute__((my_unknown_attr)) void f<long>(long);",
+        Std::Cxx20,
+        false,
+        true,
+    );
+    let ast = &p.tu.ast;
+    let rows: Vec<_> = find_decls(&p, DeclKind::Function, "f")
+        .into_iter()
+        .filter(|&d| ast.spec_info(d).is_some())
+        .map(|d| {
+            let last = ast.decl_extents.rows_of(d).count() - 1;
+            ast.decl_extents.row_attrs(d, last).count()
+        })
+        .collect();
+    assert_eq!(rows, [0, 0]);
 }
