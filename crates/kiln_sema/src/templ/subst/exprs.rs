@@ -4204,19 +4204,20 @@ impl Substituter<'_, '_, '_> {
     /// `base`; failures inside a requirement poison the key scope
     /// (fail-closed, WP-4254).
     fn pseudo_destructor_expr(&mut self, e: ExprId, base: ExprId, loc: Loc) -> SubstResult<ExprId> {
-        let (_, arrow, destroyed) = self.sema.ast.exprs.pseudo_destructor(e);
+        let (pattern_base, pattern_arrow, destroyed) = self.sema.ast.exprs.pseudo_destructor(e);
         let qualified = self.sema.ast.exprs.pseudo_destructor_qualified(e);
         let op = self.sema.ast.templates.member_op_loc.get(e).copied().unwrap_or(loc);
         // `p->~N()` whose `N` named no type at the definition: it is looked
         // up now, in the object's class (clang
         // `TransformCXXPseudoDestructorExpr` → `getDestructorName`).
         if let Some(&name) = self.sema.ast.templates.pseudo_dtor_name.get(e) {
-            return self.pseudo_destructor_late_expr(e, base, arrow, name, loc, op);
+            return self.pseudo_destructor_late_expr(e, base, pattern_arrow, name, loc, op);
         }
-        let (base, arrow) = match self.pseudo_destructor_relooked(e, base, arrow, loc, op)? {
-            RelookedDtor::Done(r) => return Ok(r),
-            RelookedDtor::Object(base, arrow) => (base, arrow),
-        };
+        let (base, arrow) =
+            match self.pseudo_destructor_relooked(e, base, pattern_arrow, loc, op)? {
+                RelookedDtor::Done(r) => return Ok(r),
+                RelookedDtor::Object(base, arrow) => (base, arrow),
+            };
         // `p->S::F::~Q<args>()`: `S::template Q<args>`, written without
         // `template`; a member-rooted `S` is looked up at the qualifier, and
         // a template-id's destructor member is diagnosed there, clang's
@@ -4262,9 +4263,19 @@ impl Substituter<'_, '_, '_> {
         let dtor_place = self.sema.expr_row_performer(e);
         if let Some((first, fl)) = first_sub {
             let at = if tid { begin.unwrap_or(loc) } else { loc };
-            return Ok(self.sema.with_selection_place(dtor_place, |s| {
+            let r = self.sema.with_selection_place(dtor_place, |s| {
                 s.rebuild_pseudo_destructor_first(base, (first, fl), destroyed, at, op, arrow)
-            }));
+            });
+            // On a known object (w.T::~W()), check the substituted first
+            // type against the object before recording the resolved member
+            // qualifier. inherit_written_extent carries its start from e.
+            if begin == Some(fl)
+                && !self.sema.is_dependent_member_object(pattern_base, pattern_arrow)
+                && let Some(nns) = self.sema.ast.member_access_name(r).and_then(|m| m.qualifier)
+            {
+                let _ = self.sema.ast.templates.expr_nns.insert(r, nns);
+            }
+            return Ok(r);
         }
         // `p->~decltype(e)()` / `x.~typename [: r :]()`: a computed destroyed
         // type has no member row in the pattern; refused as the parse refuses

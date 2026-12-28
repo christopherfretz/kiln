@@ -1,9 +1,9 @@
 //! The qualifier on the callee of a dependent destructor call (WP-6864).
 use std::sync::Arc;
 
-use kiln_ast::StmtId;
 use kiln_ast::expr::ExprKind::{CXXPseudoDestructorExpr, MemberExpr};
 use kiln_ast::types::{Nns, PrintOptions, print_type};
+use kiln_ast::{Ast, QualType, StmtId};
 use kiln_diag::{DiagEngine, DiagOptions, MemorySink};
 use kiln_parse::{ConstexprLimits, ParseOptions, parse_tu};
 use kiln_sema::target::{Arch, Target};
@@ -19,6 +19,11 @@ fn inspect(src: &str, method: &str, pattern: &str, instance: Option<&str>) {
 enum Tables<'a> {
     Names { pattern: &'a str, instance: Option<&'a str> },
     EmptyInBoth,
+    PatternOnly(&'a str),
+}
+
+fn show(ast: &Ast, ty: QualType) -> String {
+    print_type(&ast.types, &kiln_ast::dump::AstNames::new(ast), ty, PrintOptions::SUGARED)
 }
 
 fn inspect_tables(src: &str, method: &str, tables: Tables<'_>) {
@@ -47,14 +52,6 @@ fn inspect_tables(src: &str, method: &str, tables: Tables<'_>) {
             assert_eq!(engine.error_count(), 0);
 
             let mut seen = [false; 2];
-            let show = |ty| {
-                print_type(
-                    &ast.types,
-                    &kiln_ast::dump::AstNames::new(ast),
-                    ty,
-                    PrintOptions::SUGARED,
-                )
-            };
             for d in ast.decls.ids() {
                 if ast.decls.get(d).name().as_ident() != interner.get(method) {
                     continue;
@@ -74,13 +71,17 @@ fn inspect_tables(src: &str, method: &str, tables: Tables<'_>) {
                 eprintln!(
                     "{method} {clang_compat} inst={instantiated} {kind:?} nns={nns:?} first={first:?} begin={begin:?}"
                 );
-                let Tables::Names { pattern, instance } = tables else {
-                    assert_eq!((nns, first), (None, None));
-                    assert_eq!(
-                        kind,
-                        if instantiated { MemberExpr } else { CXXPseudoDestructorExpr }
-                    );
-                    continue;
+                let (pattern, instance) = match tables {
+                    Tables::Names { pattern, instance } => (pattern, instance),
+                    Tables::PatternOnly(pattern) if !instantiated => (pattern, None),
+                    Tables::PatternOnly(_) | Tables::EmptyInBoth => {
+                        assert_eq!((nns, first), (None, None), "{method} {clang_compat}");
+                        assert_eq!(
+                            kind,
+                            if instantiated { MemberExpr } else { CXXPseudoDestructorExpr }
+                        );
+                        continue;
+                    }
                 };
                 let expected = if instantiated { instance.unwrap() } else { pattern };
                 if expected.is_empty() {
@@ -103,10 +104,12 @@ fn inspect_tables(src: &str, method: &str, tables: Tables<'_>) {
                 let at = sm.loc(file, u32::try_from(offset).unwrap());
                 if !instantiated || expected == "int" {
                     assert_eq!(kind, CXXPseudoDestructorExpr);
-                    assert!(ast.exprs.pseudo_destructor_qualified(e));
+                    if !matches!(tables, Tables::PatternOnly(_)) {
+                        assert!(ast.exprs.pseudo_destructor_qualified(e));
+                    }
                     assert_eq!(nns, None);
                     let (ty, loc) = first.expect("written first type-name");
-                    assert_eq!(show(ty), expected);
+                    assert_eq!(show(ast, ty), expected);
                     assert_eq!(loc, at);
                 } else {
                     assert_eq!(kind, MemberExpr);
@@ -117,7 +120,7 @@ fn inspect_tables(src: &str, method: &str, tables: Tables<'_>) {
                     else {
                         panic!("expected a class qualifier");
                     };
-                    assert_eq!(show(ty), expected);
+                    assert_eq!(show(ast, ty), expected);
                 }
             }
             assert_eq!(seen, [true, !matches!(tables, Tables::Names { instance: None, .. })]);
@@ -246,5 +249,80 @@ fn a_namespace_prefix_can_leave_both_tables_empty() {
          void use(N::Rep<int>& r) { r.release(); }",
         "release",
         Tables::EmptyInBoth,
+    );
+    inspect_tables(
+        "namespace N { template<class T> struct Y { ~Y() {} }; }
+         template<class T> void named(N::Y<T>* p) { p->N::Y<T>::~Y(); }
+         void use(N::Y<int>* p) { named(p); }",
+        "named",
+        Tables::EmptyInBoth,
+    );
+    inspect_tables(
+        "namespace N { template<class T> struct Rep { ~Rep() {} }; }
+         template<class T> void global(N::Rep<T>* p) { p->::N::Rep<T>::~Rep(); }
+         void use(N::Rep<int>* p) { global(p); }",
+        "global",
+        Tables::EmptyInBoth,
+    );
+}
+
+/// The alias template and local alias take different paths through
+/// destructor name lookup. Only the local alias keeps its first type.
+#[test]
+fn destructor_aliases_can_leave_the_resolved_table_empty() {
+    inspect_tables(
+        "template<class T> struct X { ~X() {} };
+         template<class T> using A = X<T>;
+         template<class T> void alias(X<T>* p) { p->A<T>::~X(); }
+         void use(X<int>* p) { alias(p); }",
+        "alias",
+        Tables::EmptyInBoth,
+    );
+    inspect_tables(
+        "template<class T> struct X { ~X() {} };
+         template<class T> void local(X<T>* p) { using U = X<T>; p->U::~X(); }
+         void use(X<int>* p) { local(p); }",
+        "local",
+        Tables::PatternOnly("U"),
+    );
+}
+
+/// The class of the object is already known. The qualifier still
+/// needs substitution and a check against that class or its bases.
+#[test]
+fn dependent_destructor_qualifier_on_a_known_object() {
+    inspect(
+        "template<class T> struct X { ~X() {} };
+         template<class T> void fixed(X<int>& x) { x.X<T>::~X(); }
+         void use(X<int>& x) { fixed<int>(x); }",
+        "fixed",
+        "X<T>",
+        Some("X<int>"),
+    );
+    inspect(
+        "struct W { ~W(); };
+         template<class T> void plain(W& w) { w.T::~W(); }
+         void use(W& w) { plain<W>(w); }",
+        "plain",
+        "T",
+        Some("W"),
+    );
+    inspect(
+        "template<class T> struct Base { ~Base() {} };
+         struct D : Base<int> {};
+         template<class T> void derived(D& d) { d.Base<T>::~Base(); }
+         void use(D& d) { derived<int>(d); }",
+        "derived",
+        "Base<T>",
+        Some("Base<int>"),
+    );
+    inspect(
+        "template<class T> struct Base { ~Base() {} };
+         struct A {}; struct M : A, Base<int> {};
+         template<class T> void multiple(M& m) { m.Base<T>::~Base(); }
+         void use(M& m) { multiple<int>(m); }",
+        "multiple",
+        "Base<T>",
+        Some("Base<int>"),
     );
 }

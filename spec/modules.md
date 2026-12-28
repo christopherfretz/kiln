@@ -6427,9 +6427,11 @@ unit-level reason prints "image census for '<module>': no image:
 refused top-level declaration in source order, "refused: <example>:
 <reason>", for per-header tables.
 
-**Versioning and the fingerprint.** Version 301 (WP-6864) carries the
-written qualifier of a qualified `CXXPseudoDestructorExpr` when a single
-type-name names the destroyed type (spec/ast.md §5.10). Expression bit 27
+**Versioning and the fingerprint.** Version 301 (WP-6864) carries a
+`CXXPseudoDestructorExpr`'s recorded first type-name when it agrees with
+the destroyed type ignoring top-level cv and the expression has no
+`expr_begin` (spec/ast.md §5.10). Other recorded first type-names still
+require replay. Expression bit 27
 (`COLD_DTOR_FIRST`) adds a qualified type reference and a location.
 A resolved destructor member uses the existing lookup and begin fields.
 
