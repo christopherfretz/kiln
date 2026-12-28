@@ -1,0 +1,6 @@
+14:26-14:27  type  'T' -> T@14:17 in=t@14:28
+15:29-15:30  expr  't' -> t@14:28 in=g@14:24
+15:19-15:21  nns  'Bq' -> Bq@13:25 in=g@14:24 routes=ord(::->Bq@13:25)
+15:34-15:35  expr  'E' -> (dependent) q=15:19 op=^^ in=g@14:24 dep-lookup=type-member
+16:10-16:12  expr  'E1' -> (unresolved) in=g@14:24
+18:9-18:10  expr  'g' -> g<int>@14:24 found=g@14:24 in=z@18:5 adl-ns= routes=ord(::->g@14:24)

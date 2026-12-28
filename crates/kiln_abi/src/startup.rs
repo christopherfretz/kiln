@@ -1,5 +1,5 @@
 //! What runs at the start of the program for the variables of one unit
-//! (spec/ast.md §25.7, WP-5687): the static-initialization facts as one
+//! (spec/ast.md §25.8, WP-5687): the static-initialization facts as one
 //! owned answer, with the order in which Kiln starts the variables that
 //! need code.
 //!
@@ -24,7 +24,7 @@ use crate::mangle;
 pub const STATIC_INIT_FACTS_VERSION: u32 = 1;
 
 /// How the variables of one unit are initialized and destroyed, and in
-/// which order those that need code start (spec/ast.md §25.7). Each list
+/// which order those that need code start (spec/ast.md §25.8). Each list
 /// is complete for the unit.
 ///
 /// The answer is owned and [`Send`]: it can leave the front end's thread
@@ -255,8 +255,7 @@ pub fn static_init_facts(em: Emit<'_>, dtors: StaticDestructors) -> StaticInitFa
 fn rows(ast: &Ast) -> Vec<VariableStartup> {
     let ids = ast.decls.ids();
     ids.filter_map(|decl| {
-        let StaticInitFact { init, late, destruction } =
-            ast.decls.var(decl)?.spec.static_init_fact()?;
+        let StaticInitFact { init, late, destruction, .. } = ast.static_init_fact_on(decl)?;
         Some(VariableStartup { decl, init, late, destruction })
     })
     .collect()
@@ -300,6 +299,7 @@ fn starts(em: Emit<'_>, dtors: StaticDestructors, variables: &[VariableStartup])
     if rows.is_empty() {
         return Vec::new();
     }
+    let handed_over_vars = ast.handed_over_vars();
     let row = |d: DeclId| rows.get(&ast.first(d));
     let runs_init = |d: DeclId| row(d).is_some_and(|v| v.init == StaticInit::Dynamic);
     let runs_dtor = |d: DeclId| row(d).is_some_and(|&v| registers_destructor(em, dtors, v));
@@ -319,7 +319,7 @@ fn starts(em: Emit<'_>, dtors: StaticDestructors, variables: &[VariableStartup])
         let Some(row) = row(d) else { continue };
         met.insert(ast.first(d));
         let discardable = em.discardable_var(d);
-        let eager = !discardable || em.var_must_emit(d, &runs_init, &runs_dtor);
+        let eager = !discardable || em.var_must_emit(d, &handed_over_vars, &runs_init, &runs_dtor);
         let late = if em.owned_by_imported_unit(d) {
             // Defined by the imported unit's object file.
             if !discardable {
@@ -774,12 +774,16 @@ impl Emit<'_> {
     pub fn var_must_emit(
         &self,
         d: DeclId,
+        handed_over_vars: &FxHashSet<DeclId>,
         runs_init: &dyn Fn(DeclId) -> bool,
         runs_dtor: &dyn Fn(DeclId) -> bool,
     ) -> bool {
         let ast = self.ast();
+        if ast.is_uninstantiated_var_spec(d, handed_over_vars) {
+            return false;
+        }
         // An instantiation has its pattern's attributes.
-        if ast.inherited_attr(d, AttrKind::USED).is_some() {
+        if ast.emission_attr(d, AttrKind::USED).is_some() {
             return true;
         }
         if ast.decls.get(d).ty().is_none() {
@@ -795,10 +799,10 @@ impl Emit<'_> {
             return true;
         }
         ast.decls.decomp_bindings(d).is_some_and(|l| {
-            ast.lists
-                .iter::<DeclId>(l)
-                .filter_map(|b| ast.decls.binding_var(b))
-                .any(|h| !self.discardable_var(h) || self.var_must_emit(h, runs_init, runs_dtor))
+            ast.lists.iter::<DeclId>(l).filter_map(|b| ast.decls.binding_var(b)).any(|h| {
+                !self.discardable_var(h)
+                    || self.var_must_emit(h, handed_over_vars, runs_init, runs_dtor)
+            })
         })
     }
 

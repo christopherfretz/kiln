@@ -2746,6 +2746,7 @@ impl Sema<'_, '_> {
 
     /// The semantic initializer of a new-expression ([expr.new]/23) and,
     /// for `new T[]{...}`, the bound the initializer gives.
+    #[allow(clippy::too_many_lines, reason = "one arm per form of new-initializer")]
     fn new_initializer(
         &mut self,
         elem: QualType,
@@ -2755,6 +2756,26 @@ impl Sema<'_, '_> {
         init: NewInit,
         at: Loc,
     ) -> Result<(Option<ExprId>, Option<u64>), ()> {
+        // In a default argument or default member initializer a constant
+        // bound that holds a source location (`new int[SL::current().line()]
+        // {1, 2}`) is another one in each use: the list is built, with its
+        // filler, as for a runtime bound (WP-5556). As in clang the bound
+        // where it is written still limits the list. A class that has no
+        // default constructor for the filler keeps the list of that bound.
+        let base = self.base_element(elem);
+        if let Some(n) = const_bound
+            && matches!(first, Some((Some(bound), _)) if self.differs_per_use(bound))
+            && !matches!(&init, NewInit::None)
+            && !matches!(&init, NewInit::Paren(v, ..) if v.is_empty())
+            && self.ast.types.as_record(base).is_none_or(|r| self.has_default_ctor_cheap(r))
+        {
+            let (e, completed) =
+                self.new_initializer(elem, array_form, first, None, init.clone(), at)?;
+            let len = e.and_then(|e| self.ast.types.array_size(self.ast.exprs.get(e).ty()));
+            if len.is_none_or(|len| len <= n) {
+                return Ok((e, completed));
+            }
+        }
         let array_ty = |s: &mut Self| match const_bound {
             Some(n) => s.ast.types.constant_array(elem, n, None),
             None => s.ast.types.incomplete_array(elem),
@@ -3265,18 +3286,18 @@ impl Sema<'_, '_> {
     /// rebuilt `CXXDeleteExpr`), so an implicit destructor gets defined.
     /// Diagnosed where written.
     pub(crate) fn mark_delete_referenced(&mut self, x: ExprId, loc: Loc) {
-        if let Some(f) = self.ast.exprs.operator_delete(x) {
-            self.mark_function_referenced(f, loc);
-        }
         let o = self.ast.exprs.delete_operand(x);
         if let Some(elem) = self.ast.types.pointee(self.ast.exprs.get(o).ty()) {
             self.mark_replayed_element_dtor(elem, loc);
+        }
+        if let Some(f) = self.ast.exprs.operator_delete(x) {
+            self.mark_function_referenced(f, loc);
         }
     }
 
     /// Replays an element destructor's use after substitution shares a
     /// new- or delete-expression whose access checks ran in the pattern.
-    fn mark_replayed_element_dtor(&mut self, elem: QualType, loc: Loc) {
+    pub(crate) fn mark_replayed_element_dtor(&mut self, elem: QualType, loc: Loc) {
         let Some(def) = self.element_class(elem) else { return };
         let trivial = self
             .ast

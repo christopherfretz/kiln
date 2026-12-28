@@ -1,0 +1,166 @@
+block_using_found.h:2:36-2:37  type  'A' -> A@block_using_found.h:2:17 in=(anonymous)@block_using_found.h:2:37
+block_using_found.h:3:36-3:37  type  'A' -> A@block_using_found.h:3:17 in=(anonymous)@block_using_found.h:3:37
+block_using_found.h:8:36-8:37  type  'A' -> A@block_using_found.h:8:17 in=(anonymous)@block_using_found.h:8:37
+block_using_found.h:8:39-8:40  type  'A' -> A@block_using_found.h:8:17 in=(anonymous)@block_using_found.h:8:40
+block_using_found.h:11:40-11:41  type  'T' -> T@block_using_found.h:11:17 in=t@block_using_found.h:11:42
+block_using_found.h:12:9-12:10  nns  'd' -> d@block_using_found.h:1:11 in=g@block_using_found.h:12:12 routes=ord(::->d@block_using_found.h:1:11)
+block_using_found.h:12:12-12:13  using-decl  'g' -> d::g@block_using_found.h:2:34 q=block_using_found.h:12:9 in=g@block_using_found.h:12:12 routes=qual(d@block_using_found.h:1:11->d::g@block_using_found.h:2:34)
+block_using_found.h:13:10-13:11  expr  'g' -> (dependent) in=plain@block_using_found.h:11:34 def=1+adl
+block_using_found.h:13:10-13:11  expr  'g' def=d::g@block_using_found.h:2:34 found=g@block_using_found.h:12:12
+block_using_found.h:13:10-13:11  expr  'g' -> d::g<int>@block_using_found.h:2:34 found=g@block_using_found.h:12:12 spec=plain<int>@block_using_found.h:11:34 adl-ns= routes=ord(plain@block_using_found.h:11:34->g@block_using_found.h:12:12)
+block_using_found.h:13:12-13:13  expr  't' -> t@block_using_found.h:11:42 in=plain@block_using_found.h:11:34
+block_using_found.h:13:19-13:20  type  'T' -> T@block_using_found.h:11:17 in=plain@block_using_found.h:11:34
+block_using_found.h:13:17-13:18  expr  'g' -> (dependent) in=plain@block_using_found.h:11:34 def=1+adl
+block_using_found.h:13:17-13:18  expr  'g' def=d::g@block_using_found.h:2:34 found=g@block_using_found.h:12:12
+block_using_found.h:13:17-13:18  expr  'g' -> d::g<int>@block_using_found.h:2:34 found=g@block_using_found.h:12:12 spec=plain<int>@block_using_found.h:11:34 adl-ns= routes=ord(plain@block_using_found.h:11:34->g@block_using_found.h:12:12)
+block_using_found.h:13:22-13:23  expr  't' -> t@block_using_found.h:11:42 in=plain@block_using_found.h:11:34
+block_using_found.h:13:15-13:16  operator  '+' -> (dependent) in=plain@block_using_found.h:11:34 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
+block_using_found.h:13:15-13:16  operator  '+' -> (builtin) spec=plain<int>@block_using_found.h:11:34 how=builtin routes=none
+block_using_found.h:13:28-13:29  expr  'g' -> (dependent) in=plain@block_using_found.h:11:34 def=1
+block_using_found.h:13:28-13:29  expr  'g' def=d::g@block_using_found.h:2:34 found=g@block_using_found.h:12:12
+block_using_found.h:13:28-13:29  expr  'g' -> d::g<int>@block_using_found.h:2:34 found=g@block_using_found.h:12:12 spec=plain<int>@block_using_found.h:11:34 routes=ord(plain@block_using_found.h:11:34->g@block_using_found.h:12:12)
+block_using_found.h:13:31-13:32  expr  't' -> t@block_using_found.h:11:42 in=plain@block_using_found.h:11:34
+block_using_found.h:13:25-13:26  operator  '+' -> (dependent) in=plain@block_using_found.h:11:34 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
+block_using_found.h:13:25-13:26  operator  '+' -> (builtin) spec=plain<int>@block_using_found.h:11:34 how=builtin routes=none
+block_using_found.h:16:39-16:40  type  'T' -> T@block_using_found.h:16:17 in=t@block_using_found.h:16:41
+block_using_found.h:17:9-17:10  nns  'd' -> d@block_using_found.h:1:11 in=g@block_using_found.h:17:12 routes=ord(::->d@block_using_found.h:1:11)
+block_using_found.h:17:12-17:13  using-decl  'g' -> d::g@block_using_found.h:2:34 q=block_using_found.h:17:9 in=g@block_using_found.h:17:12 routes=qual(d@block_using_found.h:1:11->d::g@block_using_found.h:2:34)
+block_using_found.h:18:9-18:10  nns  'k' -> k@block_using_found.h:7:11 in=g@block_using_found.h:18:12 routes=ord(::->k@block_using_found.h:7:11)
+block_using_found.h:18:12-18:13  using-decl  'g' -> k::g@block_using_found.h:8:34 q=block_using_found.h:18:9 in=g@block_using_found.h:18:12 routes=qual(k@block_using_found.h:7:11->k::g@block_using_found.h:8:34)
+block_using_found.h:19:10-19:11  expr  'g' -> (dependent) in=both@block_using_found.h:16:34 def=2+adl
+block_using_found.h:19:10-19:11  expr  'g' def=d::g@block_using_found.h:2:34 found=g@block_using_found.h:17:12
+block_using_found.h:19:10-19:11  expr  'g' def=k::g@block_using_found.h:8:34 found=g@block_using_found.h:18:12
+block_using_found.h:19:10-19:11  expr  'g' -> d::g<int>@block_using_found.h:2:34 found=g@block_using_found.h:17:12 spec=both<int>@block_using_found.h:16:34 adl-ns= routes=ord(both@block_using_found.h:16:34->g@block_using_found.h:17:12)
+block_using_found.h:19:12-19:13  expr  't' -> t@block_using_found.h:16:41 in=both@block_using_found.h:16:34
+block_using_found.h:19:17-19:18  expr  'g' -> (dependent) in=both@block_using_found.h:16:34 def=2+adl
+block_using_found.h:19:17-19:18  expr  'g' def=d::g@block_using_found.h:2:34 found=g@block_using_found.h:17:12
+block_using_found.h:19:17-19:18  expr  'g' def=k::g@block_using_found.h:8:34 found=g@block_using_found.h:18:12
+block_using_found.h:19:17-19:18  expr  'g' -> k::g<int>@block_using_found.h:8:34 found=g@block_using_found.h:18:12 spec=both<int>@block_using_found.h:16:34 adl-ns= routes=ord(both@block_using_found.h:16:34->g@block_using_found.h:18:12)
+block_using_found.h:19:19-19:20  expr  't' -> t@block_using_found.h:16:41 in=both@block_using_found.h:16:34
+block_using_found.h:19:22-19:23  expr  't' -> t@block_using_found.h:16:41 in=both@block_using_found.h:16:34
+block_using_found.h:19:15-19:16  operator  '+' -> (dependent) in=both@block_using_found.h:16:34 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
+block_using_found.h:19:15-19:16  operator  '+' -> (builtin) spec=both<int>@block_using_found.h:16:34 how=builtin routes=none
+block_using_found.h:22:41-22:42  type  'T' -> T@block_using_found.h:22:17 in=t@block_using_found.h:22:43
+block_using_found.h:23:9-23:10  nns  'd' -> d@block_using_found.h:1:11 in=o@block_using_found.h:23:12 routes=ord(::->d@block_using_found.h:1:11)
+block_using_found.h:23:12-23:13  using-decl  'o' -> d::o@block_using_found.h:4:15 q=block_using_found.h:23:9 in=o@block_using_found.h:23:12 routes=qual(d@block_using_found.h:1:11->d::o@block_using_found.h:4:15)
+block_using_found.h:25:10-25:11  expr  'o' -> (dependent) in=beside@block_using_found.h:22:34 def=2
+block_using_found.h:25:10-25:11  expr  'o' def=d::o@block_using_found.h:4:15 found=o@block_using_found.h:23:12
+block_using_found.h:25:10-25:11  expr  'o' def=beside(type-parameter-0-0)::o@block_using_found.h:24:7
+block_using_found.h:25:10-25:11  expr  'o' -> d::o@block_using_found.h:4:15 found=o@block_using_found.h:23:12 spec=beside<int>@block_using_found.h:22:34 routes=ord(beside@block_using_found.h:22:34->o@block_using_found.h:23:12)
+block_using_found.h:25:12-25:13  expr  't' -> t@block_using_found.h:22:43 in=beside@block_using_found.h:22:34
+block_using_found.h:28:41-28:42  type  'T' -> T@block_using_found.h:28:17 in=t@block_using_found.h:28:43
+block_using_found.h:29:9-29:10  nns  'd' -> d@block_using_found.h:1:11 in=g@block_using_found.h:29:12 routes=ord(::->d@block_using_found.h:1:11)
+block_using_found.h:29:12-29:13  using-decl  'g' -> d::g@block_using_found.h:2:34 q=block_using_found.h:29:9 in=g@block_using_found.h:29:12 routes=qual(d@block_using_found.h:1:11->d::g@block_using_found.h:2:34)
+block_using_found.h:31:11-31:12  nns  'k' -> k@block_using_found.h:7:11 in=g@block_using_found.h:31:14 routes=ord(::->k@block_using_found.h:7:11)
+block_using_found.h:31:14-31:15  using-decl  'g' -> k::g@block_using_found.h:8:34 q=block_using_found.h:31:11 in=g@block_using_found.h:31:14 routes=qual(k@block_using_found.h:7:11->k::g@block_using_found.h:8:34)
+block_using_found.h:32:12-32:13  expr  'g' -> (dependent) in=nested@block_using_found.h:28:34 def=1+adl
+block_using_found.h:32:12-32:13  expr  'g' def=k::g@block_using_found.h:8:34 found=g@block_using_found.h:31:14
+block_using_found.h:32:12-32:13  expr  'g' -> k::g<int>@block_using_found.h:8:34 found=g@block_using_found.h:31:14 spec=nested<int>@block_using_found.h:28:34 adl-ns= routes=ord(nested@block_using_found.h:28:34->g@block_using_found.h:31:14)
+block_using_found.h:32:14-32:15  expr  't' -> t@block_using_found.h:28:43 in=nested@block_using_found.h:28:34
+block_using_found.h:32:17-32:18  expr  't' -> t@block_using_found.h:28:43 in=nested@block_using_found.h:28:34
+block_using_found.h:36:41-36:42  type  'T' -> T@block_using_found.h:36:17 in=t@block_using_found.h:36:43
+block_using_found.h:37:9-37:10  nns  'd' -> d@block_using_found.h:1:11 in=g@block_using_found.h:37:12 routes=ord(::->d@block_using_found.h:1:11)
+block_using_found.h:37:12-37:13  using-decl  'g' -> d::g@block_using_found.h:2:34 q=block_using_found.h:37:9 in=g@block_using_found.h:37:12 routes=qual(d@block_using_found.h:1:11->d::g@block_using_found.h:2:34)
+block_using_found.h:38:23-38:24  expr  'g' -> (dependent) in=lambda(type-parameter-0-0)::(lambda)::operator()@block_using_found.h:38:10 def=1+adl
+block_using_found.h:38:23-38:24  expr  'g' def=d::g@block_using_found.h:2:34 found=g@block_using_found.h:37:12
+block_using_found.h:38:23-38:24  expr  'g' -> d::g<int>@block_using_found.h:2:34 found=g@block_using_found.h:37:12 spec=lambda<int>@block_using_found.h:36:34 adl-ns= routes=ord(lambda@block_using_found.h:36:34->g@block_using_found.h:37:12)
+block_using_found.h:38:25-38:26  expr  't' -> t@block_using_found.h:36:43 in=lambda(type-parameter-0-0)::(lambda)::operator()@block_using_found.h:38:10
+block_using_found.h:38:30-38:31  operator  '(' -> (dependent) close=block_using_found.h:38:31 in=lambda@block_using_found.h:36:34 search=operator():per-instantiation(member,conversions)
+block_using_found.h:38:30-38:31  operator  '(' -> lambda(int)::(lambda)::operator()@block_using_found.h:38:10 spec=lambda<int>@block_using_found.h:36:34 how=member routes=none search=operator():member+conversions
+block_using_found.h:41:42-41:43  type  'T' -> T@block_using_found.h:41:17 in=t@block_using_found.h:41:44
+block_using_found.h:42:9-42:10  nns  'd' -> d@block_using_found.h:1:11 in=g@block_using_found.h:42:12 routes=ord(::->d@block_using_found.h:1:11)
+block_using_found.h:42:12-42:13  using-decl  'g' -> d::g@block_using_found.h:2:34 q=block_using_found.h:42:9 in=g@block_using_found.h:42:12 routes=qual(d@block_using_found.h:1:11->d::g@block_using_found.h:2:34)
+block_using_found.h:44:11-44:12  nns  'd' -> d@block_using_found.h:1:11 in=(lambda at block_using_found.h:43:10)::h@block_using_found.h:44:14 routes=ord(::->d@block_using_found.h:1:11)
+block_using_found.h:44:14-44:15  using-decl  'h' -> d::h@block_using_found.h:3:34 q=block_using_found.h:44:11 in=(lambda at block_using_found.h:43:10)::h@block_using_found.h:44:14 routes=qual(d@block_using_found.h:1:11->d::h@block_using_found.h:3:34)
+block_using_found.h:45:32-45:33  expr  'g' -> (dependent) in=generic(type-parameter-0-0)::(lambda)::operator()(type-parameter-1-0)::(lambda)::operator()@block_using_found.h:45:12 def=1+adl
+block_using_found.h:45:32-45:33  expr  'g' def=d::g@block_using_found.h:2:34 found=g@block_using_found.h:42:12
+block_using_found.h:45:32-45:33  expr  'g' -> d::g<int>@block_using_found.h:2:34 found=g@block_using_found.h:42:12 spec=generic(int)::(lambda)::operator()(int)::(lambda)::operator()<int>@block_using_found.h:45:12 adl-ns= routes=ord(generic@block_using_found.h:41:34->g@block_using_found.h:42:12)
+block_using_found.h:45:34-45:35  expr  'y' -> y@block_using_found.h:45:20 in=generic(type-parameter-0-0)::(lambda)::operator()(type-parameter-1-0)::(lambda)::operator()@block_using_found.h:45:12
+block_using_found.h:45:39-45:40  expr  'h' -> (dependent) in=generic(type-parameter-0-0)::(lambda)::operator()(type-parameter-1-0)::(lambda)::operator()@block_using_found.h:45:12 def=1+adl
+block_using_found.h:45:39-45:40  expr  'h' def=d::h@block_using_found.h:3:34 found=(lambda at block_using_found.h:43:10)::h@block_using_found.h:44:14
+block_using_found.h:45:39-45:40  expr  'h' -> d::h<int>@block_using_found.h:3:34 found=(lambda at block_using_found.h:43:10)::h@block_using_found.h:44:14 spec=generic(int)::(lambda)::operator()(int)::(lambda)::operator()<int>@block_using_found.h:45:12 adl-ns= routes=ord(generic(type-parameter-0-0)::(lambda)::operator()@block_using_found.h:43:10->(lambda at block_using_found.h:43:10)::h@block_using_found.h:44:14)
+block_using_found.h:45:41-45:42  expr  'y' -> y@block_using_found.h:45:20 in=generic(type-parameter-0-0)::(lambda)::operator()(type-parameter-1-0)::(lambda)::operator()@block_using_found.h:45:12
+block_using_found.h:45:37-45:38  operator  '+' -> (dependent) in=generic(type-parameter-0-0)::(lambda)::operator()(type-parameter-1-0)::(lambda)::operator()@block_using_found.h:45:12 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
+block_using_found.h:45:37-45:38  operator  '+' -> (builtin) spec=generic(int)::(lambda)::operator()(int)::(lambda)::operator()<int>@block_using_found.h:45:12 how=builtin routes=none
+block_using_found.h:45:47-45:48  expr  'x' -> x@block_using_found.h:43:18 in=generic(type-parameter-0-0)::(lambda)::operator()@block_using_found.h:43:10
+block_using_found.h:45:46-45:47  operator  '(' -> (dependent) close=block_using_found.h:45:48 in=generic(type-parameter-0-0)::(lambda)::operator()@block_using_found.h:43:10 search=operator():per-instantiation(member,conversions)
+block_using_found.h:45:46-45:47  operator  '(' -> generic(int)::(lambda)::operator()(int)::(lambda)::operator()<int>@block_using_found.h:45:12 found=generic(int)::(lambda)::operator()(int)::(lambda)::operator()@block_using_found.h:45:12 spec=generic(int)::(lambda)::operator()<int>@block_using_found.h:43:10 how=member routes=none search=operator():member+conversions
+block_using_found.h:46:5-46:6  expr  't' -> t@block_using_found.h:41:44 in=generic@block_using_found.h:41:34
+block_using_found.h:46:4-46:5  operator  '(' -> (dependent) close=block_using_found.h:46:6 in=generic@block_using_found.h:41:34 search=operator():per-instantiation(member,conversions)
+block_using_found.h:46:4-46:5  operator  '(' -> generic(int)::(lambda)::operator()<int>@block_using_found.h:43:10 found=generic(int)::(lambda)::operator()@block_using_found.h:43:10 spec=generic<int>@block_using_found.h:41:34 how=member routes=none search=operator():member+conversions
+block_using_found.h:49:47-49:48  type  'T' -> T@block_using_found.h:49:17 in=t@block_using_found.h:49:49
+block_using_found.h:50:9-50:10  nns  'd' -> d@block_using_found.h:1:11 in=g@block_using_found.h:50:12 routes=ord(::->d@block_using_found.h:1:11)
+block_using_found.h:50:12-50:13  using-decl  'g' -> d::g@block_using_found.h:2:34 q=block_using_found.h:50:9 in=g@block_using_found.h:50:12 routes=qual(d@block_using_found.h:1:11->d::g@block_using_found.h:2:34)
+block_using_found.h:51:21-51:22  expr  'g' -> (dependent) in=constrained@block_using_found.h:49:35 def=1+adl
+block_using_found.h:51:21-51:22  expr  'g' def=d::g@block_using_found.h:2:34 found=g@block_using_found.h:50:12
+block_using_found.h:51:21-51:22  expr  'g' -> d::g<int>@block_using_found.h:2:34 found=g@block_using_found.h:50:12 spec=constrained<int>@block_using_found.h:49:35 adl-ns= routes=ord(constrained@block_using_found.h:49:35->g@block_using_found.h:50:12)
+block_using_found.h:51:23-51:24  expr  't' -> t@block_using_found.h:49:49 in=constrained@block_using_found.h:49:35
+block_using_found.h:54:41-54:42  type  'T' -> T@block_using_found.h:54:17 in=t@block_using_found.h:54:43
+block_using_found.h:55:24-55:25  type  'T' -> T@block_using_found.h:54:17 in=branch@block_using_found.h:54:34
+block_using_found.h:56:11-56:12  nns  'd' -> d@block_using_found.h:1:11 in=g@block_using_found.h:56:14 routes=ord(::->d@block_using_found.h:1:11)
+block_using_found.h:56:14-56:15  using-decl  'g' -> d::g@block_using_found.h:2:34 q=block_using_found.h:56:11 in=g@block_using_found.h:56:14 routes=qual(d@block_using_found.h:1:11->d::g@block_using_found.h:2:34)
+block_using_found.h:57:12-57:13  expr  'g' -> (dependent) in=branch@block_using_found.h:54:34 def=1+adl
+block_using_found.h:57:12-57:13  expr  'g' def=d::g@block_using_found.h:2:34 found=g@block_using_found.h:56:14
+block_using_found.h:57:12-57:13  expr  'g' -> d::g<int>@block_using_found.h:2:34 found=g@block_using_found.h:56:14 spec=branch<int>@block_using_found.h:54:34 adl-ns= routes=ord(branch@block_using_found.h:54:34->g@block_using_found.h:56:14)
+block_using_found.h:57:14-57:15  expr  't' -> t@block_using_found.h:54:43 in=branch@block_using_found.h:54:34
+block_using_found.h:59:11-59:12  nns  'd' -> d@block_using_found.h:1:11 in=h@block_using_found.h:59:14 routes=ord(::->d@block_using_found.h:1:11)
+block_using_found.h:59:14-59:15  using-decl  'h' -> d::h@block_using_found.h:3:34 q=block_using_found.h:59:11 in=h@block_using_found.h:59:14 routes=qual(d@block_using_found.h:1:11->d::h@block_using_found.h:3:34)
+block_using_found.h:60:12-60:13  expr  'h' -> (dependent) in=branch@block_using_found.h:54:34 def=1+adl
+block_using_found.h:60:12-60:13  expr  'h' def=d::h@block_using_found.h:3:34 found=h@block_using_found.h:59:14
+block_using_found.h:60:12-60:13  expr  'h' -> d::h<char>@block_using_found.h:3:34 found=h@block_using_found.h:59:14 spec=branch<char>@block_using_found.h:54:34 adl-ns= routes=ord(branch@block_using_found.h:54:34->h@block_using_found.h:59:14)
+block_using_found.h:60:14-60:15  expr  't' -> t@block_using_found.h:54:43 in=branch@block_using_found.h:54:34
+block_using_found.h:64:46-64:47  type  'T' -> T@block_using_found.h:64:17 in=t@block_using_found.h:64:48
+block_using_found.h:65:14-65:15  nns  'd' -> d@block_using_found.h:1:11 in=E@block_using_found.h:65:17 routes=ord(::->d@block_using_found.h:1:11)
+block_using_found.h:65:17-65:18  using-decl  'E' -> d::E@block_using_found.h:5:12 q=block_using_found.h:65:14 in=E@block_using_found.h:65:17 routes=qual(d@block_using_found.h:1:11->d::E@block_using_found.h:5:12)
+block_using_found.h:66:9-66:10  nns  'd' -> d@block_using_found.h:1:11 in=g@block_using_found.h:66:12 routes=ord(::->d@block_using_found.h:1:11)
+block_using_found.h:66:12-66:13  using-decl  'g' -> d::g@block_using_found.h:2:34 q=block_using_found.h:66:9 in=g@block_using_found.h:66:12 routes=qual(d@block_using_found.h:1:11->d::g@block_using_found.h:2:34)
+block_using_found.h:67:10-67:11  expr  'g' -> d::g<E>@block_using_found.h:2:34 found=g@block_using_found.h:66:12 in=enumerators@block_using_found.h:64:34 how=both adl-ns=d@block_using_found.h:1:11 adl-enum=d::E@block_using_found.h:5:12 adl-bring=d@block_using_found.h:1:11<-d::E@block_using_found.h:5:12 routes=ord(enumerators@block_using_found.h:64:34->g@block_using_found.h:66:12),adl-ns(d@block_using_found.h:1:11->d::g@block_using_found.h:2:34)
+block_using_found.h:67:12-67:13  expr  'a' -> d::E::a@block_using_found.h:5:16 found=a@block_using_found.h:65:17 in=enumerators@block_using_found.h:64:34 routes=ord(enumerators@block_using_found.h:64:34->a@block_using_found.h:65:17)
+block_using_found.h:67:17-67:18  expr  'g' -> (dependent) in=enumerators@block_using_found.h:64:34 def=1+adl
+block_using_found.h:67:17-67:18  expr  'g' def=d::g@block_using_found.h:2:34 found=g@block_using_found.h:66:12
+block_using_found.h:67:17-67:18  expr  'g' -> d::g<int>@block_using_found.h:2:34 found=g@block_using_found.h:66:12 spec=enumerators<int>@block_using_found.h:64:34 adl-ns= routes=ord(enumerators@block_using_found.h:64:34->g@block_using_found.h:66:12)
+block_using_found.h:67:19-67:20  expr  't' -> t@block_using_found.h:64:48 in=enumerators@block_using_found.h:64:34
+block_using_found.h:67:15-67:16  operator  '+' -> (dependent) in=enumerators@block_using_found.h:64:34 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
+block_using_found.h:67:15-67:16  operator  '+' -> (builtin) spec=enumerators<int>@block_using_found.h:64:34 how=builtin routes=none
+block_using_found.h:70:44-70:45  type  'T' -> T@block_using_found.h:70:17 in=t@block_using_found.h:70:46
+block_using_found.h:71:19-71:20  using-directive  'd' -> d@block_using_found.h:1:11 in=using-directive@block_using_found.h:71:3 routes=ord(::->d@block_using_found.h:1:11)
+block_using_found.h:72:10-72:11  expr  'h' -> (dependent) in=directive@block_using_found.h:70:34 def=1+adl
+block_using_found.h:72:10-72:11  expr  'h' def=d::h@block_using_found.h:3:34 udir=d@block_using_found.h:71:3
+block_using_found.h:72:10-72:11  expr  'h' -> d::h<int>@block_using_found.h:3:34 found=d::h@block_using_found.h:3:34 spec=directive<int>@block_using_found.h:70:34 udir=d@block_using_found.h:71:3 adl-ns= routes=ord(::,udir=d@block_using_found.h:71:3->d::h@block_using_found.h:3:34)
+block_using_found.h:72:12-72:13  expr  't' -> t@block_using_found.h:70:46 in=directive@block_using_found.h:70:34
+block_using_found.h:75:40-75:41  type  'T' -> T@block_using_found.h:75:17 in=t@block_using_found.h:75:42
+block_using_found.h:76:9-76:10  nns  'd' -> d@block_using_found.h:1:11 in=g@block_using_found.h:76:12 routes=ord(::->d@block_using_found.h:1:11)
+block_using_found.h:76:12-76:13  using-decl  'g' -> d::g@block_using_found.h:2:34 q=block_using_found.h:76:9 in=g@block_using_found.h:76:12 routes=qual(d@block_using_found.h:1:11->d::g@block_using_found.h:2:34)
+block_using_found.h:78:28-78:29  type  'T' -> T@block_using_found.h:75:17 in=x@block_using_found.h:78:30
+block_using_found.h:79:34-79:35  expr  'g' -> (dependent) in=local(type-parameter-0-0)::L::f(type-parameter-0-0)::(lambda)::operator()@block_using_found.h:79:14 def=1+adl
+block_using_found.h:79:34-79:35  expr  'g' def=d::g@block_using_found.h:2:34 found=g@block_using_found.h:76:12
+block_using_found.h:79:34-79:35  expr  'g' -> d::g<int>@block_using_found.h:2:34 found=g@block_using_found.h:76:12 spec=local(int)::L::f(int)::(lambda)::operator()<int>@block_using_found.h:79:14 adl-ns= routes=ord(local@block_using_found.h:75:34->g@block_using_found.h:76:12)
+block_using_found.h:79:36-79:37  expr  'y' -> y@block_using_found.h:79:22 in=local(type-parameter-0-0)::L::f(type-parameter-0-0)::(lambda)::operator()@block_using_found.h:79:14
+block_using_found.h:79:42-79:43  expr  'x' -> x@block_using_found.h:78:30 in=local(type-parameter-0-0)::L::f@block_using_found.h:78:26
+block_using_found.h:79:41-79:42  operator  '(' -> (dependent) close=block_using_found.h:79:43 in=local(type-parameter-0-0)::L::f@block_using_found.h:78:26 search=operator():per-instantiation(member,conversions)
+block_using_found.h:79:41-79:42  operator  '(' -> local(int)::L::f(int)::(lambda)::operator()<int>@block_using_found.h:79:14 found=local(int)::L::f(int)::(lambda)::operator()@block_using_found.h:79:14 spec=local(int)::L::f@block_using_found.h:78:26 how=member routes=none search=operator():member+conversions
+block_using_found.h:82:10-82:11  nns  'L' -> L@block_using_found.h:77:10 in=local@block_using_found.h:75:34
+block_using_found.h:82:13-82:14  expr  'f' -> local(type-parameter-0-0)::L::f@block_using_found.h:78:26 q=block_using_found.h:82:10 in=local@block_using_found.h:75:34 would-be-dep
+block_using_found.h:82:15-82:16  expr  't' -> t@block_using_found.h:75:42 in=local@block_using_found.h:75:34
+block_using_found.h:86:38-86:39  type  'U' -> U@block_using_found.h:86:19 in=u@block_using_found.h:86:40
+block_using_found.h:87:11-87:12  nns  'd' -> d@block_using_found.h:1:11 in=C::g@block_using_found.h:87:14 routes=ord(::->d@block_using_found.h:1:11)
+block_using_found.h:87:14-87:15  using-decl  'g' -> d::g@block_using_found.h:2:34 q=block_using_found.h:87:11 in=C::g@block_using_found.h:87:14 routes=qual(d@block_using_found.h:1:11->d::g@block_using_found.h:2:34)
+block_using_found.h:88:12-88:13  expr  'g' -> (dependent) in=C::m@block_using_found.h:86:36 def=1+adl
+block_using_found.h:88:12-88:13  expr  'g' def=d::g@block_using_found.h:2:34 found=C::g@block_using_found.h:87:14
+block_using_found.h:88:12-88:13  expr  'g' -> d::g<int>@block_using_found.h:2:34 found=C<int>::g@block_using_found.h:87:14 spec=C<int>::m<int>@block_using_found.h:86:36 adl-ns= routes=ord(C::m@block_using_found.h:86:36->C::g@block_using_found.h:87:14)
+block_using_found.h:88:14-88:15  expr  'u' -> u@block_using_found.h:86:40 in=C::m@block_using_found.h:86:36
+13:15-13:20  expr  'plain' -> plain<int>@block_using_found.h:11:34 found=plain@block_using_found.h:11:34 in=static_assert@13:1 adl-ns= routes=ord(::->plain@block_using_found.h:11:34)
+13:32-13:36  expr  'both' -> both<int>@block_using_found.h:16:34 found=both@block_using_found.h:16:34 in=static_assert@13:1 adl-ns= routes=ord(::->both@block_using_found.h:16:34)
+13:48-13:54  expr  'beside' -> beside<int>@block_using_found.h:22:34 found=beside@block_using_found.h:22:34 in=static_assert@13:1 adl-ns= routes=ord(::->beside@block_using_found.h:22:34)
+14:15-14:21  expr  'nested' -> nested<int>@block_using_found.h:28:34 found=nested@block_using_found.h:28:34 in=static_assert@14:1 adl-ns= routes=ord(::->nested@block_using_found.h:28:34)
+14:33-14:39  expr  'lambda' -> lambda<int>@block_using_found.h:36:34 found=lambda@block_using_found.h:36:34 in=static_assert@14:1 adl-ns= routes=ord(::->lambda@block_using_found.h:36:34)
+14:51-14:58  expr  'generic' -> generic<int>@block_using_found.h:41:34 found=generic@block_using_found.h:41:34 in=static_assert@14:1 adl-ns= routes=ord(::->generic@block_using_found.h:41:34)
+15:15-15:26  expr  'constrained' -> constrained<int>@block_using_found.h:49:35 found=constrained@block_using_found.h:49:35 in=static_assert@15:1 adl-ns= routes=ord(::->constrained@block_using_found.h:49:35)
+15:33-15:39  expr  'branch' -> branch<int>@block_using_found.h:54:34 found=branch@block_using_found.h:54:34 in=static_assert@15:1 adl-ns= routes=ord(::->branch@block_using_found.h:54:34)
+15:51-15:57  expr  'branch' -> branch<char>@block_using_found.h:54:34 found=branch@block_using_found.h:54:34 in=static_assert@15:1 adl-ns= routes=ord(::->branch@block_using_found.h:54:34)
+16:15-16:26  expr  'enumerators' -> enumerators<int>@block_using_found.h:64:34 found=enumerators@block_using_found.h:64:34 in=static_assert@16:1 adl-ns= routes=ord(::->enumerators@block_using_found.h:64:34)
+16:38-16:47  expr  'directive' -> directive<int>@block_using_found.h:70:34 found=directive@block_using_found.h:70:34 in=static_assert@16:1 adl-ns= routes=ord(::->directive@block_using_found.h:70:34)
+17:15-17:20  expr  'local' -> local<int>@block_using_found.h:75:34 found=local@block_using_found.h:75:34 in=static_assert@17:1 adl-ns= routes=ord(::->local@block_using_found.h:75:34)
+17:32-17:33  template  'C' -> C@block_using_found.h:85:27 in=static_assert@17:1 routes=ord(::->C@block_using_found.h:85:27)
+17:41-17:42  member  'm' -> C<int>::m<int>@block_using_found.h:86:36 found=C<int>::m@block_using_found.h:86:36 in=static_assert@17:1
+token-less  block_using_found.h:55:29  builtin-conversion -> (builtin) in=branch@block_using_found.h:54:34 how=builtin

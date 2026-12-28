@@ -64,6 +64,10 @@ map CallExpr UserDefinedLiteral,CXXOperatorCallExpr
 # as an unresolved construction.
 map CXXTemporaryObjectExpr CXXFunctionalCastExpr,CompoundLiteralExpr
 map CXXFunctionalCastExpr CXXTemporaryObjectExpr
+# In a pack expansion kiln keeps the construction unresolved where clang
+# already sees a cast to long (temp.alias/inst-dependent-value-pack-run.cpp):
+# Ct<__is_same(V<decltype(T::x)>, void), long, char>(1)
+map CXXUnresolvedConstructExpr CXXFunctionalCastExpr
 map CXXScalarValueInitExpr CXXUnresolvedConstructExpr
 # A coroutine template pattern keeps its `co_await` dependent in kiln
 # until instantiation (spec/sema.md coroutines); clang builds the full

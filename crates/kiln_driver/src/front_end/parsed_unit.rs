@@ -41,6 +41,7 @@ pub struct ParsedUnit<'u, 'sm> {
     pub(super) error_diags: &'u [(Option<DiagId>, String)],
     pub(super) args: &'u Args,
     pub(super) search_identity: &'u str,
+    pub(super) gcc: &'u crate::gcc_selection::GccSelection,
     pub(super) end: &'u UnitEnd,
 }
 
@@ -75,13 +76,14 @@ impl<'sm> ParsedUnit<'_, 'sm> {
             error_diags: self.error_diags,
             args: self.args,
             search_identity: self.search_identity,
+            gcc: self.gcc,
             unit_end: self.end,
         }
     }
 
     /// Decides how every variable of static or thread storage duration is
     /// initialized and destroyed, and in which order those that need code
-    /// start (spec/ast.md §25.7).
+    /// start (spec/ast.md §25.8).
     ///
     /// The facts are those of [the option], recorded by the same code. With
     /// the option on they are recorded already, and nothing is evaluated

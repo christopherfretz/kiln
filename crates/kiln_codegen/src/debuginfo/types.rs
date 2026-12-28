@@ -810,7 +810,7 @@ impl<'a> Cg<'a> {
     /// (and is not explicitly specialized).
     fn di_explicit_member_definition(&self, def: DeclId) -> bool {
         let ast = self.ast;
-        ast.decls.members(def).any(|m| {
+        ast.own_members(def).any(|m| {
             ast.decls.get(m).kind().is_function()
                 && ast.instantiated_from(m).is_some_and(|p| {
                     !ast.decls.get(p).has(DeclFlags::IMPLICIT) && ast.definition(p) == Some(p)
@@ -1014,7 +1014,7 @@ impl<'a> Cg<'a> {
             }
         }
         // Member functions (clang `CollectCXXMemberFunctions`).
-        let members: Vec<DeclId> = ast.decls.members(def).collect();
+        let members: Vec<DeclId> = ast.own_members(def).collect();
         for m in members {
             let n = ast.decls.get(m);
             let k = n.kind();
@@ -1176,11 +1176,15 @@ impl<'a> Cg<'a> {
             .n("scope", Some(rec))
             .n("file", Some(file));
         f = f.u("line", u64::from(line)).flags("flags", &fl);
-        let c =
-            ast.decls.var(first).filter(|d| d.init.is_some()).and_then(|d| match d.eval.state() {
-                VarEvalState::Value(cv) => self.di_int(cv),
+        // The value a check evaluated, or the one recorded with the
+        // static-initialization facts (spec/ast.md §25.2), as clang has it
+        // from its own evaluation of the initializer.
+        let c = ast.decls.var(first).filter(|d| d.init.is_some()).and_then(|_| {
+            match ast.var_eval_state(first) {
+                Some(VarEvalState::Value(cv)) => self.di_int(cv),
                 _ => None,
-            });
+            }
+        });
         if let Some(c) = c {
             f = f.raw("extraData", Self::di_int_raw(c));
         }

@@ -504,7 +504,7 @@ impl Sema<'_, '_> {
         // Not in an unevaluated operand, nor (C99 6.5.3.2p3) as the
         // operand of `&` (clang `CheckIndirectionOperand`, WP-1312).
         let quiet =
-            self.unevaluated > 0 || (self.deref_after_amp && self.c_at_least(kiln_lex::CStd::C99));
+            self.in_unevaluated() || (self.deref_after_amp && self.c_at_least(kiln_lex::CStd::C99));
         if !quiet {
             let msg = self.diag(DiagId::sema_c_void_ptr_dereference, loc).arg(self.ty_arg(pt));
             self.emit(msg.range(self.expr_range(x)));

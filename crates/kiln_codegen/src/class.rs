@@ -165,7 +165,7 @@ impl Cg<'_> {
     }
 
     /// [`Emit::is_no_destroy`](kiln_abi::emission::Emit::is_no_destroy)
-    /// (spec/ast.md §25.7).
+    /// (spec/ast.md §25.8).
     pub(crate) fn is_no_destroy(&self, d: DeclId) -> bool {
         self.em().is_no_destroy(d, self.opts.static_destructors)
     }

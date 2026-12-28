@@ -24,6 +24,7 @@ pub mod odr_verify;
 pub mod startup;
 mod swift;
 pub mod target;
+pub mod unit_symbols;
 pub mod vtable;
 #[allow(clippy::unreadable_literal, reason = "feature masks as clang's tables write them")]
 pub mod x86_fmv;
@@ -35,6 +36,7 @@ pub use dump::{
 };
 pub use layout::{
     LayoutCache, Layouter, MAX_SUBOBJECTS, TypeLayout, array_layout, ensure_layout,
+    member_type_size,
     padding::{MAX_PADDING_MASK_BYTES, padding_mask},
     record_layout, subobjects, type_size_align,
 };
