@@ -756,18 +756,26 @@ static_assert(a);
 static_assert(!a);
 #endif
 ";
-    for body in [
-        "requires(U &u) { static_cast<U &>(u); }",
-        "requires(U &u) { static_cast<U &&>(u); }",
-        "requires(U (&a)[2]) { static_cast<U (&)[2]>(a); }",
+    let forward = "requires(U &&u) { static_cast<U &&>(u); }";
+    for (arg, body) in [
+        ("X<int>", "requires(U &u) { static_cast<U &>(u); }"),
+        ("X<int>", "requires(U &u) { static_cast<U &&>(u); }"),
+        ("X<int>", "requires(U (&a)[2]) { static_cast<U (&)[2]>(a); }"),
+        ("X<int> &", forward),
+        ("X<int> &&", forward),
+        ("X<int> (&)[2]", forward),
     ] {
         let found = certified_in_any_order(
             "completion-accounts-own-cast",
-            &SOURCE.replace("BODY", body),
+            &SOURCE.replace("BODY", body).replace("X<int>", arg),
             &["sat:One", "sat:A"],
         );
-        let expected = ["sat:One<X<int>>", "sat:A<X<int>, Tag1>", "sat:A2<X<int>, Tag1>"];
-        assert_eq!(found, expected.map(|key| (key.to_owned(), false)).into(), "{body}");
+        let expected = [
+            format!("sat:One<{arg}>"),
+            format!("sat:A<{arg}, Tag1>"),
+            format!("sat:A2<{arg}, Tag1>"),
+        ];
+        assert_eq!(found, expected.map(|key| (key, false)).into(), "{body} with {arg}");
     }
 }
 

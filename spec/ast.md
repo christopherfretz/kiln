@@ -22159,8 +22159,10 @@ no key when it names nothing.
   to the operand's own type (`static_cast<T &&>(x)`) selects nothing only if the
   operand's type after substitution cannot require completing a class made
   from a template. A specialization, a member class of one and an array of
-  either count even through a reference. A class written outside templates,
-  a pointer and a number stay exempt for this binding. A cast between
+  either count even through a reference. A pointer, a number and a closed
+  class stay exempt for this binding. A class written outside templates
+  still counts if it has a specialization as a base or member, or if a
+  member function names one ("Closed types" below). A cast between
   pointers still counts. Every other trait, a lambda, a statement expression
   and any kind of expression added later count
   as selecting. So `requires (sizeof(x) == 4)` gives no key for `int` and

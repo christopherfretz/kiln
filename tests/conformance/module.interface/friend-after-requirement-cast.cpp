@@ -1,7 +1,7 @@
 // [module.interface], [temp.inst]. The cast first instantiates X<int, 1>.
 //@ expect: compile-ok
 //@ std: c++20
-//@ xfail(kiln): WP-6353 follow-up, the friend of Tag<1> is diagnosed as an exported redeclaration of flag with module linkage
+//@ xfail(kiln): WP-6408, the friend of Tag<1> is diagnosed as an exported redeclaration of flag with module linkage
 //@ args: -x c++-module
 export module m;
 export template <int N> struct Tag { friend auto flag(Tag); };
