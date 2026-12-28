@@ -19,12 +19,12 @@ unrecorded-selection = 143
 [libstdcxx-cxx20]
 unswept:spec-replay = 17
 unswept:hook = 2
-unrecorded-selection = 548
+unrecorded-selection = 552
 
 [libstdcxx-cxx23]
 unswept:spec-replay = 17
 unswept:hook = 2
-unrecorded-selection = 582
+unrecorded-selection = 586
 
 [llvm-support-cxx17]
 unswept:spec-replay = 1011
