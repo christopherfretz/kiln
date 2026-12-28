@@ -3827,11 +3827,15 @@ reports a dropped statement, part or declaration lookup.
   `sizeof(({ struct L { int m(int i = G<&v<4>>::get()); }; 1; }))`, used or not;
   (3) in clang 22, the operand makes an object with such a member initializer
   that materializes a temporary,
-  `sizeof(({ struct L { int m = A<&v<4>>{}.x; }; L{}.m; }))`. The functions that
-  a lambda's default argument calls are not covered: in
-  two forms they start a variable that clang 22 does not
-  (`temp.inst/operand-default-argument-call-*-run.cpp`; WP-5594 cures it). A
-  template head alone is no definition:
+  `sizeof(({ struct L { int m = A<&v<4>>{}.x; }; L{}.m; }))`. For a generic lambda called in a
+  discarded statement, a function called by its default argument starts
+  its variable at level 19 only, also when the closure type is formed in
+  `decltype` (`temp.inst/operand-default-argument-call-discarded-run.cpp`,
+  WP-5852). In a plain lambda inside `sizeof(decltype(...))` in a generic
+  lambda's default argument, the inner default argument's call still starts
+  its variable at both levels. Only clang 19 starts it
+  (`temp.inst/operand-default-argument-call-generic-lambda-run.cpp`, WP-5594).
+  A template head alone is no definition:
   `template <class T> concept C = sizeof([](int i = A<&v<4>>{}.x) {}) > 0;`
   starts `v<4>`. And a warning about run-time behavior is dropped for a generic
   lambda and in a template (`operand_default_arg_quiet`,

@@ -1,10 +1,9 @@
-// [temp.inst]/12, [stmt.if]/2, [basic.def.odr]/8 (WP-6464): `f<4>()` is called in the default
-// argument of a generic lambda whose closure type is called in a discarded statement. kiln starts
-// `v<4>` once, as clang 19 and GCC 13, 14 and 16 do; clang 22 starts nothing. The same lambda in no
-// operand starts it too (docs/status/deviations.md).
+// [temp.inst]/12, [stmt.if]/2, [basic.def.odr]/8 (WP-6464, WP-5852).
+// The generic lambda's default argument belongs to the discarded call,
+// even when the closure type is formed in decltype. At level 22 nothing
+// starts. Level 19 and GCC start v<4> once.
 //@ expect: run
 //@ std: c++20
-//@ skip(clang): clang 22 starts nothing, clang 19 starts it
 int started;
 int start(int i) {
   ++started;
@@ -18,4 +17,11 @@ int discarded() {
   }
   return 1;
 }
-int main() { return discarded() != 1 || started != 1; }
+int main() {
+#if defined(__clang__) && __clang_major__ >= 22
+  constexpr int expected = 0;
+#else
+  constexpr int expected = 1;
+#endif
+  return discarded() != 1 || started != expected;
+}
