@@ -88,7 +88,7 @@
 //! | `emitted_failures` | scratch | delta counter of non-captured, non-SFINAE-trapped error/SFINAE-failure diagnostics read only within one `instantiate_alias_template` call (WP-4828) |
 //! | `ctx` | transient | the current declaration context: the translation unit at rest (else the prefix ends inside a namespace or linkage specification) |
 //! | `func`, `fn_saved`, `lambdas`, `lambda_base`, `classes`, `suspended_classes`, `defining`, `suspended_defining`, `enums`, `synth` | transient | the function, lambda, class, enumeration and implicit member being defined |
-//! | `prototype_params`, `declarator_records`, `lexical_owners`, `stmt_tags`, `requires_param_scopes`, `concept_uses`, `nsdmi_this`, `odr_dmi`, `contract_ctx`, `vis_namespaces` | transient | open parameter lists, declarator scopes, open blocks, class bodies and statements and the tags they collect, the concept definition being parsed, default member initializers, contract predicates, namespaces with a visibility attribute |
+//! | `prototype_params`, `declarator_records`, `lexical_owners`, `stmt_tags`, `requires_param_scopes`, `concept_uses`, `nsdmi_this`, `odr_dmi`, `contract_ctx`, `vis_namespaces` | transient | open parameter lists, declarator scopes, open blocks, class bodies and statements and the tags they collect, the concept definition being parsed, default member initializers, contract predicates, open namespaces: those with a visibility attribute, and the variables settled when the outermost one closes; not the needs of instantiated definitions recorded there, which a unit that goes on from the snapshot replaces (spec/ast.md §25.1, WP-5584) |
 //! | `subst_closures` | transient | the closures substituted in the current top-level declaration, emptied at its end (closure owners, WP-2023) |
 //! | `written_tl_claimant` | transient | the instantiated variable whose initializer is being substituted (spec/ast.md §18.15.1, WP-3957) |
 //! | `vararg_copying` | transient | the variadic argument being copied (`Sema::check_variadic_args`) |
@@ -403,6 +403,12 @@ impl<T: AtRest> AtRest for RefCell<T> {
     }
 }
 
+impl AtRest for crate::static_init_facts::OpenNamespaces {
+    fn at_rest(&self) -> bool {
+        self.is_at_rest()
+    }
+}
+
 impl AtRest for crate::deduce::DecltypeCalls {
     fn at_rest(&self) -> bool {
         self.open.is_empty() && !self.in_default_arg
@@ -689,6 +695,7 @@ macro_rules! root_impl {
                 // Replacing `templ` invalidates the trait and body memo generations.
                 self.miss_sets_replaced();
                 self.sync_round_scope();
+                self.note_restored_prefix();
                 // The prefix may have declared some.
                 self.opaque_enum_uses.declared = true;
                 // The Oven's and these fields' ids index the AST decoded

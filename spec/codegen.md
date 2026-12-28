@@ -49,8 +49,16 @@ panic and never silently wrong IR.
   it yields becomes the static initializer (clang
   `ConstantEmitter::tryEmitPrivateForVarInit`, which emits a non-constant
   initializer it can fold; WP-415): `int g = __builtin_is_constant_evaluated()
-  ? x : 7;` is the global `i32 7` with no dynamic initializer, and a
-  re-folded initializer is never registered for constant destruction.
+  ? x : 7;` is the global `i32 7` with no dynamic initializer. Such a
+  variable is not destroyed as a constant-initialized one: the object is
+  indeterminate ("Constant destruction"), except that a `const` one that is
+  not constant only because of what clang notes (spec/ast.md §25.1) holds
+  the re-folded value.
+  A variable sema evaluated at its declaration and found not constant is
+  not evaluated in a constant context again, whatever is defined after it,
+  and the results are per variable where the instantiations of a template
+  share an initializer (`Folds::get_var`; spec/ast.md §25.1, WP-5584;
+  `tests/codegen/static_init_late_definition.cpp`).
   A vector initializer is re-folded the same way (`tryEmitPrivate`
   evaluates it as an rvalue: `i4 gv = cv;` with `const i4 cv = {..}` is
   a static initializer; WP-453, §7w). An initializer list is re-folded
@@ -106,7 +114,10 @@ panic and never silently wrong IR.
   `static const int c = 5;` stores `5`; WP-162,
   `tests/codegen/nsdmi_static_const_fold.cpp`).
   Non-initializer candidates (a load of a const variable, a builtin
-  call) fold with `Oven::fold_rvalue` (lax mode, WP-165): like clang's
+  call) fold with `Oven::fold_runtime_rvalue`. This is a lax fold
+  (WP-165) that leaves a failed `__builtin_constant_p` trial to the
+  emitter's side-effect check below, even if the operand contains a
+  call in a discarded branch (WP-5584). Like clang's
   `tryEmitAsConstant`, a read of any `const` non-volatile variable with an
   initializer folds, even one not usable in constant expressions (`const
   double`, `const _Atomic(int)`, a `const` array or class element), so a
@@ -135,10 +146,12 @@ panic and never silently wrong IR.
   (WP-467, `tests/conformance/expr.const/constexpr-ref-automatic-run.cpp`).
   An array initializer list (or parenthesized list) of trivially
   copyable elements whose explicit elements are more than 16 bytes is a
-  candidate too, folded with `Oven::fold_rvalue` (clang
+  candidate too, folded with `Oven::fold_runtime_rvalue` (clang
   `AggExprEmitter::EmitArrayInit` trying `tryEmitForInitializer`; WP-1008,
   "Constant emission of initializers" in
-  `spec/landed/codegen/WP-1008.md`). A list nested in an initializer
+  `spec/landed/codegen/WP-1008.md`). A failed `__builtin_constant_p`
+  trial in an element can therefore leave the list for runtime emission
+  and the query for the optimizer (WP-5584). A list nested in an initializer
   that is already folded or tried as a whole, or in a list that folds,
   is not folded again.
   In a default argument or default member initializer, an expression
@@ -148,11 +161,11 @@ panic and never silently wrong IR.
   agree (WP-5556). `Collect` notes these expressions (`Folds::located`,
   by counting the source locations met while it walks the initializer)
   and the uses with source-location values, and each candidate among
-  them is folded once more in each of the uses (`Oven::fold_rvalue_in`,
-  `Folds::uses`). `Cg::folded` reads the value for the use being emitted
-  (`Folds::get_in`); an expression that does not fold there is emitted
-  as code. The value folded where the initializer is written is never
-  taken in a use: at run time the elements of an array of
+  them is folded once more in each of the uses (`Oven::fold_runtime_rvalue`
+  with the use site, `Folds::uses`). `Cg::folded` reads the value for the
+  use being emitted (`Folds::get_in`). An expression that does not fold
+  there is emitted as code. The value folded where the initializer is
+  written is never taken in a use: at run time the elements of an array of
   `source_location`s, and conditions, `&&`, `||`, builtin calls and
   their like, had the position of the initializer. What has one value
   whatever the use stays on `Folds::get`: the constant initializer of a
@@ -4978,6 +4991,10 @@ this check until WP-1568 fixed the Oven;
 `tests/conformance/class.dtor/run-virtual-base-object-destroyed.cpp`).
 `tests/codegen/dtor_constant_destruction.cpp`
 checks every case above against clang on both triples.
+
+Whether a static or thread variable's destruction is constant is decided at
+its declaration, so a destructor defined `constexpr` only later is
+registered (`Ast::is_dtor_final`, spec/ast.md §25.1, WP-5584).
 
 With `-fkiln-static-init-facts` (spec/ast.md §25) sema has recorded,
 for each static or thread variable, the initialization kind and the

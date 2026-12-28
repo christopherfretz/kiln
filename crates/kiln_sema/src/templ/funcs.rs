@@ -228,6 +228,9 @@ impl Sema<'_, '_> {
         // The template's own declaration reads are the specialization's
         // (spec/ast.md §18.14.11, WP-5062).
         self.link_template_extent(tmpl);
+        // Local defaults are substituted with the signature, after the
+        // instantiation has set the caller's statement aside (WP-5852).
+        let discarded = self.default_use_discarded() && self.is_lambda_call_op(pattern);
         self.key_scopes.forming_signatures.push((spec, pattern));
         let r = self.in_inst_context(ctx, |s| {
             s.access_ctx = Some(access);
@@ -235,6 +238,7 @@ impl Sema<'_, '_> {
             let mut sub = Substituter::new(s, &margs);
             sub.entity = Some(spec);
             sub.map_contexts(&pairs);
+            sub.discarded_defaults_of = discarded.then_some(spec);
             sub.param_attrs_from = attrs_from.map(|d| (pattern, d));
             let r = sub.function_spec_signature(pattern, spec);
             if guide {
@@ -1761,6 +1765,7 @@ impl Sema<'_, '_> {
             if self.ast.decls.member_list(lexical).is_some() {
                 self.ast.decls.append_member(lexical, s);
             }
+            self.complete_std_fn_casts(s, name_loc);
             self.instantiate_function_definition(s, name_loc);
             if self.ast.definition(s).is_none() {
                 self.queue_instantiation(s, name_loc);

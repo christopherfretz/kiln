@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use kiln_ast::Ast;
+use kiln_ast::consts::{ConstValue, PtrBase, Scalar};
 use kiln_ast::ids::DeclId;
 use kiln_ast::static_init::{NotEvaluatedWhy, StaticDestruction, StaticInit, StaticInitFact};
 use kiln_driver::front_end::{FrontEndOptions, run_front_end};
@@ -71,6 +72,72 @@ fn facts(src: &str, extra: &[&str]) -> (Scratch, BTreeMap<String, StaticInitFact
     (s, r.value.unwrap())
 }
 
+/// `Ast::static_init_value` answers for a variable whose word is `constant`
+/// and has an initializer to evaluate, and for no other: not for one whose
+/// value the end of the unit would give (`late`, `folded`), nor for a
+/// value that names an automatic object.
+#[test]
+fn value_of_constant_words_only() {
+    let s = Scratch::new("value");
+    let main = s.write(
+        "main.cpp",
+        "constexpr int f();\n\
+         int late = f();\n\
+         inline int t() { static int folded = f(); return folded; }\n\
+         int inst = sizeof(t());\n\
+         int seven = 7; const double half = 0.5; int zero; constinit thread_local long tl = 3;\n\
+         int &ref = seven; struct S { int a; }; S s{4}; S trivial;\n\
+         int run(); int dyn = run();\n\
+         template <class T> struct M { static int member; };\n\
+         template <class T> int M<T>::member = 5;\n\
+         int g() { return t() + M<int>::member; }\n\
+         constexpr int f() { return 9; }\n",
+    );
+    let cl: Vec<String> =
+        ["-fsyntax-only", "-std=c++20", "-w", &main].iter().map(|&a| a.to_owned()).collect();
+    let values = |on: bool| {
+        let mut o = FrontEndOptions::default();
+        o.static_init_facts = on;
+        run_front_end("kiln++", &cl, o, |fe| {
+            let ast = fe.ast;
+            let mut m = BTreeMap::new();
+            for d in ast.decls.ids().filter(|&d| ast.decls.var(d).is_some()) {
+                if let Some(v) = ast.static_init_value(d) {
+                    let text = match ast.consts.get(v) {
+                        ConstValue::Scalar(Scalar::Int { bits, .. }) => bits.words()[0].to_string(),
+                        ConstValue::Scalar(Scalar::Pointer { base: PtrBase::Decl(x), .. }) => {
+                            format!("&{}", ident(ast, x))
+                        }
+                        ConstValue::Scalar(Scalar::Float { .. }) => "float".to_owned(),
+                        ConstValue::Aggregate(_) => "aggregate".to_owned(),
+                        ConstValue::Scalar(_) => "other".to_owned(),
+                    };
+                    m.insert(ident(ast, d).to_owned(), text);
+                }
+            }
+            m
+        })
+        .unwrap()
+        .value
+        .unwrap()
+    };
+    assert!(values(false).is_empty());
+    let got: Vec<(String, String)> = values(true).into_iter().collect();
+    let got: Vec<(&str, &str)> = got.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
+    assert_eq!(
+        got,
+        [
+            ("half", "float"),
+            ("inst", "4"),
+            ("member", "5"),
+            ("ref", "&seven"),
+            ("s", "aggregate"),
+            ("seven", "7"),
+            ("tl", "3"),
+        ]
+    );
+}
+
 /// The IR of `src` with the option off and with it on.
 fn ir_off_on(s: &Scratch, src: &str, extra: &[&str]) -> (String, String) {
     let main = s.write("main.cpp", src);
@@ -97,7 +164,7 @@ fn same_ir(src: &str, extra: &[&str]) -> (Scratch, String) {
 }
 
 fn fact(init: StaticInit, destruction: StaticDestruction) -> StaticInitFact {
-    StaticInitFact { init, destruction: Some(destruction) }
+    StaticInitFact { init, late: false, destruction: Some(destruction) }
 }
 
 use StaticDestruction::{Constant as DConst, Registered, Trivial};
@@ -111,11 +178,9 @@ fn check(src: &str, extra: &[&str], want: &[(&str, StaticInitFact)]) -> (Scratch
     same_ir(src, extra)
 }
 
-/// With `-g` a static data member that is not `const` has its constant in
-/// its debug entry, from the facts. (No check evaluates such a member, so
-/// without the facts the entry has none; clang evaluates it and has the
-/// constant, but not for a member variable template's specialization, the
-/// third case.) Nothing else in the IR differs.
+/// A member whose declaration already evaluated it has its constant
+/// in the debug entry either way. With the facts, a member that waits
+/// for the end of the unit has it too. Nothing else in the IR differs.
 #[test]
 fn debug_info_has_the_constant_of_a_static_member() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/codegen");
@@ -125,7 +190,7 @@ fn debug_info_has_the_constant_of_a_static_member() {
     let cases = [
         (member, 1, 0),
         (file("class_static_members.cpp"), 4, 3),
-        (file("var_template_defined_after_use.cpp"), 2, 0),
+        (file("var_template_defined_after_use.cpp"), 2, 2),
         (file("used_member_implicit_inst.cpp"), 1, 0),
     ];
     for level in ["-fclang-compat=22", "-fclang-compat=19"] {
@@ -199,7 +264,8 @@ fn readers_inherit_the_recorded_rejection() {
     let r = run_front_end("kiln++", &args, o, |fe| {
         ["u", "r2", "y", "d2"].map(|name| {
             let d = fe.ast.decls.ids().find(|&d| ident(fe.ast, d) == name).expect("declared");
-            fe.ast.static_init_record(d).expect("recorded").rejected
+            fe.ast.static_init_record(d).expect("recorded");
+            fe.ast.var_value_rejected(d)
         })
     })
     .unwrap();
@@ -358,11 +424,44 @@ fn inline_and_variable_templates() {
     );
 }
 
+/// A variable that a default member initializer names through another
+/// initializer has the fact of its start where the object file starts it
+/// (WP-5852); from clang 22 one in a discarded statement is only declared:
+/// the object has none, and the fact is that of a variable without a start.
+#[test]
+fn started_by_a_nested_default_initializer() {
+    let src = "int f();\n\
+               template <int> int nsdmi = f();\n\
+               template <int> int arg = f();\n\
+               template <int> int discarded = f();\n\
+               template <class T> struct G { int g = nsdmi<sizeof(T)>; };\n\
+               template <class T> int gd(T, int = arg<sizeof(T)>) { return 0; }\n\
+               template <class T> int d(T, int = discarded<sizeof(T)>) { return 0; }\n\
+               struct S { G<int> a{}; int b = gd(1); };\n\
+               struct D { int a = [] { if constexpr (false) { d(1); } return 0; }(); };\n";
+    for (compat, starts) in [("-fclang-compat=22", false), ("-fclang-compat=19", true)] {
+        let (_dir, got) = facts(src, &[compat]);
+        assert_eq!(got.get("nsdmi"), Some(&fact(Dynamic, Trivial)), "{compat}: {got:?}");
+        assert_eq!(got.get("arg"), Some(&fact(Dynamic, Trivial)), "{compat}: {got:?}");
+        let init = if starts { Dynamic } else { Constant };
+        assert_eq!(got.get("discarded"), Some(&fact(init, Trivial)), "{compat}: {got:?}");
+        let (_dir, ir) = same_ir(src, &[compat]);
+        let globals: Vec<&str> = ["5nsdmi", "3arg", "9discarded"]
+            .into_iter()
+            .filter(|n| ir.contains(&format!("@_Z{n}ILi4EE = ")))
+            .collect();
+        let want: &[&str] =
+            if starts { &["5nsdmi", "3arg", "9discarded"] } else { &["5nsdmi", "3arg"] };
+        assert_eq!(globals, want, "{compat}");
+    }
+}
+
 /// An evaluation that hits a budget gives no verdict: not evaluated, and
 /// why; code generation then decides on its own.
 #[test]
 fn failed_evaluation_is_not_evaluated() {
-    let not_evaluated = |why| StaticInitFact { init: NotEvaluated(why), destruction: None };
+    let not_evaluated =
+        |why| StaticInitFact { init: NotEvaluated(why), late: false, destruction: None };
     let deep = "constexpr int g(int n) { return n ? g(n - 1) : 0; }\n\
                 int deep = g(100000);\n";
     check(deep, &[], &[("deep", not_evaluated(NotEvaluatedWhy::DepthLimit))]);
@@ -459,6 +558,107 @@ fn ext_vector_bool_splat() {
     assert_eq!(got.get("cu128t"), Some(&fact(Constant, Trivial)));
     assert_eq!(got.get("cbit"), Some(&fact(Constant, Trivial)));
     assert_eq!(got.get("cbut"), Some(&fact(Constant, Trivial)));
+}
+
+/// The elements of a GNU flexible array member are judged with the object:
+/// g++ starts the same variables. clang compiles only those whose elements
+/// fold, and calls no such structure constant-initialized; `required` it
+/// rejects, g++ gives 30. `late` is 1 in kiln and 2 in g++ (WP-5804).
+#[test]
+fn flexible_array_member_elements() {
+    let src = "constexpr int f();\n\
+               int g();\n\
+               extern const int k;\n\
+               struct F { int n; int a[]; };\n\
+               F constants = {1, {1, 2}};\n\
+               F folded = {1, {1.0 / 0.0 > 0, 2}};\n\
+               F object_folded = {1.0 / 0.0 > 0, {1, 2}};\n\
+               F call = {1, {g(), 2}};\n\
+               F object_call = {g(), {1, 2}};\n\
+               F undefined = {1, {f(), 2}};\n\
+               F object_undefined = {f(), {1, 2}};\n\
+               F constant_undefined = {1, {k, 2}};\n\
+               static F internal = {1, {f(), 2}};\n\
+               F late = {1, {__builtin_constant_p(f()) ? 1 : 2, 2}};\n\
+               extern const int k = 7;\n\
+               constexpr int f() { return __builtin_is_constant_evaluated() ? 30 : 55; }\n\
+               constexpr F required = {1, {f(), 2}};\n\
+               union U { char c[]; int a[]; };\n\
+               U whole = {.a = {1, 2}};\n\
+               U whole_folded = {.a = {1.0 / 0.0 > 0, 2}};\n\
+               U whole_call = {.a = {g(), 2}};\n\
+               int use() { return internal.n + *required.a; }\n";
+    for level in ["-fclang-compat=22", "-fclang-compat=19"] {
+        let (_dir, ir) = check(
+            src,
+            &[level],
+            &[
+                ("constants", fact(EarlyStatic, Trivial)),
+                ("required", fact(Constant, Trivial)),
+                ("whole", fact(Constant, Trivial)),
+                ("whole_folded", fact(EarlyStatic, Trivial)),
+                ("whole_call", fact(Dynamic, Trivial)),
+                ("folded", fact(EarlyStatic, Trivial)),
+                ("object_folded", fact(EarlyStatic, Trivial)),
+                ("call", fact(Dynamic, Trivial)),
+                ("object_call", fact(Dynamic, Trivial)),
+                ("undefined", fact(Dynamic, Trivial)),
+                ("object_undefined", fact(Dynamic, Trivial)),
+                ("constant_undefined", fact(Dynamic, Trivial)),
+                ("internal", fact(Dynamic, Trivial)),
+                ("late", fact(EarlyStatic, Trivial)),
+            ],
+        );
+        assert_eq!(ir.matches("define internal void @__cxx_global_var_init").count(), 7, "{ir}");
+        assert!(
+            ir.lines().any(|l| l.starts_with("@_ZL8required = ") && l.contains("[i32 30, i32 2]"))
+        );
+        assert!(
+            ir.contains("global { i32, [2 x i32] } { i32 1, [2 x i32] [i32 1, i32 2] }"),
+            "{ir}"
+        );
+        assert!(ir.lines().any(|l| l.starts_with("@folded = ") && l.contains("[i32 1, i32 2]")));
+    }
+}
+
+/// An importer decides an inline variable of a module that clang folds but
+/// does not call constant as the module did, from the module's declaration
+/// image and from its text.
+#[test]
+fn imported_variables() {
+    let s = Scratch::new("facts_import");
+    let interface = s.write(
+        "M.cppm",
+        "export module M;\n\
+         constexpr int ice() { return __builtin_is_constant_evaluated() ? 100 : 0; }\n\
+         struct L { double v; int n; constexpr L(double x) : v(x), n(ice() + 1) {} };\n\
+         constexpr int a[2] = {3, 4};\n\
+         constexpr const int &at(double x) { return a[x / 0.0 > 0]; }\n\
+         export inline L object(1.0 / 0.0);\n\
+         export inline L constant(1.0);\n\
+         export inline double scalar = 1.0 / 0.0 > 0 ? ice() + 1 : 0;\n\
+         export inline const int integer = (1.0 / 0.0 > 0) + ice();\n\
+         export inline const int &element = at(1);\n",
+    );
+    let pcm = s.path("M.pcm");
+    let import = format!("-fmodule-file=M={pcm}");
+    for image in ["-fkiln-bmi-image", "-fno-kiln-bmi-image"] {
+        let mut c = Command::new(kiln());
+        c.args(["-std=c++26", "-w", image, "-x", "c++-module", "--precompile"]);
+        let o = c.arg(&interface).arg("-o").arg(&pcm).output().unwrap();
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+        check(
+            "import M;\nint main() { return object.n + constant.n + scalar + integer + element; }\n",
+            &[image, &import],
+            &[
+                ("object", fact(EarlyStatic, Trivial)),
+                ("constant", fact(Constant, Trivial)),
+                ("scalar", fact(EarlyStatic, Trivial)),
+                ("integer", fact(EarlyStatic, Trivial)),
+                ("element", fact(EarlyStatic, Trivial)),
+            ],
+        );
+    }
 }
 
 /// WP-5674: a static data member template used before its definition,

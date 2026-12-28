@@ -186,8 +186,9 @@ fn used_on_first_decl_matches_clang() {
             }
             let matching = decls.get(selector).map_or(&[][..], Vec::as_slice);
             let used = matching.iter().any(|&d| ast.decls.get(ast.first(d)).has(DeclFlags::USED));
-            if matching.is_empty() || used != expected {
-                mismatches.push(format!("Kiln {version} {selector}: expected {expected}, got {used} with {} declarations", matching.len()));
+            let kiln_used = expected || flag == "d" && version == 19;
+            if matching.is_empty() || used != kiln_used {
+                mismatches.push(format!("Kiln {version} {selector}: expected {kiln_used}, got {used} with {} declarations", matching.len()));
             }
             let referenced = matching.iter().any(|&d| ast.decls.get(d).has(DeclFlags::REFERENCED));
             if matches!(flag, "r" | "d" | "c") && !referenced || flag == "n" && referenced {

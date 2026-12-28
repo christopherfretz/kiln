@@ -765,7 +765,7 @@ impl Sema<'_, '_> {
             return lit;
         }
         let item = crate::init::InitItem { designator: Vec::new(), value: InitValue::Expr(lit) };
-        let l = InitList { items: vec![item], lbrace: colon, rbrace: colon };
+        let l = InitList { items: vec![item], lbrace: colon, rbrace: colon, kept: false };
         self.act_on_list_cast(diff, &l, colon)
     }
 

@@ -383,6 +383,12 @@ use locs::{FileRec, LocTable, SlocRec};
 /// Version 294 (WP-6345) has the layout of version 293. Values and template
 /// arguments of an older image can come from an `offsetof` that rounded up the
 /// size of an array of an enumeration aligned later.
+/// Version 295 (WP-5584) has the layout of version 294; an inline variable's
+/// stored value changed, and with it the start-up word an importer gives the
+/// variable (the word itself is not stored). The value is decided at the
+/// declaration, so a variable whose initializer uses something defined later
+/// in the unit is not constant-initialized; an older image holds the value
+/// computed at the end of the unit, which an importer would emit.
 /// Version 297 (WP-5751) has the layout of version 294 and requires a friend
 /// to redeclare the function an earlier block-scope declaration declared: an
 /// older image can hold the friend without that declaration's attributes.

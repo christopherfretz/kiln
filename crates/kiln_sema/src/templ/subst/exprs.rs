@@ -6,8 +6,8 @@
 
 use kiln_ast::decl::DeclKind;
 use kiln_ast::expr::{
-    BinaryOp, CastKind, ExprFlags, ExprKind, ExprNode, GenericAssoc, GenericControl, TypeidOperand,
-    ValueCategory,
+    BinaryOp, CastKind, DeclRefExtra, ExprFlags, ExprKind, ExprNode, GenericAssoc, GenericControl,
+    TypeidOperand, ValueCategory,
 };
 use kiln_ast::ids::{ArgListId, NnsId, RawId};
 use kiln_ast::names::{DeclName, DeclNameView};
@@ -820,27 +820,12 @@ impl Substituter<'_, '_, '_> {
             .filter(|&p| self.sema.ast.exprs.get(p).kind() == ExprKind::InitListExpr)
     }
 
-    /// The braced-init-list an analyzed operand `x` was initialized from
-    /// ([dcl.init.list]/1), seen through the implicit nodes semantic
-    /// analysis added: an `InitListExpr`, the backing array of a
-    /// `std::initializer_list` (`CXXStdInitializerListExpr`,
-    /// [dcl.init.list]/5) or a list-initializing `CXXConstructExpr`. The
-    /// rebuilt operand is that list again, initialized anew (clang
-    /// `TransformInitializer` reverting to the syntactic form).
-    pub(crate) fn braced_source(&self, mut x: ExprId) -> Option<ExprId> {
-        let ex = &self.sema.ast.exprs;
-        loop {
-            match ex.get(x).kind() {
-                ExprKind::ExprWithCleanups
-                | ExprKind::MaterializeTemporaryExpr
-                | ExprKind::CXXBindTemporaryExpr
-                | ExprKind::ImplicitCastExpr => x = ex.operand(x),
-                ExprKind::CXXStdInitializerListExpr => x = ex.operand(ex.operand(x)),
-                ExprKind::InitListExpr => return Some(x),
-                ExprKind::CXXConstructExpr if ex.construct_info(x).list => return Some(x),
-                _ => return None,
-            }
-        }
+    /// The node that keeps the braced-init-list an analyzed operand `x` was
+    /// initialized from ([`crate::Sema::list_source`]). The rebuilt operand
+    /// is that list again, initialized anew (clang `TransformInitializer`
+    /// reverting to the syntactic form).
+    pub(crate) fn braced_source(&self, x: ExprId) -> Option<ExprId> {
+        self.sema.list_source(x)
     }
 
     /// The braced-init-list of [`Self::braced_source`] result `b`.
@@ -850,6 +835,12 @@ impl Substituter<'_, '_, '_> {
             let at = ex.get(b).loc();
             let end = ex.end_loc(b).unwrap_or(at);
             return self.construct_list(b, at, end);
+        }
+        if ex.is_braced_element(b) {
+            let (lbrace, x) = (ex.get(b).loc(), ex.operand(b));
+            let rbrace = ex.end_loc(b).unwrap_or(lbrace);
+            let items = self.init_items(&[x])?;
+            return Ok(InitList { items, lbrace, rbrace, kept: true });
         }
         self.init_list(b)
     }
@@ -1314,7 +1305,7 @@ impl Substituter<'_, '_, '_> {
                     let item = InitItem { designator: Vec::new(), value: InitValue::Expr(written) };
                     s.act_on_list_cast(
                         ty,
-                        &InitList { items: vec![item], lbrace: loc, rbrace: end },
+                        &InitList { items: vec![item], lbrace: loc, rbrace: end, kept: false },
                         loc,
                     )
                 }))
@@ -1343,7 +1334,7 @@ impl Substituter<'_, '_, '_> {
                         let x = self.expr(p)?;
                         let value = InitValue::Expr(x);
                         let items = vec![InitItem { designator: Vec::new(), value }];
-                        InitList { items, lbrace: loc, rbrace: end }
+                        InitList { items, lbrace: loc, rbrace: end, kept: false }
                     }
                 };
                 let lit_place = Some(self.sema.expr_type_performer(e).unwrap_or(
@@ -1933,7 +1924,22 @@ impl Substituter<'_, '_, '_> {
         }
         let i = self.find_instantiated_decl(d, loc)?;
         let saved_addr = std::mem::replace(&mut self.sema.address_operand, addr);
-        let r = self.sema.build_decl_ref_qualified(i, loc, None, nns);
+        // The new reference names a specialization and has no written
+        // arguments. An alias argument at 19 must still see that they held
+        // a pack (`Sema::named_args_hold_pack`, WP-6028).
+        let pack_args = self
+            .sema
+            .ast
+            .exprs
+            .decl_ref_extra(e)
+            .and_then(|x| x.template_args)
+            .filter(|_| self.sema.clang_compat < 22 && self.sema.named_args_hold_pack(e));
+        let r = if pack_args.is_some() {
+            let extra = DeclRefExtra { qualifier: nns, template_args: pack_args, found_decl: None };
+            self.sema.build_decl_ref_extra(i, loc, Some(extra))
+        } else {
+            self.sema.build_decl_ref_qualified(i, loc, None, nns)
+        };
         self.sema.address_operand = saved_addr;
         if let Some(w) = conv_written {
             self.sema.note_conv_written_type(r, w);
@@ -2867,7 +2873,7 @@ impl Substituter<'_, '_, '_> {
             }
             let out = self.init_items(&items)?;
             let lbrace = if open.is_valid() { open } else { loc };
-            let il = InitList { items: out, lbrace, rbrace: end };
+            let il = InitList { items: out, lbrace, rbrace: end, kept: false };
             let trapped = self.sema.sfinae_errors();
             let r = self
                 .sema
@@ -3006,7 +3012,7 @@ impl Substituter<'_, '_, '_> {
         let braces = style == NewInitStyle::Braces;
         let empty = |braces: bool| {
             if braces {
-                NewInit::List(InitList { items: Vec::new(), lbrace: loc, rbrace: loc })
+                NewInit::List(InitList { items: Vec::new(), lbrace: loc, rbrace: loc, kept: false })
             } else {
                 NewInit::Paren(Vec::new(), loc, loc)
             }
@@ -3039,7 +3045,7 @@ impl Substituter<'_, '_, '_> {
             (Some(Initializer::Expr(x)), false) => NewInit::Paren(vec![x], loc, loc),
             (Some(Initializer::Expr(x)), true) => {
                 let items = vec![InitItem { designator: Vec::new(), value: InitValue::Expr(x) }];
-                NewInit::List(InitList { items, lbrace: loc, rbrace: loc })
+                NewInit::List(InitList { items, lbrace: loc, rbrace: loc, kept: false })
             }
             // `new T[n](a, {b})` (P0960) analyzed into a list: the
             // elements as parenthesized arguments.
@@ -3059,7 +3065,7 @@ impl Substituter<'_, '_, '_> {
                     .into_iter()
                     .map(|x| InitItem { designator: Vec::new(), value: InitValue::Expr(x) })
                     .collect();
-                NewInit::List(InitList { items, lbrace: l, rbrace: r })
+                NewInit::List(InitList { items, lbrace: l, rbrace: r, kept: false })
             }
         })
     }
@@ -6252,7 +6258,7 @@ impl Substituter<'_, '_, '_> {
                 self.sema.note_default_use(x, f, rbrace);
             }
         }
-        Ok(InitList { items: out, lbrace: n.loc(), rbrace })
+        Ok(InitList { items: out, lbrace: n.loc(), rbrace, kept: false })
     }
 
     /// [`Substituter::init_list`]'s default-member-initializer uses of
@@ -6469,6 +6475,7 @@ impl Substituter<'_, '_, '_> {
                     items: vec![InitItem { designator: Vec::new(), value: InitValue::Expr(e) }],
                     lbrace: at,
                     rbrace: at,
+                    kept: false,
                 }),
                 InitStyle::C => Initializer::Expr(e),
             }));
@@ -6506,21 +6513,17 @@ impl Substituter<'_, '_, '_> {
             let r = self.sema.ast.exprs.end_loc(peeled).unwrap_or(pn.loc());
             return Ok(Some(Initializer::Paren(args, pn.loc(), r)));
         }
-        // `std::initializer_list<E> x = {…}` (WP-106): redone from the list.
-        if pk == ExprKind::InitListExpr
-            && self.sema.ast.types.is_array(self.sema.ety(peeled))
-            && self.sema.ast.types.as_record(self.sema.ety(init)).is_some()
-        {
+        // `= {…}` and `{…}` alike: list-initialization from the written list
+        // ([dcl.init.list]/1), also of a `std::initializer_list` (WP-106) and
+        // of a reference bound to the temporary that the list initialized
+        // (`const long &r = {i};`, `const A &r{i, 2};`, /3.10).
+        if pk == ExprKind::InitListExpr {
             return Ok(Some(Initializer::List(self.init_list(peeled)?)));
         }
-        // A list whose elements bind temporaries is under its
-        // full-expression (`T a[] = {{1}}` with `T(const int&)`).
         let init = match self.sema.ast.exprs.get(init).kind() {
             ExprKind::ExprWithCleanups
-                if matches!(
-                    self.sema.ast.exprs.get(self.sema.ast.exprs.operand(init)).kind(),
-                    ExprKind::InitListExpr | ExprKind::ParenListExpr
-                ) =>
+                if self.sema.ast.exprs.get(self.sema.ast.exprs.operand(init)).kind()
+                    == ExprKind::ParenListExpr =>
             {
                 self.sema.ast.exprs.operand(init)
             }
@@ -6537,8 +6540,6 @@ impl Substituter<'_, '_, '_> {
                 let r = self.sema.ast.exprs.end_loc(init).unwrap_or(n.loc());
                 Initializer::Paren(args, n.loc(), r)
             }
-            // `= {…}` and `{…}` alike: list-initialization ([dcl.init.list]/1).
-            ExprKind::InitListExpr => Initializer::List(self.init_list(init)?),
             // `T x(args...)`: the one written argument is an expansion.
             ExprKind::PackExpansionExpr => {
                 let args = self.expand_exprs(&[init])?;
@@ -6760,7 +6761,7 @@ impl Substituter<'_, '_, '_> {
             return Ok(l);
         }
         let out = self.init_items(&items)?;
-        Ok(InitList { items: out, lbrace, rbrace })
+        Ok(InitList { items: out, lbrace, rbrace, kept: false })
     }
 }
 

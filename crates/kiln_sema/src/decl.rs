@@ -465,7 +465,7 @@ pub enum AttrArg {
 /// The state of an enumeration whose body is being processed.
 #[derive(Clone, Debug)]
 pub struct EnumBuild {
-    decl: DeclId,
+    pub(crate) decl: DeclId,
     /// The context current where the definition began, restored at `}` (WP-3874).
     outer: DeclId,
     /// The fixed underlying type, if any.
@@ -4800,6 +4800,18 @@ impl Sema<'_, '_> {
         (p, other)
     }
 
+    /// Whether `d` is a friend declaration, or was declared in a class it is
+    /// no member of.
+    pub(crate) fn is_friend_redecl(&self, d: DeclId) -> bool {
+        let n = self.ast.decls.get(d);
+        n.misc().friend() != FriendKind::None
+            || self
+                .ast
+                .decls
+                .lexical_ctx(d)
+                .is_some_and(|l| Some(l) != n.ctx() && is_tag_kind(self.kind_of(l)))
+    }
+
     /// The latest declaration of member function `p`'s entity that is not
     /// a friend declaration of another class: what redeclaration lookup in
     /// the member's class finds (clang `LookupQualifiedName`, friends not
@@ -4808,18 +4820,9 @@ impl Sema<'_, '_> {
     /// exception specification its diagnostics name. The new declaration
     /// still joins the chain after the latest one.
     pub(crate) fn skip_friend_redecls(&self, p: DeclId) -> DeclId {
-        let friend = |d: DeclId| {
-            let n = self.ast.decls.get(d);
-            n.misc().friend() != FriendKind::None
-                || self
-                    .ast
-                    .decls
-                    .lexical_ctx(d)
-                    .is_some_and(|l| Some(l) != n.ctx() && is_tag_kind(self.kind_of(l)))
-        };
         let mut x = p;
         for _ in 0..100_000 {
-            if !friend(x) {
+            if !self.is_friend_redecl(x) {
                 return x;
             }
             match self.ast.prev(x) {
@@ -8181,8 +8184,12 @@ impl Sema<'_, '_> {
             Some(false) => invalid_redecl = true,
             None => {}
         }
+        // The entity's own namespace: `int q::f(int, int) {...}` defining
+        // `f` of `q`'s inline namespace adds to the default arguments
+        // written there (WP-5941).
+        let own_ns = self.redecl_inline_ns_ctx(ctx, d.qualifier.is_some(), prev_ok);
         let (defaults, redefined) =
-            self.merge_default_args_in(prev_ok, block, &params, !prev_invalid, Some(ctx));
+            self.merge_default_args_in(prev_ok, block, &params, !prev_invalid, Some(own_ns));
         if let Some(p) = prev_ok
             && !redefined
             && !friend
@@ -10405,6 +10412,7 @@ impl Sema<'_, '_> {
         self.check_static_tls(v, paren);
         self.check_c_static_init(v);
         let constinit_ok = self.check_constinit(v);
+        self.settle_static_init(v);
         self.report_deferred_immediates(v, constinit_ok);
         self.clang_section_var(v);
         self.unify_var_section(v);
@@ -11519,6 +11527,7 @@ impl Sema<'_, '_> {
         let constinit_ok = if self.ast.is_var_definition(v) {
             self.check_static_tls(v, None);
             let ok = self.check_constinit(v);
+            self.settle_static_init(v);
             self.clang_section_var(v);
             self.unify_var_section(v);
             ok
@@ -12482,7 +12491,16 @@ impl Sema<'_, '_> {
             self.with_selection_place(Some(param_place), |s| s.mark_callee_destroyed_param(p, pty));
         }
         self.check_abstract_signature(f);
-        self.begin_function_body(f, ret);
+        self.begin_nested_body(f, ret);
+        // A member function's body written in a local class.
+        let discarded = self
+            .fn_saved
+            .last()
+            .and_then(|s| s.func.as_ref())
+            .is_some_and(|f| f.discarded > 0 || f.in_discarded_class);
+        if let Some(f) = &mut self.func {
+            f.in_discarded_class = discarded;
+        }
         // A generic lambda's call operator instantiated later: `this` is
         // the enclosing one, not the closure's ([expr.prim.this]/2).
         let this_ty = if self.is_lambda_call_op(f) {
@@ -15773,6 +15791,7 @@ impl Sema<'_, '_> {
         loc: Loc,
         lbrace: Loc,
     ) -> DeclId {
+        self.open_emission_block();
         let mut prev = None;
         if let Some((n, nloc)) = name {
             let mut conflict = false;
@@ -15888,6 +15907,7 @@ impl Sema<'_, '_> {
         self.close_lexical_block();
         self.scopes.pop();
         self.ctx = self.ast.decls.lexical_ctx(ns).unwrap_or(self.ast.tu);
+        self.close_emission_block();
     }
 
     /// `extern "C"` / `extern "C++"` ([dcl.link]); `lang` is the string
@@ -15914,6 +15934,7 @@ impl Sema<'_, '_> {
         let ls = self.builder().linkage_spec(ctx, l, loc);
         self.scopes.push(Scope::new(ScopeKind::LinkageSpec, Some(ls)));
         self.ctx = ls;
+        self.open_emission_block();
         self.open_lexical_block(ls);
         Some(ls)
     }
@@ -15929,6 +15950,7 @@ impl Sema<'_, '_> {
         self.close_lexical_block();
         self.scopes.pop();
         self.ctx = self.ast.decls.get(ls).ctx().unwrap_or(self.ast.tu);
+        self.close_emission_block();
     }
 
     /// `using namespace N;` ([namespace.udir]). The nominated namespace is

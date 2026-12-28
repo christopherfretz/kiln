@@ -1855,6 +1855,26 @@ WP-400 models clang's `DefaultedDefaultConstructorIsConstexpr` and
   definition of {default constructor|copy constructor|...} cannot be marked
   {constexpr|consteval} before C++23"; with a virtual base it is the
   [dcl.constexpr]/4 error instead (§4.10). A destructor is never consteval.
+- A member defaulted in a class template follows the same rule in each
+  specialization. Only one declared `constexpr` is `constexpr` there although
+  the rule says it is not, without an error (CWG1358, WP-5852;
+  `dcl.fct.def.default/instantiated-not-constexpr-cxx17.cpp`). So a discarded
+  statement does not define a constructor or assignment operator that is not
+  `constexpr` (`temp.inst/discarded-defaulted-constructor-run.cpp`,
+  `discarded-defaulted-assignment-run.cpp`); a defaulted comparison is
+  defined there all the same, as in GCC (clang does not define it).
+- A default constructor defaulted in a class template that is not `constexpr`
+  is not defined where the definition of a template names it, but its implicit
+  exception specification is computed there ([except.spec]/13, as in clang).
+  That instantiates the default member initializers, which use what they name,
+  also when nothing instantiates the template (WP-5852;
+  `temp.inst/defaulted-constructor-in-template-run.cpp`). Not covered
+  (WP-6326): a class whose base or member has that constructor
+  (`temp.inst/defaulted-constructor-in-class-in-template-run.cpp`), and a local class's
+  initializer that uses such a member in a discarded statement at level 19
+  (`temp.inst/discarded-local-class-defaulted-19-run.cpp`). The start order
+  beside a defaulted `noexcept` constructor follows clang in
+  `temp.inst/defaulted-noexcept-constructor-order-run.cpp`.
 - The pending defaulted members of a class are checked destructor first,
   then in declaration order (clang `CheckCompletedCXXClass`).
 - A defaulted comparison declared `constexpr`/`consteval` before C++23
@@ -2648,6 +2668,17 @@ an error (§3.4).
   `ConvCtx::Argument` (WP-310; before that fix the parameter of `f({1, 2})`
   was never destroyed;
   `tests/conformance/expr.call/run-braced-arg-temporary-destroyed.cpp`).
+- A list whose single element is a prvalue of the class initializes the object
+  from that prvalue ([dcl.init.list]/3.2, [dcl.init.general]/16.6.1), and the
+  list uses `maybe_bind_temporary` on the result. The same object can
+  already be bound in the element, including under a conversion in
+  `(C){W{i}}` with `W::operator C()`. An immediate invocation instead
+  supplies a constant. Its object needs a binding even under a cast or
+  in just one arm of a conditional, as above (WP-6441). Clang 22 and 19
+  omit destruction for `f({make(1)})` with a `consteval` function but
+  destroy the result of a cast over a `consteval` conversion function.
+  See `tests/conformance/dcl.init.list/braced-argument-immediate-run.cpp`
+  and `braced-compound-conversion-run.cpp`.
 - `materialize_temporary(e, bound_to_lvalue_ref)` (temporary
   materialization, [conv.rval]; WP-067b owns it and the
   `MaterializeTemporaryExpr`/`CXXBindTemporaryExpr`/`ExprWithCleanups`

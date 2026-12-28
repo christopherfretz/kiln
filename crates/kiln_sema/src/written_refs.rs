@@ -5454,7 +5454,7 @@ impl Sema<'_, '_> {
                             routes.push(rt);
                         }
                     }
-                } else if self.module_adl_visible(raw, assoc)
+                } else if let Some(raw) = self.module_adl_redecl(raw, assoc)
                     && self.enclosing_ns_of(raw) == Some(ns_first)
                 {
                     let rt = Route { found: raw, kind: RouteKind::AdlNamespace { ns: ns_first } };
