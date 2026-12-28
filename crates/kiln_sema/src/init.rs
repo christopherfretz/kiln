@@ -1333,11 +1333,21 @@ impl Sema<'_, '_> {
         {
             return x;
         }
-        // A type-dependent initializer whose type is known (`T x(U(a))`,
-        // `U(a)` a `CXXUnresolvedConstructExpr` of class `U`): initialized
-        // at instantiation, whatever the target (clang
-        // `InitializationSequence::InitializeFrom`'s `DependentSequence`).
-        if self.expr_is_type_dependent(e) && self.ast.types.as_record(ety).is_some() {
+        // A type-dependent initializer whose type is known is initialized at
+        // instantiation (clang `InitializationSequence::InitializeFrom`'s
+        // `DependentSequence`): one of class type (`T x(U(a))`, `U(a)` a
+        // `CXXUnresolvedConstructExpr` of class `U`, WP-787) whatever the
+        // target, and any one when the target is a class (`S s(m)`, `m` a
+        // member of a non-dependent base reached through a class with a
+        // dependent base, WP-4785; a by-copy capture in a lambda with a
+        // dependent object parameter, WP-1472). `class_init_from_expr` does
+        // not construct from a type-dependent argument, and
+        // `implicit_convert` below is copy-initialization ([over.match.copy])
+        // even for `DirectInitialization`, which would drop the explicit
+        // constructors a direct-initialization considers ([over.match.ctor]).
+        if self.expr_is_type_dependent(e)
+            && (self.ast.types.as_record(ety).is_some() || self.ast.types.as_record(ty).is_some())
+        {
             return e;
         }
         let class_src = self.ast.types.as_record(ety).is_some()
