@@ -202,6 +202,9 @@ pub(crate) struct RunState {
     /// are not usable in constant expressions are read; results are not
     /// memoized.
     pub lax: bool,
+    /// A runtime expression may still be optimized after inlining
+    /// ([`crate::Oven::fold_runtime_rvalue`]).
+    pub defer_constant_p: bool,
     /// A fold (clang `EM_ConstantFold`: [`crate::Oven::try_fold`],
     /// [`crate::Oven::fold_rvalue`], `__builtin_constant_p`): `0` = off,
     /// `1` = outer fold (`Op::Cce` continues and sets `NON_CONSTANT_OP`),
@@ -2960,10 +2963,16 @@ impl Oven {
                     // constant context: a lax fold (`EvaluateAsInt`)
                     // of a non-constant argument fails rather than
                     // folding to 0, unless the argument has side effects
-                    // (aux 4: `Arg->HasSideEffects`, any call); a C static
-                    // initializer's fold is a constant context
-                    // ([`crate::Oven::set_fold_c_static`]).
-                    Ok(false) if aux & 6 == 2 && self.run.lax && !self.run.const_context => {
+                    // (aux 4). For runtime expressions leave that decision
+                    // to codegen: it knows which operands are evaluated and
+                    // which calls are pure. A C static initializer's fold
+                    // is a constant context ([`crate::Oven::set_fold_c_static`]).
+                    Ok(false)
+                        if aux & 2 != 0
+                            && self.run.lax
+                            && !self.run.const_context
+                            && (aux & 4 == 0 || self.run.defer_constant_p) =>
+                    {
                         if !self.fold_c_static {
                             fail!(Fault::Invalid);
                         }

@@ -114,7 +114,10 @@ panic and never silently wrong IR.
   `static const int c = 5;` stores `5`; WP-162,
   `tests/codegen/nsdmi_static_const_fold.cpp`).
   Non-initializer candidates (a load of a const variable, a builtin
-  call) fold with `Oven::fold_rvalue` (lax mode, WP-165): like clang's
+  call) fold with `Oven::fold_runtime_rvalue`. This is a lax fold
+  (WP-165) that leaves a failed `__builtin_constant_p` trial to the
+  emitter's side-effect check below, even if the operand contains a
+  call in a discarded branch (WP-5584). Like clang's
   `tryEmitAsConstant`, a read of any `const` non-volatile variable with an
   initializer folds, even one not usable in constant expressions (`const
   double`, `const _Atomic(int)`, a `const` array or class element), so a

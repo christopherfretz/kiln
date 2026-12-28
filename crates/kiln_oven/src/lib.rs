@@ -1965,6 +1965,26 @@ impl Oven {
         r
     }
 
+    /// Codegen's trial fold of a runtime expression, optionally at a
+    /// default argument or default member initializer use. On a failed
+    /// `__builtin_constant_p` trial, let codegen inspect the operand for
+    /// side effects before deciding whether the optimizer can answer.
+    /// Initializer and semantic folds keep [`Oven::fold_rvalue`]'s rules.
+    pub fn fold_runtime_rvalue(
+        &mut self,
+        bridge: &mut dyn SemaBridge,
+        e: ExprId,
+        at: Option<ExprId>,
+    ) -> Option<ConstValueId> {
+        let saved = std::mem::replace(&mut self.run.defer_constant_p, true);
+        let r = match at {
+            Some(at) => self.fold_rvalue_in(bridge, e, at),
+            None => self.fold_rvalue(bridge, e),
+        };
+        self.run.defer_constant_p = saved;
+        r
+    }
+
     /// [`Oven::fold_rvalue`] of `e`, part of the default argument or
     /// default member initializer used by `at` (a `CXXDefaultArgExpr` /
     /// `CXXDefaultInitExpr` with source-location values): every

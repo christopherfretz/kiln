@@ -4145,8 +4145,15 @@ checkpoint around its region:
   `tests/conformance/expr.log.and/constant-operand.cpp`), unless the
   argument may have side effects (clang `Expr::HasSideEffects`: any call
   has; aux 4), when it is 0 there too (WP-5584: `int s = (1.0 / 0.0 > 0) +
-  (__builtin_constant_p(late(1)) ? 1 : 2);` is 3). An argument that is no
-  scalar and has none fails that fold as well. In the trial a floating
+  (__builtin_constant_p(late(1)) ? 1 : 2);` is 3).
+  For a runtime expression, `Oven::fold_runtime_rvalue` leaves that
+  side-effect decision to codegen even when aux 4 is set. A failed
+  speculative trial then fails the fold, including inside another
+  trial. Codegen examines the evaluated operands and call attributes
+  before emitting 0 or `llvm.is.constant` (WP-5909). This mode does
+  not change the fallback fold of a static initializer.
+  A nonscalar argument without side effects also fails a lax fold
+  outside a constant context. In the trial a floating
   division by zero and a NaN are values (clang only notes them):
   `__builtin_constant_p(1.0 / 0.0)` is 1 in every context (WP-5584).
   A resource limit (steps, depth, memory) is still

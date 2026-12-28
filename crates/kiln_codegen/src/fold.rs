@@ -334,7 +334,7 @@ pub(crate) fn prepass(ast: &mut Ast, oven: &mut Oven, target: &Target) -> Folds 
                     });
                 oven.static_elements(&mut b, e, again)
             } else {
-                oven.fold_rvalue(&mut b, e)
+                oven.fold_runtime_rvalue(&mut b, e, None)
             };
             (form(&b, v), false)
         };
@@ -620,7 +620,7 @@ fn use_folds(
             if !folds.uses.contains_key(&(e, u.at))
                 && (candidate(e) || (is_array_list(b.ast, e) && copied_size(b, e)))
                 && let Some(v) = oven
-                    .fold_rvalue_in(b, e, u.at)
+                    .fold_runtime_rvalue(b, e, Some(u.at))
                     .filter(|&v| kiln_oven::automatic_referent(b.ast, v).is_none())
             {
                 folds.uses.insert((e, u.at), v);
