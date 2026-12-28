@@ -474,3 +474,22 @@ void use_default_targs() {
     noexcept_spec_fn<int>();
     noexcept_dep_fn<int>();
 }
+
+// A value-dependent cast leaves the uses of the inner default argument for
+// later. The outer default argument first uses it in a discarded statement.
+// When the outer argument is used again, only the function is used. The
+// parameter that identified the inner argument is never read (WP-6439).
+namespace cast_default {
+template<int N> int supply_default() { return N; } // + supply_default
+template<int N> struct Inner {
+    Inner(int, int kept_parameter = supply_default<N>()) {} // - kept_parameter
+};
+template<int I> void check() { (void)(Inner<1>)(I); }
+template<int N> struct Outer {
+    Outer(int, int = (Inner<N>(0), 0)) {}
+};
+void use() {
+    if constexpr (false) (void)Outer<1>(0);
+    (void)Outer<1>(0);
+}
+}

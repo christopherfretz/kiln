@@ -8373,6 +8373,13 @@ after selection and on any odr-use:
   the expression odr-uses it then, at its place among the other uses of the
   expression (`Sema::mark_shared_referenced`, WP-5674). Tests:
   `temp.inst/discarded-generic-lambda-{start,order}-run.cpp`.
+  A generic lambda's default arguments are substituted with the signature.
+  For a discarded call at level 22 their uses wait for a later call of
+  that specialization, including uses as template arguments. Level 19
+  starts their variables before those of the body
+  (`temp.inst/discarded-generic-lambda-default-arg-run.cpp`). A conversion
+  alone to a function pointer can still leave a non-constexpr call operator
+  uninstantiated (WP-5982, `temp.inst/discarded-generic-lambda-converted-run.cpp`).
 - **`constexpr`, `consteval` or deduced-return specializations** are
   instantiated **immediately**, under the frame `TemplateInstantiation`
   with poi `loc`. This keeps clang's diagnostic order and makes the body

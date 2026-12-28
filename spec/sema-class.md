@@ -1868,7 +1868,13 @@ WP-400 models clang's `DefaultedDefaultConstructorIsConstexpr` and
   exception specification is computed there ([except.spec]/13, as in clang).
   That instantiates the default member initializers, which use what they name,
   also when nothing instantiates the template (WP-5852;
-  `temp.inst/defaulted-constructor-in-template-run.cpp`).
+  `temp.inst/defaulted-constructor-in-template-run.cpp`). Not covered
+  (WP-6326): a class whose base or member has that constructor
+  (`temp.inst/defaulted-constructor-in-class-in-template-run.cpp`), and a local class's
+  initializer that uses such a member in a discarded statement at level 19
+  (`temp.inst/discarded-local-class-defaulted-19-run.cpp`). The start order
+  beside a defaulted `noexcept` constructor follows clang in
+  `temp.inst/defaulted-noexcept-constructor-order-run.cpp`.
 - The pending defaulted members of a class are checked destructor first,
   then in declaration order (clang `CheckCompletedCXXClass`).
 - A defaulted comparison declared `constexpr`/`consteval` before C++23

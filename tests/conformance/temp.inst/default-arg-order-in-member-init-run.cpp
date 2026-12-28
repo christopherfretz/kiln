@@ -1,14 +1,9 @@
-// [temp.inst]/8 (WP-5852, WP-5982): two default arguments used in a default
-// member initializer, with no discarded statement. Each calls a function
-// template that names a variable, and another function in between names the
-// first variable itself. The functions are used where the initializer is
-// written, the first variable is named after that, so it is queued behind both
-// functions, and the second function's variable is started before it.
-// clang 22 and 19, GCC 13 and 14: 1 2; kiln before WP-5852: 1 2; kiln: 2 1 at
-// both levels. The standard leaves the order open ([basic.start.dynamic]/1).
+// [temp.inst]/8 (WP-5852): two default arguments used in a member initializer
+// each call a function template. Another function names the first variable
+// directly before the initializer is used. Its second mention must not
+// move it behind the other variable. Both clang levels start 1 then 2.
 //@ expect: run
 //@ std: c++17
-//@ xfail(kiln): WP-5982, the queue of definitions moves a variable that is named again
 extern "C" int printf(const char *, ...);
 int order[4], n;
 int start(int i) { return order[n++] = i; }

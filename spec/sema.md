@@ -13889,12 +13889,15 @@ evaluated and emitted to nearest.
   `TryOrBuildParenListInitialization`): an attempt that only asks
   "would this initialization succeed" must leave no trace when it
   fails. `verify_paren_aggregate_init(ty, args, at, rparen)` runs
-  `paren_aggregate_init` inside `enter_unevaluated`/`exit_unevaluated`
-  (nothing is odr-used, so no function template specialization is
+  `paren_aggregate_init` inside `in_aggregate_trial`
+  with an unevaluated operand (no function template specialization is
   instantiated and no implicit member is defined; the cleanups it
   pushes are popped), under `Sema::capturing` (its diagnostics,
   deferred ones included, are dropped), and restores `braced_args`
-  (the braced-argument placeholders it consumed). It returns whether
+  (the braced-argument placeholders it consumed). A default member
+  initializer instantiated during verification survives it. The trial
+  preserves the discarded state of the cast for these initializers, unlike
+  a source operand such as `sizeof` (WP-5852). It returns whether
   the result is valid; the throwaway expression is never used. On
   success the caller builds the initialization again for real, so its
   warnings and instantiations happen once ([temp.inst]/5: a
