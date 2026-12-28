@@ -1,5 +1,5 @@
 //! What a written qualified name holds between its component tokens
-//! (`qualified_name_gaps`, spec/ast.md §4.3.1, WP-6867; [lex.phases]/2,
+//! (`qualified_name_gaps`, spec/ast.md §4.3.3, WP-6867; [lex.phases]/2,
 //! [lex.comment], [expr.prim.id.qual], [cpp.replace]).
 #![forbid(unsafe_code)]
 
@@ -434,7 +434,7 @@ fn a_header_is_asked_in_each_of_its_readings() {
 }
 
 #[test]
-fn a_byte_order_mark_is_in_no_gap() {
+fn a_byte_order_mark_matters_only_inside_the_gap() {
     // The name is the first thing in the file: a header read in the middle
     // of a declaration.
     let src = format!("{DECLS}\n#include \"name.inc\"\nr;\n");
@@ -447,12 +447,13 @@ fn a_byte_order_mark_is_in_no_gap() {
             let file =
                 fe.sm.file_ids().find(|&id| fe.sm.file_name(id).ends_with("name.inc")).unwrap();
             let parts = ["legacy", "proj", "Rec"];
-            assert_eq!(ask(fe, file, &header, name, &parts), Ok(expected.clone()));
-            // An extent that starts at the mark holds nothing more.
+            assert_eq!(ask(fe, file, &header, name, &parts), Ok(expected));
+            // A leading gap that includes the mark contains non-ASCII bytes.
             let (extent, parts) = ranges(&header, name, &parts);
             let whole = kinds(fe, file, (0, extent.1), &parts, leading);
             let refused = Err(NameGapError::Component(0));
-            assert_eq!(whole, if leading { Ok(expected) } else { refused });
+            let with_mark = Ok(vec![Other, WhiteSpace, WhiteSpace]);
+            assert_eq!(whole, if leading { with_mark } else { refused });
             let cut = kinds(fe, file, (1, extent.1), &parts, true);
             assert_eq!(cut, Err(NameGapError::Extent));
         });
@@ -559,4 +560,103 @@ fn a_unit_without_a_record_has_no_answer() {
         fe.qualified_name_gaps(fe.main_file.unwrap(), (13, 14), &[(13, 14)], false)
     });
     assert_eq!(report.unwrap().value, Some(Err(NameGapError::NoRecord)));
+}
+
+/// Query the loaded text even when the input contains a lexical error
+/// or preprocessing ended at the error limit.
+fn byte_unit(src: &[u8], limit: Option<u32>, check: impl FnOnce(&FrontEnd<'_, '_>) + Send) {
+    let dir = scratch("name-gaps-bytes");
+    let path = dir.join("test.cpp");
+    std::fs::write(&path, src).unwrap();
+    let args = ["-std=c++17", "-fsyntax-only", path.to_str().unwrap()].map(str::to_owned);
+    let mut opts = FrontEndOptions::default();
+    opts.pp_record = true;
+    opts.call_on_cut_short = true;
+    opts.error_limit = limit;
+    run_front_end("kiln++", &args, opts, check).unwrap().value.expect("no translation unit");
+}
+
+#[test]
+fn skipped_bytes_are_not_white_space() {
+    for bytes in [
+        "©".as_bytes(),
+        "\u{1f600}".as_bytes(),
+        "\u{300}".as_bytes(),
+        b"\xff",
+        "\u{a0}".as_bytes(),
+        b"\0",
+    ] {
+        for (before, after, expected) in [("", "", Other), ("/*", "*/", Comment)] {
+            for (prefix, suffix) in [
+                ("#define N ", "\n#define S2(x) #x\n#define S(x) S2(x)\nconst char* s = S(N);\n"),
+                ("", " r;\n"),
+            ] {
+                let mut src = format!("{DECLS}{prefix}legacy::proj::{before}").into_bytes();
+                src.extend_from_slice(bytes);
+                src.extend_from_slice(format!("{after}Rec{suffix}").as_bytes());
+                byte_unit(&src, None, |fe| {
+                    let file = fe.main_file.unwrap();
+                    let text = fe.sm.text(file);
+                    let name = &text[text.rfind("legacy").unwrap()..text.rfind("Rec").unwrap() + 3];
+                    let gaps = ask(fe, file, text, name, &["legacy", "proj", "Rec"]);
+                    assert_eq!(gaps, Ok(vec![WhiteSpace, expected]), "{text:?}");
+                });
+            }
+        }
+    }
+}
+
+#[test]
+fn other_bytes_take_precedence_over_a_comment_or_splice() {
+    for gap in [" /*c*/ \u{a0}::", "::/**/\0", "::\\\n\u{a0}", " @ ::"] {
+        let name = format!("legacy::proj{gap}Rec");
+        let src = format!("{DECLS}#define N {name}\n");
+        let gaps = gaps_with(&src, &[], &name, &["legacy", "proj", "Rec"]);
+        assert_eq!(gaps, Ok(vec![WhiteSpace, Other]), "{name:?}");
+    }
+}
+
+#[test]
+fn a_stopped_record_cannot_rule_out_a_macro() {
+    let src = "namespace a { struct R {}; }\na::R r;\nint x = nope1;\nint y = nope2;\nint z;\n";
+    byte_unit(src.as_bytes(), Some(1), |fe| {
+        assert!(fe.pp.record().unwrap().stopped_early());
+        let gaps = ask(fe, fe.main_file.unwrap(), src, "a::R", &["a", "R"]);
+        assert_eq!(gaps, Err(NameGapError::NoRecord));
+    });
+}
+
+#[test]
+fn an_extent_just_after_a_splice_in_macro_text() {
+    let name = "legacy::proj::Rec";
+    for src in [
+        format!("{DECLS}#define N \\\n{name}\nN r;\n"),
+        format!("{DECLS}#define I(x) x\nI(\\\n{name}) r;\n"),
+        format!("{DECLS}#define I(x) x\nI(\\\r\n\\\n{name}) r;\n"),
+    ] {
+        let gaps = gaps_with(&src, &[], name, &["legacy", "proj", "Rec"]);
+        assert_eq!(gaps, Ok(vec![WhiteSpace, WhiteSpace]), "{src}");
+    }
+}
+
+#[test]
+fn offsets_are_in_the_loaded_text() {
+    let mut src = DECLS.as_bytes().to_vec();
+    src.extend_from_slice(b"// caf\xe9\nlegacy::proj::Rec r;\n");
+    assert_eq!(&src[69..71], b"::");
+    byte_unit(&src, None, |fe| {
+        let file = fe.main_file.unwrap();
+        let text = fe.sm.text(file);
+        assert!(text.contains("// caf\u{fffd}\n"));
+        let (extent, parts) = ranges(text, "legacy::proj::Rec", &["legacy", "proj", "Rec"]);
+        let gaps = checked(fe, file, extent, &parts, false).unwrap();
+        assert_eq!(gaps[0].colons, Some((71, 73)));
+    });
+}
+
+#[test]
+fn tokens_are_whole_within_the_extent() {
+    let src = format!("{DECLS}legacy::proj::Rec r;\n");
+    let gaps = gaps_with(&src, &[], "legacy::proj::Re", &["legacy", "proj", "Re"]);
+    assert_eq!(gaps, Ok(vec![WhiteSpace, WhiteSpace]));
 }

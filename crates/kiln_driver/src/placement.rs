@@ -1840,7 +1840,7 @@ fn is_enclosing_opening(ast: &Ast, mut cur: DeclId, outer: DeclId) -> bool {
     false
 }
 
-fn check_record_flags(gaps: RecordFlags) -> Result<(), PlacementReason> {
+pub(crate) fn check_record_flags(gaps: RecordFlags) -> Result<(), PlacementReason> {
     if gaps.contains(RecordFlags::LOC_SPACE_EXHAUSTED) || gaps.contains(RecordFlags::TRUNCATED) {
         return Err(PlacementReason::NoRecord);
     }

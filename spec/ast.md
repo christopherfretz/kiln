@@ -7334,8 +7334,11 @@ through the `>` of its template arguments. The `::` tokens are not passed.
 with `leading_colons` one more, first, from the extent's start to the first
 component. Each entry gives `kind: NameGap` and `colons: Option<(u32, u32)>`.
 Exactly for `WhiteSpace` and `Comment`, `colons` is `Some((lo, hi))`, the
-lexer's range of the gap's one `::` token. It has `hi == lo + 2` and file
-bytes `::` at `[lo, hi)`. It starts at or after the previous component's end
+lexer's range of the gap's one `::` token. All offsets count bytes in the
+file's text as kiln loaded it. Each invalid UTF-8 byte becomes a three-byte
+U+FFFD, so later offsets differ from those on disk. The range has
+`hi == lo + 2` and `::` at `[lo, hi)` in the loaded text.
+It starts at or after the previous component's end
 (the extent's start for a leading gap) and ends at or before the next
 component's start. A `::` in a comment cannot supply this range.
 For `Splice`, `Macro` and `Other`, `colons` is `None`. The first applicable
@@ -7347,25 +7350,33 @@ kind in this order wins.
   components' tokens are not all in the same file text, macro argument or
   replacement list; or a macro invocation, an inclusion or an `#embed`
   stands in the gap. A name written whole in one macro argument or one
-  replacement list is one range and is read as text. If the unit read the
-  text several times, one such reading is enough.
+  replacement list is read as text. If the extent starts just after line
+  splices, `SourceManager::before_splices` backs up over them to match the
+  preprocessor's first component token. The splices outside the extent
+  belong to no gap. If the unit read the text several times, one reading
+  that gives `Macro` suffices.
 - `Other`: a token other than the one `::` (a second `::`, the keyword
-  `template` outside the component's range, a directive), or no `::`.
+  `template` outside the component's range, a directive), no `::`, or any
+  byte outside that token, comments and line splices that is not ASCII
+  white space. This includes NUL and Unicode spaces the lexer skips.
 - `Splice`: a phase-two line splice ([lex.phases]/2), with `??/` only where
   trigraphs are on, also one inside a comment or the `::`. A splice directly
   before a component is in the gap even where the component's range starts
   at it, as a written reference's range does.
 - `Comment`: a block or line comment.
-- `WhiteSpace`: nothing, or white space as the unit's lexer defines it,
-  line breaks included.
+- `WhiteSpace`: nothing or only ASCII space, tab, vertical tab, form feed,
+  CR or LF.
 
 For example, `legacy::proj::`, a line break and `Rec` give `WhiteSpace`
 twice. What a component holds inside (its template arguments) is not
 reported. Ranges that cannot be a name's are refused, never a panic:
 `Extent` (empty, reversed, past the end of the text or inside a character),
 `NoComponents`, and `Component(i)` (empty, outside the extent, before the
-end of the previous one, not made of whole tokens, or, for component 0
-without `leading_colons`, not at the extent's start). `NoRecord` means that
+end of the previous one, not made of whole tokens of the extent's own
+lexing, or, for component 0 without `leading_colons`, not at the extent's
+start). The extent itself can cut a file token. For example, an extent
+ending after `Re` in `legacy::proj::Rec` can have `Re` as its last component.
+`NoRecord` means that
 the unit has no `Full` record or that the record has a gap there, that
 preprocessing stopped at a fatal error, or that a precompiled header or
 module restored the text; `NotRead` means that no instance of the file in
