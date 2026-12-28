@@ -51,6 +51,18 @@ template <class T> auto variable = [](auto) { return X<T>::m + v<6>; };
 struct Member {
   int i = [](auto) { return v<7>; }(0);
 };
+// Substituting the call operator's signature in a discarded statement
+// must keep the default argument's uses for a later call of the same
+// specialization. This time both defaults have to be evaluated.
+int again() {
+  auto first = [](auto, int i = v<17>) { return i; };
+  auto second = [](auto a, int i = g<decltype(a)>()) { return i; };
+  if constexpr (false) {
+    first(0);
+    second(Id<18>());
+  }
+  return first(0) + second(Id<18>());
+}
 inline int used() {
   if constexpr (false) {
     [](auto) { return v<5> + Inline<int>::m; }(0);
@@ -84,7 +96,7 @@ int main() {
   unsigned got = 0, want = 0;
   for (int i = 0; i < n; ++i) got |= 1u << order[i];
   for (int i = 1; i <= 14; ++i) want |= 1u << i;
-  want |= 1u << 16;
+  want |= (1u << 16) | (1u << 17) | (1u << 18);
 #if __clang_major__ < 22
   want |= 1u << 15;
 #endif
@@ -95,5 +107,5 @@ int main() {
       printf("%d started before %d\n", order[i], in_order - 1);
       return 1;
     }
-  return got != want || sum == 0;
+  return got != want || sum == 0 || again() != 35;
 }
