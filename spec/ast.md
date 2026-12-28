@@ -7320,6 +7320,52 @@ prefix row.
 The query requires exact-site evidence and can give `NoEvidence`. It
 does not compare macro state across possible paste positions.
 
+**Between the components of a written name (WP-6867).**
+`qualified_name_gaps(ast, sm, pp, file, extent, components,
+leading_colons)`, also a method of `FrontEnd`, tells what the source text
+holds between the component tokens of a written qualified name, so a client
+that respells the name knows what it would delete. It is computed from the
+text and the preprocessing record; nothing is stored, and
+`TriviaInExtent` is unchanged. `extent` and `components` are byte ranges
+`[lo, hi)` in `file`: the whole name, and each component from its name
+through the `>` of its template arguments. The `::` tokens are not passed.
+`leading_colons` says that the name starts with `::`. The answer has one
+`NameGap` for each pair of neighbouring components in source order, and
+with `leading_colons` one more, first, from the extent's start to the first
+component. The one `::` of a gap is not reported. The first of these that
+fits is the gap's answer:
+
+- `Macro`: the components and the gap are not one range of the file as
+  written. A component's first or last token belongs to a macro invocation,
+  is a parameter in a replacement list or is an operand of `##`; the
+  components' tokens are not all in the same file text, macro argument or
+  replacement list; or a macro invocation, an inclusion or an `#embed`
+  stands in the gap. A name written whole in one macro argument or one
+  replacement list is one range and is read as text. If the unit read the
+  text several times, one such reading is enough.
+- `Other`: a token other than the one `::` (a second `::`, the keyword
+  `template` outside the component's range, a directive), or no `::`.
+- `Splice`: a phase-two line splice ([lex.phases]/2), with `??/` only where
+  trigraphs are on, also one inside a comment or the `::`. A splice directly
+  before a component is in the gap even where the component's range starts
+  at it, as a written reference's range does.
+- `Comment`: a block or line comment.
+- `WhiteSpace`: nothing, or white space as the unit's lexer defines it,
+  line breaks included.
+
+For example, `legacy::proj::`, a line break and `Rec` give `WhiteSpace`
+twice. What a component holds inside (its template arguments) is not
+reported. Ranges that cannot be a name's are refused, never a panic:
+`Extent` (empty, reversed, past the end of the text or inside a character),
+`NoComponents`, and `Component(i)` (empty, outside the extent, before the
+end of the previous one, not made of whole tokens, or, for component 0
+without `leading_colons`, not at the extent's start). `NoRecord` means that
+the unit has no `Full` record or that the record has a gap there, that
+preprocessing stopped at a fatal error, or that a precompiled header or
+module restored the text; `NotRead` means that no instance of the file in
+the unit read it.
+Tests: `crates/kiln_driver/tests/name_gaps.rs`.
+
 **Placement certificates (KM-3).** A name received from a macro
 expansion is edited where its bytes are written: in argument text or in
 a replacement list. `placement_certificate(session, row, replaced,
