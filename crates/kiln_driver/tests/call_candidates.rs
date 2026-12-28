@@ -791,10 +791,11 @@ namespace al { int g(user::C) { return 0; } }
 int g(...) { return 1; }
 int main() { return g(user::C{}); }
 ";
-    let dir = scratch("wp6876-direct");
-    std::fs::write(dir.join("t.h"), src).unwrap();
-    std::fs::write(dir.join("use.cpp"), "").unwrap();
     for compat in ["-fclang-compat=22", "-fclang-compat=19"] {
+        // -include also looks for an adjacent PCH. Start each level with text alone.
+        let dir = scratch("wp6876-direct");
+        std::fs::write(dir.join("t.h"), src).unwrap();
+        std::fs::write(dir.join("use.cpp"), "").unwrap();
         let args = ["-std=c++20", compat, "-fsyntax-only", "-fkiln-dump-written-refs"];
         let text = kiln(&dir, &[&args[..], &["-include", "t.h", "use.cpp"]].concat());
         let row =
