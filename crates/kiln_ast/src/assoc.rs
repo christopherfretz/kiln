@@ -2201,6 +2201,25 @@ mod tests {
     use kiln_source::symbol::Interner;
 
     #[test]
+    fn a_templated_closure_owner_leaves_the_walk_incomplete() {
+        let symbols = Arc::new(Interner::new());
+        let name = DeclName::ident(symbols.intern("Owner"));
+        let mut ast = Ast::new(symbols, TypeContext::new(TargetTypes::default()));
+        let loc = Loc::from_raw(10);
+        let head = DeclHead::new(ast.tu, name, loc);
+        let owner = ast.builder().record(head, TagKind::Struct, None);
+        let params = ast.builder().template_param_list(loc, loc, loc, 0, &[], None);
+        ast.builder().template_decl(DeclKind::ClassTemplate, owner, params, None);
+        let mut out = AssocSet::default();
+        let walk = Assoc { ast: &ast, meta: &|| None, mode: Mode::Concrete };
+        walk.add_closure_class(Some(owner), &mut out);
+        assert!(out.classes.is_empty());
+        assert!(
+            out.incomplete_reasons().contains(AssocIncompleteReason::UnresolvedDependentMember)
+        );
+    }
+
+    #[test]
     fn pack_expansion_unwraps_top_level_and_excludes_nested_and_concrete() {
         let interner = Arc::new(Interner::new());
         let mut ast = Ast::new(Arc::clone(&interner), TypeContext::new(TargetTypes::default()));

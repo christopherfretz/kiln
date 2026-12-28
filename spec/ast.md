@@ -20694,15 +20694,18 @@ that finds one must not conclude from what is absent.
     return type is deduced, or `S::m` where the static one is meant: g++
     searches the namespace of the class
     (`an_overload_set_that_names_more_is_marked`);
-  - an associated class befriends a function or function template of the
-    searched name that the set does not hold, in a namespace that is
-    not associated,
+  - a class in the associated set or reached only through the named
+    types befriends a function or function template of the searched name
+    that the set does not hold, in a namespace that is not associated,
     `friend int o::touch(E)`: /4.2 finds it ("are declared as a friend of
     any class with a reachable definition in the set of associated
     entities"), of the compilers g++ 16.1 alone does
-    (`a_friend_of_another_namespace_is_marked`). In a module the friend
-    of an exported class can also be missed in a namespace that is
-    associated; clang 22 finds it there, see the limits below;
+    (`a_friend_of_another_namespace_is_marked`). For example, a class named
+    only by a function template's parameter type can bring the namespace
+    of its friend too (`a_named_class_brings_its_foreign_friend`).
+    In a module the friend of an exported class can also be missed in a
+    namespace that is associated; clang 22 finds it there, see the limits
+    below;
   - an argument has the closure type of a lambda in an alias template:
     g++ associates the namespace of the alias template, clang and kiln
     that of the place where the alias is used
@@ -20729,20 +20732,21 @@ place holds a function of the name.
   ([basic.lookup.argdep]/3 associates them together). So a function of the
   C++ library is behind the one place `std`, whichever inline namespace the
   library declares it in.
-- A listed namespace: its functions of the name were not looked for. A
-  listed class: its friends of the name were not, whatever namespace they
-  are members of.
+- A listed namespace: its functions of the name were not looked for by
+  argument-dependent lookup. A listed class: its friends of the name were
+  not, whatever namespace they are members of.
 - The order: the namespaces, then the classes. In each part the entities
   the arguments name, in argument order, then the text of closure types,
-  and among the namespaces last those of befriended functions. No place is
-  listed twice, and none that the lookup searched.
+  including closures reached only through the named types, and among the
+  namespaces last those of befriended functions. No place is listed twice,
+  and none that the lookup searched.
 - **The list is whole or empty.** It holds every place the causes above
   give, or, when one of them is not known, none. That is so when the walk
   over what the arguments name is itself incomplete
-  (`AssocSet::incomplete_reasons()`), for example because a class it names
-  has no definition or is not instantiated, so that its bases are not
-  known, and when a module image does not carry a place or the importer
-  cannot map it. **The mark without a list means "anywhere".**
+  (`AssocSet::incomplete_reasons()`), for example because it names an implicit
+  specialization of a class template that is not instantiated, so that its
+  bases are not known, and when a module image does not carry a place or
+  the importer cannot map it. **The mark without a list means "anywhere".**
 - A list that is not empty is always behind the mark. Without the mark the
   list is empty.
 - An enumeration is no place, since no lookup searches one. An argument that
@@ -20754,7 +20758,7 @@ place holds a function of the name.
 The shapes under "Limits" have no place in the list either, as they have no
 mark.
 
-For example, a pointer to a function of a class of the library,
+For example, in this program the call of `<<`
 
 ```cpp
 #include <ostream>

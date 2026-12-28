@@ -54,6 +54,24 @@ pub(crate) struct AdlGaps {
     pub unsearched: Vec<DeclId>,
 }
 
+impl AdlGaps {
+    /// Keep the mark even if one of the walks cannot give every place.
+    fn from_places(
+        mut flags: u8,
+        mut unsearched: Vec<DeclId>,
+        more: &AssocSet,
+        elsewhere: &AssocSet,
+    ) -> Self {
+        if !unsearched.is_empty() {
+            flags |= FOUND_INCOMPLETE_UNSEARCHED;
+        }
+        if more.is_incomplete() || elsewhere.is_incomplete() {
+            unsearched.clear();
+        }
+        Self { flags, unsearched }
+    }
+}
+
 /// Bound on re-instantiating associated classes
 /// ([`Sema::adl_associated_set`]).
 const MAX_DEPTH: u32 = kiln_ast::assoc::MAX_ASSOC_DEPTH;
@@ -145,29 +163,21 @@ impl Sema<'_, '_> {
         }
         let more = self.named_by_arguments(args, assoc);
         depth |= more.incomplete_reasons();
-        let elsewhere = self.closures_declared_elsewhere(assoc);
-        let friends = self.friends_declared_elsewhere(names, assoc, held);
+        let elsewhere = self.closures_declared_elsewhere(assoc, &more);
         let sets = [&more, &elsewhere];
         // Namespaces, each for its inline ones too, then classes. An
         // enumeration is no place: no lookup searches it, and the namespace
         // or class it is a member of is in the sets beside it.
-        let namespaces = sets.iter().flat_map(|s| &s.namespaces).chain(&friends);
-        let namespaces = namespaces.filter(|d| !assoc.namespaces.contains(d));
         let classes = sets.iter().flat_map(|s| &s.classes);
         let classes = classes.filter(|d| !assoc.classes.contains(d)).copied();
+        let friends = self.friends_declared_elsewhere(names, assoc, held, classes.clone());
+        let namespaces = sets.iter().flat_map(|s| &s.namespaces).chain(&friends);
+        let namespaces = namespaces.filter(|d| !assoc.namespaces.contains(d));
         let mut unsearched: Vec<DeclId> = Vec::new();
         for d in namespaces.map(|&d| self.ast.outermost_of_inline(d)).chain(classes) {
             if !unsearched.contains(&d) {
                 unsearched.push(d);
             }
-        }
-        if !unsearched.is_empty() {
-            flags |= FOUND_INCOMPLETE_UNSEARCHED;
-        }
-        // A class not completed is a place itself, and what it brings is not
-        // known. The list is whole or empty.
-        if more.is_incomplete() || elsewhere.is_incomplete() {
-            unsearched.clear();
         }
         // Only this reason: a class template without a definition and an
         // invalid type have nothing to find, and neither has a
@@ -175,7 +185,7 @@ impl Sema<'_, '_> {
         if depth.contains(AssocIncompleteReason::DepthLimit) {
             flags |= FOUND_INCOMPLETE_DEPTH;
         }
-        AdlGaps { flags, unsearched }
+        AdlGaps::from_places(flags, unsearched, &more, &elsewhere)
     }
 
     /// The associated entities of the explicit template arguments of the
@@ -241,14 +251,14 @@ impl Sema<'_, '_> {
             .map_or_else(Vec::new, |m| m.decls.clone())
     }
 
-    /// What the closure types of `assoc` bring where `assoc` does not hold
+    /// What closures in either walk bring where `assoc` does not hold
     /// the namespace their lambda-expression is written in: that namespace,
     /// and the class it is written in. It is the lambda of an alias
     /// template, which clang and kiln declare where the alias is used and
     /// g++ in the template's namespace.
-    fn closures_declared_elsewhere(&self, assoc: &AssocSet) -> AssocSet {
+    fn closures_declared_elsewhere(&self, assoc: &AssocSet, named: &AssocSet) -> AssocSet {
         let mut more = AssocSet::default();
-        for &c in &assoc.classes {
+        for &c in assoc.classes.iter().chain(&named.classes) {
             if let Some(ns) = self.ast.closure_text_namespace(c)
                 && !assoc.namespaces.contains(&ns)
             {
@@ -259,7 +269,7 @@ impl Sema<'_, '_> {
         more
     }
 
-    /// The namespaces outside `assoc` in which a class of `assoc` befriends
+    /// The namespaces outside `assoc` in which a searched or unsearched class befriends
     /// a function or function template with a name of `names` that is not
     /// in `held` (`friend void other::f(X);`). [basic.lookup.argdep]/4.2
     /// finds it, and so does g++ 16; clang and g++ 14 search the associated
@@ -269,19 +279,19 @@ impl Sema<'_, '_> {
         names: &[DeclName],
         assoc: &AssocSet,
         held: &[(DeclId, DeclId)],
+        unsearched: impl Iterator<Item = DeclId>,
     ) -> Vec<DeclId> {
         let first = |d| self.ast.first(self.ast.strip_shadow(d));
         let is_held = |f| held.iter().any(|&(d, _)| first(d) == first(f));
         let mut places = Vec::new();
-        for &c in &assoc.classes {
+        for c in assoc.classes.iter().copied().chain(unsearched) {
             self.each_friend_of(c, |f| {
                 if names.contains(&self.ast.decls.get(f).name())
                     && matches!(self.kind_of(f), DeclKind::Function | DeclKind::FunctionTemplate)
                     && self.ast.spec_info(f).is_none()
-                    && !is_held(f)
                 {
                     let ns = self.ast.enclosing_namespace_by_ctx(f);
-                    if !assoc.namespaces.contains(&ns) {
+                    if !assoc.namespaces.contains(&ns) && !is_held(f) {
                         places.push(ns);
                     }
                 }
@@ -545,5 +555,25 @@ impl Sema<'_, '_> {
             cur = self.ast.prev(x);
         }
         false
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use kiln_ast::Ast;
+    use kiln_ast::types::{TargetTypes, TypeContext};
+    use kiln_source::symbol::Interner;
+    use std::sync::Arc;
+
+    #[test]
+    fn incomplete_closure_walk_leaves_only_the_mark() {
+        let ast = Ast::new(Arc::new(Interner::new()), TypeContext::new(TargetTypes::default()));
+        let named = AssocSet::default();
+        let elsewhere = kiln_ast::assoc::associated_entities(&ast, QualType::ERROR);
+        assert!(elsewhere.is_incomplete());
+        let gaps = AdlGaps::from_places(0, vec![ast.tu], &named, &elsewhere);
+        assert_eq!(gaps.flags, FOUND_INCOMPLETE_UNSEARCHED);
+        assert!(gaps.unsearched.is_empty());
     }
 }

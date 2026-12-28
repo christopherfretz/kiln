@@ -182,6 +182,18 @@ pub(super) struct AdlSetRec {
     unsearched: Vec<u32>,
 }
 
+impl AdlSetRec {
+    // A partial list would rule out places that were never searched.
+    // Keep the mark alone if either side cannot map every place.
+    fn encode_places(places: &[DeclId], word: impl FnMut(DeclId) -> Option<u32>) -> Vec<u32> {
+        places.iter().copied().map(word).collect::<Option<Vec<_>>>().unwrap_or_default()
+    }
+
+    fn decode_places(&self, dec: impl FnMut(u32) -> Option<DeclId>) -> Vec<DeclId> {
+        self.unsearched.iter().copied().map(dec).collect::<Option<Vec<_>>>().unwrap_or_default()
+    }
+}
+
 /// The definition-only routes of one entry (spec/ast.md §18.16.9,
 /// WP-5764). The namespace steps are written out: nothing here refers to
 /// the pools of the proven routes.
@@ -973,10 +985,7 @@ impl Writer<'_, '_, '_> {
         let bringers =
             set.bringers_raw().iter().map(|&d| self.ref_word(d)).collect::<Option<Vec<u32>>>()?;
         let found = set.found().map_or(NONE, |f| self.ref_candidates(f, memos, out));
-        // A place the image does not carry: the list would be short, so it
-        // is left out, and the mark alone says "anywhere".
-        let unsearched = set.unsearched().iter().map(|&d| self.ref_word(d));
-        let unsearched = unsearched.collect::<Option<Vec<u32>>>().unwrap_or_default();
+        let unsearched = AdlSetRec::encode_places(set.unsearched(), |d| self.ref_word(d));
         let i = out.sets.len() as u32;
         out.sets.push(AdlSetRec {
             ns: set.namespaces().len() as u32,
@@ -1063,9 +1072,7 @@ impl Writer<'_, '_, '_> {
         let bringers =
             bringer_ids.into_iter().map(|d| self.ref_key_word(d)).collect::<Option<Vec<u32>>>()?;
         let found = found.map_or(NONE, |f| self.ref_candidates(f, memos, out));
-        // As in `ref_set`.
-        let unsearched = places.into_iter().map(|d| self.ref_key_word(d));
-        let unsearched = unsearched.collect::<Option<Vec<u32>>>().unwrap_or_default();
+        let unsearched = AdlSetRec::encode_places(&places, |d| self.ref_key_word(d));
         let i = out.sets.len() as u32;
         out.sets.push(AdlSetRec { ns, cls, list, bringer_ends, bringers, found, unsearched });
         memos.adl.insert(s, i);
@@ -5649,8 +5656,7 @@ impl Sema<'_, '_> {
                 s.bringer_ends.clone(),
                 bringers,
             );
-            let places = s.unsearched.iter().map(|&x| dec(x)).collect::<Option<Vec<DeclId>>>();
-            let places = places.unwrap_or_default();
+            let places = s.decode_places(dec);
             Some(set.with_found(candidates[w as usize]).with_unsearched(places))
         };
         let chains = self.image_udir_chains(t, &dec);
@@ -7322,6 +7328,20 @@ mod tests {
     use super::*;
     use kiln_ast::types::BuiltinType;
     use kiln_ast::written_refs::{DeductionStep, REF_UNRESOLVED};
+
+    #[test]
+    fn image_writer_never_keeps_a_partial_place_list() {
+        let places = [DeclId::new(1), DeclId::new(2), DeclId::new(3)];
+        let words = AdlSetRec::encode_places(&places, |d| (d != places[1]).then_some(0));
+        assert!(words.is_empty());
+    }
+
+    #[test]
+    fn image_reader_never_keeps_a_partial_place_list() {
+        let set = AdlSetRec { unsearched: vec![1, 2, 3], ..AdlSetRec::default() };
+        let places = set.decode_places(|w| (w != 2).then(|| DeclId::new(w)));
+        assert!(places.is_empty());
+    }
 
     /// `sample` with a table: entry 0 names record 1 (with a type pattern
     /// node), entry 1 the first parameter, qualified by entry 0, with a

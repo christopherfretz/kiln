@@ -683,6 +683,110 @@ void f(legacy::Log& l) { l << std::endl; }
     }
 }
 
+/// The call can be rejected because the overload set has no target.
+/// Its lookup still has a row, including the places ADL did not search.
+fn check_unsearched_overload(src: &str, expected: &[&str]) {
+    let dir = scratch("wp6865-overload");
+    std::fs::write(dir.join("t.cpp"), src).unwrap();
+    let bin = Path::new(env!("CARGO_BIN_EXE_kiln")).with_file_name("kiln++");
+    for compat in ["-fclang-compat=22", "-fclang-compat=19"] {
+        let out = Command::new(&bin)
+            .args(["-std=c++20", compat, "-fsyntax-only", "-fkiln-dump-written-refs", "t.cpp"])
+            .current_dir(&dir)
+            .output()
+            .unwrap();
+        let dump = String::from_utf8_lossy(&out.stdout);
+        let row = dump.lines().find(|l| l.contains("expr  'g' -> ")).expect("row of g");
+        assert!(row.contains("+incomplete:unsearched"), "{compat}: {row}");
+        let places = row.split_once(" unsearched=").map_or_else(Vec::new, |(_, list)| {
+            list.split(',').map(|s| s.split_once('@').unwrap().0).collect()
+        });
+        assert_eq!(places, expected, "{compat}: {row}\n{src}");
+    }
+}
+
+/// [basic.lookup.argdep]/3: a closure reached only in the named walk
+/// also brings its lambda-expression's namespace (WP-6865).
+#[test]
+fn an_alias_closure_named_by_an_overload_brings_its_text_namespace() {
+    const HEAD: &str = "\
+namespace al { template<class T> using L = decltype([]{}); }
+namespace user { using C = al::L<int>; }
+namespace lib { template<class T, class U> struct W {}; }
+";
+    for (base, ty, places) in [
+        ("", "C", &["lib", "user", "al", "(anonymous)"][..]),
+        (
+            "namespace user { struct E : C {}; }",
+            "E",
+            &["lib", "user", "al", "user::E", "(anonymous)"],
+        ),
+    ] {
+        let src = format!(
+            "{HEAD}{base}
+namespace lib {{ template<class T> void f2(W<T, user::{ty}>*) {{}} }}
+namespace al {{ void g(void(*)(lib::W<int, user::{ty}>*)) {{}} }}
+void g(...);
+void h() {{ g(lib::f2); }}
+"
+        );
+        check_unsearched_overload(&src, places);
+    }
+    let member = format!(
+        "{HEAD}namespace lib {{ struct S {{ template<class T> void m(W<T, user::C>*) {{}} }}; }}
+void g(...);
+void h() {{ g(&lib::S::m); }}
+"
+    );
+    check_unsearched_overload(&member, &["lib", "user", "al", "(anonymous)", "lib::S"]);
+}
+
+/// [basic.lookup.argdep]/4.2: a class reached only through the named walk
+/// can itself befriend a function in another namespace.
+#[test]
+fn a_named_class_brings_its_foreign_friend() {
+    let src = "\
+namespace lib { template<class T, class U> struct W {}; }
+namespace user { struct C; }
+namespace other { int g(void (*)(lib::W<int, user::C>*)) { return 0; } }
+namespace user { struct C { friend int other::g(void (*)(lib::W<int, C>*)); }; }
+namespace lib { template<class T> void f2(W<T, user::C>*) {} }
+int g(...) { return 1; }
+int main() { return g(lib::f2); }
+";
+    check_unsearched_overload(src, &["lib", "user", "other", "user::C"]);
+}
+
+/// A forward declaration alone does not leave a walk incomplete.
+/// The bases of an uninstantiated implicit specialization are unknown.
+#[test]
+fn an_uninstantiated_specialization_withholds_the_whole_place_list() {
+    for (decl, ty, places) in [
+        ("struct Fwd;", "Fwd", &["lib", "ns", "ns::Fwd"][..]),
+        ("template<class> struct V;", "V<int>*", &[]),
+        ("template<class> struct V {};", "V<int>*", &[]),
+        (
+            "template<class> struct V {}; template struct V<int>;",
+            "V<int>*",
+            &["lib", "ns", "ns::V"],
+        ),
+        (
+            "template<class> struct V {}; template<> struct V<int>;",
+            "V<int>*",
+            &["lib", "ns", "ns::V"],
+        ),
+    ] {
+        let src = format!(
+            "namespace ns {{ {decl} }}
+namespace lib {{ template<class, class> struct W {{}}; template<class T> void f(W<T, ns::{ty}>*) {{}} }}
+void g(...);
+void h() {{ g(lib::f); }}
+"
+        );
+        check_unsearched_overload(&src, places);
+    }
+}
+
 /// The order of the places, one entry for a namespace with its inline ones,
 /// and the mark alone when a place is not known.
 #[test]
