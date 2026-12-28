@@ -229,6 +229,10 @@ pub enum StaticInitEval {
     /// Not a constant initializer; the fallback fold's value
     /// ([basic.start.static]/3).
     Folded(ConstValueId),
+    /// Not a constant initializer only because the evaluation, which has a
+    /// value, relied on a behaviour clang notes ([`Oven::static_init`]); the
+    /// fallback fold, whatever the type, was not asked for.
+    Noted,
     /// Neither: why the constant initialization failed.
     NotConstant(FailKind),
 }
@@ -432,6 +436,12 @@ pub trait SemaBridge {
     /// evaluate nested constant expressions with `oven` meanwhile
     /// (R-OVEN-1: spec/oven.md "Nested evaluation").
     fn ensure_body(&mut self, f: DeclId, oven: &mut Oven) -> Option<StmtId>;
+    /// The evaluator is done with `body`, which
+    /// [`SemaBridge::ensure_body`] returned for `f`: it has compiled it,
+    /// or will not. Called once after each such return; a later need asks
+    /// for the body again. Sema then drops what only a body made for the
+    /// evaluator held (spec/reflection.md §3.5; WP-5619).
+    fn body_done(&mut self, _f: DeclId, _body: StmtId) {}
     /// A function-pointer call resolved to `f` in a run that records
     /// indirect body reads.
     fn observe_indirect_call(&mut self, _f: DeclId) {}
@@ -504,6 +514,19 @@ pub trait SemaBridge {
     /// The layout of a complete record (via `kiln_abi`); `None` while the
     /// class is incomplete (no definition, or still being defined).
     fn ensure_layout(&mut self, record: DeclId) -> Option<&RecordLayout>;
+    /// [`Self::ensure_layout`] of a class only named behind a pointer or
+    /// reference: the type table fills in its entry, but nothing uses its
+    /// size yet (a warning about such uses must not count it, WP-5906).
+    fn layout_behind_pointer(&mut self, record: DeclId) -> Option<&RecordLayout> {
+        self.ensure_layout(record)
+    }
+    /// Whether [`Self::ensure_layout`] is to be asked again for `record`,
+    /// so far only asked for with [`Self::layout_behind_pointer`], once an
+    /// object of the class is evaluated.
+    fn awaits_layout_use(&self, record: DeclId) -> bool {
+        let _ = record;
+        false
+    }
     /// `__builtin_is_corresponding_member` (`m2` is `Some`: whether the
     /// data members `m1` of class `s1` and `m2` of class `s2` correspond,
     /// [meta.member]/4) or `__builtin_is_pointer_interconvertible_with_class`
@@ -525,7 +548,9 @@ pub trait SemaBridge {
     /// via `kiln_abi`, so `sizeof`/`alignof` agree with layout. `_BitInt(N)`
     /// derives its target size and alignment from `Ast::types().target()` when
     /// this returns `(0, _)`, so bridges do not need to override it for
-    /// `_BitInt` scalars. The default is unknown (`(0, 1)`).
+    /// `_BitInt` scalars. An array of unknown bound has size 0 and its own
+    /// alignment, asked for only under an attributed typedef. The default is
+    /// unknown (`(0, 1)`).
     fn opaque_size_align(&mut self, ty: QualType) -> (u64, u32) {
         let _ = ty;
         (0, 1)
@@ -848,6 +873,9 @@ pub struct Oven {
     /// (`Oven::try_fold_checked`, `fold_rvalue_checked`,
     /// `fold_manifest_checked`; WP-3772).
     checking_next: bool,
+    /// That evaluation reports to a caller of a checked silent fold, not to
+    /// the compiler: [`vm::RunState::keep_notes`] (WP-5584).
+    keep_notes_next: bool,
     /// Whether any static global allocation carries [`mem::flags::UNVERIFIED_INIT`]
     /// from an unchecked `eval_var_init` and must be verified before a checked
     /// silent fold runs (transient; zero heap/push cost in normal compiles,
@@ -944,7 +972,7 @@ pub struct Oven {
     /// take that use's values.
     pub(crate) thunks_at: FxHashMap<(ExprId, ExprId, bool), u32>,
     /// The default argument use the next thunk is compiled in.
-    pub(crate) srcloc_root: Option<ExprId>,
+    pub(crate) srcloc_root: Option<compile::SrcLocScope>,
     /// The thunk compiled last, for a failed trial fold to reclaim
     /// (`reclaim.rs`).
     pub(crate) last_thunk: Option<reclaim::LastThunk>,
@@ -970,6 +998,10 @@ pub struct Oven {
     /// A fold may leave allocations undeallocated
     /// ([`Oven::set_fold_leaks`]).
     pub(crate) fold_leaks: bool,
+    /// An array whose elements a constructor initializes has no value once
+    /// the fold relied on a rejected behaviour ([`Oven::fold_static_fallback`],
+    /// [`Oven::ctor_array_noted`]).
+    pub(crate) fold_notes: bool,
     /// The fold is a C static initializer's, which clang evaluates in a
     /// constant context ([`Oven::set_fold_c_static`]).
     pub(crate) fold_c_static: bool,
@@ -1085,6 +1117,7 @@ impl Oven {
             host: host::Host::default(),
             cxx_year: 2026,
             checking_next: false,
+            keep_notes_next: false,
             has_unverified_vars: false,
             last_rejected: FoldFlags::NONE,
             type_rej_cache: ((0, 0), FxHashMap::default()),
@@ -1125,6 +1158,7 @@ impl Oven {
             fold_float_ub: false,
             addr_int: false,
             fold_leaks: false,
+            fold_notes: false,
             fold_c_static: false,
             addr_int_disps: FxHashMap::default(),
             synth: std::cell::RefCell::default(),
@@ -1891,10 +1925,12 @@ impl Oven {
         }
         let mark = self.trial_mark();
         let saved = std::mem::replace(&mut self.checking_next, true);
+        self.keep_notes_next = true;
         let host = self.host_enter(HostMode::Silent);
         let (r, c) = self.eval_ctx(bridge, e, None, true, false, true);
         self.host_leave(host);
         self.checking_next = saved;
+        self.keep_notes_next = false;
         let v = r.ok();
         if v.is_none() {
             self.reclaim_failed(mark);
@@ -1927,6 +1963,49 @@ impl Oven {
         self.run.lax = false;
         self.mem.lax = false;
         r
+    }
+
+    /// Codegen's trial fold of a runtime expression, optionally at a
+    /// default argument or default member initializer use. On a failed
+    /// `__builtin_constant_p` trial, let codegen inspect the operand for
+    /// side effects before deciding whether the optimizer can answer.
+    /// Initializer and semantic folds keep [`Oven::fold_rvalue`]'s rules.
+    pub fn fold_runtime_rvalue(
+        &mut self,
+        bridge: &mut dyn SemaBridge,
+        e: ExprId,
+        at: Option<ExprId>,
+    ) -> Option<ConstValueId> {
+        let saved = std::mem::replace(&mut self.run.defer_constant_p, true);
+        let r = match at {
+            Some(at) => self.fold_rvalue_in(bridge, e, at),
+            None => self.fold_rvalue(bridge, e),
+        };
+        self.run.defer_constant_p = saved;
+        r
+    }
+
+    /// [`Oven::fold_rvalue`] of `e`, part of the default argument or
+    /// default member initializer used by `at` (a `CXXDefaultArgExpr` /
+    /// `CXXDefaultInitExpr` with source-location values): every
+    /// source-location builtin in it takes that use's value, as in the
+    /// evaluation of the use itself (WP-5556).
+    pub fn fold_rvalue_in(
+        &mut self,
+        bridge: &mut dyn SemaBridge,
+        e: ExprId,
+        at: ExprId,
+    ) -> Option<ConstValueId> {
+        let saved = self.enter_use(Some(at), false);
+        let r = self.fold_rvalue(bridge, e);
+        self.srcloc_root = saved;
+        r
+    }
+
+    /// Sets the scope of the next thunk ([`compile::SrcLocScope`]);
+    /// returns the one to restore.
+    fn enter_use(&mut self, at: Option<ExprId>, own_pos: bool) -> Option<compile::SrcLocScope> {
+        std::mem::replace(&mut self.srcloc_root, at.map(|at| compile::SrcLocScope { at, own_pos }))
     }
 
     /// As [`Oven::fold_rvalue`], with [`FoldPolicy`] reliance
@@ -2061,7 +2140,7 @@ impl Oven {
         e: ExprId,
         at: Option<ExprId>,
     ) -> Option<ConstValueId> {
-        let saved = std::mem::replace(&mut self.srcloc_root, at);
+        let saved = self.enter_use(at, true);
         self.addr_next = is_glvalue(bridge.ast(), e);
         let host = self.host_enter(HostMode::Allowed);
         let r = self.eval_ctx(bridge, e, None, true, false, true).0.ok();
@@ -2084,7 +2163,7 @@ impl Oven {
         ctx: EvalContext,
         at: Option<ExprId>,
     ) -> Result<ConstValueId, EvalFailure> {
-        let saved = std::mem::replace(&mut self.srcloc_root, at);
+        let saved = self.enter_use(at, true);
         let r = self.evaluate(bridge, e, ctx);
         self.srcloc_root = saved;
         r
@@ -2134,23 +2213,84 @@ impl Oven {
 
     /// How the initializer `e` of variable `var`, of static or thread
     /// storage duration, initializes it, as code generation decides
-    /// (spec/ast.md §25, `kiln_codegen` `fold::prepass`): in the modes of
-    /// codegen's folds (floating results that are NaN or infinite kept,
-    /// leaks allowed), [`Oven::fold_constant_init`]; a value that holds
-    /// the address of an automatic variable is no constant form. When
-    /// that fails and `fallback` (a scalar or initializer-list
-    /// initializer), [`Oven::fold_static_fallback`]. Silent; not
-    /// recorded.
+    /// (spec/ast.md §25, `kiln_codegen` `fold::prepass`):
+    /// [`Oven::fold_constant_init`]; a value that holds the address of an
+    /// automatic variable is no constant form. Outside C, one clang notes
+    /// something about is not constant (`VarDecl::evaluateValueImpl`): a
+    /// floating operation that divides by zero or gives a NaN and, at
+    /// compat >= 22, an out-of-range unscoped enumeration value. With
+    /// `fallback`, [`Oven::fold_static_fallback`] then folds the initializer
+    /// again; one that failed for another reason only when `refolds` (a
+    /// scalar or initializer-list initializer: spec/ast.md §25.1 "Known
+    /// differences"). Silent; not recorded.
     pub fn static_init(
         &mut self,
         bridge: &mut dyn SemaBridge,
         e: ExprId,
         var: DeclId,
+        refolds: bool,
+        fallback: bool,
+    ) -> StaticInitEval {
+        let ast = bridge.ast();
+        let Some(x) = ast.flexible_elements_init(e) else {
+            return self.static_init_of(bridge, e, Some(var), refolds, fallback);
+        };
+        // GNU: the elements of a flexible array member are not in the
+        // object's value; without a value of theirs it is not initialized.
+        // A structure given elements has no value in clang's evaluator
+        // ("flexible array initialization is not yet supported"): the list
+        // is only folded, element by element, outside a constant context.
+        let is_union = ast.types.as_record(ast.exprs.get(e).ty()).is_some_and(|r| {
+            ast.decls.record(r).is_some_and(|d| d.tag == kiln_ast::decl::TagKind::Union)
+        });
+        if !is_union {
+            return match fallback.then(|| self.fold_static_fallback(bridge, e, var)).flatten() {
+                Some(v) => StaticInitEval::Folded(v),
+                None => StaticInitEval::NotConstant(FailKind::NotConstant),
+            };
+        }
+        let r = self.static_init_of(bridge, e, Some(var), refolds, fallback);
+        let (StaticInitEval::Constant(v) | StaticInitEval::Folded(v)) = r else { return r };
+        match self.static_init_of(bridge, x, None, true, fallback) {
+            StaticInitEval::Constant(_) => r,
+            StaticInitEval::Folded(_) => StaticInitEval::Folded(v),
+            elements => elements,
+        }
+    }
+
+    /// GNU: the value of `x`, the elements that a static variable's
+    /// initializer list gives a flexible array member
+    /// ([`kiln_ast::Ast::flexible_elements_init`]), which the object's value
+    /// lacks: evaluated as the object was, in a constant context or, for one
+    /// whose value is the fallback fold's (`again`), outside one.
+    pub fn static_elements(
+        &mut self,
+        bridge: &mut dyn SemaBridge,
+        x: ExprId,
+        again: bool,
+    ) -> Option<ConstValueId> {
+        if again {
+            return self.fold_static(bridge, x, None);
+        }
+        match self.static_init_of(bridge, x, None, true, true) {
+            StaticInitEval::Constant(v) | StaticInitEval::Folded(v) => Some(v),
+            StaticInitEval::Noted | StaticInitEval::NotConstant(_) => None,
+        }
+    }
+
+    /// [`Oven::static_init`] of one expression, the whole initializer of
+    /// `var` if given.
+    fn static_init_of(
+        &mut self,
+        bridge: &mut dyn SemaBridge,
+        e: ExprId,
+        var: Option<DeclId>,
+        refolds: bool,
         fallback: bool,
     ) -> StaticInitEval {
         let modes = (self.fold_float_ub, self.fold_leaks);
-        (self.fold_float_ub, self.fold_leaks) = (true, true);
-        let track_c19 = self.clang_compat < 22 && bridge.ast().has_eval_rejected();
+        (self.fold_float_ub, self.fold_leaks) = (!refolds, true);
+        let track_c19 = self.clang_compat < 22 && bridge.ast().has_value_rejected();
         let saved_checking = if track_c19 {
             if self.has_unverified_vars {
                 let base = self.nested_frame_base();
@@ -2161,18 +2301,33 @@ impl Oven {
             None
         };
         let host = self.host_enter(HostMode::Speculative);
-        let (r, c) = self.eval_ctx(bridge, e, Some(var), true, false, true);
+        self.run.noted_ref = false;
+        let (mut r, mut c) = self.eval_ctx(bridge, e, var, true, false, true);
+        // A reference that clang only notes: the initializer has a value if
+        // it has one with a lax read of the reference.
+        let mut noted = false;
+        if r.is_err() && !refolds && self.run.noted_ref {
+            (self.run.lax, self.mem.lax) = (true, true);
+            r = self.eval_ctx(bridge, e, var, true, false, true).0;
+            (self.run.lax, self.mem.lax) = (false, false);
+            noted = r.is_ok();
+            c.rejected |= FoldFlags::FOLD_EXTENSION;
+        }
         self.host_leave(host);
         if let Some(prev) = saved_checking {
             self.checking_next = prev;
         }
         self.last_rejected = c.rejected;
+        noted |= r.is_ok() && self.is_noted(c.rejected);
+        let r = if noted { Err(EvalFailure::silent(FailKind::NotConstant)) } else { r };
+        let folds = fallback && (refolds || noted);
         let r = match r {
             Ok(v) if automatic_referent(bridge.ast(), v).is_none() => StaticInitEval::Constant(v),
             // Constant, but with no constant form: dynamic, as codegen
             // (no fallback fold).
             Ok(_) => StaticInitEval::NotConstant(FailKind::NotConstant),
-            Err(f) => match fallback.then(|| self.fold_static_fallback(bridge, e)).flatten() {
+            Err(_) if noted && !fallback => StaticInitEval::Noted,
+            Err(f) => match folds.then(|| self.fold_static(bridge, e, var)).flatten() {
                 Some(v) => StaticInitEval::Folded(v),
                 None => StaticInitEval::NotConstant(f.kind),
             },
@@ -2181,23 +2336,54 @@ impl Oven {
         r
     }
 
-    /// The fold codegen gives a static variable's scalar or
-    /// initializer-list initializer `e` that is not a constant initializer
+    /// The fold codegen gives the scalar or initializer-list initializer
+    /// `e` of static variable `var` that is not a constant initializer
     /// (clang `ConstantEmitter::tryEmitPrivateForVarInit` folding it again
     /// outside a constant context, `__builtin_is_constant_evaluated()`
     /// false): [`Oven::fold_rvalue`] with an address cast to an integer
     /// kept as one, floating results that are NaN or infinite kept and
     /// leaks allowed; a value that holds the address of an automatic
-    /// variable is no constant form. Silent; not recorded.
+    /// variable is no constant form. An array whose elements a constructor
+    /// initializes fails once the fold relied on a rejected behaviour
+    /// (clang `ArrayExprEvaluator::VisitCXXConstructExpr`: "any diagnostic
+    /// is considered an error"), except in an initializer list, whose
+    /// elements clang's `ConstExprEmitter` folds one by one without
+    /// recording diagnostics. Silent; not recorded.
     pub fn fold_static_fallback(
         &mut self,
         bridge: &mut dyn SemaBridge,
         e: ExprId,
+        var: DeclId,
     ) -> Option<ConstValueId> {
-        let modes = (self.fold_float_ub, self.fold_leaks, self.addr_int);
+        let v = self.fold_static(bridge, e, Some(var))?;
+        match bridge.ast().flexible_elements_init(e) {
+            Some(x) => self.fold_static(bridge, x, None).map(|_| v),
+            None => Some(v),
+        }
+    }
+
+    /// [`Oven::fold_static_fallback`] of one expression, the whole
+    /// initializer of `var` if given.
+    fn fold_static(
+        &mut self,
+        bridge: &mut dyn SemaBridge,
+        e: ExprId,
+        var: Option<DeclId>,
+    ) -> Option<ConstValueId> {
+        let modes = (self.fold_float_ub, self.fold_leaks, self.addr_int, self.fold_notes);
         (self.fold_float_ub, self.fold_leaks, self.addr_int) = (true, true, true);
+        self.fold_notes = !bridge.ast().is_emitted_by_element(e);
+        // A lax read counts too, which only a checked run records.
+        let checking = self.checking_next;
+        self.checking_next |= self.fold_notes;
+        // A reference holds the address, not the value of the object there.
+        let ast = bridge.ast();
+        let ty = var.and_then(|d| ast.decls.get(d).ty());
+        self.addr_next = ty.is_some_and(|t| ast.types.is_reference(t));
         let v = self.fold_rvalue(bridge, e);
-        (self.fold_float_ub, self.fold_leaks, self.addr_int) = modes;
+        self.addr_next = false;
+        self.checking_next = checking;
+        (self.fold_float_ub, self.fold_leaks, self.addr_int, self.fold_notes) = modes;
         v.filter(|&v| automatic_referent(bridge.ast(), v).is_none())
     }
 
@@ -2305,13 +2491,12 @@ impl Oven {
         use kiln_ast::decl::VarEvalState;
         let ast = bridge.ast();
         let Some(data) = ast.decls.var(var) else { return false };
-        match data.eval.state() {
-            VarEvalState::Value(_) | VarEvalState::NotConstant => {
-                #[cfg(feature = "op-stats")]
-                trial_stats::no_eval();
-                return matches!(data.eval.state(), VarEvalState::Value(_));
-            }
-            _ => {}
+        if let Some(state @ (VarEvalState::Value(_) | VarEvalState::NotConstant)) =
+            ast.var_eval_state(var)
+        {
+            #[cfg(feature = "op-stats")]
+            trial_stats::no_eval();
+            return matches!(state, VarEvalState::Value(_)) && !data.spec.is_init_noted();
         }
         let Some(init) = data.init else { return false };
         #[cfg(feature = "op-stats")]
@@ -2582,7 +2767,9 @@ impl Oven {
         policy: FoldPolicy,
     ) -> Option<FoldValue> {
         let mark = self.trial_mark();
+        self.keep_notes_next = true;
         let (r, c) = self.eval_ctx(bridge, e, None, true, false, false);
+        self.keep_notes_next = false;
         let v = r.ok();
         if v.is_none() {
             self.reclaim_failed(mark);
@@ -2594,6 +2781,48 @@ impl Oven {
     #[inline]
     pub(crate) fn current_rejected(&self) -> FoldFlags {
         self.run.rejected | FoldFlags::from_bits(self.mem.rejected_hit.get())
+    }
+
+    /// Whether clang notes one of the behaviours `rejected`, so that a
+    /// static variable whose initializer relied on it is not
+    /// constant-initialized ([`Oven::static_init`]).
+    pub(crate) fn is_noted(&self, rejected: FoldFlags) -> bool {
+        rejected.contains(FoldFlags::FOLD_EXTENSION)
+            || self.clang_compat >= 22 && rejected.contains(FoldFlags::ENUM_RANGE)
+    }
+
+    /// The rejected behaviours that clang notes at this level in a fold:
+    /// below 22 an enumeration value out of range is a warning.
+    fn noted_kinds(&self) -> FoldFlags {
+        let all = FoldFlags::from_bits(u8::MAX);
+        if self.clang_compat < 22 { FoldFlags(all.0 & !FoldFlags::ENUM_RANGE.0) } else { all }
+    }
+
+    /// Whether a rejected behaviour that clang notes was relied on since the
+    /// evaluation began, the calls around the running one included.
+    pub(crate) fn noted_so_far(&self) -> bool {
+        let outer = self.run.pending_rej.iter().fold(0, |r, &outer| r | outer);
+        (self.current_rejected() | FoldFlags::from_bits(outer)).intersects(self.noted_kinds())
+    }
+
+    /// Whether an array whose elements a constructor initialized fails the
+    /// fold: a rejected behaviour was relied on before its end.
+    /// Such a fold is lax, so the calls around it are not memoized.
+    pub(crate) fn ctor_array_noted(&self) -> bool {
+        self.fold_notes && self.noted_so_far()
+    }
+
+    /// Leaves the fold of a `__builtin_constant_p` conditional that began
+    /// when nothing clang notes was relied on: clang's `FoldConstant` drops
+    /// the notes made in it, so what it relied on does not count. A checked
+    /// silent fold reports it all the same ([`vm::RunState::keep_notes`]).
+    pub(crate) fn drop_fold_notes(&mut self) {
+        if self.run.keep_notes {
+            return;
+        }
+        let keep = !self.noted_kinds().0;
+        self.run.rejected = FoldFlags(self.run.rejected.0 & keep);
+        self.mem.restore_rejected(self.mem.save_rejected() & keep);
     }
 
     /// Runs one evaluation context: the outermost one, or one nested in a
@@ -2717,6 +2946,7 @@ impl Oven {
         self.run.potential = std::mem::take(&mut self.potential_next);
         self.run.contracts_off = std::mem::take(&mut self.contracts_off_next);
         self.run.checking = std::mem::take(&mut self.checking_next);
+        self.run.keep_notes = std::mem::take(&mut self.keep_notes_next);
         self.mem.set_checking(self.run.checking);
         self.run.rejected = FoldFlags::NONE;
         self.mem.clear_rejected();
@@ -2761,6 +2991,7 @@ impl Oven {
         self.run.plain = false;
         self.run.fold_outer = false;
         self.run.checking = false;
+        self.run.keep_notes = false;
         self.mem.set_checking(false);
         self.run.rejected = FoldFlags::NONE;
         self.mem.clear_rejected();
@@ -2836,6 +3067,7 @@ impl Oven {
             self.run.charge_var_init,
             self.run.var_limit,
             self.run.checking,
+            self.run.keep_notes,
             self.mem.check_mask,
             self.run.rejected,
         );
@@ -2866,6 +3098,7 @@ impl Oven {
         self.run.charge_var_init = false;
         self.run.var_limit = None;
         self.run.checking = std::mem::take(&mut self.checking_next);
+        self.run.keep_notes = std::mem::take(&mut self.keep_notes_next);
         self.mem.set_checking(self.run.checking);
         self.run.rejected = FoldFlags::NONE;
         self.mem.clear_rejected();
@@ -2921,6 +3154,7 @@ impl Oven {
             self.run.charge_var_init,
             self.run.var_limit,
             self.run.checking,
+            self.run.keep_notes,
             self.mem.check_mask,
             self.run.rejected,
         ) = run;

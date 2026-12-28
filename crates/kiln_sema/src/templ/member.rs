@@ -439,6 +439,7 @@ impl Substituter<'_, '_, '_> {
             uses: None,
             refs: (0, 0),
             region_spans: Vec::new(),
+            repeats_class: false,
         });
         let mut s = Scope::new(ScopeKind::TemplateParams, None);
         for &p in &params {
@@ -477,6 +478,7 @@ impl Substituter<'_, '_, '_> {
             uses: None,
             refs: (0, 0),
             region_spans: Vec::new(),
+            repeats_class: false,
         });
         let mut s = Scope::new(ScopeKind::TemplateParams, None);
         for &p in &params {

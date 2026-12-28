@@ -46,12 +46,16 @@ impl Parser<'_, '_> {
         let l_angle = self.bump().span.lo;
         self.s.act_on_lambda_template_params_start(l_angle);
         let r_angle = self.parse_template_param_list_tail();
+        let req_lo = self.s.written_ref_len();
         let requires = if self.at_kw(Kw::Requires) {
             self.bump();
             self.parse_requires_clause()
         } else {
             None
         };
+        if requires.is_some() {
+            self.s.note_head_constraint_span(req_lo);
+        }
         let _ = self.s.act_template_head(requires, r_angle);
     }
 
@@ -200,6 +204,7 @@ impl Parser<'_, '_> {
         if let Some(arrow) = self.eat(Punct::Arrow) {
             let ret_lo = self.s.written_ref_len();
             self.type_id_constraint = Loc::INVALID;
+            self.type_id_constraint_refs = None;
             let tloc = self.loc();
             let mut ty = self.parse_type_id_no_ctad().unwrap_or(kiln_ast::QualType::ERROR);
             if self.s.gnu_auto_type_return_check(ty, tloc) {
@@ -214,7 +219,11 @@ impl Parser<'_, '_> {
             trailing = Some((ty, arrow));
         }
         if specs.explicit_params && self.eat_kw(Kw::Requires).is_some() {
+            let lo = self.s.written_ref_len();
             d.trailing_requires = self.parse_requires_clause();
+            if d.trailing_requires.is_some() && self.s.ast.written_refs.subst_keys_on() {
+                d.trailing_requires_refs = Some((lo, self.s.written_ref_len()));
+            }
         }
         // [expr.prim.lambda.general]/1: the seq ends the lambda-declarator;
         // replayed once the call operator is declared.

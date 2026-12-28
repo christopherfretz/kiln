@@ -414,7 +414,17 @@ impl Sema<'_, '_> {
         // A failed element initialization is reported at the declaration
         // and names the array (clang: the entity is the decomposition).
         let at = self.ast.decls.get(v).loc();
-        let built = self.init_decomp_elements(ty, e, ctx, (loc, at, ty));
+        // An array prvalue `x` (`(C[2]){1, 2}`, `Arr{1, 2}`) in `= x` and
+        // `(x)` is the decomposition's object itself, no element is copied,
+        // as in clang and GCC. For `{x}` the elements are copied from a
+        // temporary, as the text says and GCC does (WP-6319).
+        let prvalue = self.ast.exprs.get(e).value_category() == ValueCategory::PRValue;
+        let built = if prvalue && !matches!(init, Initializer::List(_)) {
+            Ok(e)
+        } else {
+            let from = if prvalue { self.materialize_temporary(e, self.ety(e), true) } else { e };
+            self.init_decomp_elements(ty, from, ctx, (loc, at, ty))
+        };
         self.ctor_diag_ty = None;
         let init = match built {
             Ok(x) => x,
@@ -791,12 +801,13 @@ impl Sema<'_, '_> {
         let found = self.lookup_in_class(c, value, LookupKind::Ordinary);
         let Some(&d) = found.decls.first() else { return TupleLike::No };
         // The trait's constant value determines the binding count. This
-        // synthesized lookup does not create an odr-use.
-        self.enter_constant_evaluated();
+        // synthesized lookup does not create an odr-use, but reads the
+        // value: the constant-evaluated context is the innermost one.
         self.enter_unevaluated();
+        self.push_constant_evaluated();
         let e = self.build_decl_ref(d, loc);
+        self.pop_constant_evaluated();
         self.exit_unevaluated();
-        self.exit_constant_evaluated(Some(e));
         let (n, fail) = if self.is_err_expr(e) {
             (None, None)
         } else {
@@ -1063,6 +1074,7 @@ impl Sema<'_, '_> {
                 loc,
             );
             let saved = self.ovl.binding_get.replace(ule);
+            let outer = self.ovl.protocol_call.replace(ule);
             let collecting = self.push_attempt_collector();
             let call = self.act_on_call(ule, &[e], loc, loc);
             let attempts = if collecting {
@@ -1074,6 +1086,7 @@ impl Sema<'_, '_> {
                 self.stash_expr_attempts(call, attempts);
             }
             self.ovl.binding_get = saved;
+            self.ovl.protocol_call = outer;
             // The lookup is argument-dependent only ([dcl.struct.bind]/4),
             // so the function is clang's `IsADLCandidate` (dumped `adl`).
             let mut c = call;
@@ -1224,6 +1237,7 @@ impl Sema<'_, '_> {
             self.constinit_locs.insert(hv, at);
             self.check_constinit(hv);
         }
+        self.settle_static_init(hv);
         let r = self.build_decl_ref(hv, loc);
         self.ast.decls.set_ty(b, t);
         let _ = self.ast.decls.set_binding(b, r, Some(hv));

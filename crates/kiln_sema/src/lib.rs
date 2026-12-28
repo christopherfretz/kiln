@@ -28,6 +28,7 @@ mod asm;
 pub mod attr_args;
 mod attr_cond;
 mod attr_index;
+mod attr_merge;
 mod attr_subjects;
 pub mod attr_triage;
 mod availability;
@@ -73,6 +74,7 @@ mod empty_body;
 mod enable_if;
 mod entity;
 mod error_attr;
+mod eval_ctx;
 pub mod except;
 mod expansion;
 pub mod expr;
@@ -104,6 +106,7 @@ mod jump_scope;
 mod kind_conflict;
 pub mod lambda;
 mod layout;
+pub mod lexical_owner;
 pub mod literal;
 mod literal_op;
 mod local_friend;
@@ -125,6 +128,13 @@ mod null_compare;
 mod null_deref;
 mod nullability;
 mod odr_uses;
+/// Whether this build has the mutation of the odr-use verifier's test,
+/// which changes what a program means: the driver names it in the identity
+/// of the build (spec/driver.md "Build identity", WP-5749).
+pub const ODR_VERIFY_MUTATION: bool = cfg!(feature = "odr-verify-mutation");
+/// The same for the mutation of the held-variable check's test, which
+/// leaves initializers in the tree that a stored file then holds.
+pub const HELD_VERIFY_MUTATION: bool = cfg!(feature = "held-verify-mutation");
 mod oven_bridge;
 pub mod overload;
 mod packed;
@@ -156,6 +166,7 @@ mod splice_local;
 mod splice_object;
 pub mod stack_guard;
 mod static_init_facts;
+mod static_init_mark;
 mod static_tls;
 pub mod stmt;
 mod struct_bind;
@@ -169,6 +180,7 @@ pub mod target;
 pub mod templ;
 mod template_id_typo;
 mod tls_model;
+mod trait_hold;
 mod transparent_union;
 mod trivial_abi;
 mod try_stmt;
@@ -185,6 +197,7 @@ mod vexing;
 mod visibility;
 mod vla;
 mod weak_import;
+mod written_candidates;
 mod written_keys;
 mod written_marks;
 mod written_memos;
@@ -204,17 +217,20 @@ pub use ambient::{
     AmbientField, AmbientLog, AmbientPart, AmbientSample, AmbientSnapshot, PosChannel, PosRead,
 };
 pub use bmi_ast::CarriedSection as CarriedConstants;
-pub use bmi_image::{CensusRow, IMAGE_VERSION as MODULE_IMAGE_VERSION, ImageCensus, ModuleImage};
+pub use bmi_image::{
+    ArgumentWatch, CensusRow, IMAGE_VERSION as MODULE_IMAGE_VERSION, ImageCensus, ModuleImage,
+};
 pub use class::{BaseSpecInfo, MemInitId, MemInitInfo};
 pub use contracts::{ContractDeclKind, ContractScope};
 pub use decl::{NameClass, TagDefinedIn, TagUse};
 pub use declspec::{
     BindingId, Chunk, DeclSite, DeclSpec, Declarator, DeclaratorContext, Decomposition, DefaultArg,
-    HeldAttrDiag, NullSpec, ParamInfo, Sign, SpecialName, StorageSpec, TagSite, TypeSpecKind,
-    Width,
+    HeldAttrDiag, NullSpec, ParamInfo, PartialArgsRefs, Sign, SpecialName, StorageSpec, TagSite,
+    TypeSpecKind, Width,
 };
 pub use discard_marks::DiscardCheck;
 pub use empty_body::EmptyBodyStmt;
+pub use eval_ctx::EvalMark;
 pub use expansion::{ExpansionHead, ExpansionInit, ExpansionInitMark};
 pub use gnu::{OffsetofComponent, StmtExprScope};
 pub use implicit_fallthrough::AttrMacro;
@@ -242,7 +258,7 @@ pub use written_keys::{
     body_closure_work, inst_event_work, reset_body_closure_work, reset_inst_event_work,
     reset_trait_init_work, trait_init_work,
 };
-pub use written_refs::{MeasuredName, TemplateIdCapture, TemplateIdRecordSite};
+pub use written_refs::{MeasuredName, ReflectName, TemplateIdCapture, TemplateIdRecordSite};
 
 /// A delayed-typo diagnostic held for the end of its full-expression
 /// ([`Sema::begin_delayed_typos`]): its sequence number and the recovery
@@ -315,6 +331,10 @@ pub(crate) struct CandScratch {
     /// falls back to `set.loc`), cleared across nested operations so it never
     /// leaks to inner overload resolutions.
     pub(crate) enable_if_loc: Loc,
+    /// The class an implicit conversion sequence is completing without a
+    /// point of instantiation, and where its operand is: only the notes
+    /// name the place ([`templ::stack::InstFrame::noted_at`]).
+    pub(crate) completing: Option<(DeclId, Loc)>,
 }
 
 /// The semantic-analysis state of one translation unit (spec/sema.md §1).
@@ -404,8 +424,9 @@ pub struct Sema<'a, 'sm> {
     pub(crate) odr_pattern_vars: Vec<odr_uses::PatternVar>,
     /// The default member initializers being analysed while recording:
     /// (field, the function whose body was open, the instantiation
-    /// depth), innermost last ([`Sema::begin_odr_dmi`]).
-    pub(crate) odr_dmi: Vec<(DeclId, Option<DeclId>, usize)>,
+    /// depth, the marks made in such initializers before), innermost last
+    /// ([`Sema::begin_odr_dmi`]).
+    pub(crate) odr_dmi: Vec<(DeclId, Option<DeclId>, usize, usize)>,
     /// The consteval-only leaf of each default argument and default
     /// member initializer walked so far (`consteval_only.rs`).
     pub(crate) default_leaves: kiln_source::fx::FxHashMap<DeclId, Option<ExprId>>,
@@ -650,6 +671,9 @@ pub struct Sema<'a, 'sm> {
     /// The functions (first declarations) clang 22 infers `noreturn`
     /// (`InferredNoReturnAttr`, [`Sema::infer_noreturn`]).
     pub(crate) inferred_noreturn: kiln_source::fx::FxHashSet<DeclId>,
+    /// The alignments of opaque enumerations used before their definition
+    /// (`Sema::check_enum_alignment_change`).
+    pub(crate) opaque_enum_uses: align_redecl::OpaqueEnumUses,
     /// The classes (first declarations) clang infers `[[gsl::Pointer]]`
     /// on from a `std` container's `iterator` typedef naming them
     /// (`Sema::inferGslPointerAttribute`, spec/sema-class.md §5.6).
@@ -662,8 +686,8 @@ pub struct Sema<'a, 'sm> {
     /// The current semantic declaration context.
     pub(crate) ctx: DeclId,
     pub(crate) func: Option<stmt::FnState>,
-    /// Depth of unevaluated operands (`sizeof`, `alignof`).
-    pub(crate) unevaluated: u32,
+    /// The expression evaluation contexts, innermost last.
+    pub(crate) eval_ctxs: eval_ctx::EvalStack,
     /// Depth of the constructs being parsed whose expressions a type that
     /// can be mangled may hold (spec/ast.md §18.12.8, WP-5114).
     pub(crate) mangled_types: u32,
@@ -683,10 +707,9 @@ pub struct Sema<'a, 'sm> {
     /// [`stmt::FnState::volatile_assigns`] outside a function body (a
     /// namespace-scope initializer, a default member initializer).
     pub(crate) volatile_assigns: Vec<ExprId>,
-    /// The operands of the `decltype`s being parsed, innermost last: the
-    /// unevaluated depth of each and the calls with an incomplete class
-    /// prvalue result it deferred ([dcl.type.decltype]/2).
-    pub(crate) decltype_calls: Vec<(u32, Vec<deduce::DeferredCall>)>,
+    /// The `decltype` operands being parsed, and whether a default argument
+    /// in an operand is.
+    pub(crate) decltype_calls: deduce::DecltypeCalls,
     /// The `}` of the innermost braced aggregate list being checked: a
     /// brace-elided sublist's element destructor checks are located
     /// there (`init_dtor.rs`).
@@ -804,8 +827,8 @@ pub struct Sema<'a, 'sm> {
     /// linkage (clang pushes the invalid out-of-line declaration on the
     /// block's scope chain; WP-235).
     pub(crate) dropped_qualified_locals: kiln_source::fx::FxHashSet<DeclId>,
-    /// The open namespace definitions that pushed a `None` entry on `vis_stack`.
-    pub(crate) vis_namespaces: Vec<DeclId>,
+    /// The open namespace definitions, and what waits for their end.
+    pub(crate) vis_namespaces: static_init_facts::OpenNamespaces,
     /// Functions declared with a parameter that needed the missing-
     /// `typename` recovery: no qualified redeclaration matches them
     /// (spec/sema-templates.md, clang's invalid declaration).
@@ -839,6 +862,18 @@ pub struct Sema<'a, 'sm> {
     /// one's scopes end at, the context to restore, and any prototype
     /// parameters created while the scope was active.
     pub(crate) declarator_records: Vec<decl::DeclaratorScope>,
+    /// The blocks, class bodies and statements open around the parse
+    /// position, innermost last; empty at the translation unit ([`lexical_owner`], WP-5596).
+    pub(crate) lexical_owners: Vec<lexical_owner::LexicalOwner>,
+    /// The classes and enumerations the open statements collected, in
+    /// creation order ([`lexical_owner`], WP-5596).
+    pub(crate) stmt_tags: Vec<DeclId>,
+    /// The bodies of the text, collected if the lexical lists are checked
+    /// ([`lexical_owner`], WP-5596).
+    pub(crate) lexical_text: Option<kiln_ast::lexical_text::LexicalText>,
+    /// The class the lexical lists misplace, a fault to find
+    /// ([`Sema::set_fault_lexical_lists`]).
+    pub(crate) lexical_fault: Option<kiln_source::symbol::Symbol>,
     /// Parameters created by [`Sema::act_on_prototype_param`] that no
     /// function has adopted yet ([`Sema::create_params`]).
     pub(crate) unowned_params: kiln_source::fx::FxHashSet<DeclId>,
@@ -861,10 +896,11 @@ pub struct Sema<'a, 'sm> {
     /// of per-specialization token-less rows (spec/ast.md §18.15.1,
     /// WP-3957). Empty unless written references are recorded.
     pub(crate) written_tl_patterns: kiln_source::fx::FxHashMap<DeclId, DeclId>,
-    /// The instantiated variable whose initializer is being substituted
-    /// and the context around it then: a per-specialization token-less row
-    /// recorded in that context is held by the variable, as the pattern's
-    /// names in the initializer are (spec/ast.md §18.15.1).
+    /// The instantiated variable whose initializer, or the pattern's
+    /// enumerator whose value, is being substituted and the context around
+    /// it then: a per-specialization token-less row recorded in that
+    /// context is held by that declaration, as the pattern's names in the
+    /// initializer are (spec/ast.md §18.15.1).
     pub(crate) written_tl_claimant: Option<(DeclId, DeclId)>,
     /// The structured binding packs `...xs` declared so far (P1061,
     /// spec/sema.md §4.9).
@@ -1326,7 +1362,7 @@ pub struct Sema<'a, 'sm> {
     /// unevaluated operands, innermost last.
     pub(crate) cleanup_saved: Vec<class::CleanupState>,
     /// The cleanup state at the start of each constant-expression being
-    /// parsed, innermost last ([`Sema::enter_constant_evaluated`]).
+    /// parsed, innermost last ([`Sema::enter_constant_expression`]).
     pub(crate) cleanup_marks: Vec<class::CleanupState>,
     /// The enclosing full-expression's pending cleanups at the start of a
     /// constant-expression that is completed later (a template argument
@@ -1405,7 +1441,15 @@ pub struct Sema<'a, 'sm> {
     /// The subobject the next constructor call initializes, set by a
     /// mem-initializer and consumed by the outermost constructor call it
     /// builds (clang's `InitializedEntity` for bases, members and
-    /// delegation; spec/sema-class.md §4.9).
+    /// delegation; spec/sema-class.md §4.9). It stands for the call that
+    /// makes that subobject itself: nothing made on the way sees it (§3.4).
+    ///
+    /// Four of the places that take or put back the mark are guards that no
+    /// known program needs, because a mem-initializer's arguments are analysed
+    /// before the mark is set and most constructor paths take it first: the
+    /// take and the put back around a synthesized definition (`push_synth`,
+    /// `pop_synth`), the put back after an instantiation (`in_inst_context`)
+    /// and the take in `check_elided_ctor`.
     pub(crate) ctor_entity: Option<(class::InitEntity, kiln_ast::expr::ConstructionKind)>,
     /// The type a failed constructor call names instead of the class:
     /// the reference a list-initialized temporary binds to (`'const E &'`,
@@ -1894,6 +1938,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             cfg_body: cfg::BodyCfg::default(),
             uninit_scratch: uninit::Scratch::default(),
             inferred_noreturn: kiln_source::fx::FxHashSet::default(),
+            opaque_enum_uses: align_redecl::OpaqueEnumUses::default(),
             gsl_inferred_pointers: kiln_source::fx::FxHashSet::default(),
             in_typedef_instantiation: false,
             scopes: scope::ScopeStack::from(vec![scope::Scope {
@@ -1902,14 +1947,14 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             }]),
             ctx: tu,
             func: None,
-            unevaluated: 0,
+            eval_ctxs: eval_ctx::EvalStack::default(),
             mangled_types: 0,
             unmangled_region: false,
             held_region: false,
             address_operand: false,
             deref_after_amp: false,
             volatile_assigns: Vec::new(),
-            decltype_calls: Vec::new(),
+            decltype_calls: deduce::DecltypeCalls::default(),
             agg_list_end: None,
             agg_error_mark: None,
             agg_excess: std::cell::Cell::new(false),
@@ -1935,7 +1980,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             local_externs: Vec::new(),
             c_param_tags: Vec::new(),
             dropped_qualified_locals: kiln_source::fx::FxHashSet::default(),
-            vis_namespaces: Vec::new(),
+            vis_namespaces: static_init_facts::OpenNamespaces::default(),
             missing_typename_fns: kiln_source::fx::FxHashSet::default(),
             extern_c: kiln_source::fx::FxHashMap::default(),
             oven: Some(Box::new(Oven::new(Budget::default()))),
@@ -1944,6 +1989,10 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             braced_args: Vec::new(),
             prototype_params: Vec::new(),
             declarator_records: Vec::new(),
+            lexical_owners: Vec::new(),
+            stmt_tags: Vec::new(),
+            lexical_text: None,
+            lexical_fault: None,
             unowned_params: kiln_source::fx::FxHashSet::default(),
             requires_param_scopes: 0,
             concept_uses: None,
@@ -2306,6 +2355,9 @@ impl<'a, 'sm> Sema<'a, 'sm> {
         // a capture would hold it: held, the request would outlive it and
         // drop the next error printed, perhaps the only one (WP-3283).
         if self.inst.suppress_next_error.replace(false) && !unheld {
+            return;
+        }
+        if !unheld && self.hold_trait_error(&d) {
             return;
         }
         if !unheld

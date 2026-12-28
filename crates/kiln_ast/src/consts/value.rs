@@ -559,7 +559,8 @@ pub struct Reloc {
 /// The active member of the union subobject at byte `at`.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, kiln_snap::Snap)]
 pub struct UnionMember {
-    /// Byte offset of the union subobject in the image.
+    /// Byte offset of the union subobject in the image (its end for a union
+    /// of size 0 there: `union { int a[]; }`).
     pub at: u32,
     /// The active member's `FieldDecl` (identifies the union too, so
     /// nested unions at one offset are unambiguous).

@@ -1,0 +1,51 @@
+13:35-13:36  type  'T' -> T@13:17 in=is_same@13:27
+13:38-13:39  type  'T' -> T@13:17 in=is_same@13:27
+13:27-13:34  spec-target  'is_same' -> is_same@12:36 in=is_same@13:27
+15:43-15:44  type  'T' -> T@15:17 in=enable_if@15:27
+15:27-15:36  spec-target  'enable_if' -> enable_if@14:40 in=enable_if@15:27
+15:61-15:62  type  'T' -> T@15:17 in=enable_if::type@15:54
+16:74-16:75  expr  'B' -> B@16:16 in=enable_if_t@16:41
+16:77-16:78  type  'T' -> T@16:25 in=enable_if_t@16:41
+16:64-16:73  nns  'enable_if' -> enable_if@14:40 in=enable_if_t@16:41 routes=ord(::->enable_if@14:40)
+16:81-16:85  type  'type' -> (dependent) q=16:64 in=enable_if_t@16:41 dep-lookup=type-member
+16:81-16:85  type  'type' -> enable_if<true, int>::type@15:54 spec=enable_if_t@16:41
+16:81-16:85  type  'type' -> enable_if<true, int>::type@15:54 key=alias:enable_if_t@16:41<true, int>
+17:62-17:63  nns  'Y' -> Y@17:17 in=f@17:92
+17:65-17:66  type  'q' -> (dependent) q=17:62 in=f@17:92 dep-lookup=type-member
+17:65-17:66  type  'q' -> A::q@18:18 spec=f<A, 0>@17:92
+17:46-17:52  template  'void_t' -> void_t@11:27 in=f@17:92 routes=ord(::->void_t@11:27)
+17:32-17:39  nns  'is_same' -> is_same@12:36 in=f@17:92 routes=ord(::->is_same@12:36)
+17:70-17:75  expr  'value' -> is_same<void, void>::value@13:65 q=17:32 in=f@17:92
+17:20-17:31  template  'enable_if_t' -> enable_if_t@16:41 in=f@17:92 routes=ord(::->enable_if_t@16:41)
+17:94-17:95  type  'Y' -> Y@17:17 in=(anonymous)@17:95
+19:10-19:11  expr  'f' -> f<A, 0>@17:92 found=f@17:92 in=x@19:6 how=both adl-ns=:: adl-cls=A@18:8 adl-bring=::<-A@18:8 routes=ord(::->f@17:92),adl-ns(::->f@17:92)
+19:12-19:13  type  'A' -> A@18:8 in=x@19:6 routes=ord(::->A@18:8)
+20:74-20:75  expr  'B' -> B@20:16 in=enable_if_u@20:41
+20:77-20:78  type  'T' -> T@20:25 in=enable_if_u@20:41
+20:64-20:73  nns  'enable_if' -> enable_if@14:40 in=enable_if_u@20:41 routes=ord(::->enable_if@14:40)
+20:81-20:85  type  'type' -> (dependent) q=20:64 in=enable_if_u@20:41 dep-lookup=type-member
+20:81-20:85  type  'type' -> enable_if<true, int>::type@15:54 spec=enable_if_u@20:41
+20:81-20:85  type  'type' -> enable_if<true, int>::type@15:54 key=alias:enable_if_u@20:41<true, int>
+21:20-21:31  template  'enable_if_u' -> enable_if_u@20:41 in=g@21:53 routes=ord(::->enable_if_u@20:41)
+21:55-21:56  type  'Y' -> Y@21:17 in=(anonymous)@21:56
+22:10-22:11  expr  'g' -> g<A, 0>@21:53 found=g@21:53 in=y@22:6 how=both adl-ns=:: adl-cls=A@18:8 adl-bring=::<-A@18:8 routes=ord(::->g@21:53),adl-ns(::->g@21:53)
+22:12-22:13  type  'A' -> A@18:8 in=y@22:6 routes=ord(::->A@18:8)
+keys  key=alias:enable_if_t@16:41<true, int> rows=1 unaccounted=0 cert=1
+keys  key=alias:enable_if_t@16:41<true, int> place=written:expr@19:10
+keys  key=alias:enable_if_t@16:41<true, int> place=written:template@17:20
+keys  key=alias:enable_if_t@16:41<true, int> made=spec:16:81-16:85 type 'type' -> enable_if<true, int>::type@15:54 spec=enable_if_t@16:41
+keys  key=alias:enable_if_t@16:41<true, int> root[0]=typename enable_if<true, int>::type
+keys  key=alias:enable_if_u@20:41<true, int> rows=1 unaccounted=0 cert=1
+keys  key=alias:enable_if_u@20:41<true, int> place=written:template@21:20
+keys  key=alias:enable_if_u@20:41<true, int> made=spec:20:81-20:85 type 'type' -> enable_if<true, int>::type@15:54 spec=enable_if_u@20:41
+keys  key=alias:enable_if_u@20:41<true, int> root[0]=typename enable_if<true, int>::type
+keys  key=partial:enable_if@15:27<true, int> rows=0 unaccounted=0 cert=1
+keys  key=partial:enable_if@15:27<true, int> place=subst:alias:enable_if_t@16:41<true, int>
+keys  key=partial:enable_if@15:27<true, int> place=subst:alias:enable_if_u@20:41<true, int>
+keys  key=partial:enable_if@15:27<true, int> root[0]=true
+keys  key=partial:enable_if@15:27<true, int> root[1]=int
+keys  key=partial:is_same@13:27<void, void> rows=0 unaccounted=0 cert=1
+keys  key=partial:is_same@13:27<void, void> place=written:nns@17:32
+keys  key=partial:is_same@13:27<void, void> place=unplaced reason=unrecorded-selection
+keys  key=partial:is_same@13:27<void, void> root[0]=void
+keys  key=partial:is_same@13:27<void, void> root[1]=void

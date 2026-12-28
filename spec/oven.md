@@ -637,7 +637,12 @@ pays nothing for it.
         unverified memo hits, isolate per-call reliance via
         `RunState::pending_rej`, upgrade the memo entry in-place to
         `MEMO_VERIFIED | own_flags`, and OR `v.flags()` into `run.rejected`
-        on verified memo hits. For cached static globals (`globals` /
+        on verified memo hits. A checked silent fold's own calls have memo
+        entries of their own (`RunState::keep_notes`, bit 29 of
+        `MemoKey::func_ctx`, beside the constant context, bit 31, and the
+        plain bit, 30), since the compiler's evaluations count what a
+        `__builtin_constant_p` conditional relied on differently (WP-5584).
+        For cached static globals (`globals` /
         `Memory::statics`), the 4-bit `FoldFlags` mask rides in unused bits
         12..15 of `Alloc::flags` (`flags::REJECTED_SHIFT` /
         `flags::REJECTED_MASK`); `Memory::check_plain` tests `Memory::check_mask`
@@ -722,7 +727,10 @@ pays nothing for it.
         to the union of recorded expression flags on truncation).
         `Oven::static_init` enables checking under `track_c19` matching
         `fold_constant_init` so memo hits preserve stored flags for
-        `static_init_facts`. When
+        `static_init_facts`, which keeps them in its own side table
+        (spec/ast.md §25.3), not in `Ast::eval_rejected`; a read of a
+        variable evaluated there takes value and flags from the table
+        (`Ast::var_eval_state`, `Ast::var_value_rejected`). When
         `Ast::has_eval_rejected()` is true, `compile.rs` emits cold
         `bi::NOTE_REJECTED` (zero effect on unchecked folds or diagnostics,
         zero overhead when `eval_rejected` is `None`), and `resolve_var` /
@@ -770,7 +778,7 @@ pays nothing for it.
       | Dynamic FP environment dependence in non-manifest folds (`fp_env`, WP-3742, when `fold_c_static` is off), mutating reflection ops, host calls | `vm.rs`, `vm/meta.rs:138`, `vm/host.rs:53` | **Already a failure in silent mode** (more restrictive than manifest `evaluate`) |
       | Terminating contract violations; observe-semantic contract violations in non-manifest folds (`try_fold`/`fold_rvalue`) | `vm.rs:973` (`contract_violation`) | **Already a failure in silent mode** (observe-semantic violations in `fold_manifest` are also accepted with a warning by `evaluate`) |
       | Constant destruction check on a `constexpr` variable's `object` | `value.rs:405` (`compile_destroy`) | **Out of scope**: only applies to `EvalContext::init(var)` (`object.is_some()`), not expression folds; checked via `has_constant_destruction` |
-      | `Op::Fold` inside `__builtin_constant_p(c) ? a : b` | `vm.rs` (`Op::Fold`, `RunState::fold == 2`), `compile/builtins.rs:481` | **Out of scope** for `NON_CONSTANT_OP`: `Oven::evaluate` itself enters `Op::Fold` and accepts `Op::Cce` there (`Op::EnumCheck` is still reported) |
+      | `Op::Fold` inside `__builtin_constant_p(c) ? a : b` | `vm.rs` (`Op::Fold`, `RunState::fold == 2`), `compile/builtins.rs:481` | **Out of scope** for `NON_CONSTANT_OP`: `Oven::evaluate` itself enters `Op::Fold` and accepts `Op::Cce` there (`Op::EnumCheck` is still reported, also where the compiler's evaluations forget it: `RunState::keep_notes`, WP-5584) |
       | `Op::ContractSkip` (`contracts_off`) | `vm.rs:2457`, `lib.rs` `check_contract_init` | **Out of scope**: private to `check_contract_init`, never set in silent folds |
       | `-Wconstant-evaluated` warning suppression (`always_true_diag`) | `vm.rs:626,2355` | **Out of scope**: warning only, never causes `Oven::evaluate` to reject |
       | Compat-22 acceptances rejected by compat 19 (vector lanes, elementwise/reduction/x86 builtins, C++23 P2448R2 relaxed literal check, P2280 declared dynamic type, non-overlapping literal compare) | `compile.rs:6256,6271`, `compile/class.rs:63`, `compile/builtins.rs:1637,1678,1795`, `compile/vector.rs:174`, `compile/wide.rs:915,947`, `vm.rs:734,3571` | **Out of scope**: accepted by compat-22 `Oven::evaluate` |
@@ -1112,7 +1120,19 @@ pays nothing for it.
   a fold (`int a[cx]` is folded to a constant array, `__builtin_constant_p(cx)`
   is true) while a strict read still faults with that note; an
   initializer that does not fold either (`const int cy = x;`) leaves an
-  external object. `__builtin_constant_p`'s speculation is itself a lax
+  external object. A reference is read through that value only when
+  its initializer is not constant because of what clang notes and nothing else
+  (spec/ast.md §25.1; `const int &r = a[1.0 / 0.0 > 0];`: code generation
+  folds `return r;`, as clang does) and only by a lax fold, the operand of
+  `__builtin_constant_p` included, and by the evaluation that decides how a
+  static variable is initialized; any other evaluation names the unknown
+  object ("Unknown references"). Whoever reads it relied on what clang notes
+  (`FoldFlags::FOLD_EXTENSION`). Where that decision is strict and fails, a
+  second, lax evaluation tells whether the initializer has a value
+  (`Oven::static_init`, `RunState::noted_ref`).
+  The two see different objects, so such a reference is resolved for one
+  evaluation at a time, and again around the initializer of another
+  variable (`Oven::bind_unknown`, `Oven::forget_lax_refs`). `__builtin_constant_p`'s speculation is itself a lax
   fold (`RunState::lax` and `Memory::lax` set for its region, as clang's
   `EvaluateBuiltinConstantP` folds): `__builtin_constant_p(d)` of
   `const double d = 2.5;` is true. Validation:
@@ -2495,7 +2515,11 @@ literal is one instruction and one step, not an interpreted loop.
   the use's pretty function (`SemaBridge::srcloc_object_at`); entering a
   default argument from there (`current()`'s) clears `own_pos`, so
   `std::source_location::current()` in the invocation is the use's
-  whole location, as clang 19 and 22 give. A `ConstantExpr` of the
+  whole location, as clang 19 and 22 give. A fold of any other part of
+  the initializer for a use (`Oven::fold_rvalue_in`, codegen's
+  `Folds::uses`; WP-5556) starts in the same scope without `own_pos`, as
+  the evaluation of the use itself would reach that part, and its thunk
+  is not cached (each part is folded once per use). A `ConstantExpr` of the
   default argument reads the value sema kept for the use in scope
   (`use_immediate`, else outside every such use `default_immediate_value`;
   spec/ast.md §5.8.2) instead of being evaluated again.
@@ -3258,7 +3282,56 @@ libc++ `tests/conformance/expr.new/libcxx-constexpr-*.cpp`).
   potentially-constant one is (`const auto p = (int (*)(int))(void
   (*)())&f;` folds `p(1)` to a direct call): `VarDecl::evaluateValue`
   re-evaluates any variable without constant initialization in
-  `EM_ConstantFold`.
+  `EM_ConstantFold`. In C++ that re-fold keeps an infinite or NaN result
+  whatever `set_fold_float_ub` says, and fails at an array of
+  constructed elements as the fallback fold does
+  (`Oven::refold_var_init`): the object
+  is cached, so its value cannot depend on which fold reads it first
+  (WP-5584).
+- *Arrays of unknown bound* (WP-5584): the storage of `extern const int
+  a[];` has no size (`TyKind::Opaque`), so the fast path finds no extent
+  for an index. In a fold the error arms of `PtrAdd` and `PtrSub` then
+  scale the index by the element size without a bound (`vm.rs`
+  `unsized_add`, `unsized_sub`; clang `CheckArraySize`, which only notes
+  `note_constexpr_unsized_array_indexed` and goes on). The fold is impure
+  (never memoized: the bound can come later), and a strict evaluation
+  still fails on an index, except the one that decides how a static
+  variable is initialized: it goes on and records that it relied on the
+  index (`FoldFlags::FOLD_EXTENSION`), so that the variable is noted and
+  folded again (spec/ast.md §25.1). The second evaluation of a
+  reference's initializer records it too, so a fold reads such a
+  reference's address (`const int &r = a[1]; const int *p = &r;`). A negative index fails in both. The difference
+  of two equal addresses needs no bound and is accepted strictly
+  (`a - a`). An order comparison within such an object fails if an offset
+  is not 0, as clang's `LValue` has no known size to compare in.
+  `==` and `!=` of an address in such an array and one in another object
+  fail in both (`Fault::PtrZeroCmp`; the array could have no elements,
+  clang `isZeroSized`). `__builtin_object_size` of type 1 or 3 of a
+  subobject of an element does not need the bound (`unsized_object_size`).
+  A read whose lvalue indexes an array that has no bound where the
+  expression is written (`compile.rs` `unsized_read`: `a[1]`, `*a`,
+  `*(a + 1)`, not a member of such an element) fails in a fold also after the
+  array is completed (`Op::Cce` with `cce::UNSIZED`), as clang's designator
+  has no extent to check the read against; a strict evaluation does not
+  look at it. The operand of a comma and the chosen arm of a `?:` count
+  as the lvalue itself: `(0, a[1])`, `c ? a[1] : b[0]`,
+  `*(c ? a + 1 : p)`. So does what a cast to a reference or one of the
+  library functions that return their argument passes on
+  (`std::as_const(a[1])`, `*std::addressof(a[1])`), but not the first
+  operand of `x ?: y`, which is evaluated once. At level 22 `Op::RefChk` rejects a
+  binding if the pointer has its past-the-end bit set, even inside an
+  element of an array of unknown bound (for example, `a[0][2]` for
+  `extern int a[][2];`). It also rejects an offset at or beyond the
+  storage size when the outer bound is known. If the storage still has
+  an incomplete array type, the latest declaration available at the
+  check supplies the bound and size. A definition without an initializer
+  can complete the array without replacing its storage. An allocation of
+  zero elements and a declared array of bound zero both have a known end.
+  For a GNU zero-length array inside an element of an array of unknown
+  bound, the inner end can go undetected because the pointer lacks the
+  past-the-end bit (docs/status/deviations.md, WP-5584).
+  Tests in `crates/kiln_driver/tests/late_definition_init` and
+  `static_init_rejected/past_the_end.cpp`.
 - *Address constants* (WP-1295; C23 6.6p9, [basic.start.static]/2
   where clang's `ConstantEmitter` folds): a static's initializer that
   is an address constant only through casts is static data, never a
@@ -3350,7 +3423,17 @@ libc++ `tests/conformance/expr.new/libcxx-constexpr-*.cpp`).
   `FoldConstant`, a GNU extension, GCC PR38377; WP-802): `Op::Fold`
   (aux 1) saves `RunState::fold` in a register and sets it before the
   condition, and `Op::Fold` (aux 0) restores it after the chosen arm,
-  in the rvalue, glvalue and initialization lowerings. So
+  in the rvalue, glvalue and initialization lowerings. In it a floating
+  division by zero and a NaN are values in every evaluation
+  (`Oven::folds_float_ub`). The register also holds (bit 8) whether
+  nothing clang notes was relied on before (`Oven::noted_so_far`); then
+  the restore forgets what was relied on inside (`Oven::drop_fold_notes`;
+  `FoldConstant` drops the notes it made), so that
+  `__builtin_constant_p(1) ? 1.0 / 0.0 : 0` is a constant initializer
+  and a constant expression (WP-5584). A checked silent fold, which
+  reports to a client, forgets nothing: its own evaluation runs with
+  `RunState::keep_notes`, except in the initializer of a variable it
+  reads, whose value and flags are kept once for every reader. So
   `__builtin_constant_p(E) ? E : E` is a constant expression where `E`
   is a glvalue `reinterpret_cast` (which outside a fold is
   `Cce`'s "reinterpret_cast is not allowed in a constant expression":
@@ -3358,6 +3441,20 @@ libc++ `tests/conformance/expr.new/libcxx-constexpr-*.cpp`).
   fold failure inside such a conditional reports the failing access's
   note, where clang keeps the first `Cce` note (a wording difference
   only).
+  **The fallback fold of a static initializer**
+  (`Oven::fold_static_fallback`, spec/ast.md §25.1; clang
+  `ConstantEmitter::tryEmitPrivateForVarInit`) runs outside a constant
+  context with `fold_float_ub`, `fold_leaks` and `addr_int`. In C++, for
+  an initializer that is no `InitListExpr`, also with `fold_notes`: at the
+  end of an array whose elements a constructor call initializes (a
+  variable, a member, `new T[n]`) the compiler emits `bi::CTOR_ARRAY`,
+  which fails that fold if a rejected behaviour (`FoldFlags`; an
+  out-of-range enumeration value at compat >= 22 only) was relied on
+  since it began, in the calls around too. clang evaluates such an
+  initializer with a list for diagnostics, and its array evaluator takes
+  any of them for a failure. The fold is then checked
+  (`Memory::set_checking`), because a read of a lax variable counts, and
+  its answer is not memoized (WP-5584).
   Codegen's folds
   share the TU's bytecode, so they see the TU's language mode
   (`Oven::set_cxx_year`, recorded by sema; before WP-407 they compiled
@@ -4045,7 +4142,21 @@ checkpoint around its region:
   it fails the fold as clang's `EvaluateBuiltinConstantP` caller does
   (WP-403: `x && __builtin_constant_p(x)` gets no
   `-Wconstant-logical-operand`,
-  `tests/conformance/expr.log.and/constant-operand.cpp`). A resource limit (steps, depth, memory) is still
+  `tests/conformance/expr.log.and/constant-operand.cpp`), unless the
+  argument may have side effects (clang `Expr::HasSideEffects`: any call
+  has; aux 4), when it is 0 there too (WP-5584: `int s = (1.0 / 0.0 > 0) +
+  (__builtin_constant_p(late(1)) ? 1 : 2);` is 3).
+  For a runtime expression, `Oven::fold_runtime_rvalue` leaves that
+  side-effect decision to codegen even when aux 4 is set. A failed
+  speculative trial then fails the fold, including inside another
+  trial. Codegen examines the evaluated operands and call attributes
+  before emitting 0 or `llvm.is.constant` (WP-5909). This mode does
+  not change the fallback fold of a static initializer.
+  A nonscalar argument without side effects also fails a lax fold
+  outside a constant context. In the trial a floating
+  division by zero and a NaN are values (clang only notes them):
+  `__builtin_constant_p(1.0 / 0.0)` is 1 in every context (WP-5584).
+  A resource limit (steps, depth, memory) is still
   rolled back first, and then fails the evaluation.
 
 **Divergence from clang 19.** A failed speculative evaluation that wrote a
@@ -4311,6 +4422,16 @@ slot is rebuilt in place (`Types::refresh`, which also counts the
 rebuilds in `Types::rebuilt`). It is part of `Types::footprint`, which
 `Oven::footprint` includes.
 
+**Enumerations used in their own list (WP-5944).** An unscoped
+enumeration without a fixed underlying type has none until its closing
+brace ([dcl.enum]/7), but a value in its list may use a pointer to it
+(`Y = sizeof(M *)`). Its slot is then laid out as `int` and is
+provisional like an incomplete class's. The next `Types::intern` of the
+enumeration, of an array of it or of a pointer to either rebuilds the
+slot in place once the underlying type is known (`Types::upgrade_enum`)
+and gives the interned arrays of it their size (`resize_arrays`). Test:
+`dcl.enum/enum-size-after-pointer-in-its-list-run.cpp`.
+
 **Object identity in the walks (WP-1490).** Every walk above decides
 "this subobject is the object the access designates" by one predicate,
 `Types::same_object(t, p)`: the same class (either possibly a
@@ -4385,8 +4506,14 @@ every union subobject of the allocation's type (`(0, 0)` without one;
 `Types::union_hull`, computed at layout), and the access to the whole
 object (offset 0, the allocation's own type), the walk's first step;
 an access outside the hull crosses no union and checks nothing.
-The union subobjects of a type (`Types::unions`, the `union_pos` runs
-the hull, a copy, a destruction and a release walk) are listed once per
+The union subobjects of a type (`Types::unions`, what the hull, a copy, a
+destruction, a release and a thaw walk) are not stored for an array
+(WP-5906): `union_pos` has a run for each class and union, and `Unions`
+repeats the run of the class at the end of the array types, once per
+element. A bound says nothing of the memory at hand while no object of
+the type exists (`U (*p)[1L << 40]`), and the hull of an array comes from
+its first and last element. The run is private to `ty.rs`, so no reader can
+take an array's empty run for "no union". They are listed once per
 `(offset, union type)`, the key of their active-member entry
 (`mem::UKey`): two members of one union that hold the same union at
 the same offset (`union { N a; N b; }`) share one entry, so the list
@@ -4431,7 +4558,9 @@ runs ([class.dtor]/5).
 
 **Destruction (cleanups).** `PushCleanup [p, dtor, ty]` registers the
 destruction of the object (or of each element of an array, aux 1: of a
-heap array whose count is the allocation's) on the Oven's cleanup stack
+heap array whose count is the allocation's, `ty` being its innermost
+element type, so that every class object of an array of arrays is
+destroyed, [expr.delete]/6) on the Oven's cleanup stack
 (`Oven::cleanups`, entries `Cleanup { this, func, pc, depth }`, `depth`
 the call-stack depth of the registering frame; kept there rather than as
 a mark in `Frame`, which every call pushes and which stays at 32 bytes).
@@ -4797,9 +4926,17 @@ supported", a read of another union member names the active one); the
 code generator folds and emits the elements past the object's size on
 its own, with clang's and GCC's bytes and `.size`
 (`ext.gnu.flexible.array/run-union-constexpr-elements.cpp`,
-`union-constexpr-elements-errors.cpp`). A structure's, clang 22 rejects
+`union-constexpr-elements-errors.cpp`). Whether a union is
+constant-initialized depends on both: `Oven::static_init` evaluates the
+elements (`Ast::flexible_elements_init`) after the object, with the same
+rules (WP-5584). A structure's, clang 22 rejects
 in a `constexpr` variable ("flexible array initialization is not yet
-supported"); kiln and GCC 16.1 accept it.
+supported"); kiln and GCC 16.1 accept it. Any other static structure
+given elements is not constant-initialized in clang for that reason, so
+`Oven::static_init` only folds it, object and elements, outside a constant
+context: with `constexpr int f() { return
+__builtin_is_constant_evaluated() ? 1 : 2; }`, `X x{f(), {f()}};` holds 2
+and 2, as in clang (kiln had 1 and 2).
 
 ### Virtual bases — Landed (WP-388)
 
@@ -5235,6 +5372,12 @@ clang 19's `ComplexExprEvaluator` folds on the two parts in registers
 (`cx_regs`), left operand first; `cx_init` stores a result into its
 destination. A complex value from anything else (a call, a list, `?:`,
 a statement expression) is materialized and its parts loaded.
+A list of two clauses holds the parts; a list of one clause holds the whole
+value, already converted to the complex type (clang `CheckComplexType`,
+`VisitInitListExpr`; `init_aggr`, WP-5812). The operand `x` of GNU `x ?: y` is
+evaluated once into a temporary that its opaque values read
+(`bind_source`). A complex conversion asked for as a scalar (`cast`) has
+no constant value: the generic note, not an internal error.
 - **Folded:** unary `+ - ~` (`~` is the conjugate) and `__extension__`;
   binary `+ - * /`; `==`/`!=` (both parts equal; a NaN part compares
   unequal); every complex cast (real-to-complex, complex-to-complex,
@@ -5242,6 +5385,8 @@ a statement expression) is materialized and its parts loaded.
   complex-to-bool is "either part non-zero"); `__real`/`__imag` as
   lvalues and rvalues; `__builtin_complex`; list initialization
   `{re, im}`; GNU imaginary constants (`2.0i`: a `+0` real part).
+  A list of one element holds the whole value, as in clang: `{1}` is
+  1 + 0i, and a complex element keeps both parts (WP-5584).
 - **Arithmetic (`complex.rs`, `Op::Cx`):** floating `*` and `/` follow C11
   Annex G as clang's `HandleComplexComplexMul`/`Div` do, on `APFloat`
   operators that never fail (NaN and infinity are values). Integer
@@ -5275,7 +5420,10 @@ a statement expression) is materialized and its parts loaded.
   and wider elements kiln keeps clang's Annex G formula, where GCC
   rounds correctly with MPC (an open question for M6).
 - Tests: `tests/conformance/ext.complex/constexpr.cpp`,
-  `imaginary.cpp`, `compound-assign.cpp`, `complex-bf16-rounding.cpp`.
+  `imaginary.cpp`, `compound-assign.cpp`, `complex-bf16-rounding.cpp`,
+  `one-element-list-run.cpp`,
+  `one-clause-list-constexpr.cpp`;
+  `expr.cond/gnu-binary-conditional-complex-run.cpp`.
 
 ### Exceptions — Landed (WP-357, WP-368)
 P3068 (C++26, `__cpp_constexpr_exceptions` 202411L): a throw-expression,
@@ -5815,7 +5963,7 @@ Specified in **`spec/reflection.md`** §3:
 - the purity classes and the per-op table (§3.3);
 - `MetaCtx` (§3.4) and materialized results (§3.5);
 - memoization (§3.6);
-- provisional class slots in the type table (§3.7);
+- provisional class, enumeration and array slots in the type table (§3.7);
 - accounting (§3.8).
 
 The VM half is `vm/meta.rs`; the op tables are in `meta/`.
@@ -6010,6 +6158,10 @@ pub trait SemaBridge {
     fn ast(&self) -> &Ast;                                        // re-borrowed per use, never held
     fn ensure_body(&mut self, f: DeclId, oven: &mut Oven) -> Option<StmtId>; // instantiates / defines implicit members if needed; may evaluate (nested)
     fn ensure_layout(&mut self, record: DeclId) -> &RecordLayout; // via kiln_abi
+    // the same for a class only named behind a pointer or reference, and
+    // whether its first use by value is to be told (spec/sema.md §4.2)
+    fn layout_behind_pointer(&mut self, record: DeclId) -> Option<&RecordLayout>;
+    fn awaits_layout_use(&self, record: DeclId) -> bool;
     fn opaque_size_align(&mut self, ty: QualType) -> (u64, u32);  // via kiln_abi: size/align of a vector type (WP-151, WP-173) or attributed typedef; default (0, 1), so bridges that fold vectors implement it (`_BitInt(N)` falls back to `TargetTypes`, WP-3758)
     fn final_overrider(&mut self, most_derived: DeclId, at: SubobjectId, method: DeclId)
         -> Option<(DeclId, SubobjectId)>;                         // spec/sema-class.md §3.5
@@ -6265,7 +6417,9 @@ canonical type model drops it, WP-335; the sugar walk, `leaf.rs`
 `typedef_attributed`, also passes through a cv-qualified array, whose
 `desugar_once` is canonical, to its unqualified base, and through an
 array to its element, so `alignof(const T)`, `alignof(T[2])` and
-`alignof(const T[2])` are `T`'s, WP-1567);
+`alignof(const T[2])` are `T`'s, WP-1567; `alignof(T[])` is `T`'s too,
+the one property such an entry of the type table has: its size is 0 and
+never asked for; `alignof(T[n])` of a variable bound likewise, WP-5906);
 string literals (each evaluation of a `StringLiteral` is a distinct object;
 frozen pointers keep it through `PtrBase::StringLit { lit, origin }`, so
 `p + 1 != q` for `constexpr const char *p = "ab", *q = "ab";` is rejected

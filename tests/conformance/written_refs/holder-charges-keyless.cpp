@@ -9,14 +9,14 @@
 // explicit template arguments, three levels.
 // The size twins replace `sizeof(int)` in `W` by `sizeof(long)`, which flips
 // `D6`'s unrecorded base (a `noexcept` read) and with it every value below
-// (`want`); the clean twin replaces `using Hold = D6;` by `D6C`, a fully
-// keyed class. `PS<T, Tag>` (one specialization per case, by its tag)
-// selects its partial specialization through the concept `Cw`, whose check
-// reads `Hold`: in the size twins that selection is charged, so every
-// consumer key below is charged in both (its value flips with the twin) and
-// certified in the clean twin, at compat 19 and 22. The Rust tests
-// `holder_charges_*` (crates/kiln_parse/tests/written_refs.rs) run the
-// three twins and name the keys.
+// (`want`). `PS<T, Tag>` (one specialization per case, by its tag) selects
+// its partial specialization through the concept `Cw`, whose check reads
+// `Hold`: every consumer key below is charged. So it is where `Hold` is
+// `D6C`, whose base a specialization of `Pick` flips. The clean twin asks
+// for that base by a name (`U::type::meta`), and the keys are certified. The
+// Rust tests `holder_charges_*` (crates/kiln_parse/tests/written_refs.rs)
+// run the twins at compat 19 and 22 and name the keys.
+//
 //@ std: c++20
 //@ args: -fkiln-written-ref-keys
 //@ written-refs: holder-charges-keyless.refs

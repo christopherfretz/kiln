@@ -303,7 +303,8 @@ ops! {
     // null or the start of a string literal), else 0 and its effects are
     // rolled back (a resource limit still fails the evaluation; with aux
     // bit 2, `__builtin_constant_p`'s, a lax fold outside a constant
-    // context fails instead of 0, WP-403); execution resumes at `end`.
+    // context fails instead of 0, WP-403, but not with aux bit 4, an
+    // argument with possible side effects); execution resumes at `end`.
     Speculate = 3,
     // [dr, di, a, b, c, d]: GNU `_Complex` arithmetic, `dr + i di =
     // (a + ib) op (c + id)` (`crate::complex`, spec/oven.md "Complex
@@ -366,7 +367,8 @@ ops! {
     // `dst` = `src` pointing at nothing (`mem::NOWHERE`; null stays
     // null); `cce::INT_TO_PTR`: `dst` = the integer `src` as a pointer;
     // `cce::PTR_TO_INT`: `dst` = the integer of such a pointer (any other
-    // pointer fails).
+    // pointer fails). `cce::UNSIZED` is the reverse: it fails in a lax fold
+    // and does nothing else.
     Cce = 3,
     // [dst, x, k, kind]: a C static initializer's integer arithmetic on
     // an address an integer holds (`kind` `addr_int::CAST`, `ADD`, `SUB`:
@@ -398,7 +400,10 @@ ops! {
     ContractTrial = 3,
     // [saved]: clang's `FoldConstant` of a `__builtin_constant_p`
     // conditional (`Compiler::bcp_fold_enter`): aux = 1 saves
-    // `RunState::fold` in `saved` and enters a fold; aux = 0 restores it.
+    // `RunState::fold` in `saved`, with bit 8 set if nothing clang notes was
+    // relied on before, and enters a fold; aux = 0 restores it and, with
+    // that bit, forgets what was relied on inside
+    // (`Oven::drop_fold_notes`).
     Fold = 1,
     // [p, global]: the thunk evaluating a variable's initializer made its
     // result object at `p`: from here to the end of the evaluation, the
@@ -518,6 +523,11 @@ pub(crate) mod cce {
     /// `ADDR_INT`, which stores it as a pointer (an integer load of it
     /// fails: no arithmetic ever sees the tag).
     pub const ADDR_INT: u32 = 4;
+    /// The scalar read next is an element of an array named with unknown
+    /// bound (`note_constexpr_access_unsized_array`): clang's fold has no
+    /// value then, also where the array is complete by now (spec/oven.md
+    /// "Lax folds").
+    pub const UNSIZED: u32 = 5;
 }
 
 /// Bits 64.. of an integer register holding an address ([`cce::ADDR_INT`]):
@@ -736,6 +746,10 @@ pub(crate) mod bi {
     /// yields 1 if constant-initialized, else 0 (fall back to ambient
     /// initialization).
     pub const CONST_LOCAL: u32 = 50;
+    /// The end of an array whose elements a constructor initialized: fails
+    /// a fold that relied on a rejected behaviour before it
+    /// (`Oven::ctor_array_noted`); returns 0.
+    pub const CTOR_ARRAY: u32 = 51;
 
     /// sub of `MEMCMP`/`MEMCHR`: the `w` form (elements compared as
     /// `wchar_t`, no narrow-character restriction).

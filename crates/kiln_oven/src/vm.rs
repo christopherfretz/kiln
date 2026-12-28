@@ -21,12 +21,13 @@ use crate::kbc::{
     ptr_add_aux,
 };
 use crate::mem::{
-    Alloc, DynKind, MemFault, NOWHERE, Origin, Ptr, Sp, TrialMode, UNION_ENDED, flags, synth_idx,
+    Alloc, DynKind, MemFault, Memory, NOWHERE, Origin, Ptr, Sp, TrialMode, UNION_ENDED, flags,
+    synth_idx,
 };
 use crate::memo::{MAX_ARGS, MemoKey, MemoVal};
 use crate::softfloat::{self, Rm};
 use crate::split::{self, Phase};
-use crate::ty::{Hop, OTy, TyKind, Walk, alt_members};
+use crate::ty::{Hop, OTy, TyKind, Types, Walk, alt_members};
 use crate::{Oven, SemaBridge};
 
 mod bitcast;
@@ -133,6 +134,14 @@ pub(crate) struct RunState {
     /// (`int g;`, `extern int g;`) do not set this. Cleared alongside
     /// [`Oven::provisional`] in [`Oven::clear_provisional_globals`].
     pub has_provisional_const: bool,
+    /// The references a fold reads through their noted value
+    /// (`Oven::bind_unknown`): forgotten around the initializer of another
+    /// variable and after the operand of a `__builtin_constant_p` in a
+    /// strict evaluation.
+    pub lax_refs: Vec<u32>,
+    /// A strict evaluation that decides how a static variable is
+    /// initialized named such a reference ([`crate::Oven::static_init`]).
+    pub noted_ref: bool,
     /// Nested global initializations in progress.
     pub nesting: u32,
     /// Number of times a nested variable initialization was declined at
@@ -193,6 +202,9 @@ pub(crate) struct RunState {
     /// are not usable in constant expressions are read; results are not
     /// memoized.
     pub lax: bool,
+    /// A runtime expression may still be optimized after inlining
+    /// ([`crate::Oven::fold_runtime_rvalue`]).
+    pub defer_constant_p: bool,
     /// A fold (clang `EM_ConstantFold`: [`crate::Oven::try_fold`],
     /// [`crate::Oven::fold_rvalue`], `__builtin_constant_p`): `0` = off,
     /// `1` = outer fold (`Op::Cce` continues and sets `NON_CONSTANT_OP`),
@@ -266,6 +278,14 @@ pub(crate) struct RunState {
     /// (WP-3772): memo lookups require verified entries, and `pending_rej`
     /// isolates per-call `FoldFlags`.
     pub checking: bool,
+    /// The run is a checked silent fold's own evaluation
+    /// (`Oven::try_fold_checked`, `fold_rvalue_checked`,
+    /// `fold_manifest_checked`): it reports what a `__builtin_constant_p`
+    /// conditional relied on too, which the compiler's evaluations forget
+    /// ([`crate::Oven::drop_fold_notes`]). False in the initializer of a
+    /// variable it reads, whose flags are kept for every reader. Part of
+    /// the memo key (WP-5584).
+    pub keep_notes: bool,
     /// Behaviours a checked evaluation rejects that this run relied on
     /// (spec/oven.md "Checked silent folds", WP-3772).
     pub rejected: crate::FoldFlags,
@@ -297,6 +317,7 @@ impl RunState {
             + self.pending_rej.capacity()
             + self.overflows.capacity() * size_of::<(u32, i128)>()
             + self.thaw_globals.capacity() * size_of::<u32>()
+            + self.lax_refs.capacity() * size_of::<u32>()
             + self.thaw_lets.capacity() * size_of::<DeclId>()
             + self.thaw_consts.capacity() * size_of::<kiln_ast::ConstValueId>()
             + set(&self.provisional_set)
@@ -452,6 +473,13 @@ pub(crate) enum Fault {
     },
     PtrPastCmp {
         p: u64,
+        pointee: OTy,
+    },
+    /// `==`/`!=` of pointers to different objects one of which is an array
+    /// of unknown bound (clang `note_constexpr_pointer_comparison_zero_sized`).
+    PtrZeroCmp {
+        p: u64,
+        q: u64,
         pointee: OTy,
     },
     LiteralCmp,
@@ -714,6 +742,124 @@ fn compare(c: u32, o: Ordering) -> bool {
     }
 }
 
+/// The array extent `(start, n, index)` a pointer to `elem` lies in when its
+/// complete object is an array whose bound is not known here (`extern int
+/// a[];`): `n` is `None` for an element of that array, and a subobject of an
+/// element has the extent it has in the element.
+#[cold]
+#[inline(never)]
+fn unsized_extent(
+    types: &mut Types,
+    mem: &Memory,
+    b: &mut dyn SemaBridge,
+    raw: u64,
+    elem: OTy,
+) -> Option<(u64, Option<u64>, u64)> {
+    let p = Ptr::decode(raw);
+    let root = mem.alloc_any(p)?.ty;
+    if types.kind(root) != TyKind::Opaque {
+        return None;
+    }
+    let kiln_ast::types::TypeView::IncompleteArray(q) =
+        b.ast().types.canonical_view(types.info(root).q)
+    else {
+        return None;
+    };
+    let e = types.intern(b, q);
+    let (es, size) = (types.size(e), types.size(elem));
+    if es == 0 || size == 0 {
+        return None;
+    }
+    let off = u64::from(p.off);
+    if types.alike(e, elem) {
+        return Some((0, None, off / es));
+    }
+    let base = off.checked_sub(u64::from(p.past))? / es * es;
+    let (start, n, _) = types.extent(e, off - base, p.past, elem)?;
+    Some((base + start, Some(n), (off - base - start) / size))
+}
+
+/// The `PtrAdd` op by `i` within an array whose bound is not known here, which
+/// [`Oven::ptr_add_op`] refused: no constant expression, but a fold goes on,
+/// trusting the index (clang `LValueDesignator::adjustIndex`, the `CCEDiag`
+/// `note_constexpr_unsized_array_indexed`). An access through the result still
+/// fails. Not memoized: the bound may come later. The strict evaluation of
+/// a static variable that is not folded again otherwise goes on too
+/// (`extension`), and its result is noted, not constant.
+#[cold]
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn unsized_add(
+    types: &mut Types,
+    mem: &Memory,
+    run: &mut RunState,
+    b: &mut dyn SemaBridge,
+    raw: u64,
+    i: i128,
+    elem: OTy,
+    extension: bool,
+) -> Option<u64> {
+    if run.fold == 0 && !extension {
+        return None;
+    }
+    let (start, n, cur) = unsized_extent(types, mem, b, raw, elem)?;
+    let new = u64::try_from(i128::from(cur).checked_add(i)?).ok()?;
+    if n.is_some_and(|n| new > n) {
+        return None;
+    }
+    let off = new.checked_mul(types.size(elem))?.checked_add(start)?;
+    let off = u32::try_from(off).ok()?;
+    run.impure += 1;
+    match run.fold {
+        0 => run.rejected |= crate::FoldFlags::FOLD_EXTENSION,
+        1 => run.rejected |= crate::FoldFlags::NON_CONSTANT_OP,
+        _ => {}
+    }
+    if extension {
+        // The second evaluation of a reference's initializer
+        // ([`Oven::refold_var_init`]) is a fold: a fold reads that value.
+        run.rejected |= crate::FoldFlags::FOLD_EXTENSION;
+    }
+    Some(Ptr::with_off(raw, u64::from(off), n == Some(new)))
+}
+
+/// The `PtrSub` op of two pointers into one array whose bound is not known
+/// here, which [`Oven::ptr_sub_desig`] refused.
+#[cold]
+#[inline(never)]
+fn unsized_sub(
+    types: &mut Types,
+    mem: &Memory,
+    b: &mut dyn SemaBridge,
+    p: u64,
+    q: u64,
+    elem: OTy,
+) -> Option<i64> {
+    if p == 0 || q == 0 || Ptr::alloc_key(p) != Ptr::alloc_key(q) {
+        return None;
+    }
+    let (sp, _, ip) = unsized_extent(types, mem, b, p, elem)?;
+    let (sq, _, iq) = unsized_extent(types, mem, b, q, elem)?;
+    (sp == sq).then_some(ip as i64 - iq as i64)
+}
+
+/// `bi::OBJECT_SIZE` of type 1 or 3 for a pointer to a subobject `elem` of an
+/// element of an array whose bound is not known here, which
+/// [`Oven::bi_object_size`] refused: the rest of the array the subobject is
+/// an element of, or of itself.
+#[cold]
+#[inline(never)]
+fn unsized_object_size(
+    types: &mut Types,
+    mem: &Memory,
+    b: &mut dyn SemaBridge,
+    raw: u64,
+    elem: OTy,
+) -> Option<u64> {
+    let (_, n, i) = unsized_extent(types, mem, b, raw, elem)?;
+    Some(n?.checked_sub(i)? * types.size(elem))
+}
+
 impl Oven {
     /// clang's `warn_is_constant_evaluated_always_true_constexpr`: the
     /// builtin called directly by the top-level expression, or through
@@ -885,6 +1031,9 @@ impl Oven {
             self.run.rejected |= crate::FoldFlags::from_bits(t1 as u8);
             return Ok(0);
         }
+        if aux & 0xff == crate::kbc::bi::CTOR_ARRAY {
+            return if self.ctor_array_noted() { Err(Fault::Invalid) } else { Ok(0) };
+        }
         if aux & 0xff == crate::kbc::bi::CONST_LOCAL {
             if self.run.const_context {
                 return Ok(0);
@@ -1006,6 +1155,13 @@ impl Oven {
         } else if aux & 0xff == crate::kbc::bi::LIFETIME {
             let r = self.builtin(b.ast(), aux, a, bb, c, t1, t2)?;
             Ok(if r != 0 && self.not_yet_begun(pc, a as u64, t1) { 0 } else { r })
+        } else if aux & 0xff == crate::kbc::bi::OBJECT_SIZE {
+            let r = self.builtin(b.ast(), aux, a, bb, c, t1, t2);
+            if r.is_err() && c != 0 && bb & 1 != 0 && a as u64 != 0 && t1 != crate::kbc::bi::DYN {
+                let size = unsized_object_size(&mut self.types, &self.mem, b, a as u64, OTy(t1));
+                return size.map(u128::from).ok_or(Fault::Invalid);
+            }
+            r
         } else {
             self.builtin(b.ast(), aux, a, bb, c, t1, t2)
         }
@@ -1097,6 +1253,13 @@ impl Oven {
         Ok(p)
     }
 
+    /// Whether a floating division by zero or a NaN has a value: also in a
+    /// conditional on `__builtin_constant_p` (`Op::Fold`).
+    #[inline]
+    fn folds_float_ub(&self) -> bool {
+        self.fold_float_ub || self.run.fold == 2
+    }
+
     /// Runs the region of `func` at `pc0` (ending in a `Ret`) in the
     /// frame at `fb` as a silent trial of `mode` (spec/oven.md "Trial
     /// evaluation"): register `val`'s value if it completes, else `None`
@@ -1129,6 +1292,9 @@ impl Oven {
             self.run.inj_hi,
         );
         let ub_check = std::mem::replace(&mut self.run.ub_check, false);
+        // Its notes are its own, and nothing reads them.
+        let fold_notes = std::mem::replace(&mut self.fold_notes, false);
+        let float_ub = self.fold_float_ub;
         let lax = (self.run.lax, self.mem.lax);
         let saved_checking = self.run.checking;
         let saved_check_mask = self.mem.check_mask;
@@ -1149,8 +1315,9 @@ impl Oven {
             // `EM_ConstantFold`): a read of a `const` variable not usable
             // in constant expressions is only noted, so it is lax too
             // (`__builtin_constant_p(d)` of a `const double d = 2.5;` is
-            // true).
+            // true). So is a floating division by zero or a NaN.
             self.run.fold = 1;
+            self.fold_float_ub = true;
             (self.run.lax, self.mem.lax) = (true, true);
         }
         self.run.cev_warn = false;
@@ -1171,6 +1338,9 @@ impl Oven {
         self.run.silent = silent;
         self.run.fold = fold;
         (self.run.lax, self.mem.lax) = lax;
+        if !lax.0 {
+            self.forget_lax_refs();
+        }
         self.run.cev_warn = cev_warn;
         self.run.const_context = const_context;
         self.run.plain = plain;
@@ -1178,6 +1348,8 @@ impl Oven {
         self.run.inj_lo = inj_lo;
         self.run.inj_hi = inj_hi;
         self.run.ub_check = ub_check;
+        self.fold_notes = fold_notes;
+        self.fold_float_ub = float_ub;
         self.run.entry = saved_entry;
         let v = self.regs[fb + val];
         self.regs[fb] = slot;
@@ -1562,11 +1734,13 @@ impl Oven {
                         None => match self.ptr_add_member(raw, v, aux, elem, reg!(1)) {
                             Some(p) => p,
                             None => {
-                                match self.ptr_add_op(raw, v, aux, elem, udesig::desig_of(reg!(1)))
-                                {
-                                    Ok(p) => p,
+                                let (d, ptr) = (fb + arg!(0), reg!(1));
+                                match self.ptr_add_or_unsized(b, ptr, v, aux, elem) {
+                                    Ok(p) => self.regs[d] = p,
                                     Err(f) => fail!(f),
                                 }
+                                pc += 5;
+                                continue;
                             }
                         },
                     };
@@ -1587,8 +1761,9 @@ impl Oven {
                     if dp | dq != 0 && self.desig_apart(p, dp, q, dq) {
                         fail!(Fault::PtrSub);
                     }
-                    match self.ptr_sub_desig(p, q, elem, dp, dq) {
-                        Ok(d) => reg!(0) = d as u128,
+                    let d = fb + arg!(0);
+                    match self.ptr_sub_or_unsized(b, p, q, elem, dp, dq) {
+                        Ok(n) => self.regs[d] = n as u128,
                         Err(f) => fail!(f),
                     }
                     pc += 5;
@@ -1596,7 +1771,7 @@ impl Oven {
                 Op::PtrCmp => {
                     let (p, q) = (reg!(1) as u64, reg!(2) as u64);
                     let weak = (self.is_weak_ptr(b, p), self.is_weak_ptr(b, q));
-                    match self.ptr_cmp(p, q, OTy(arg!(3) as u32), aux, weak) {
+                    match self.ptr_cmp(b, p, q, OTy(arg!(3) as u32), aux, weak) {
                         Ok(r) => reg!(0) = u128::from(r),
                         Err(f) => fail!(f),
                     }
@@ -2122,7 +2297,7 @@ impl Oven {
                     }
                     let div0 = op == Op::FDiv && arith::is_zero(kind, reg!(2));
                     let nan = arith::is_nan(kind, v);
-                    if !self.fold_float_ub {
+                    if !self.folds_float_ub() {
                         if div0 {
                             fail!(Fault::Float(FloatErr::DivZero));
                         }
@@ -2137,7 +2312,7 @@ impl Oven {
                 } else {
                     match arith::float_bin_rm(op, kind, reg!(1), reg!(2), rm) {
                         Ok(v) => reg!(0) = v,
-                        Err(FloatErr::NaN | FloatErr::DivZero) if self.fold_float_ub => {
+                        Err(FloatErr::NaN | FloatErr::DivZero) if self.folds_float_ub() => {
                             let Some(v) = arith::float_bin_raw_rm(op, kind, reg!(1), reg!(2), rm)
                             else {
                                 fail!(Fault::Float(FloatErr::Unsupported))
@@ -2581,10 +2756,7 @@ impl Oven {
                 let past = raw != 0
                     && !p.is_fn()
                     && self.types.size(ty) != 0
-                    && self
-                        .mem
-                        .alloc_of(p)
-                        .is_ok_and(|a| p.past || u64::from(p.off) >= u64::from(a.size));
+                    && self.reference_past_end(b, p);
                 if past {
                     if aux == 0 {
                         fail!(Fault::Mem { f: MemFault::PastEnd, ak: ak::READ, ty, p: raw });
@@ -2790,9 +2962,17 @@ impl Oven {
                     // clang `EvaluateBuiltinConstantP` outside a
                     // constant context: a lax fold (`EvaluateAsInt`)
                     // of a non-constant argument fails rather than
-                    // folding to 0; a C static initializer's fold is a
-                    // constant context ([`crate::Oven::set_fold_c_static`]).
-                    Ok(false) if aux & 2 != 0 && self.run.lax && !self.run.const_context => {
+                    // folding to 0, unless the argument has side effects
+                    // (aux 4). For runtime expressions leave that decision
+                    // to codegen: it knows which operands are evaluated and
+                    // which calls are pure. A C static initializer's fold
+                    // is a constant context ([`crate::Oven::set_fold_c_static`]).
+                    Ok(false)
+                        if aux & 2 != 0
+                            && self.run.lax
+                            && !self.run.const_context
+                            && (aux & 4 == 0 || self.run.defer_constant_p) =>
+                    {
                         if !self.fold_c_static {
                             fail!(Fault::Invalid);
                         }
@@ -2807,10 +2987,15 @@ impl Oven {
             }
             Op::Fold => {
                 if aux == 1 {
-                    reg!(0) = u128::from(self.run.fold);
+                    let first = !self.noted_so_far();
+                    reg!(0) = u128::from(self.run.fold) | u128::from(first) << 8;
                     self.run.fold = 2;
                 } else {
-                    self.run.fold = reg!(0) as u8;
+                    let saved = reg!(0);
+                    self.run.fold = saved as u8;
+                    if saved >> 8 != 0 {
+                        self.drop_fold_notes();
+                    }
                 }
                 pc += 2;
             }
@@ -2876,6 +3061,12 @@ impl Oven {
                         reg!(0) = udesig::with_desig(u128::from(raw), udesig::desig_of(reg!(1)));
                     }
                     Err(f) => fail!(f),
+                }
+                pc += 4;
+            }
+            Op::Cce if aux == cce::UNSIZED => {
+                if self.run.lax {
+                    fail!(Fault::Trap(arg!(2) as u32));
                 }
                 pc += 4;
             }
@@ -3041,6 +3232,10 @@ impl Oven {
             // A sentinel names the whole object (`DEL_FREE` of an array).
             (ty, 1)
         } else if aux & 1 != 0 {
+            debug_assert!(
+                !matches!(self.types.kind(ty), TyKind::Array { .. }),
+                "a heap array's destruction is registered for its innermost elements"
+            );
             let p = Ptr::decode(raw);
             let n = match self.mem.alloc_of(p) {
                 Ok(a) => u64::from(a.size) / self.types.size(ty).max(1),
@@ -3115,10 +3310,13 @@ impl Oven {
             }
             // A call's result can depend on the evaluation context
             // (`__builtin_is_constant_evaluated` in a callee): the context
-            // is part of the key, with the plain bit (consteval blocks).
-            let func =
-                callee | u32::from(self.run.const_context) << 31 | u32::from(self.plain()) << 30;
-            let mut key = MemoKey { func, args: [0; MAX_ARGS] };
+            // is part of the key, with the plain bit (consteval blocks) and
+            // whether the call reports what its folds relied on.
+            let func_ctx = callee
+                | u32::from(self.run.const_context) << 31
+                | u32::from(self.plain()) << 30
+                | u32::from(self.run.keep_notes) << 29;
+            let mut key = MemoKey { func_ctx, args: [0; MAX_ARGS] };
             for (i, p) in f.params.iter().enumerate() {
                 key.args[i] = self.regs[nb + p.reg as usize];
             }
@@ -3521,15 +3719,56 @@ impl Oven {
     #[cold]
     #[inline(never)]
     fn ptr_add_op(&self, raw: u64, v: u128, aux: u32, elem: OTy, desig: u32) -> Result<u64, Fault> {
-        let mut i = if aux >> 8 & 1 != 0 || (aux & 0xFF) < 128 {
+        self.ptr_add_desig(raw, Self::ptr_add_index(v, aux), elem, desig)
+    }
+
+    /// The `PtrAdd` op off its fast paths, for the register value `ptr`:
+    /// [`Oven::ptr_add_op`], then [`unsized_add`]. One call, out of line: the
+    /// size of [`Oven::run_loop`]'s frame is part of the cost of every op.
+    #[cold]
+    #[inline(never)]
+    fn ptr_add_or_unsized(
+        &mut self,
+        b: &mut dyn SemaBridge,
+        ptr: u128,
+        v: u128,
+        aux: u32,
+        elem: OTy,
+    ) -> Result<u128, Fault> {
+        let raw = ptr as u64;
+        let p = self.ptr_add_op(raw, v, aux, elem, udesig::desig_of(ptr)).or_else(|f| {
+            let i = Self::ptr_add_index(v, aux);
+            let ext = self.fold_float_ub;
+            unsized_add(&mut self.types, &self.mem, &mut self.run, b, raw, i, elem, ext).ok_or(f)
+        })?;
+        Ok(u128::from(p) | udesig::desig_bits(ptr))
+    }
+
+    /// [`Oven::ptr_sub_desig`], then [`unsized_sub`], out of line as
+    /// [`Oven::ptr_add_or_unsized`] is.
+    #[inline(never)]
+    #[allow(clippy::too_many_arguments)]
+    fn ptr_sub_or_unsized(
+        &mut self,
+        b: &mut dyn SemaBridge,
+        p: u64,
+        q: u64,
+        elem: OTy,
+        dp: u32,
+        dq: u32,
+    ) -> Result<i64, Fault> {
+        self.ptr_sub_desig(p, q, elem, dp, dq)
+            .or_else(|f| unsized_sub(&mut self.types, &self.mem, b, p, q, elem).ok_or(f))
+    }
+
+    /// The index a `PtrAdd` op with `aux` reads from the value `v`.
+    fn ptr_add_index(v: u128, aux: u32) -> i128 {
+        let i = if aux >> 8 & 1 != 0 || (aux & 0xFF) < 128 {
             v as i128
         } else {
             i128::try_from(v).unwrap_or(i128::MAX)
         };
-        if aux >> 9 & 1 != 0 {
-            i = i.saturating_neg();
-        }
-        self.ptr_add_desig(raw, i, elem, desig)
+        if aux >> 9 & 1 != 0 { i.saturating_neg() } else { i }
     }
 
     /// [`Oven::ptr_add`] of `i`, negated when `neg`, in the common case,
@@ -4018,6 +4257,45 @@ impl Oven {
                 .is_some_and(|a| matches!(a.origin, Origin::Unknown(_)))
     }
 
+    /// `p` or `q` points into an array whose bound is not known here.
+    #[cold]
+    #[inline(never)]
+    fn is_unsized_pair(&self, b: &dyn SemaBridge, p: u64, q: u64) -> bool {
+        self.is_unsized_array(b.ast(), p) || self.is_unsized_array(b.ast(), q)
+    }
+
+    /// A pointer into a variable that is an array of unknown bound here.
+    pub(crate) fn is_unsized_array(&self, ast: &kiln_ast::Ast, raw: u64) -> bool {
+        self.alloc_any(Ptr::decode(raw)).is_some_and(|a| self.is_unbounded_array_type(ast, a.ty))
+    }
+
+    fn is_unbounded_array_type(&self, ast: &kiln_ast::Ast, ty: OTy) -> bool {
+        self.types.kind(ty) == TyKind::Opaque
+            && matches!(
+                ast.types.canonical_view(self.types.info(ty).q),
+                kiln_ast::types::TypeView::IncompleteArray(_)
+            )
+    }
+
+    /// An inner end is known even when the outer array has no bound.
+    fn reference_past_end(&mut self, b: &mut dyn SemaBridge, p: Ptr) -> bool {
+        let Ok(a) = self.mem.alloc_of(p) else { return false };
+        if p.past {
+            return true;
+        }
+        if !self.is_unbounded_array_type(b.ast(), a.ty) {
+            return p.off >= a.size;
+        }
+        // A definition without an initializer can complete the array
+        // without replacing the storage of its first declaration.
+        let (Origin::External(d) | Origin::Global(d)) = a.origin else { return false };
+        let ast = b.ast();
+        let Some(q) = ast.decls.get(ast.latest(d)).ty() else { return false };
+        let latest = self.types.intern(b, q);
+        !self.is_unbounded_array_type(b.ast(), latest)
+            && u64::from(p.off) >= self.types.size(latest)
+    }
+
     /// One past the end of a complete object.
     fn past_complete(&self, raw: u64) -> bool {
         let p = Ptr::decode(raw);
@@ -4057,6 +4335,7 @@ impl Oven {
     /// ([`Self::is_weak_ptr`]).
     fn ptr_cmp(
         &self,
+        bridge: &dyn SemaBridge,
         p: u64,
         q: u64,
         pointee: OTy,
@@ -4069,6 +4348,17 @@ impl Oven {
             (p == 0 && q == 0) || (p != 0 && q != 0 && Ptr::alloc_key(p) == Ptr::alloc_key(q));
         if same {
             let (a, b) = (Ptr::decode(p), Ptr::decode(q));
+            // clang orders pointers only within the size of their object,
+            // which an array of unknown bound does not have
+            // ([`unsized_add`]).
+            if !eq
+                && a.off | b.off != 0
+                && self.alloc_any(a).is_some_and(|x| {
+                    self.types.kind(x.ty) == TyKind::Opaque && self.types.size(x.ty) == 0
+                })
+            {
+                return Err(Fault::PtrCmp { p, q, pointee });
+            }
             return Ok(compare(c, a.off.cmp(&b.off)));
         }
         // clang: whether weak symbols end up at one address (or null) is
@@ -4109,6 +4399,11 @@ impl Oven {
             if Ptr::decode(q).off == 0 && !Ptr::decode(q).is_fn() && self.past_complete(p) {
                 return Err(Fault::PtrPastCmp { p, pointee });
             }
+        }
+        // clang: an array of unknown bound may have no elements, and then
+        // be at the address of any other object.
+        if p != 0 && q != 0 && self.is_unsized_pair(bridge, p, q) {
+            return Err(Fault::PtrZeroCmp { p, q, pointee });
         }
         // clang: an object of unknown identity may be any other object.
         if self.is_unknown(p) || self.is_unknown(q) {
@@ -5159,16 +5454,14 @@ impl Oven {
         }
         if self.types.info(ty).has_union {
             let (so, dof) = (u64::from(Ptr::decode(src).off), u64::from(Ptr::decode(dst).off));
-            let (a, z) = self.types.info(ty).upos;
-            for i in a..z {
-                let (o, ut) = self.types.union_pos[i as usize];
+            self.types.unions(ty).each(|o, ut| {
                 let sk = Ptr::union_key(src, so + o, ut);
                 let v = self.mem.unions.get(&sk).copied();
                 self.mem.union_put(Ptr::union_key(dst, dof + o, ut), v);
                 if let Some(&m) = self.mem.union_alts.get(&sk) {
                     self.mem.union_alts_put(Ptr::union_key(dst, dof + o, ut), Some(m));
                 }
-            }
+            });
         }
         Ok(())
     }
@@ -5188,7 +5481,7 @@ impl Oven {
         let so = u64::from(Ptr::decode(src).off);
         // The member ranges of the unions that are alive with a member
         // (active or ended): a destroyed union has no entry.
-        let mut pos = self.types.union_pos[info.upos.0 as usize..info.upos.1 as usize].to_vec();
+        let mut pos: Vec<(u64, OTy)> = self.types.unions(ty).iter().collect();
         if matches!(info.kind, TyKind::Record { union: true, .. }) {
             pos.push((0, ty));
         }
@@ -5363,11 +5656,9 @@ impl Oven {
             TyKind::Record { union, first, count, .. } => {
                 if union {
                     // Clear stale entries of nested unions first.
-                    let (a, z) = self.types.info(t).upos;
-                    for i in a..z {
-                        let (o, ut) = self.types.union_pos[i as usize];
+                    self.types.unions(t).each(|o, ut| {
                         self.mem.union_put(Ptr::union_key(raw, off + o, ut), None);
-                    }
+                    });
                     if count == 0 {
                         return;
                     }
@@ -6042,11 +6333,9 @@ impl Oven {
             // with their lifetimes.
             if self.types.info(ty).has_union {
                 let off = u64::from(Ptr::decode(raw).off);
-                let (a0, z) = self.types.info(ty).upos;
-                for i in a0..z {
-                    let (o, ut) = self.types.union_pos[i as usize];
+                self.types.unions(ty).each(|o, ut| {
                     self.mem.union_put(Ptr::union_key(raw, off + o, ut), None);
-                }
+                });
             }
         }
         Ok(())
@@ -6150,7 +6439,7 @@ impl Oven {
             return false;
         }
         let mut us: Vec<(u64, u64)> =
-            self.types.unions(ty).iter().map(|&(o, u)| (o, o + self.types.size(u))).collect();
+            self.types.unions(ty).iter().map(|(o, u)| (o, o + self.types.size(u))).collect();
         us.sort_unstable();
         let off = u64::from(Ptr::decode(raw).off);
         let live = |a: u64, b: u64| {
@@ -6246,11 +6535,9 @@ impl Oven {
         if size > 0 && abs % crate::mem::GRAN == 0 && size.is_multiple_of(crate::mem::GRAN) {
             sp.set_ptr(abs, size, false);
         }
-        let (a0, z) = self.types.info(uty).upos;
-        for i in a0..z {
-            let (o, ut) = self.types.union_pos[i as usize];
+        self.types.unions(uty).each(|o, ut| {
             self.mem.union_put(Ptr::union_key(raw, off + o, ut), None);
-        }
+        });
         self.mem.union_put(Ptr::union_key(raw, off, uty), Some(idx));
     }
 
