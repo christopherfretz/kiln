@@ -780,8 +780,10 @@ const VERSIONED: u32 = u32::MAX;
 /// Version 34 also requires the size of
 /// an array of enumerations written before the enumeration was aligned
 /// (WP-6345).
-const VERSION: u32 = 34;
-const EVAL_POLICY_VERSION: u32 = 34;
+/// Version 37 also requires a friend to redeclare the function an earlier
+/// block-scope declaration declared (WP-5751).
+const VERSION: u32 = 37;
+const EVAL_POLICY_VERSION: u32 = 37;
 
 fn put_u32(out: &mut Vec<u8>, v: u32) {
     out.extend_from_slice(&v.to_le_bytes());

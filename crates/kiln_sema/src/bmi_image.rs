@@ -383,7 +383,10 @@ use locs::{FileRec, LocTable, SlocRec};
 /// Version 294 (WP-6345) has the layout of version 293. Values and template
 /// arguments of an older image can come from an `offsetof` that rounded up the
 /// size of an array of an enumeration aligned later.
-pub const IMAGE_VERSION: u32 = 294;
+/// Version 297 (WP-5751) has the layout of version 294 and requires a friend
+/// to redeclare the function an earlier block-scope declaration declared: an
+/// older image can hold the friend without that declaration's attributes.
+pub const IMAGE_VERSION: u32 = 297;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;

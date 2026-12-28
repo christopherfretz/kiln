@@ -1261,7 +1261,101 @@ translation unit that fails costs about what it costs clang:
   block-scope declaration in it and a later one in its enclosing
   namespace nor the reverse link, as in clang. Test:
   tests/conformance/basic.link/local-extern-namespace-blocks.cpp
-  (WP-1293). A declaration in a function template pattern is not recorded: only its instantiations
+  (WP-1293). A friend declaration redeclares one too (WP-5751): an
+  unqualified friend after the lookup in its namespace found nothing
+  (`local_extern_redecl_set`), a friend qualified by a namespace after
+  that and the hidden friends found nothing, where the block-scope
+  declarations of the qualifier's inline namespaces count as well
+  (`local_extern_redecl_set_qualified`, also for a function or variable
+  defined by a qualified name), and a friend of a class template
+  both in its pattern and in each instantiation. The friend is then
+  checked against that declaration and merges with it as with any other
+  previous declaration; neither becomes visible to ordinary or qualified
+  lookup by it. Argument-dependent lookup finds the friend, qualified or
+  not (`FriendKind::Undeclared`): no lookup table held the function before.
+  A friend or definition qualified by a namespace that redeclares a
+  block-scope declaration in an inline namespace of it is a member of that
+  inline namespace (`redecl_inline_ns_ctx`), whose table takes its name. A
+  later declaration of the enclosing namespace, at namespace or at block
+  scope (`is_block_entity_of_inline_ns`), declares another entity, and a name
+  that finds both is ambiguous, as in GCC.
+  Clang differs for a block declaration in a templated function of `a` (a
+  function template, a member function of a class template, a member function
+  template or a generic lambda) after a block declaration and a definition at
+  namespace scope in inline namespace `a::i`.
+  Clang calls the inline namespace's function or reads its
+  variable. Kiln can fail to link or load the wrong symbol (WP-6832).
+  A friend qualified
+  by a namespace is ambiguous where an inline namespace of it also declares
+  the function and the namespace's own was first declared at block scope, as
+  in GCC and not in clang (docs/status/deviations.md).
+  A hidden friend that redeclares the function does not hide the
+  block-scope declaration from a later class template, variable template,
+  concept, namespace or enumerator of the name, which conflicts with it
+  (`form_kind_conflict`).
+
+  Of the block-scope declarations in sibling inline namespaces, a function
+  declarator qualified by their enclosing namespace (a friend, too)
+  redeclares the first that corresponds, as clang does (GCC calls the name
+  ambiguous); a variable that they declare as two entities has no previous
+  declaration there, and the definition is an error, as in clang and GCC.
+
+  In modules, every redeclaration and kind check asks the same question
+  (`module_local_extern_candidate`). The answers follow clang for an importer
+  that is no module unit and sees D's unit. Two declarations are found, and
+  [basic.link]/11 then rejects, that clang does not look for: one in a unit
+  that the current one does not see (a partition or a module that is imported
+  there but not exported again), and, for a module unit, one of the global
+  module in another unit. Two more are rejected in such an importer where
+  clang rejects only another type (docs/status/deviations.md): a function D
+  in an instantiation, made by the importer, of a template that its module
+  does not export, then a declaration of the importer; and D in an exported
+  function or in any instantiation, then a qualified friend of the importer.
+  Block-scope declaration D, by the place of its function (of its function's
+  template, for an instantiation):
+
+  | D is in a function of | found by |
+  |---|---|
+  | the unit being compiled, or a unit of its module that it sees (a partition it imports, the interface of an implementation unit) | every declaration |
+  | the global module of any unit: importer, global module fragment, `extern "C++"` | every declaration |
+  | another named module, exported function or template | every declaration |
+  | another named module, an instantiation, exported template or not | every declaration |
+  | another named module, not exported, no instantiation | none; for a friend that an instantiation declares, those in its template's unit |
+
+  A declaration found is redeclared, and [basic.link]/11 then rejects one
+  attached to another module. A function D is attached as its function's
+  template is, a variable D as the unit that instantiates it
+  (docs/status/deviations.md); a definition qualified by a namespace does
+  not find such a variable. The last row accepts what
+  [dcl.meaning.general]/3.5 forbids (docs/status/deviations.md).
+
+  An unqualified friend is the exception: it is attached as its class, or
+  its class's template, is, and after a declaration attached to another
+  module it declares a function of its own unless the two types differ,
+  which is an error (`friend_attached_as`). It is no error either
+  (`local_extern_unseen`) if the friend does not see D: D is attached to a
+  module and in a unit that the current one does not see, or the friend is
+  attached to a module and D is a declaration of the global module, not
+  exported, in neither the current unit nor that of the friend's template.
+
+  Two other answers follow the standard and not clang, after a
+  namespace-scope declaration too: a deleted friend is not a first declaration
+  ([dcl.fct.def.delete]/4), and a friend in a module's purview does not
+  redeclare a function of the global module fragment ([basic.link]/11): it
+  is an error after a namespace-scope declaration, and for a qualified
+  friend after a block-scope one (docs/status/deviations.md). Two other
+  differences from clang do not depend on the earlier declaration's scope and are kept, both
+  as in GCC (docs/status/deviations.md): an assembler label written on the
+  friend declaration itself is dropped without a warning, and a friend of a
+  class template whose return type differs from the earlier declaration's is
+  rejected only when the class is instantiated ([temp.res.general]/6: a
+  template with no valid specialization is ill-formed, no diagnostic
+  required). Tests:
+  tests/conformance/class.friend/after-block-declaration-*.cpp,
+  tests/conformance/basic.link/local-extern-qualified-definition.cpp,
+  tests/conformance/module.unit/block-extern-*.cpp,
+  crates/kiln_driver/tests/friend_forms_carry.rs.
+  A declaration in a function template pattern is not recorded: only its instantiations
   redeclare the entity ([temp.spec.general]/2), so the pattern's `extern
   T e;` is never the previous declaration of `extern int e;` in
   `f<int>`, and a namespace-scope declaration after the pattern does not

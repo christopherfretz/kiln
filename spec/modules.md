@@ -2236,7 +2236,7 @@ Values nest at most 48 levels, like keys (an entry's value has no length cap).
 - **Versioned.** Version 1 (WP-985) had no marker, version or
   instantiation table, and no `inst` field; its first word is the path
   count, never `0xffffffff`. The reader reads version 1 as written (every
-  entry at index 0) and accepts versions 1 through 34. Version 2 (WP-1046)
+  entry at index 0) and accepts versions 1 through 37. Version 2 (WP-1046)
   is version 3 without tags 5–10 and the `U` entity. Version 3 (WP-1047)
   omits the forms marked version 4 above. Version 4 omits pointer flag
   bit 2, version 5 omits tag 11, and version 6 omits tag-11 data member
@@ -2263,6 +2263,10 @@ Values nest at most 48 levels, like keys (an entry's value has no length cap).
   the instantiated enumeration (WP-5944, spec/sema-templates.md).
   Version 34 also requires the size of an array of enumerations written before
   the enumeration was aligned, in `offsetof` (WP-6345, spec/sema.md §4.2).
+  Version 37 also requires a friend declaration to redeclare the function an
+  earlier block-scope declaration declared, whose `nothrow` a `noexcept` of a
+  call through the friend reads (WP-5751, spec/sema.md, block-scope `extern`
+  declarations).
   Capsule replay validates earlier sections and recomputes their constants
   from source. Only carried keys are written.
   Instantiation keys that no kept entry uses are dropped and the rest
@@ -6416,7 +6420,13 @@ unit-level reason prints "image census for '<module>': no image:
 refused top-level declaration in source order, "refused: <example>:
 <reason>", for per-header tables.
 
-**Versioning and the fingerprint.** Version 294 (WP-6345) has the layout of
+**Versioning and the fingerprint.** Version 297 (WP-5751) has the layout of
+version 294 and requires a friend declaration to redeclare the function an
+earlier block-scope declaration declared (spec/sema.md, block-scope `extern`
+declarations): an older image can hold the friend without the attributes of
+that declaration (`tests/modules_bmi.rs`
+`kind2_image_with_older_redeclaration_chains_replays_capsule`).
+Version 294 (WP-6345) has the layout of
 version 293. An older image can hold values and template arguments computed
 from an `offsetof` that rounded up the size of an array of an enumeration
 aligned later.

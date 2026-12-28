@@ -882,6 +882,11 @@ const BLOCK_DIRECTIVE_LOOKUP_POLICY: &str = "1";
 const DEFAULTED_CMP_LOOKUP: &str = "defaulted comparison lookup";
 const DEFAULTED_CMP_LOOKUP_POLICY: &str = "1";
 
+/// The producer linked a friend, and a qualified definition, to the earlier
+/// block-scope declaration of its entity (WP-5751).
+const REDECLARATION_CHAINS: &str = "redeclaration chains";
+const REDECLARATION_CHAIN_POLICY: &str = "1";
+
 /// The producer's evaluator read the layout of an array, an atomic type or an
 /// enumeration from the completed class or enumeration, and `alignof(T[])`
 /// from the element (WP-5906). Stored constants and class layouts hold the
@@ -1053,6 +1058,7 @@ fn identity_and_list(
         add(DEPENDENT_ALIAS_MARKS, DEPENDENT_ALIAS_MARKS_POLICY.to_owned());
         add(BLOCK_DIRECTIVE_LOOKUP, BLOCK_DIRECTIVE_LOOKUP_POLICY.to_owned());
         add(DEFAULTED_CMP_LOOKUP, DEFAULTED_CMP_LOOKUP_POLICY.to_owned());
+        add(REDECLARATION_CHAINS, REDECLARATION_CHAIN_POLICY.to_owned());
         add(BEFRIENDED_MEMBERS, BEFRIENDED_MEMBERS_POLICY.to_owned());
         add(RESULT_OBJECT_BINDING, RESULT_OBJECT_BINDING_POLICY.to_owned());
         add(DESTRUCTOR_WRITTEN_TYPES, DESTRUCTOR_WRITTEN_TYPES_POLICY.to_owned());
@@ -1448,6 +1454,7 @@ fn cxx_policy_difference(
                 DEFAULTED_CMP_LOOKUP_POLICY,
                 "defaulted comparison lookup differs",
             ),
+            (REDECLARATION_CHAINS, REDECLARATION_CHAIN_POLICY, "redeclaration chains differ"),
             (BEFRIENDED_MEMBERS, BEFRIENDED_MEMBERS_POLICY, "befriended member functions differ"),
             (
                 MEMBER_QUALIFIER_LOOKUP,

@@ -333,8 +333,9 @@ fn kind2_falls_back_to_kind1() {
 }
 
 /// WP-4563, WP-4655, WP-5557 (10 and 11), WP-5556 (12), WP-6087 (17), WP-5792
-/// (30), WP-5906 (31), WP-5944 (32), WP-6345 (33). The importer validates older
-/// constant sections and re-evaluates their source under the current policy.
+/// (30), WP-5906 (31), WP-5944 (32), WP-6345 (33), WP-5751 (34). The importer
+/// validates older constant sections and re-evaluates their source under the
+/// current policy.
 #[test]
 fn old_evaluation_policies_recompute_capsule_constants() {
     use kiln_pp::bmi;
@@ -355,12 +356,67 @@ fn old_evaluation_policies_recompute_capsule_constants() {
     assert_eq!(fresh.code, 1, "the importer should use the cached value: {}", fresh.stderr);
     assert!(fresh.stderr.contains("static assertion failed"), "{}", fresh.stderr);
 
-    for version in [7u32, 8, 9, 10, 11, 12, 17, 28, 30, 31, 32, 33] {
+    for version in [7u32, 8, 9, 10, 11, 12, 17, 28, 30, 31, 32, 33, 34] {
         let constants = capsule.sections.iter_mut().find(|s| s.tag == bmi::SECTION_CONSTS).unwrap();
         assert_eq!(&constants.bytes[..4], &u32::MAX.to_le_bytes());
         constants.bytes[4..8].copy_from_slice(&version.to_le_bytes());
         std::fs::write(d.join("m.pcm"), bmi::write(&capsule)).unwrap();
         ok(&d, args);
+    }
+}
+
+/// [basic.link]/8, WP-5751. Constants of version 34 can come from a friend
+/// without the earlier block-scope declaration of its function, whose
+/// `nothrow` a `noexcept` reads: the importer evaluates them again. The old
+/// section is the one of a module of the same length without the declaration.
+/// Under the current version it is used and gives the old values, which shows
+/// that the version alone refuses it.
+#[test]
+fn constants_with_older_redeclaration_chains_are_recomputed() {
+    use kiln_pp::bmi;
+    let block = "__attribute__((nothrow)) int h(A);";
+    let d = scratch("constants-old-chains");
+    for (file, value) in [("linked.cpp", 2), ("old.cpp", 1)] {
+        std::fs::write(
+            d.join(file),
+            format!("import m;\nstatic_assert(n == {value} && e == {value});\nint a[n], b[e];\n"),
+        )
+        .unwrap();
+    }
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        let build = |body: &str| {
+            std::fs::write(
+                d.join("m.cppm"),
+                format!(
+                    "export module m;\nexport struct A {{}};\nexport inline void f() {{ {body} }}\n\
+                     export struct S : A {{ friend int h(A); }};\n\
+                     export inline constexpr int n = noexcept(h(S())) ? 2 : 1;\n\
+                     export enum E {{ e = noexcept(h(S())) ? 2 : 1 }};\n"
+                ),
+            )
+            .unwrap();
+            ok(&d, &[compat, "--precompile", "m.cppm", "-o", "m.pcm"]);
+            bmi::read_file(&d.join("m.pcm")).unwrap()
+        };
+        let constants =
+            build(&" ".repeat(block.len())).section(bmi::SECTION_CONSTS).unwrap().to_vec();
+        let mut program = build(block);
+        let linked = [compat, "-fsyntax-only", "-fmodule-file=m=m.pcm", "linked.cpp"];
+        let old = [compat, "-fsyntax-only", "-fmodule-file=m=m.pcm", "old.cpp"];
+        ok(&d, &linked);
+        let current = u32::from_le_bytes(constants[4..8].try_into().unwrap());
+        assert!(current > 34);
+        for version in [34, current] {
+            let s = program.sections.iter_mut().find(|s| s.tag == bmi::SECTION_CONSTS).unwrap();
+            s.bytes.clone_from(&constants);
+            s.bytes[4..8].copy_from_slice(&version.to_le_bytes());
+            std::fs::write(d.join("m.pcm"), bmi::write(&program)).unwrap();
+            let (good, bad) = if version == 34 { (&linked, &old) } else { (&old, &linked) };
+            ok(&d, good);
+            let o = kiln(&d, bad);
+            assert_eq!(o.code, 1, "{compat} {version}: {}", o.stderr);
+            assert!(o.stderr.contains("static assertion failed"), "{}", o.stderr);
+        }
     }
 }
 
@@ -2764,8 +2820,9 @@ fn kind2_declaration_image_fallback() {
 /// layouts of arrays and atomic types can be wrong (WP-5906), 284, whose
 /// enumerators that name their own enumeration can have a wrong value
 /// (WP-5944), 285, the last one without the class heads that
-/// out-of-class member declarations repeat (WP-5691), and 293, whose
-/// `offsetof` can have rounded up the size of an array (WP-6345).
+/// out-of-class member declarations repeat (WP-5691), 293, whose
+/// `offsetof` can have rounded up the size of an array (WP-6345), and 294,
+/// the last without the redeclaration links of WP-5751.
 #[test]
 fn kind2_older_image_replays_capsule() {
     use kiln_pp::bmi;
@@ -2773,7 +2830,7 @@ fn kind2_older_image_replays_capsule() {
     ok(&d, &["-fkiln-bmi-image", "--precompile", "im.cppm", "-o", "im.pcm"]);
     let mut c = bmi::read(&std::fs::read(d.join("im.pcm")).unwrap()).unwrap();
     let version = kiln_sema::MODULE_IMAGE_VERSION;
-    for older in [225, 231, 238, 242, 262, 263, 277, 283, 284, 285, 292, version - 1] {
+    for older in [225, 231, 238, 242, 262, 263, 277, 283, 284, 285, 292, 293, 294, version - 1] {
         let image = c.sections.iter_mut().find(|s| s.tag == bmi::SECTION_IMAGE).unwrap();
         image.bytes[..4].copy_from_slice(&older.to_le_bytes());
         std::fs::write(d.join("older.pcm"), bmi::write(&c)).unwrap();
@@ -2789,6 +2846,83 @@ fn kind2_older_image_replays_capsule() {
             "{}",
             o.stderr
         );
+    }
+}
+
+/// [basic.link]/8, WP-5751. An image of version 294 can hold a friend without
+/// the earlier block-scope declaration of its function: the importer replays
+/// the source, so the attributes of that declaration are kept. The old image
+/// is the one of a module of the same length without the declaration, in the
+/// module file of the program. Under the current version it is used and gives
+/// the old answer, which shows that the version alone refuses it.
+#[test]
+fn kind2_image_with_older_redeclaration_chains_replays_capsule() {
+    use kiln_pp::bmi;
+    let version = kiln_sema::MODULE_IMAGE_VERSION;
+    for (name, block, has) in [
+        ("label", "int h(A) __asm__(\"lab\");", "@lab("),
+        ("const", "__attribute__((const)) int h(A);", "memory(none)"),
+        ("noreturn", "__attribute__((noreturn)) int h(A);", "noreturn"),
+    ] {
+        let d = scratch(&format!("image-old-chains-{name}"));
+        std::fs::write(d.join("u.cpp"), "import m;\nint g() { return h(S()); }\n").unwrap();
+        for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+            let build = |body: &str, pcm: &str| {
+                std::fs::write(
+                    d.join("m.cppm"),
+                    format!(
+                        "export module m;\nexport struct A {{}};\nexport void f() {{ {body} }}\n\
+                         export struct S : A {{ friend int h(A); }};\n"
+                    ),
+                )
+                .unwrap();
+                ok(&d, &[compat, "-fkiln-bmi-image", "--precompile", "m.cppm", "-o", pcm]);
+                bmi::read(&std::fs::read(d.join(pcm)).unwrap()).unwrap()
+            };
+            let without = build(&" ".repeat(block.len()), "without.pcm");
+            let image = without.section(bmi::SECTION_IMAGE).expect("an image").to_vec();
+            let program = build(block, "m.pcm");
+            // This kiln writes no image that could lose the link.
+            assert!(program.section(bmi::SECTION_IMAGE).is_none(), "{name} {compat}");
+            for written in [294, version] {
+                let mut c = program.clone();
+                let mut bytes = image.clone();
+                bytes[..4].copy_from_slice(&written.to_le_bytes());
+                c.sections.push(bmi::Section { tag: bmi::SECTION_IMAGE, bytes });
+                c.sections.sort_by_key(|s| s.tag);
+                std::fs::write(d.join("old.pcm"), bmi::write(&c)).unwrap();
+                let args = [
+                    compat,
+                    "-v",
+                    "-fkiln-bmi-image",
+                    "-fmodule-file=m=old.pcm",
+                    "-S",
+                    "-emit-llvm",
+                    "u.cpp",
+                    "-o",
+                    "u.ll",
+                ];
+                let o = kiln(&d, &args);
+                assert_eq!(o.code, 0, "{}", o.stderr);
+                let ir = std::fs::read_to_string(d.join("u.ll")).unwrap();
+                let current = written == version;
+                assert_eq!(
+                    o.stderr.contains("imported 'm' from its declaration image"),
+                    current,
+                    "{name} {compat} {written}: {}",
+                    o.stderr
+                );
+                assert_eq!(
+                    o.stderr.contains(&format!(
+                        "replayed 'm': its declaration image version is 294, expected {version}"
+                    )),
+                    !current,
+                    "{name} {compat} {written}: {}",
+                    o.stderr
+                );
+                assert_eq!(ir.contains(has), !current, "{name} {compat} {written}:\n{ir}");
+            }
+        }
     }
 }
 
