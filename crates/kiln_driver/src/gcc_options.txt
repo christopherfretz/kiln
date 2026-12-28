@@ -698,6 +698,7 @@ ignored optimizer plain,no 13,14,15,16 13,14,15,16 -fhoist-adjacent-loads
 refused other - 13,14,15,16 13,14,15,16 -fident
 ignored optimizer plain,no 13,14,15,16 13,14,15,16 -fif-conversion
 ignored optimizer plain,no 13,14,15,16 13,14,15,16 -fif-conversion2
+ignored chosen no 13,14 13,14,16 -fimplement-inlines
 ignored optimizer plain,no 13,14,15,16 13,14,15,16 -findirect-inlining
 refused other - 13,14,15,16 13,14,15,16 -finhibit-size-directive
 refused macros - 13,14,15,16 13,14,15,16 -finline
@@ -853,7 +854,7 @@ refused instrumentation - 13,14,15,16 13,14,15,16 -fprofile-values
 refused other - 13,14,15,16 13,14,15,16 -frandom-seed
 refused other - 13,14,15,16 13,14,15,16 -frandom-seed=
 refused floating-point - 13,14,15,16 13,14,15,16 -freciprocal-math
-refused debug-info - 13,14,15,16 13,14,15,16 -frecord-gcc-switches
+ignored chosen plain 13,14,15,16 13,14,15,16 -frecord-gcc-switches
 ignored optimizer plain,no 13,14,15,16 13,14,15,16 -free
 refused abi - 13,14,15,16 13,14,15,16 -freg-struct-return
 ignored does-nothing plain,no 13,14,15,16 13,14,15,16 -fregmove

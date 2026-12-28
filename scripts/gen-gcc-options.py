@@ -7,6 +7,7 @@ The listing of one compiler is what these print, names only:
 
   g++ --help=optimizers   g++ --help=params   g++ --help=common
   g++ --help=target
+  g++ --help=c++        only -fimplement-inlines (code generation, WP-6866)
 
 Every name gets one verdict, by the first rule below that applies:
 
@@ -18,7 +19,8 @@ Every name gets one verdict, by the first rule below that applies:
      HONOURED     kiln does what these ask for; the rules below have to take
                   them too
      LIMITED      these are ignored with a named limit
-  2. --help=c++, --help=c, --help=warnings list it: a language or a
+  2. Except for -fimplement-inlines and -frecord-gcc-switches,
+     --help=c++, --help=c, --help=warnings list it: a language or a
      warning option                                                     -> no
   3. measured     `g++ <option>` predefines other macros than `g++`, or
                   answers one of the questions of PROBE differently, in
@@ -125,7 +127,7 @@ EXCLUDED = [
     ("debug-info",
      r"-g.*|--debug|-f(canon-prefix-map|debug-prefix-map=|debug-types-section"
      r"|eliminate-unused-debug-.*|emit-class-debug-always|file-prefix-map=|gnat-encodings="
-     r"|merge-debug-strings|record-gcc-switches)"),
+     r"|merge-debug-strings)"),
     ("diagnostics",
      r"-W.*|--extra-warnings|--pedantic-errors|-pedantic.*|-f(analyzer.*|diagnostics-.*"
      r"|max-errors=|message-length=|show-column|tabstop=)"
@@ -143,7 +145,9 @@ EXCLUDED = [
 KEPT = {
     "-fallocation-dce": ["plain"],
     "-fisolate-erroneous-paths-attribute": ["no"],
+    "-fimplement-inlines": ["no"],
     "-finline-atomics": ["plain"],
+    "-frecord-gcc-switches": ["plain"],
     "-fkeep-gc-roots-live": ["no"],
     "-fmalloc-dce": ["plain"],
     "-fmalloc-dce=": ["value=2"],
@@ -329,6 +333,9 @@ class Compiler:
         for c in CLASSES:
             listing = names_of(self.run([f"--help={c}"]).stdout)
             self.classes[c] = {canonical(n) for n in listing}
+            if c == "c++" and "-fimplement-inlines" in self.classes[c]:
+                # Include this C++-only code generation option in the inventory.
+                self.classes["common"].add("-fimplement-inlines")
             for n, text in listing.items():
                 self.text.setdefault(canonical(n), "")
                 self.text[canonical(n)] += " " + text
@@ -438,6 +445,9 @@ def classify(compilers):
         lists = [c for c in compilers if n in c.text]
         if reason := excluded(n):
             verdict[n] = (False, set(), reason)
+        elif n in ("-fimplement-inlines", "-frecord-gcc-switches"):
+            # Emission of out-of-line copies and the object file's switch record.
+            wanted[n] = "chosen"
         elif has(n, "c++", "c"):
             verdict[n] = (False, set(), "language")
         elif has(n, "warnings"):

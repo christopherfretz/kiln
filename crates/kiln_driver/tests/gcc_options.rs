@@ -131,6 +131,92 @@ fn a_database_of_gcc_13() {
     }
 }
 
+/// WP-6866: the command's program decides whether GCC-only settings
+/// participate in the warning policy or the effective command.
+#[test]
+fn gcc_warning_names() {
+    let host = host("gcc-warning-names");
+    let inert = [
+        "-Wmaybe-uninitialized",
+        "-Wno-maybe-uninitialized",
+        "-Werror=maybe-uninitialized",
+        "-Wno-error=maybe-uninitialized",
+        "-Wno-made-up",
+        "-Wno-error=made-up",
+        "-Wstringop-overflow=2",
+        "-frecord-gcc-switches",
+        "-fno-implement-inlines",
+    ];
+    for level in ["-fclang-compat=22", "-fclang-compat=19"] {
+        let words = [&["-Werror"][..], &inert, &[level]].concat();
+        assert_eq!(host.ignored(&words), inert);
+        let args = Args::parse_as(&host.gxx, &strings(&words));
+        assert_eq!(args.argv, ["-Werror", level]);
+        assert_eq!(args.diag_args, ["-Werror"]);
+        for flag in ["-Wmade-up", "-Werror=made-up", "-Wmaybe-uninitialize"] {
+            for other in ["-w", "-Wno-unknown-warning-option", "-Werror", "-Wno-error"] {
+                let (code, err) = host.check(&host.gxx, &[level, other, flag]);
+                assert_eq!(code, 1, "{flag} {other}: {err}");
+                assert!(err.contains(flag), "{err}");
+            }
+        }
+        for flag in inert {
+            let (code, err) = host.check("clang++", &[level, "-Werror", flag]);
+            assert_eq!(code, 1, "{flag}: {err}");
+            assert!(
+                err.contains("unknown warning option") || err.contains("unknown argument"),
+                "{err}"
+            );
+        }
+        for pass in ["-Xclang", "-Xpreprocessor"] {
+            let (code, err) = host.check(&host.gxx, &[level, "-Werror", pass, "-Wno-made-up"]);
+            assert_eq!(code, 1);
+            assert!(err.contains("unknown warning option"), "{err}");
+        }
+    }
+    let words = [
+        "-Wno-made-up",
+        "--param",
+        "inline-unit-growth=40",
+        "-Werror=maybe-uninitialized",
+        "-frecord-gcc-switches",
+    ];
+    let args = Args::parse_as(&host.gxx, &strings(&words));
+    assert_eq!(
+        args.gcc_ignored_options,
+        [words[0], "--param inline-unit-growth=40", words[3], words[4]]
+    );
+    assert_eq!(args.gcc_ignored_words, [0, 1, 2, 3, 4]);
+    assert!(args.argv.is_empty());
+}
+
+#[test]
+fn gcc_preserves_warning_controls() {
+    let host = host("gcc-warning-controls");
+    fs::write(&host.main, "void f() { int unused; }\n").unwrap();
+    let flags = ["-Werror", "-Wunused-variable", "-Wno-error=maybe-uninitialized", "-Wno-made-up"];
+    let (code, err) = host.check(&host.gxx, &flags);
+    assert_eq!(code, 1);
+    assert!(err.contains("error: unused variable"), "{err}");
+    assert!(!err.contains("unknown warning option"), "{err}");
+    let (code, err) =
+        host.check(&host.gxx, &[&flags[..], &["-Wno-error=unused-variable"]].concat());
+    assert_eq!(code, 0);
+    assert!(err.contains("warning: unused variable"), "{err}");
+    assert_eq!(
+        host.check(&host.gxx, &[&flags[..], &["-Wno-unused-variable"]].concat()),
+        (0, String::new())
+    );
+    // The compatibility option may follow the group, and a response file
+    // has the same effect as direct options.
+    let rsp = host.root.join("warnings.rsp");
+    fs::write(&rsp, "-Werror -Wno-error=maybe-uninitialized -Wno-made-up").unwrap();
+    assert_eq!(host.check(&host.gxx, &[&format!("@{}", rsp.display())]), (0, String::new()));
+    let check = |level| host.check(&host.gxx, &["-Wopenmp-future", level]);
+    assert_eq!(check("-fclang-compat=22"), (0, String::new()));
+    assert_eq!(check("-fclang-compat=19").0, 1);
+}
+
 #[test]
 fn forms() {
     let host = host("gcc-options-forms");
