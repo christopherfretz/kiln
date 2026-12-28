@@ -33,9 +33,8 @@ impl Substituter<'_, '_, '_> {
     /// reported here: `check_friend_default_args` did so where it is
     /// written, but for a friend that names a template specialization or a
     /// constructor, which nothing reports (WP-5808). Redeclaration lookup
-    /// finds earlier block-scope declarations too (WP-5751). GCC rejects
-    /// these too. Clang accepts them when the friend's type is dependent and
-    /// rejects them otherwise.
+    /// finds earlier block-scope declarations too (WP-5751). Clang and GCC
+    /// each accept some of these programs (docs/status/deviations.md).
     ///
     /// clang checks only the template (`MergeCXXFunctionDecl`) and the
     /// repeated argument here; that the function form is accepted is an
