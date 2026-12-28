@@ -524,10 +524,10 @@ there.
 
 `StaticInitFact::plain` (WP-5787) checks recorded declaration attributes
 and marks for dropped attributes, pragmas as parsed, and file-scope
-`asm` texts. See spec/ast.md §25.7 for the rules and reduced programs.
+`asm` texts. See spec/ast.md §25.8 for the rules and reduced programs.
 **`yes` is not sound for a unit that writes such a form.** WP-6167 tracks
 the fix.
 
-| Measured examples of missed weak or `ifunc` markings | kiln 22 and 19 | Measured weak references in the programs of §25.7 |
+| Measured examples of missed weak or `ifunc` markings | kiln 22 and 19 | Measured weak references in the programs of §25.8 |
 |---|---|---|
 | A friend naming a function template specialization, a GNU attribute after a trailing return type, `.weak` in a function body, and a macro in `#pragma weak` | `static-plain=yes` for each pointer, should be `other` | For the friend and the function body, clang 22 and 19 and g++ 13, 14 and 16.1 emitted weak references. For the trailing return type and the pragma, g++ 13, 14 and 16.1 emitted weak references to `g` and `hh` respectively. The corresponding references from clang 22 and 19 were strong. |

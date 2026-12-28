@@ -1,5 +1,5 @@
 //! Whether every modelled compiler initializes a variable statically
-//! (spec/ast.md §25.7, WP-5787): [`StaticInitFact::plain`], a promise made
+//! (spec/ast.md §25.8, WP-5787): [`StaticInitFact::plain`], a promise made
 //! only for a closed list of initializer forms.
 //!
 //! `static_init_plain/*.cpp` are the programs; `//= name word` on a line
@@ -416,7 +416,7 @@ fn attributes_off_the_list() {
 }
 
 /// The attributes that leave a promise in place, on a variable or on a
-/// function: the lists of spec/ast.md §25.7.
+/// function: the lists of spec/ast.md §25.8.
 const HARMLESS: &str = "__const abi_tag acquire_capability acquire_shared_capability aligned always_inline \
     analyzer_noreturn artificial assume_aligned cold const deprecated \
     exclude_from_explicit_instantiation gnu_inline hot internal_linkage leaf malloc maybe_unused \

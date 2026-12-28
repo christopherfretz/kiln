@@ -1,4 +1,4 @@
-// Every variable here is plain: `static-plain=yes` (spec/ast.md 25.7).
+// Every variable here is plain: `static-plain=yes` (spec/ast.md 25.8).
 // clang 19 and 22 and g++ 13, 14 and 16.1 emit no start-up code and no
 // guard for this file at -O0 and -O2, as C++17, C++20 and C++23.
 // `//= name word` names the expected word of variable `name`.

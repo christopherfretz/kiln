@@ -1,4 +1,4 @@
-//! What a client of the plain promise (spec/ast.md §25.7, WP-5787) may
+//! What a client of the plain promise (spec/ast.md §25.8, WP-5787) may
 //! leave out of account: the attributes, pragmas and file-scope `asm`
 //! texts known to leave the address and the constant value of a function
 //! or variable alone, in every modelled compiler. Each list is closed.
@@ -15,7 +15,7 @@ use kiln_source::symbol::Symbol;
 use crate::Sema;
 use crate::declspec::{DeclSpec, Declarator};
 
-/// The harmless attributes kiln keeps (spec/ast.md §25.7 has the reason
+/// The harmless attributes kiln keeps (spec/ast.md §25.8 has the reason
 /// for each).
 const HARMLESS: [AttrKind; 38] = [
     // Warnings and notes for tools.

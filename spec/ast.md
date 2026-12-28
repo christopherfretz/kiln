@@ -33974,7 +33974,7 @@ With the option on, a `VarDecl` line with a fact ends in
 ` static-init=<constant|early-static|dynamic|not-evaluated(<why>)>`,
 when decided ` static-destroy=<trivial|constant|registered>`,
 ` static-init-late` for a *constant* with the mark, and
-` static-plain=<yes|reason>` (§25.7). Off, the dump is unchanged.
+` static-plain=<yes|reason>` (§25.8). Off, the dump is unchanged.
 
 ### 25.5 Snapshots and modules
 
@@ -33997,12 +33997,30 @@ may differ (spec/modules.md §11.11).
 ### 25.6 Self-check
 
 `KILN_STATIC_INIT_FACTS=1` in the environment turns the option on for
-every compile to code (not `-fsyntax-only`, whose dumps would change):
-`KILN_STATIC_INIT_FACTS=1 cargo xtask test tests/codegen` checks that
-code generation reading the facts gives the IR it gives deciding alone.
+every compile to code (not `-fsyntax-only`, whose dumps would change).
+`cargo test -p kiln_driver --test static_init_facts` compares IR with
+the option on and off in its `same_ir` cases. Its debug-info test checks
+the static member difference described in spec/codegen.md §7e.
 
-Tests: `crates/kiln_driver/tests/static_init_facts.rs` (every kind, the
-IR the same with the option on and off) and
+With the variable set, a compile to code also checks the start order of
+§25.7. For each variable whose initialization function it emits, code
+generation records the group and position. At the end of the unit it
+compares them with the list
+derived from the tree (`kiln_abi::startup::check_start_order`). An emitted
+variable that is not in the list, a listed one marked `Always` that is not
+emitted, another group, another place, or a definition handed over that
+the list takes as only used (or the reverse) is the error "start order
+check". Discardable variables of a priority group, discardable
+`thread_local` ones, and the definitions that are only used are compared by
+presence and group (limit 5 of §25.7). Nothing but this variable turns the
+check on: when it fails, the list is wrong, not the program.
+In `startup_facts.rs`, `the_call_answers_as_the_option_does` selects
+C++ sources from `tests/codegen` with its `cpp_files` and `flags`
+helpers. For each selected source the call answers, the test requests
+LLVM IR with the variable set, including when the start order is empty.
+It counts successful compiles and fails on a start order check error.
+
+Tests include `crates/kiln_driver/tests/static_init_facts.rs` above and
 `crates/kiln_driver/tests/static_init_side_table.rs` (the stored data of
 every declaration, every constant's id, the class tables, a precompiled
 header and a module file the same with the option on and off; one
@@ -34016,12 +34034,196 @@ the words and the marks, each program split into a precompiled header
 with the option off and, for the marks, on,
 module units), `crates/kiln_driver/tests/static_init_rejected.rs` (the
 second fold),
-`crates/kiln_driver/tests/static_init_plain.rs` (§25.7: every form of the
+`crates/kiln_driver/tests/static_init_plain.rs` (§25.8: every form of the
 closed list, the forms beside them with their reasons, constants declared
 more than once, attributes of templates, the answers through
 a precompiled header, a replayed module and its image).
 
-### 25.7 Constant in every compiler (WP-5787)
+### 25.7 The facts and the start order from a parsed unit (WP-5687)
+
+A library client that did not ask for the facts before the parse can ask
+the parsed unit for them. `run_front_end_unit` (spec/driver.md "Start-up
+facts of the parsed unit") gives its closure a `ParsedUnit`, with
+
+```rust
+fn static_init_facts(&mut self) -> Result<StaticInitFacts, StartupRefusal>
+```
+
+The answer (`kiln_abi::startup`) is owned:
+
+| list | holds |
+|---|---|
+| `version` | `STATIC_INIT_FACTS_VERSION`; it steps when a list, a field or a variant is added or changes its meaning |
+| `variables` | a row (declaration, initialization, the mark `late`, destruction) for each variable of §25.2, by ascending declaration |
+| `start_order` | an entry (declaration, group, emission) for each variable that needs code at start-up, in the order Kiln starts them |
+
+**One recording.** The call runs `Sema::record_static_init_facts`, the
+recording of §25.2, on the state sema had at the end of the unit
+(`FinishedSema::record_static_init_facts`). With the option on the facts
+are recorded already, and nothing is evaluated.
+
+**The mark `late` (§25.1).** The call's `late` is a superset of the
+option's; equal on every other field. The option rules the mark out where
+the initializer reaches nothing that came after the variable's first point
+of instantiation. That needs the place of every first use, which is
+recorded during the parse, and only with the option on. Without that
+record the call marks every *constant* of a variable whose initialization
+was decided at the end of the unit: `template <class T> struct Y { static
+int m; }; template <class T> int Y<T>::m = 5; int y = Y<int>::m;` is
+marked by the call and not by the option. With the option on the call
+gives the option's marks. An ordinary C++ parse keeps one thing for this,
+the set of the variables of static or thread storage duration decided at
+the end of the unit (`kiln_sema` `static_init_mark.rs`). It is empty until
+then, so a precompiled header has none, and it keeps neither a snapshot
+nor a query session from being made. A marked *constant* records kiln's
+decision.
+
+**Guarantees.**
+
+- Every declaration in `variables` and `start_order` existed before the
+  call and is a variable, or a redeclaration of one, that the tree already
+  showed. The call may define an implicit destructor; it creates no
+  variable declaration.
+- `static` and `thread_local` locals of functions have rows in
+  `variables` and are never in `start_order`: they start when control
+  first passes their declaration.
+- No variable whose initializer this unit's code runs at start-up is
+  absent from `start_order`, and it stands in its group. One that only may
+  be emitted is never listed as certain: its own entry says `IfUsed` or
+  `Undecided` (limit 4).
+- `StaticInitFacts` and `StartupRefusal` are owned and `Send`.
+
+**The unit after the call.** The call can be repeated: the same answer, or
+the same refusal, and nothing is evaluated a second time. The tree, the
+evaluator and the diagnostics stay readable, and a query session can be
+opened as before the call; only after the fatal error below there is none,
+as after any other. No declaration number changes. The first call without
+the option adds to the tree what a parse with the option adds:
+
+- the facts and the values they were decided by, so a dump shows the words
+  of §25.4;
+- constants to the table of values (`Ast::consts`);
+- implicit special members nothing had asked for, with what their
+  definition needs, after the declarations there were.
+
+A client that digests the whole tree does so on one side of the call only.
+A view taken before the call cannot be read after it, which the borrow
+checker enforces; a new one can.
+
+**The order.** A variable needs code when its initialization is *dynamic*
+or *not evaluated*, or when it registers a destructor. The walk
+(`kiln_abi::startup`) hands the variables over as code generation does
+(spec/codegen.md §2a, §7f) and sorts them by group:
+
+1. `Prioritized(n)`, `n` below 65535, ascending;
+2. `Unordered`: inline variables, instantiations, `selectany` variables;
+3. `Prioritized(65535)`;
+4. `Ordered`, in order of definition;
+5. `PerThread`.
+
+In an importable module unit, whose own initializer holds every priority,
+group 2 comes first.
+
+The walk does not meet a definition that is instantiated inside another
+instantiation (`template <class T> struct A { static inline const int m =
+f(); int g() { return m; } }; int v = A<int>().g();`: `A<int>::m`). Code
+generation finds it at its first use, if the unit's code has one. Every
+such variable that needs code here is listed at the end of its group,
+marked `IfUsed` or, when not evaluated, `Undecided`. Examples left out
+of the order include
+
+- a variable that needs no code: its row says so, `no_destroy` and
+  `-fc++-static-destructors=` counted;
+- a local of a function;
+- a variable without an object at run time (a consteval-only type);
+- one under an explicit instantiation declaration, whose definition
+  another unit gives;
+- one whose definition belongs to an imported module unit's object file;
+- a weak reference (`weakref`), which names another symbol.
+
+The rules code generation shares with the walk
+(group, priority, whether a discardable variable must be emitted) are one
+implementation, in `kiln_abi`.
+
+**Limits.**
+
+1. Where the standard leaves the order open, this is Kiln's choice, not a
+   property of the program.
+2. The list is about ONE unit.
+3. An `Unordered` entry is usually in a comdat, so in a program of several
+   units the linker may keep another unit's copy, which then starts with
+   that unit.
+4. `IfUsed`: whether a variable that may be discarded is emitted at all is
+   decided in code generation, by use. The entry carries that mark and
+   never guesses. It says: the variable starts in this group, or not at
+   all. In the example above the call of `g` is certain to use
+   `A<int>::m`, which is emitted, and the entry still says `IfUsed`.
+   (`Undecided` marks a variable whose row is *not evaluated*: whether it
+   needs code is code generation's to decide.)
+5. The place of an `IfUsed` entry within its group is unknown, and
+   nothing follows from where it stands in the list. The order of the list
+   is that of the entries marked `Always`. Code generation emits some of
+   the others in the order it meets their uses, which the tree does not
+   say.
+6. The initializers of an imported module run first and are not in the
+   list. Neither are functions with a `constructor` attribute.
+
+**How to read the order.**
+
+- The list is only an order, no place: it names no use that caused an
+  instantiation, and a moved instantiation shows only if it passes another
+  entry.
+- `Unordered` is the standard's word: no order is promised between those
+  entries. The list says what is emitted for this one unit, and in a
+  program of several units the final order depends on the other units too.
+  Exact: the group also holds inline variables that are no instantiations,
+  which the standard calls partially ordered. Of two of them, the one that
+  is defined before the other in every unit starts first
+  ([basic.start.dynamic]/3). An instantiation is unordered against
+  everything.
+- A variable initialized by a constant is not in the start order at all,
+  only in the variable list, which is sorted by declaration. Exact: this
+  holds for one without a destructor to register. With one, the row says
+  *constant* and *registered*, and the variable has an entry, because the
+  registration is code at start-up.
+
+**Refusals.** A unit that cannot be answered as a whole gives a reason,
+never an empty list, whatever the option says:
+
+| reason | unit | with the option, `Ast::static_init_fact` |
+|---|---|---|
+| `NotCxx` | C | no fact |
+| `Prefix` | a precompiled header's | no fact |
+| `CutShort` | not read to its end | no fact |
+| `Errors` | with errors (a warning made an error is one), or the evaluation reported one (too little native stack) | facts, some *not evaluated* |
+| `Restored` | continues a restored precompiled header (the library entry never restores one) | facts |
+| `StateGone` | the state was not kept | facts |
+
+They are asked in the order of the table. One variable whose evaluation
+gave no verdict is not a refusal: its row says *not evaluated*.
+
+**A later change.** To give an `IfUsed` entry a place, or to say more of
+its use, changes what the answer means: it steps
+`STATIC_INIT_FACTS_VERSION`, so that an answer stored before is refused and
+not compared.
+
+**Diagnostics.** The evaluation is silent. The one diagnostic that can
+come from it is that the native stack is exhausted; it is appended to the
+unit's diagnostics, directly after the last one of the parse.
+
+Tests: `crates/kiln_driver/tests/startup_facts.rs` (the call against the
+option on selected codegen and conformance units, a variable both mark
+and one only the call marks,
+a query session and a snapshot of a unit with such variables, the unit
+read after the call, the order against the emitted IR for the examples of
+the walk and of variables left out, the refusals, planted
+differences for the check of §25.6),
+`crates/kiln_driver/src/front_end/parsed_unit.rs` (the option on, or a
+second call, evaluates nothing; a unit without its state; the example that
+must not compile),
+`crates/kiln_abi/src/startup.rs` (the version).
+
+### 25.8 Constant in every compiler (WP-5787)
 
 *Constant* (§25.1) is this compiler's answer, and clang's. Another
 compiler can run code at program start for the same variable: g++ does
@@ -34605,7 +34807,7 @@ to a one-file half-open byte range `(FileId, u32, u32)` using
      `last` through arguments/`...`, plus `,` inside the specifier), the kept
      `Option<AttrId>` (`None` when sema dropped the attribute, e.g. unknown or
      ignored attributes or P3394 annotations), and `target: AttrTarget`.
-     A marker for a dropped attribute (`Sema::is_dropped_attr`, §25.7)
+     A marker for a dropped attribute (`Sema::is_dropped_attr`, §25.8)
      reaches the declaration for grading but supplies no item id (WP-5787).
      The possible targets are listed below.
      - `AttrTarget::Decl(DeclId)` — declarations (leading, tag-key,

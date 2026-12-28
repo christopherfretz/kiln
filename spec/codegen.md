@@ -5005,13 +5005,14 @@ recorded *constant* initialization's value from the facts' side table
 takes a recorded destruction kind as is (`const_destroyed` for
 *constant*). A *not evaluated* fact, or none, leaves the decision to the
 prepass as above. An extended temporary's value is read through
-`Ast::temporary_value`, which looks in the side table too. The IR differs only
-with `-g`. With the option, the debug entry of a non-`const` static data
-member of integral, `bool` or enumeration type with a constant value has
-that value (`extraData:`), read through `Ast::var_eval_state`. Without the
-option no check evaluated the member, and the entry has no value
-(`crates/kiln_driver/tests/static_init_facts.rs`, and
-`KILN_STATIC_INIT_FACTS=1` over the codegen corpus).
+`Ast::temporary_value`, which looks in the side table too. With `-g`, a
+non-`const` static data member can gain a constant in its debug entry
+(`extraData:`, read through `Ast::var_eval_state`). For example, with
+`struct S { static inline int x = 5; }; int f() { return S::x; }` the
+entry has `extraData: i32 5` with the option and no value without it.
+See `debug_info_has_the_constant_of_a_static_member` in
+`crates/kiln_driver/tests/static_init_facts.rs`. The `same_ir` cases
+in that file compare IR with the option on and off.
 
 ## 7f. Landed (WP-178): dynamic initialization (`global_init.rs`)
 Mirrors clang's CGDeclCXX ([basic.start.static], [basic.start.dynamic],

@@ -213,7 +213,7 @@ impl Sema<'_, '_> {
         };
         // Not every declaration of the name is joined to this one, and a
         // compiler can choose the function's address when the program is
-        // loaded (spec/ast.md §25.7).
+        // loaded (spec/ast.md §25.8).
         self.ast.attrs.add_unit_effects(UnitEffects::ADDRESSES);
         let shown = format!("'{}'", fmv_name(kind));
         let string_at = |s: &Self, arg: &AttrArg| match arg {

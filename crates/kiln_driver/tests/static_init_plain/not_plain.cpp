@@ -1,5 +1,5 @@
 // Forms off the closed list, each beside a plain one of plain.cpp, with
-// the word of the reason (spec/ast.md 25.7). `other` does not say that a
+// the word of the reason (spec/ast.md 25.8). `other` does not say that a
 // compiler runs code for the variable.
 // `//= name word` names the expected word of variable `name`.
 // The word before each group says which compilers run start-up code (or a

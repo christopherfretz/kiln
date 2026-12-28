@@ -105,7 +105,7 @@ pub enum StaticDestruction {
 }
 
 /// Why no promise is made that every modelled compiler initializes a
-/// variable statically ([`StaticPlain::No`]; spec/ast.md §25.7, WP-5787).
+/// variable statically ([`StaticPlain::No`]; spec/ast.md §25.8, WP-5787).
 /// When several causes meet, the first in the order of the initializer
 /// is named. The closed set of words is [`NotPlain::WORDS`].
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -136,7 +136,7 @@ pub enum NotPlain {
 }
 
 /// Whether every modelled compiler initializes a variable statically
-/// (spec/ast.md §25.7, WP-5787).
+/// (spec/ast.md §25.8, WP-5787).
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum StaticPlain {
     /// The initializer is made only of the forms of the closed list: no

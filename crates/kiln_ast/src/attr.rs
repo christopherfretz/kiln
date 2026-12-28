@@ -989,7 +989,7 @@ impl AttrNode {
 }
 
 /// What a unit's own pragmas and file-scope `asm` texts can do to any of
-/// its functions and variables, whatever they name (spec/ast.md §25.7).
+/// its functions and variables, whatever they name (spec/ast.md §25.8).
 #[derive(Clone, Copy, PartialEq, Eq, Default, Debug, kiln_snap::Snap)]
 pub struct UnitEffects(u8);
 
@@ -1153,7 +1153,7 @@ impl AttrArena {
 
     /// Notes that an attribute written on `d` was not kept (kiln does not
     /// know it, or a check dropped it), and that another compiler could
-    /// act on it: harmless ones make no note (spec/ast.md §25.7).
+    /// act on it: harmless ones make no note (spec/ast.md §25.8).
     pub fn mark_dropped(&mut self, d: DeclId) {
         let _ = self.dropped.insert(d);
     }

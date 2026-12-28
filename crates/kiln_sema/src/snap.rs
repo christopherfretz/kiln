@@ -123,8 +123,12 @@ use kiln_snap::{Desc, Reader, Schema, SchemaHash, Snap, SnapError, Writer};
 use crate::Sema;
 
 /// A finished semantic state whose AST and Oven have been taken separately.
-/// It can encode the same roots and side tables as a PCH snapshot.
-pub struct FinishedSema<'a, 'sm>(pub(crate) Sema<'a, 'sm>);
+/// At rest, it can encode the same roots and side tables as a PCH snapshot.
+pub struct FinishedSema<'a, 'sm> {
+    pub(crate) sema: Sema<'a, 'sm>,
+    /// [`Sema::snapshot_ready`] before the AST and the Oven were taken.
+    pub(crate) at_rest: bool,
+}
 
 impl std::fmt::Debug for FinishedSema<'_, '_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -133,6 +137,55 @@ impl std::fmt::Debug for FinishedSema<'_, '_> {
 }
 
 impl FinishedSema<'_, '_> {
+    /// Whether [`Self::snap_put`] can write this state: nothing in it was
+    /// pending when the unit ended ([`Sema::snapshot_ready`]).
+    #[must_use]
+    pub fn is_at_rest(&self) -> bool {
+        self.at_rest
+    }
+
+    /// Records the static-initialization facts of `ast`, the finished unit
+    /// this state was taken from, with its evaluator `oven`: the recording
+    /// the end of the unit runs when the option is on (spec/ast.md §25.2),
+    /// on the same state. Only the mark
+    /// [`late`](kiln_ast::static_init::StaticInitFact::late) can differ: it
+    /// is set wherever that recording sets it, and also where what the
+    /// parse did not record would have ruled it out (§25.7).
+    /// `ast.static_init_facts` is on afterwards. The unit ends again, so
+    /// the state serves queries as before: [`Self::is_at_rest`] is what it
+    /// is for a parse with the option.
+    pub fn record_static_init_facts(&mut self, ast: &mut Ast, oven: &mut kiln_oven::Oven) {
+        let s = &mut self.sema;
+        std::mem::swap(&mut s.ast, ast);
+        let hole = kiln_oven::Oven::new(oven.budget());
+        s.oven = Some(Box::new(std::mem::replace(oven, hole)));
+        s.ast.static_init_facts = true;
+        // The recording at the end of a parse runs after the unit's last
+        // instantiation, with both flags still set. `drain_phase`: what the
+        // evaluation instantiates is noted as requested at the end of the
+        // unit. No known program shows the difference.
+        s.inst.at_end_of_tu = true;
+        s.inst.stack.drain_phase = true;
+        s.vis_namespaces.needs.without_record();
+        s.record_static_init_facts();
+        // The parse settles the waiting keys after its recording too. Only
+        // a key that an instantiation of the evaluation left waiting has
+        // anything to settle here; no known program has one.
+        s.settle_late_charges();
+        // The flags are cleared again, for the lookups of a query session.
+        // `at_rest` is asked anew: an evaluation that left something open
+        // must keep a query session from being made. None is known to.
+        self.at_rest = s.end_unit();
+        // The parse wrote these tables before the evaluation ran. What an
+        // instantiation of the evaluation added is written now, as with
+        // the option on; no known program adds anything.
+        s.close_tables();
+        if let Some(o) = s.oven.take() {
+            *oven = *o;
+        }
+        std::mem::swap(&mut s.ast, ast);
+    }
+
     /// Writes a snapshot of this state with the AST and Oven taken from it.
     ///
     /// # Errors
@@ -143,7 +196,7 @@ impl FinishedSema<'_, '_> {
         oven: &kiln_oven::Oven,
         w: &mut Writer,
     ) -> Result<(), String> {
-        self.0.put_snapshot(ast, oven, w, false)
+        self.sema.put_snapshot(ast, oven, w, false)
     }
 }
 

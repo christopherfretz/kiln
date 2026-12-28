@@ -1,5 +1,5 @@
 //! Whether every modelled compiler initializes a variable statically
-//! (spec/ast.md §25.7, WP-5787): a walk over the variable's initializer
+//! (spec/ast.md §25.8, WP-5787): a walk over the variable's initializer
 //! that knows a closed list of forms and answers "no promise" for
 //! everything else. It runs only while the unit records the
 //! static-initialization facts ([`Sema::record_static_init_facts`]).

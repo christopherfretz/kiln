@@ -406,7 +406,8 @@ impl Cg<'_> {
     }
 
     /// Whether the operand of `__builtin_constant_p` may have side effects:
-    /// unlike [`Cg::may_have_side_effects`], a statement expression has those
+    /// unlike [`Emit::may_have_side_effects`](kiln_abi::emission::Emit::may_have_side_effects),
+    /// a statement expression has those
     /// of the expressions in its body (clang `SideEffectFinder`), so the
     /// optimizer still answers for one that only computes, and a call to a
     /// `const` or `pure` function has those of its arguments only. A

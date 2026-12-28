@@ -3955,7 +3955,7 @@ int g = a + b;
         with_restored_pch_layout(pch_s, use_s, flags, true, inspect)
     }
 
-    /// WP-5787: whether a variable is plain (spec/ast.md §25.7) is computed
+    /// WP-5787: whether a variable is plain (spec/ast.md §25.8) is computed
     /// by the unit that asks: the same answers with the header restored
     /// from a snapshot, which holds none, as with it included as text. The
     /// producer's option makes no difference.
