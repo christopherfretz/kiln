@@ -2193,6 +2193,20 @@ impl Ast {
         self.static_init_records.set_temporary(t, v);
     }
 
+    /// Whether variable `d`'s initialization was settled as dynamic at its
+    /// declaration ([`crate::decl::VarSpec::is_init_final`], on the
+    /// declaration holding the initializer; §25.1).
+    pub fn is_init_final(&self, d: DeclId) -> bool {
+        self.redecls_of(d).any(|r| self.decls.var(r).is_some_and(|v| v.spec.is_init_final()))
+    }
+
+    /// Whether variable `d` was found at its declaration to need its
+    /// destructor registered ([`crate::decl::VarSpec::is_dtor_final`], on
+    /// the declaration holding the initializer; §25.1).
+    pub fn is_dtor_final(&self, d: DeclId) -> bool {
+        self.redecls_of(d).any(|r| self.decls.var(r).is_some_and(|v| v.spec.is_dtor_final()))
+    }
+
     /// The previous declaration of `d`'s entity (a template's follows its
     /// pattern's, as for [`Ast::first`] and [`Ast::latest`]).
     pub fn prev(&self, d: DeclId) -> Option<DeclId> {
@@ -3197,6 +3211,75 @@ impl Ast {
             ExprKind::CXXConstructExpr | ExprKind::CXXTemporaryObjectExpr
         ) && self.lists.is_empty(self.exprs.construct_args(e))
             && self.decls.function(self.exprs.constructor(e)).is_some_and(|f| f.spec.is_trivial())
+    }
+
+    /// Whether initializer `e` is an initializer list to clang's
+    /// `ConstExprEmitter`, which emits it element by element: also one whose
+    /// elements create temporaries (`ExprWithCleanups`) and, for a class
+    /// object, one written with the class name (`H{..}`, a cast), before
+    /// C++17 copied by an elidable trivial constructor.
+    pub fn is_emitted_by_element(&self, mut e: ExprId) -> bool {
+        if self.types.as_record(self.exprs.get(e).ty()).is_none() {
+            while self.exprs.get(e).kind() == ExprKind::ExprWithCleanups {
+                e = self.exprs.operand(e);
+            }
+            return self.exprs.get(e).kind() == ExprKind::InitListExpr;
+        }
+        loop {
+            e = match self.exprs.get(e).kind() {
+                ExprKind::InitListExpr => return true,
+                ExprKind::ParenExpr
+                | ExprKind::ExprWithCleanups
+                | ExprKind::MaterializeTemporaryExpr
+                | ExprKind::ImplicitCastExpr
+                | ExprKind::CXXFunctionalCastExpr
+                | ExprKind::CXXStaticCastExpr
+                | ExprKind::CStyleCastExpr => self.exprs.operand(e),
+                ExprKind::CXXConstructExpr => {
+                    let trivial = self
+                        .decls
+                        .function(self.exprs.constructor(e))
+                        .is_some_and(|f| f.spec.is_trivial());
+                    match self.elidable_copy_source(e) {
+                        Some(x) if trivial => x,
+                        _ => return false,
+                    }
+                }
+                _ => return false,
+            };
+        }
+    }
+
+    /// GNU: the initializer of the flexible array member that the list
+    /// `init` of a static object gives elements (WP-1286). The Oven builds
+    /// the object without them; they are folded on their own, and code
+    /// generation appends them past the object.
+    pub fn flexible_elements_init(&self, init: ExprId) -> Option<ExprId> {
+        if self.exprs.get(init).kind() != ExprKind::InitListExpr {
+            return None;
+        }
+        let def = self.definition(self.types.as_record(self.exprs.get(init).ty())?)?;
+        let x = self.lists.iter(self.exprs.init_list_inits(init)).last()?;
+        let sized = matches!(
+            self.types.canonical_view(self.exprs.get(x).ty()),
+            crate::types::TypeView::ConstantArray(c) if c.size > 0
+        );
+        if !sized {
+            return None;
+        }
+        // A union's flexible array member is the member the list
+        // initializes; a structure's is its last member.
+        let last = if self.decls.record(def).is_some_and(|r| r.tag == crate::decl::TagKind::Union) {
+            self.exprs.init_list(init).union_field?
+        } else {
+            self.decls
+                .members(def)
+                .filter(|&m| self.decls.get(m).kind() == DeclKind::Field)
+                .last()?
+        };
+        let ty = self.decls.get(last).ty()?;
+        matches!(self.types.canonical_view(ty), crate::types::TypeView::IncompleteArray(_))
+            .then_some(x)
     }
 
     /// The source of an elidable copy (clang `CXXConstructExpr::isElidable`):

@@ -31,12 +31,20 @@ pub enum StaticInit {
     /// initializer ([expr.const]/2). Its value is recorded beside the
     /// fact ([`crate::Ast::static_init_value`]) when it has an
     /// initializer to evaluate.
+    ///
+    /// `Constant` for a variable defined after a const variable that was
+    /// not constant at its own definition is unproven: it depends on
+    /// which analyses happen to read the variable first (warning options,
+    /// system headers, order, the form of the read); known difference,
+    /// WP-5804 (spec/ast.md §25.1).
     Constant,
     /// Not constant-initialized, but initialized statically all the same
     /// ([basic.start.static]/3): a scalar or initializer-list initializer
     /// that folds outside a constant context (clang's
-    /// `ConstantEmitter::tryEmitPrivateForVarInit`). No dynamic
-    /// initializer runs.
+    /// `ConstantEmitter::tryEmitPrivateForVarInit`). Kiln emits no
+    /// dynamic initializer; clang does for some of these variables, with
+    /// the same final value (spec/ast.md §25.1, known difference 1,
+    /// WP-5804), so this is no promise about another compiler.
     EarlyStatic,
     /// Dynamic initialization ([basic.start.dynamic]): an initializer
     /// runs at program start (or on first use, for a static local, or
@@ -66,8 +74,8 @@ pub enum NotEvaluatedWhy {
     MemoryLimit = 4,
     /// The native stack was too low to evaluate the initializer.
     Stack = 5,
-    /// A GNU flexible array member is given elements: codegen folds the
-    /// elements apart from the object.
+    /// No longer given: a GNU flexible array member's elements are judged
+    /// with the object. The value stays for stored facts.
     FlexibleArrayMember = 6,
     /// A static local whose initializer is not a constant initializer, in
     /// a function with a floating-point environment that a fold must not
@@ -101,6 +109,15 @@ pub enum StaticDestruction {
 pub struct StaticInitFact {
     /// How it is initialized.
     pub init: StaticInit,
+    /// A mark beside [`StaticInit::Constant`] (false with every other
+    /// word): the variable is an instantiation decided at the end of the
+    /// unit, and its initializer can reach something declared or defined
+    /// after its first point of instantiation ([temp.point]/7), where
+    /// another compiler may decide it otherwise. **A reader that asks what
+    /// every compiler does takes the variable as undecided**, whatever the
+    /// word says; Kiln and clang emit it as the word says. In doubt it is
+    /// set (spec/ast.md §25.1, "The limit").
+    pub late: bool,
     /// How it is destroyed; `None` when that needs the initializer's value
     /// and its initialization was not decided.
     pub destruction: Option<StaticDestruction>,
