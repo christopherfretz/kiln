@@ -15,6 +15,7 @@ fn inspect(src: &str, method: &str, pattern: &str, instance: Option<&str>) {
     inspect_tables(src, method, Tables::Names { pattern, instance });
 }
 
+#[derive(Clone, Copy)]
 enum Tables<'a> {
     Names { pattern: &'a str, instance: Option<&'a str> },
     EmptyInBoth,
