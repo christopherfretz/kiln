@@ -502,10 +502,24 @@ impl Sema<'_, '_> {
             return;
         }
         let r = self.ast.written_refs.get(occ.wid);
-        if index.miss_locs.contains(&r.range.lo)
-            || index.miss_locs.contains(&occ.at)
+        // A nested requirement can skip a name in one specialization
+        // and resolve it in another. In the latter, a miss for the
+        // skipped operand cannot stand in for the resolved name's row.
+        let resolved = self.name_resolved(occ.wid, specs);
+        let missed = index.miss_locs.contains(&r.range.lo) || index.miss_locs.contains(&occ.at);
+        let covered = if missed && resolved && self.in_requires_expr(occ.at, index) {
+            specs.iter().any(|s| {
+                index
+                    .miss_by_spec
+                    .get(s)
+                    .is_some_and(|locs| locs.contains(&r.range.lo) || locs.contains(&occ.at))
+            })
+        } else {
+            missed
+        };
+        if covered
             || self.miss_covers_decl(&index.miss_by_spec, specs, pat_template, self.ast.tu, pat_loc)
-            || (!self.name_resolved(occ.wid, specs) && self.in_requires_expr(occ.at, index))
+            || (!resolved && self.in_requires_expr(occ.at, index))
         {
             return;
         }

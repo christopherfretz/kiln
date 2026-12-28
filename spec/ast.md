@@ -2523,9 +2523,26 @@ namespace-qualified lookup (`[namespace.qual]`), scope filtering, and
 ambiguity classification, shared directly by `Sema::lookup_qualified_walk`
 and read-only tooling queries on a finished `Ast`:
 
-- **`LookupKind`** (`Ordinary`, `Tag`, `Nested`, `All`, `Type`, `Namespace`;
-  aliased as `kiln_ast::exact_map::NsLookupKind`) and `is_tag_kind` /
-  `is_type_kind` / `is_invalid_typedef_name` / `scope_for_hiding`.
+- **`LookupKind`** (`Ordinary`, `Tag`, `Elaborated`, `Nested`, `All`,
+  `Type`, `Namespace`; aliased as `kiln_ast::exact_map::NsLookupKind`) and
+  `is_tag_kind` / `is_type_kind` / `is_invalid_typedef_name` /
+  `scope_for_hiding`. `Tag` finds tags only: what a declaration, definition
+  or friend redeclares. `Elaborated` is the lookup of a reference
+  `struct S` ([basic.lookup.elab]/1): it finds what `Type` finds, and tags
+  only in C. Beside a tag it ignores a typedef-name for that very type and an
+  alias template diagnosed as redefining the tag. A using-declaration does not
+  look up a tag: if it finds a class or enumeration and a typedef-name for
+  that type, it names the typedef-name (`Ast::using_result`). The compiler asks
+  this for a name of a block and for `friend struct S;`. At namespace scope it
+  does not, and accepts `struct d::S` after
+  `namespace d { using a::S; }`, which clang refuses. Of the namespaces that a qualifying
+  namespace nominates, each gives its own result first: a class in one and a
+  typedef of it in another one refuse `struct Q::S`. The
+  requalification queries ask it for the name of an
+  elaborated-type-specifier, so a typedef-name or type template beside the
+  tag, or in front of it, refuses the spelling (WP-6279). They still ask
+  `Tag` for a friend declaration `friend struct a::S;`, and so accept a
+  spelling there that the compiler rejects (open, WP-6318).
 - **`LookupEdgeProvider` trait:** yields a primary namespace's local ordinary
   entries (`local_ordinary`) and its namespace-scope using-directives
   (`using_directives`, `has_no_using_directives`). `Ast` implements
@@ -8804,10 +8821,12 @@ namespace that declares it, an inline namespace being its own scope
 A class or enumeration in one nominated namespace and a non-type declaration
 of the same name in another are ambiguous, even if their declarations shared
 a namespace before the split ([namespace.udir]). Keeping such an unqualified
-spelling refuses with `QualifierUnstable`. An elaborated-type-specifier still
-uses tag lookup ([dcl.type.elab]), including qualified and block-scope
-elaborated-type-specifiers (`enum ns::E`, `struct ns::S`, `void f() { enum E x; }`)
-preceded by a class-key or `enum` keyword at the same macro position (WP-5192).
+spelling refuses with `QualifierUnstable`. The name of an
+elaborated-type-specifier preceded by its class-key or `enum` keyword at the
+same macro position (`enum ns::E`, `struct ns::S`, `void f() { enum E x; }`,
+WP-5192) has the lookup of [basic.lookup.elab]/1, which ignores non-type names
+only (`LookupKind::Elaborated`, WP-6279): a function or variable refuses
+nothing, a typedef-name or type template beside the tag does.
 
 Under a split projection, `NamespaceLookupAt::tag_at` classifies an
 elaborated-type-specifier whose target tag has ordinary declarations in a
@@ -16159,7 +16178,14 @@ classification for the supported patterns.
   it. The substitution goes on after a name whose lookup failed there
   ([expr.prim.req.general]/5) and does not reach every name: not those behind
   the failure, nor an operand that a logical operator does not need. Such a
-  name has neither (§18.9.3). For this the verifier keeps, in no stored field,
+  name has neither (§18.9.3), except in an operand that a nested requirement
+  skips, where it has a miss of its specialization (§18.9.4). One
+  specialization can skip a name that another resolves. So a miss covers a name
+  that resolved in a requires-expression only when it belongs to one of the
+  specializations the name is checked for; anywhere else a miss at the location
+  covers the name, whichever specialization it belongs to (WP-5771,
+  `crates/kiln_parse/tests/failed_requirement_refs.rs`).
+  For this the verifier keeps, in no stored field,
   the names that resolved, each with the specialization its row belongs to
   (WP-6252). Three functions of §18.9.4 note them, before they record anything:
   `note_written_spec_target` (an expression), `note_written_spec_node` (a type
@@ -17097,7 +17123,11 @@ in the keyed table, under its `PartialMatch` key (§18.14).
   template-id, whether or not the name is in a requirement (WP-5613). A
   translation-unit miss with neither
   takes the nearest frame's valid point of instantiation, if any. An overload set awaits concrete
-  selection before its pending miss is recorded. A module declaration image
+  selection before its pending miss is recorded. The operand that `&&` or
+  `||` skips in a nested requirement ([temp.constr.op]) is not substituted;
+  where its names have their rows under a specialization, not under a key,
+  each dependent one written in it has a miss there (WP-5771). A module
+  declaration image
   writes a miss (frame `instantiation`) for a row of a complete class
   specialization it carries whose declarations it cannot carry, at the
   pattern entry's location, since the importer takes that specialization's
@@ -27322,10 +27352,14 @@ enumerator, the operand stays `unknown`. An argument that a concept-id hands to
 the conjunction is no part of the operand: in `C2<T, typename Inj<T>::type>`
 with `C2 = A<T> && Any<U>` clang and kiln substitute the argument before they
 check `C2`, and its lookup is on the key of the clause it is written in. In a
-nested requirement
-(`requires { requires A<T> && B<T>; }`) kiln itself instantiates the right side of a false
-`&&`, which the other compilers do not: such an operand has no word, it stays
-`unknown` and counts. The word alone does not name the false operand (WP-6273).
+nested requirement (`requires { requires A<T> && B<T>; }`) kiln skips the right
+side of a false `&&` too when every template argument is known (WP-5771), but
+such an operand has no word: it stays `unknown` and counts. In a partial
+substitution, and in a requirement that names the pack of the expansion around
+it, kiln still substitutes both sides (WP-6580), except the rebuild of the
+current instantiation that matches an out-of-line definition, which goes
+operand by operand although `T` is open (docs/status/deviations.md). The word
+alone does not name the false operand (WP-6273).
 
 **Where the check stopped.** A requires-expression whose check ended at a
 failed requirement has a *stop*. Each stop with a skipped place in that

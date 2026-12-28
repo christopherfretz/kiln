@@ -72,9 +72,25 @@ impl Substituter<'_, '_, '_> {
         Some(body.entity)
     }
 
-    /// The lambda-expression `e` of the pattern.
-    #[allow(clippy::too_many_lines, reason = "full lambda substitution pipeline in one place")]
+    /// The lambda-expression `e` of the pattern. Behind it the parameters of
+    /// its template head are [`Substituter::left_params`].
     pub(crate) fn lambda_expr(&mut self, e: ExprId, loc: Loc) -> SubstResult<ExprId> {
+        let ast = &self.sema.ast;
+        let op = ast.exprs.lambdas.get(ast.exprs.lambda_id(e)).call_op;
+        let head = op.and_then(|op| ast.template_info(ast.described_template(op)?));
+        let params: Vec<kiln_ast::DeclId> = head.map_or_else(Vec::new, |t| {
+            ast.lists.iter(ast.templates.param_list(t.params).params).collect()
+        });
+        for p in &params {
+            self.left_params.remove(p);
+        }
+        let r = self.rebuild_lambda(e, loc);
+        self.left_params.extend(params);
+        r
+    }
+
+    #[allow(clippy::too_many_lines, reason = "full lambda substitution pipeline in one place")]
+    fn rebuild_lambda(&mut self, e: ExprId, loc: Loc) -> SubstResult<ExprId> {
         let id = self.sema.ast.exprs.lambda_id(e);
         let data = self.sema.ast.exprs.lambdas.get(id).clone();
         let (Some(call_op), Some(body)) = (data.call_op, data.body) else {
