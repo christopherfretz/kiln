@@ -1855,6 +1855,26 @@ WP-400 models clang's `DefaultedDefaultConstructorIsConstexpr` and
   definition of {default constructor|copy constructor|...} cannot be marked
   {constexpr|consteval} before C++23"; with a virtual base it is the
   [dcl.constexpr]/4 error instead (§4.10). A destructor is never consteval.
+- A member defaulted in a class template follows the same rule in each
+  specialization. Only one declared `constexpr` is `constexpr` there although
+  the rule says it is not, without an error (CWG1358, WP-5852;
+  `dcl.fct.def.default/instantiated-not-constexpr-cxx17.cpp`). So a discarded
+  statement does not define a constructor or assignment operator that is not
+  `constexpr` (`temp.inst/discarded-defaulted-constructor-run.cpp`,
+  `discarded-defaulted-assignment-run.cpp`); a defaulted comparison is
+  defined there all the same, as in GCC (clang does not define it).
+- A default constructor defaulted in a class template that is not `constexpr`
+  is not defined where the definition of a template names it, but its implicit
+  exception specification is computed there ([except.spec]/13, as in clang).
+  That instantiates the default member initializers, which use what they name,
+  also when nothing instantiates the template (WP-5852;
+  `temp.inst/defaulted-constructor-in-template-run.cpp`). Not covered
+  (WP-6326): a class whose base or member has that constructor
+  (`temp.inst/defaulted-constructor-in-class-in-template-run.cpp`), and a local class's
+  initializer that uses such a member in a discarded statement at level 19
+  (`temp.inst/discarded-local-class-defaulted-19-run.cpp`). The start order
+  beside a defaulted `noexcept` constructor follows clang in
+  `temp.inst/defaulted-noexcept-constructor-order-run.cpp`.
 - The pending defaulted members of a class are checked destructor first,
   then in declaration order (clang `CheckCompletedCXXClass`).
 - A defaulted comparison declared `constexpr`/`consteval` before C++23

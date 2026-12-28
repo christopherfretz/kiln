@@ -931,6 +931,13 @@ const ENUM_FACT_EVIDENCE_POLICY: &str = "2";
 const FOLDED_OPERAND_COVERAGE: &str = "written-reference folded operand coverage";
 const FOLDED_OPERAND_COVERAGE_POLICY: &str = "1";
 
+/// The producer's policy for the uses in default arguments and default
+/// member initializers: which definitions are pending or instantiated, which
+/// uses are held back with an initializer, and which members defaulted in a
+/// class template are constexpr (WP-5852).
+const DEFAULT_INIT_USES: &str = "default initializer uses";
+const DEFAULT_INIT_USES_POLICY: &str = "2";
+
 /// The producer compared a key's spellings with template parameters by
 /// identity, not by name, to set `order_dependent` (WP-5693).
 const SPELLING_COMPARISON: &str = "written-reference spelling comparison";
@@ -1046,6 +1053,7 @@ fn identity_and_list(
         add(DESTRUCTOR_WRITTEN_TYPES, DESTRUCTOR_WRITTEN_TYPES_POLICY.to_owned());
         add(NTTP_TYPE_KEYS, NTTP_TYPE_KEYS_POLICY.to_owned());
         add_evidence_policies(args, &mut add);
+        add(DEFAULT_INIT_USES, DEFAULT_INIT_USES_POLICY.to_owned());
     }
     let (features, _) = crate::features::resolve(args, &tc.target);
     add("target", format!("{}\n{features:?}", tc.target.triple));
@@ -1467,6 +1475,7 @@ fn cxx_policy_difference(
                 FOLDED_OPERAND_COVERAGE_POLICY,
                 "written-reference folded operand coverage differs",
             ),
+            (DEFAULT_INIT_USES, DEFAULT_INIT_USES_POLICY, "default initializer uses differ"),
             (
                 SPELLING_COMPARISON,
                 SPELLING_COMPARISON_POLICY,
@@ -2882,6 +2891,18 @@ mod tests {
             cxx_policy_difference(&current, std),
             Some("written-reference folded operand coverage differs"),
         );
+    }
+
+    #[test]
+    fn default_init_uses_policy_refuses_old_snapshot() {
+        let std = crate::toolchain::LangStd::parse("c++20").unwrap();
+        let mut current = id(BASE);
+        assert_eq!(cxx_policy_difference(&current, std), None);
+        let (_, value) = current.iter_mut().find(|(name, _)| name == DEFAULT_INIT_USES).unwrap();
+        *value = "0".into();
+        assert_eq!(cxx_policy_difference(&current, std), Some("default initializer uses differ"));
+        current.retain(|(name, _)| name != DEFAULT_INIT_USES);
+        assert_eq!(cxx_policy_difference(&current, std), Some("default initializer uses differ"));
     }
 
     #[test]

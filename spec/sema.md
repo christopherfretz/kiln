@@ -8536,6 +8536,30 @@ defaulted comparisons, respectively. The reflection case is pinned in
   exception specifications when needed (WP-3984). Replay keeps the order
   of deferred definitions in
   `tests/codegen/lambda_nested_default_arg_emission.cpp` (WP-3954).
+- Instantiating a default argument or default member initializer
+  (`in_default_context`, WP-5852) is a potentially evaluated context of
+  its own ([temp.inst]/11; clang's `SubstDefaultArgument` and
+  `InstantiateInClassInitializer`): what it names is used at once, also
+  when the use that instantiates it is written in another default argument
+  or default member initializer, and never joins that one's stored uses.
+- A default argument or default member initializer used in a discarded
+  statement ([stmt.if]/2): before `-fclang-compat=22` it is evaluated as
+  anywhere else (clang 19's context for it is not the statement's). From
+  22 on it belongs to the statement (`default_use_discarded`), and so do
+  the default initializers instantiated for it and those used in the member
+  functions of a local class written there: their uses are only stored,
+  for a use outside the statement. An unevaluated operand in the
+  statement, and the body of a lambda or of a function defined for it, have
+  a context of their own. So has the initializer of a variable template
+  specialization, a deviation: clang 22 discards that too, and since it is
+  instantiated once for all uses, a later use of `template<class T>
+  constexpr int *p = &X<T>::m;` is then an undefined reference to
+  `X<int>::m` (`temp.inst/discarded-default-init-variable-run.cpp`). The
+  uses of a discarded initializer written inside another one join that
+  one's stored uses. Each use (entity and location) is stored once, in the
+  order of the first mentions: a list kept with every mention doubles with
+  each level of a chain `S<N>` whose initializer uses `S<N - 1>{}`
+  (`tests/stress/discarded-default-init-chain.cpp`).
 - At the end of the translation unit (`act_on_end_of_translation_unit`,
   after the pending instantiations and the delegating-constructor
   cycles, before the unused-file-scope warnings), and only when no
@@ -13948,12 +13972,15 @@ evaluated and emitted to nearest.
   `TryOrBuildParenListInitialization`): an attempt that only asks
   "would this initialization succeed" must leave no trace when it
   fails. `verify_paren_aggregate_init(ty, args, at, rparen)` runs
-  `paren_aggregate_init` inside `enter_unevaluated`/`exit_unevaluated`
-  (nothing is odr-used, so no function template specialization is
+  `paren_aggregate_init` inside `in_aggregate_trial`
+  with an unevaluated operand (no function template specialization is
   instantiated and no implicit member is defined; the cleanups it
   pushes are popped), under `Sema::capturing` (its diagnostics,
   deferred ones included, are dropped), and restores `braced_args`
-  (the braced-argument placeholders it consumed). It returns whether
+  (the braced-argument placeholders it consumed). A default member
+  initializer instantiated during verification survives it. The trial
+  preserves the discarded state of the cast for these initializers, unlike
+  a source operand such as `sizeof` (WP-5852). It returns whether
   the result is valid; the throwaway expression is never used. On
   success the caller builds the initialization again for real, so its
   warnings and instantiations happen once ([temp.inst]/5: a
