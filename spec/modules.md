@@ -2263,6 +2263,10 @@ Values nest at most 48 levels, like keys (an entry's value has no length cap).
   the instantiated enumeration (WP-5944, spec/sema-templates.md).
   Version 34 also requires the size of an array of enumerations written before
   the enumeration was aligned, in `offsetof` (WP-6345, spec/sema.md §4.2).
+  Version 35 also requires a variable's initializer to be decided at its
+  declaration, and arithmetic on addresses in an array of unknown bound to
+  fold (WP-5584): an older file can hold the other value of a
+  `__builtin_constant_p` and of what depends on it.
   Version 37 also requires a friend declaration to redeclare the function an
   earlier block-scope declaration declared, whose `nothrow` a `noexcept` of a
   call through the friend reads (WP-5751, spec/sema.md, block-scope `extern`
@@ -6426,6 +6430,15 @@ earlier block-scope declaration declared (spec/sema.md, block-scope `extern`
 declarations): an older image can hold the friend without the attributes of
 that declaration (`tests/modules_bmi.rs`
 `kind2_image_with_older_redeclaration_chains_replays_capsule`).
+
+Version 295 (WP-5584) has the layout of
+version 294; an inline variable's stored value changed, and with it the
+start-up word an importer gives the variable (the word itself is not stored).
+The value is decided at the declaration (spec/ast.md §25.1), so a variable
+whose initializer uses something defined later in the unit is not
+constant-initialized. An older image holds the value computed at the end of the
+unit, which an importer would emit.
+
 Version 294 (WP-6345) has the layout of
 version 293. An older image can hold values and template arguments computed
 from an `offsetof` that rounded up the size of an array of an enumeration

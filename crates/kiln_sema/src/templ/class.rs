@@ -3043,7 +3043,18 @@ impl Sema<'_, '_> {
         self.note_part_key_use(v, kiln_ast::written_refs::SubstKind::VarInit);
     }
 
+    fn note_var_need(&mut self, v: DeclId, loc: Loc, decl_only: bool) {
+        // The late mark also follows uses of a type in an unevaluated
+        // operand inside a constant evaluation or instantiation (e.g.
+        // sizeof(v<S>) while S is incomplete). Recording that need does
+        // not instantiate the initializer of v.
+        if !decl_only || self.in_constant_evaluated() || !self.inst.stack.is_empty() {
+            self.note_need(v, loc);
+        }
+    }
+
     fn note_var_reference_inner(&mut self, v: DeclId, loc: Loc, odr: bool, decl_only: bool) {
+        self.note_var_need(v, loc, decl_only);
         if self.reach_part_active() && self.var_pattern_deduces_type(v) {
             self.reach_part(crate::written_keys::OnDemandPart::VarTypeDeduction, v);
         }
@@ -4050,7 +4061,7 @@ impl Sema<'_, '_> {
         let saved = self.begin_default_arg_uses();
         let _ = self.defer_default_use(p, Loc::INVALID);
         inst(self);
-        self.end_default_arg_uses(saved, self.default_init_expr(p));
+        self.end_default_arg_uses(saved, self.default_arg_or_init(p));
         self.inst.dependent_cast = false;
     }
 
@@ -4135,6 +4146,9 @@ impl Sema<'_, '_> {
     /// A call uses parameter `p`'s default argument. Outside a dependent
     /// declaration context, queue the instantiations deferred while building it.
     pub(crate) fn queue_default_arg_uses(&mut self, p: DeclId) {
+        if !self.default_use_discarded() {
+            self.define_default_constant_vars(p);
+        }
         let Some(uses) = self.deferred_default_arg_uses(p).map(<[_]>::to_vec) else { return };
         // Left by a dependent cast: the first other use makes them, also in
         // a template definition, as clang's instantiates the argument.
@@ -4175,15 +4189,15 @@ impl Sema<'_, '_> {
     /// References recorded while parsing the default argument of parameter `p`
     /// or the default member initializer of field `p`.
     pub(crate) fn deferred_default_arg_uses(&self, p: DeclId) -> Option<&[(DeclId, Loc)]> {
-        let arg = self.default_init_expr(p)?;
+        let arg = self.default_arg_or_init(p)?;
         self.inst.deferred_default_uses.get(&arg).map(Vec::as_slice)
     }
 
-    /// The default argument of parameter `p` or default member initializer of
-    /// field `p`.
-    fn default_init_expr(&self, p: DeclId) -> Option<kiln_ast::ExprId> {
-        let decls = &self.ast.decls;
-        decls.param(p).and_then(|x| x.default_arg).or_else(|| decls.field(p).and_then(|x| x.init))
+    /// The default argument of parameter `p` or the default member
+    /// initializer of field `p`.
+    pub(crate) fn default_arg_or_init(&self, p: DeclId) -> Option<kiln_ast::ExprId> {
+        let arg = self.ast.decls.param(p).and_then(|x| x.default_arg);
+        arg.or_else(|| self.ast.decls.field(p).and_then(|x| x.init))
     }
 }
 

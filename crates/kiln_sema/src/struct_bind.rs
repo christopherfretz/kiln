@@ -1237,6 +1237,7 @@ impl Sema<'_, '_> {
             self.constinit_locs.insert(hv, at);
             self.check_constinit(hv);
         }
+        self.settle_static_init(hv);
         let r = self.build_decl_ref(hv, loc);
         self.ast.decls.set_ty(b, t);
         let _ = self.ast.decls.set_binding(b, r, Some(hv));
