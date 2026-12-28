@@ -244,9 +244,7 @@ fn expr_can_select(ast: &Ast, e: ExprId, args: &Arguments, named: Named) -> bool
         | ExprKind::PackExpansionExpr
         | ExprKind::CXXNoexceptExpr => false,
         // Between operands of known type an operator, a conditional and a
-        // cast are the built-in ones. So is a cast of a number or a pointer
-        // to a number, and one to a reference to the operand's own type
-        // binds it.
+        // cast are the built-in ones.
         ExprKind::UnaryOperator => dependent(ex.operand(e)),
         ExprKind::BinaryOperator => ex.operands(e).into_iter().any(dependent),
         ExprKind::ConditionalOperator => {
@@ -348,9 +346,9 @@ fn names_unclosed(ast: &Ast, e: ExprId) -> bool {
     }
 }
 
-/// Whether cast `e` can call a constructor or a conversion function. One of a
-/// number or a pointer to a number does not, nor one to a reference to the
-/// type of its operand, which binds it.
+/// Whether cast `e` can select a function or complete a class made from a
+/// template. Even binding a reference to the operand's own type can complete
+/// such a class, including the element type of an array (WP-6353).
 fn cast_can_select(ast: &Ast, e: ExprId, args: &Arguments) -> bool {
     let ex = &ast.exprs;
     let n = ex.get(e);
@@ -367,7 +365,8 @@ fn cast_can_select(ast: &Ast, e: ExprId, args: &Arguments) -> bool {
     let operands = ex.children(e, &ast.lists);
     let built_in = least(to, Known::Number)
         && operands.iter().all(|&x| least(ex.get(x).ty(), Known::OpenPointer));
-    let binds = operands.len() == 1 && operands.into_iter().all(own_type);
+    let binds = operands.len() == 1
+        && operands.into_iter().all(|x| own_type(x) && least(ex.get(x).ty(), Known::Laid));
     !(built_in || binds)
 }
 
