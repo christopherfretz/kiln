@@ -186,6 +186,11 @@ these that kiln has no members for MUST be accepted silently, so build
 flags tuned for clang (and the libc++ test suite) do not produce
 `-Wunknown-warning-option`.
 
+`Group::is_known_name_at(name, compat)` recognizes the same group names as
+the diagnostic policy at that level, including groups with no members.
+The GCC driver option rules in spec/driver.md use it before consulting
+GCC's warning names. `Group::is_known_name` still uses level 19.
+
 ### 3.1 Umbrella groups (WP-230)
 
 An umbrella lists every subgroup kiln implements, in the order clang 19's
