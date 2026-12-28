@@ -1275,7 +1275,12 @@ translation unit that fails costs about what it costs clang:
   inline namespace (`redecl_inline_ns_ctx`), whose table takes its name. A
   later declaration of the enclosing namespace, at namespace or at block
   scope (`is_block_entity_of_inline_ns`), declares another entity, and a name
-  that finds both is ambiguous, as in clang and GCC. A friend qualified
+  that finds both is ambiguous, as in GCC. Clang differs when the later
+  block declaration is in a function template of the enclosing namespace
+  and the inline namespace has both a block declaration and a namespace
+  definition. Clang calls the inline namespace's function or reads its
+  variable. Kiln can fail to link or load the wrong symbol (WP-6832).
+  A friend qualified
   by a namespace is ambiguous where an inline namespace of it also declares
   the function and the namespace's own was first declared at block scope, as
   in GCC and not in clang (docs/status/deviations.md).

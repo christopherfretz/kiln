@@ -32,9 +32,10 @@ impl Substituter<'_, '_, '_> {
     /// A friend function that adds one without being a definition is not
     /// reported here: `check_friend_default_args` did so where it is
     /// written, but for a friend that names a template specialization or a
-    /// constructor, which nothing reports (WP-5808). An earlier
-    /// declaration at block scope is seen only with WP-5751, which makes the
-    /// friend's redeclaration lookup find it.
+    /// constructor, which nothing reports (WP-5808). Redeclaration lookup
+    /// finds earlier block-scope declarations too (WP-5751). GCC also
+    /// rejects an added or repeated default in that case. Clang accepts
+    /// both on a friend function instantiated with its class.
     ///
     /// clang checks only the template (`MergeCXXFunctionDecl`) and the
     /// repeated argument here; that the function form is accepted is an
