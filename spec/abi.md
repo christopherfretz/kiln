@@ -2701,7 +2701,89 @@ guess.
   function is `NotComputed`.
 
 Rows are in declaration order and cover the roles that apply to a
-declaration: an automatic variable or a deduction guide has none.
+declaration, then come the type descriptors of the types that are not
+defined classes: those a `typeid`, a `throw`, a handler or a dynamic
+exception specification of the unit asks for, and the types these refer to
+(the pointee of a pointer, the class and the pointee of a pointer to
+member). An array stands without the qualifiers of its elements
+(`_ZTIA2_1I` for `typeid(const I[2])`), but in clang's dynamic exception
+specifications (`_ZTIA2_K1I`). In a handler or a dynamic exception
+specification g++ takes a reference to an array or a function for the pointer
+the type decays to: `catch (const I (&)[2])` has the rows of `I*` and `I`
+(`_ZTIP1I`, `_ZTI1I`), a function type those of the pointer and its own. The
+pointee of a pointer or pointer to member is the function type without
+`noexcept` (`_ZTIFvvE` for `void (*)() noexcept`), in g++ also without the
+qualifiers of a member function (`_ZTIFvvE` for `void (S::*)() const`,
+`_ZTIKFvvE` in clang). A type that the unit does not hold is not made for its
+row, and the type as written, whose descriptor no compiler defines, does not
+stand for it: *Completeness* lists these descriptors. A deduction guide has no
+row, and an automatic variable has one only when it is a `const` array or class
+object with an initializer: a compiler may keep its value in a constant with a
+symbol (`z.0` from g++, `_ZZ1fvE1z` from clang with `-fmerge-all-constants`),
+which is listed as a static local, `NotComputed`.
+
+**Completeness** (WP-6794). Every symbol the unit's own object defines has a
+row, `Ok` or a `Reason`, but for the kinds listed here. A closure type has
+rows for its call operator, conversion function and static invoker and their
+specializations, wherever the lambda-expression stands. One row can stand for
+several symbols: g++ makes some functions of a closure type, and some with a
+closure type among their template arguments, twice, under two names
+(`_ZNK1cMUlT_E_clIiEEDaS0_` and `…DaS_`, `_ZN1FIiE2goIN1OIiE1fMUlRKiE_EEEiT_S5_`
+and `…S6_`). Without a row are:
+
+- *The unit's own symbols*, which belong to the unit or to the compiler's
+  runtime and not to a declaration: `unit_symbols` has no row for them.
+  `is_the_units_own(symbol)` tells them by name:
+
+  | Pattern | Made by | What it is |
+  |---|---|---|
+  | `_GLOBAL__*` (`_GLOBAL__sub_I_a`, `_GLOBAL__sub_I.00200_a`, `_GLOBAL__sub_D_a`, `_GLOBAL__I_000200`) | both | runs the initializers or destructors of the unit |
+  | `_Z41__static_initialization_and_destruction_*` (`…_0v`, `…_1v`) | g++ | the same, one for each priority |
+  | `__cxx_global_var_init`, `__cxx_global_var_init.N` | clang | initializes one variable |
+  | `__cxx_global_array_dtor`, `__cxx_global_array_dtor.N`, `__dtor_*` | clang | destroys one variable |
+  | `__tcf*` (`__tcf_0`; `__tcf_ZL2y5` from g++ 16) | g++ | destroys one array |
+  | `_ZGIW*` (`_ZGIW3foo`), and its flag `_ZGIW*__in_chrg` in clang, `_ZZ<n>_ZGIW*E9__in_chrg` in g++ | both | initializes a module unit, once |
+  | `__tls_init`, `__tls_guard` | both | initializes the `thread_local` variables of the unit |
+  | `CSWTCH.N`, `C.N.M` | g++ | a table made of a `switch`, a constant made of an initializer |
+  | `._anon_N`; `.compoundliteral`, `.compoundliteral.N` | g++; clang | the object of a compound literal |
+  | `DW.ref.*`, `GCC_except_tableN`, `__clang_call_terminate` | both, clang, clang | exception handling |
+
+- *Clones* the optimizer makes of a function, which have its name and a
+  suffix: `.localalias`, `.cold`, `.isra.N`, `.part.N`, `.constprop.N`,
+  `.lto_priv.N`. So have the versions of a function (`target_clones`):
+  `.default`, `.avx2`, `.resolver`, `.ifunc` and the like. Labels of the
+  assembler (`.L*`) are no symbols of the program, and what an `asm`
+  declaration defines is not looked at.
+- *The parts of a coroutine*: `.actor` and `.destroy` after g++'s name of the
+  frame function, `.resume`, `.destroy`, `.cleanup` and
+  `.__await_suspend_wrapper__*` after the coroutine's name in clang.
+- *A specialization only the compiler makes*: g++ instantiates some variable
+  templates while it resolves an overload, which clang and kiln do not
+  declare.
+- *The default constructor of a class that inherits a constructor template
+  that can be called without arguments* and declares another constructor
+  (`template <class... T> B(T...)`, `template <class T = int> B(...)`,
+  `template <class T = int> B(T = 3)`): clang declares one (`_ZN1DC2Ev`),
+  kiln does not.
+- *The descriptor of a type the unit does not hold* (`_ZTI`, and `_ZTS` with
+  each). It has its row when a declaration or an expression of the unit uses
+  the type. These are:
+  - the array without the qualifiers of its elements, where the unit has only
+    the qualified array: below a pointer or pointer to member (`_ZTIA2_1I`
+    for `const I (*)[2]`, `_ZTIA_1I` for `const I (*)[]`), and where a
+    reference to it is asked for (clang's `_ZTIA3_PKc` for a handler of
+    `const char* const (&)[3]`);
+  - the pointer that a handler's reference to an array or function decays to
+    in g++ (`_ZTIP1I` for `const I (&)[2]`, `_ZTIPF1IiE` for `I (&)(int)`),
+    and so in a dynamic exception specification;
+  - the function type without `noexcept`, below a pointer or pointer to member
+    (`_ZTIFvvE` for `void (*)() noexcept`), or in g++ a handler's reference;
+    in g++ also the function type without the qualifiers of a member function
+    (`_ZTIFvvE` for `void (S::*)() const`).
+- *The functions of a reference's temporary* in g++: `_ZTH<variable>N_`
+  (`_ZTH2tr_`, `_ZTH2tr0_`) initializes the temporary that a `thread_local`
+  variable extends, `_ZGV<variable>N_` (`_ZGV2ir_`) guards that of an inline
+  variable or a specialization. The temporary itself (`_ZGR2tr_`) has its row.
 
 | Role | clang 19, 22 | g++ 13, 14, 16 |
 |---|---|---|
@@ -2845,6 +2927,15 @@ noted) are `KnownDivergence`:
   out;
 - an internal operator, conversion or literal operator function: clang
   marks identifiers only with `L`;
+- an inherited constructor declared with `...`, of a template or not
+  (`struct D : B { using B::B; };` with `B(int = 1, ...)`): clang calls the
+  base's constructor in place and has no symbol `_ZN1DCI21BEiz`. Only the
+  constructor of a virtual base has one, which a class derived from `D` calls
+  (`_ZN1DCI21VEiz`); it answers the same;
+- a specialization of an inherited constructor template that has no parameter
+  (`struct D : B { using B::B; D(D&&) = default; };` with `template <class...
+  T> B(T...)`): clang declares a default constructor (`_ZN1DC2Ev`), kiln uses
+  the inherited one (`_ZN1DCI21BIJEEEDpT_`);
 - at level 19, `C{x}` in the signature of a member template of a
   specialization: clang writes `cv`, kiln `tl`.
 
@@ -2997,6 +3088,61 @@ The four forms refused above are refused beside a form of this table too:
 argument pack whose type is still dependent (`S<T, 3>` of
 `template <class T, T... V> struct S`).
 
+**Pairing (g++).** `Ok(name)` says that g++ gives `name` to that entity,
+not that some entity of the unit has it. The test for it pairs each row
+with the symbol g++ defines at the line of the row's subject; that the
+names of a unit and of its object are equal as sets proves nothing (WP-6824).
+A guard or a TLS function has no line: its name must be the one that follows
+from the symbol of the variable at the line (`_ZGV1vIiE` from `_Z1vIiE`,
+`_ZGV1v` from `v`). An implicit member of a closure type must be a member of
+the kind the row speaks of, in the closure type whose call operator is
+paired, and be defined at that line unless g++ makes no such member. Three
+rules leave out what is not proved, each by region:
+
+- *Holders of closure types.* What holds a lambda-expression is a function
+  body with its mem-initializers, the initializer of a variable, or a
+  default member initializer. A closure type has a name only when its holder
+  is settled. A walk from the holder follows a written list of statements and
+  expressions (`unit_symbols/holders.rs`), each of which a generated program
+  proves. It enters no type, template argument, default argument, signature,
+  requires-expression or `case` label, and not a `new` of an array with both
+  a size and an initializer. A closure type that no walk from its own holder
+  reaches is a *stray*, for g++ may count it among those of a holder near it:
+  `[](int q = [] { return 1; }()) { return q; }() + [] { return 2; }()` in
+  the initializer of `v` gives `_ZNK1vMUlvE_clEv` to the default argument and
+  `_ZNK1vMUlvE0_clEv` to the last. The chain of a stray is what it belongs
+  to and what it is declared in, both, at every step up to the translation
+  unit. A stray unsettles each function on its chain, and each variable and
+  data member declared directly in a scope on it, the global scope included.
+  When the chain ends anywhere else, no holder of the unit is settled. An
+  instantiation is settled only when what it is instantiated from is. Nor is
+  a holder settled that has a lambda-expression with an explicit object
+  parameter, for any version: g++ 14 counts `[](this S)` with `[]`, and
+  `[](this auto)` apart from the generic lambdas of its signature, g++ 16
+  counts both by the whole signature.
+- *Guards and TLS functions.* They are named for a variable defined here
+  whose whole initializer, default arguments and default member initializers
+  it uses included, is made of listed forms
+  (`unit_symbols/gnu_initializers.rs`), and which g++ can not initialize
+  statically: the variable has a destructor that runs, or its value is that of
+  another variable that is not `const`, or its initializer is a
+  `new`-expression, or the evaluation is sure to call a function that is not
+  `constexpr`, `[[gnu::const]]`, `[[gnu::pure]]` or of C language linkage.
+  g++ folds more than clang (`x * 0`, `x == x`, `x ? 3 : 3`, `sin(1.0)`), and
+  then has no guard. A variable that extends the lifetime of a temporary is
+  never in the list: g++ writes its guard `_ZGV1w_`, with or without
+  `_ZGV1w` beside it. All of these are `NotModelled`.
+- *Variable templates* (`unit_symbols/gnu_templates.rs`). A specialization
+  of a variable template that is `const`, or whose partial or explicit
+  specialization is, has no name for its guard and its TLS initialization
+  function, for any version: g++ 13 and 14 make it internal and define
+  neither, g++ 16 defines both. The argument of a template that is not
+  `const` (`v<const int>`) does not matter. A specialization instantiated
+  from a template, or a partial specialization, whose first declaration is
+  `extern` has no name at all, nor has a closure type it holds: no g++
+  defines it. These are `NotModelled`; the closure types answer as those of
+  any holder that is not settled.
+
 These keep a Reason: a constrained template for g++ 14 and later
 (`NotModelled`: they write some constraints otherwise than clang); a
 closure type in a default argument, in the initializer of a static data
@@ -3027,12 +3173,23 @@ function and for an asm label. `KnownDivergence` for g++ alone:
 - a signature that names a member of a dependent type in an expression
   beside a form that is not listed above, or in a form refused above,
   unless the name stands only in places that are not looked into;
-- an explicit specialization of a `static` template of a namespace.
+- an explicit specialization of a `static` template of a namespace;
+- the implicit default constructor of a class that inherits constructors and
+  declares another one, for g++ 13, which uses the inherited constructor
+  (`_ZN1DCI11BEv` for `struct D : B { using B::B; D(D&&) = default; };`,
+  `_ZN1DC1Ev` in clang and later versions of g++).
 
 Tests: `crates/kiln_codegen/tests/unit_symbols.rs` compares both ways
 with the symbols `nm` lists for clang 19 and 22 and g++ 13, 14 and 16,
-and with the module kiln makes; `emission_query.rs` asks for the symbols
-of every unit of the corpus and compares them with the module.
+and with the module kiln makes, and asks for a row for every symbol its
+objects define. For g++ its module `unit_symbols_pairing` pairs each row by
+line, for generated programs (each holder of closure types with a second
+lambda-expression in each position, some converted to a pointer to function;
+each kind of variable with each initializer) and for written ones with their
+answers beside them.
+`KILN_REQUIRE_GNU="13 14 16"` makes a missing g++ a failure.
+`emission_query.rs` asks for the symbols of every unit of the corpus and
+compares them with the module.
 
 ## Translation-unit linkage names
 

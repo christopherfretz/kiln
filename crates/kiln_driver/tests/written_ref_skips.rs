@@ -1633,13 +1633,18 @@ using ns::cv;
     }
 }
 
-/// In a nested requirement kiln instantiates the right side of a false `&&`:
-/// no word there, and no certificate.
+/// WP-5771 skips the right operand of a false conjunction in a nested
+/// requirement. Its dependent names stay unaccounted for. In particular
+/// the inner type requirement no longer resolves `Inj<X>::type`.
 #[test]
 fn false_conjunct_in_a_nested_requirement() {
-    let operands = ["Any<T>", "(sizeof(Inj<T>) > 0)", "requires { typename Inj<T>::type; }"];
+    let operands: [(&str, &[&str]); 3] = [
+        ("Any<T>", &["5:52", "5:60"]),
+        ("(sizeof(Inj<T>) > 0)", &["5:52", "5:60"]),
+        ("requires { typename Inj<T>::type; }", &["5:88"]),
+    ];
     for level in [19, 22] {
-        for (n, operand) in operands.into_iter().enumerate() {
+        for (n, (operand, places)) in operands.into_iter().enumerate() {
             let source = format!(
                 "struct X {{}};\ntemplate <class T> struct Inj {{ using type = T; }};\n\
                  template <class T> concept A = requires {{ typename T::a; }};\n\
@@ -1650,8 +1655,14 @@ fn false_conjunct_in_a_nested_requirement() {
             let tag = format!("skips-nested-{n}-{level}");
             let keys = keys(&dump(&tag, &source, "20", level));
             let of = only(&keys, "sat:C@", &tag);
+            let at: Vec<_> = of.at.iter().map(|(place, _)| place.as_str()).collect();
+            assert_eq!(at, places, "{tag}: {of:?}");
             assert_eq!(of.cert, "0", "{tag}: {of:?}");
-            assert_eq!(of.reasons, BTreeMap::from([("unknown".to_owned(), 1)]), "{tag}: {of:?}");
+            assert_eq!(
+                of.reasons,
+                BTreeMap::from([("unknown".to_owned(), places.len() as u32)]),
+                "{tag}: {of:?}"
+            );
         }
     }
 }

@@ -17,8 +17,12 @@ use crate::emission::{Always, Emission, EmissionOpts, Emit, NoSymbol, VariableIn
 use crate::mangle::{self, AnonIds, Structor};
 
 mod closures;
+mod descriptors;
 mod gnu;
 mod gnu_closures;
+mod gnu_initializers;
+mod gnu_templates;
+mod holders;
 mod locals;
 
 /// A family of compilers that share a mangler.
@@ -103,7 +107,10 @@ pub enum Role {
     /// The comdat the variants of a constructor or destructor share (`C5`,
     /// `D5`): the name of a section group, not of a symbol.
     StructorComdat,
-    /// A `static` or `thread_local` variable of a function.
+    /// A `static` or `thread_local` variable of a function, or the constant
+    /// a compiler may keep for an automatic `const` array or class object
+    /// (`z.0` from g++, `_ZZ1fvE1z` from clang with
+    /// `-fmerge-all-constants`).
     StaticLocal,
     /// The guard variable of a static local, or of an inline or
     /// instantiated variable (`_ZGV`).
@@ -182,8 +189,50 @@ impl std::fmt::Debug for SymbolName {
 /// One row of [`unit_symbols`].
 pub type UnitSymbol = (Subject, Role, Result<SymbolName, Reason>);
 
+/// Whether `symbol` belongs to a unit as a whole or to the compiler's
+/// runtime, not to a declaration or type: [`unit_symbols`] has no row for
+/// it (spec/abi.md "Unit symbols" lists the patterns).
+#[must_use]
+pub fn is_the_units_own(symbol: &[u8]) -> bool {
+    const PREFIXES: [&str; 6] = [
+        "_GLOBAL__",
+        "_Z41__static_initialization_and_destruction_",
+        "__dtor_",
+        "__tcf",
+        "_ZGIW",
+        "DW.ref.",
+    ];
+    let Ok(s) = std::str::from_utf8(symbol) else { return false };
+    let number = |n: &str| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit());
+    let numbered = |prefix: &str| s.strip_prefix(prefix).is_some_and(number);
+    let counted = |name: &str| {
+        s.strip_prefix(name)
+            .is_some_and(|r| r.is_empty() || r.strip_prefix('.').is_some_and(number))
+    };
+    // The initializer of a module unit (`_ZGIW3foo`) and its flag, which g++
+    // names as a local of it (`_ZZ9_ZGIW3fooE9__in_chrg`) and clang with a
+    // suffix (`_ZGIW3foo__in_chrg`).
+    let module_flag = || {
+        let r = s.strip_prefix("_ZZ")?.strip_suffix("E9__in_chrg")?;
+        let of = r.trim_start_matches(|c: char| c.is_ascii_digit());
+        let length = r.strip_suffix(of)?.parse::<usize>().ok()?;
+        Some(of.starts_with("_ZGIW") && of.len() == length)
+    };
+    PREFIXES.iter().any(|p| s.starts_with(p))
+        || module_flag() == Some(true)
+        || matches!(s, "__tls_init" | "__tls_guard" | "__clang_call_terminate")
+        || ["__cxx_global_var_init", "__cxx_global_array_dtor", ".compoundliteral"]
+            .into_iter()
+            .any(counted)
+        || ["GCC_except_table", "CSWTCH.", "._anon_"].into_iter().any(numbered)
+        || s.strip_prefix("C.")
+            .and_then(|r| r.split_once('.'))
+            .is_some_and(|(a, b)| number(a) && number(b))
+}
+
 /// The symbols `compiler` emits for the finished unit `ast`, in the order
-/// of the declarations they belong to (spec/abi.md "Unit symbols").
+/// of the declarations they belong to, then those of the types that are not
+/// classes (spec/abi.md "Unit symbols").
 ///
 /// `Ok` is the name of the subject's symbol in every object file in which
 /// the compiler emits or references it; whether this unit's object does is
@@ -212,6 +261,7 @@ pub fn unit_symbols(ast: &Ast, compiler: Compiler) -> Vec<UnitSymbol> {
         locals: FxHashMap::default(),
         apart_locals: FxHashSet::default(),
         apart_closures: FxHashSet::default(),
+        extending: FxHashSet::default(),
         out: Vec::new(),
     };
     if compiler.is_modelled() {
@@ -228,6 +278,7 @@ pub fn unit_symbols(ast: &Ast, compiler: Compiler) -> Vec<UnitSymbol> {
             let closures = gnu_closures::numbers(ast, &emit, v, &unit.apart_closures);
             unit.anon = unit.anon.with_gnu_qualifiers().with_gnu_names(v, closures.numbers);
             apart.extend(closures.beside_static);
+            unit.extending = gnu_initializers::extending(ast);
         }
         apart.extend(&unit.apart_closures);
         unit.apart_locals = locals::beside_anonymous_unions(ast);
@@ -237,6 +288,9 @@ pub fn unit_symbols(ast: &Ast, compiler: Compiler) -> Vec<UnitSymbol> {
     }
     for d in ast.decls.ids() {
         unit.declaration(d);
+    }
+    for t in descriptors::asked_for(ast, compiler.family == Family::Gnu) {
+        unit.type_descriptor(t, Ok(()));
     }
     unit.out
 }
@@ -269,6 +323,8 @@ struct Unit<'a> {
     apart_locals: FxHashSet<DeclId>,
     /// The closure types a family may number otherwise than kiln does.
     apart_closures: FxHashSet<DeclId>,
+    /// The variables that extend the lifetime of a temporary, for g++.
+    extending: FxHashSet<DeclId>,
     out: Vec<UnitSymbol>,
 }
 
@@ -362,9 +418,35 @@ impl Unit<'_> {
     /// Whether the family names `d` as kiln does.
     fn agrees(&self, d: DeclId) -> Result<(), Reason> {
         match self.compiler.family {
+            Family::Clang if self.is_inherited_without_symbol(d) => Err(Reason::KnownDivergence),
             Family::Clang => Ok(()),
             Family::Gnu => gnu::agrees(self.ast, self.compiler.version, &self.anon, d),
         }
+    }
+
+    /// Whether `d` is an inherited constructor that clang does not call by a
+    /// name of its own.
+    ///
+    /// One declared with `...`: clang calls the base's constructor in place,
+    /// so `_ZN1DCI21BEiz` is no symbol for `struct D : B { using B::B; };`
+    /// with `B(int, ...)`. (The constructor of a virtual base is the
+    /// exception: a class derived from `D` calls `_ZN1DCI21VEiz`, which this
+    /// refuses too.)
+    ///
+    /// Or one without a parameter, which is a specialization of a template,
+    /// a default constructor not being inherited (`D(D&&) = default;` beside
+    /// `using B::B;` with `template <class... T> B(T...)`): clang declares a
+    /// default constructor (`_ZN1DC2Ev`), kiln uses the inherited one
+    /// (`_ZN1DCI21BIJEEEDpT_`).
+    fn is_inherited_without_symbol(&self, d: DeclId) -> bool {
+        let ast = self.ast;
+        ast.decls.inherited_ctor(d).is_some()
+            && ast
+                .decls
+                .get(d)
+                .ty()
+                .and_then(|t| ast.types.proto(t))
+                .is_some_and(|p| p.variadic() || p.num_params() == 0)
     }
 
     /// Whether the family derives the names of the guard and the TLS
@@ -542,11 +624,15 @@ impl Unit<'_> {
                 let state = self.variable_state(d);
                 self.row(subject, Role::StaticLocal, state, |u| u.static_local(d));
                 self.row(subject, Role::Guard, state, |u| u.static_local_guard(d));
+            } else if self.may_be_kept_constant(d) {
+                let state = self.variable_state(d);
+                self.uncomputed(subject, Role::StaticLocal, state);
             }
             return;
         }
         let state = self.variable_state(d);
         self.row(subject, Role::Declaration, state, |u| {
+            u.defined_alike(d)?;
             u.agrees(d)?;
             u.own_name(d, |ast, anon| mangle::mangle_decl(ast, anon, d))
         });
@@ -561,6 +647,20 @@ impl Unit<'_> {
             self.row(subject, Role::TlsWrapper, state, |u| u.tls_wrapper(d));
             self.row(subject, Role::TlsInit, state, |u| u.tls_init(d));
         }
+    }
+
+    /// Whether a compiler may keep the value of automatic variable `d` in a
+    /// constant with a symbol: that of a `const` array or class object with
+    /// an initializer.
+    fn may_be_kept_constant(&self, d: DeclId) -> bool {
+        let (ast, types) = (self.ast, &self.ast.types);
+        let n = ast.decls.get(d);
+        n.kind() == DeclKind::Var
+            && ast.decls.var(d).is_some_and(|v| v.init.is_some())
+            && n.ty().is_some_and(|t| {
+                (types.is_array(t) || types.as_record(t).is_some())
+                    && types.effective_quals(t).is_const()
+            })
     }
 
     /// Whether defined variable `d` is initialized or destroyed by code, as
@@ -591,6 +691,38 @@ impl Unit<'_> {
         }
     }
 
+    /// Refuses for g++ the symbols that go with the initialization of
+    /// defined variable `d`, unless g++ is known to have them under the
+    /// names kiln spells.
+    fn initialized_alike(&self, d: DeclId) -> Result<(), Reason> {
+        if self.is_gnu() && (self.extending.contains(&d) || !gnu_initializers::runs(self.ast, d)) {
+            return Err(Reason::NotModelled);
+        }
+        Ok(())
+    }
+
+    /// Refuses for g++ the symbols of a variable that is defined here, but
+    /// not by g++.
+    fn defined_alike(&self, d: DeclId) -> Result<(), Reason> {
+        if self.is_gnu()
+            && self.definition(d).is_some()
+            && gnu_templates::is_first_declared_extern(self.ast, d)
+        {
+            return Err(Reason::NotModelled);
+        }
+        Ok(())
+    }
+
+    /// Refuses for g++ the guard and the TLS initialization function of a
+    /// specialization of a `const` variable template, which only some
+    /// versions define.
+    fn guarded_alike(&self, d: DeclId) -> Result<(), Reason> {
+        if self.is_gnu() && gnu_templates::is_of_constant_template(self.ast, d) {
+            return Err(Reason::NotModelled);
+        }
+        Ok(())
+    }
+
     fn local_index(&self, d: DeclId) -> Result<u32, Reason> {
         self.agrees(d)?;
         self.locals.get(&d).copied().ok_or(Reason::NotComputed)
@@ -619,6 +751,7 @@ impl Unit<'_> {
     fn static_local_guard(&mut self, d: DeclId) -> Result<SymbolName, Reason> {
         self.counted_alike(d)?;
         self.exists(self.needs_init(d))?;
+        self.initialized_alike(d)?;
         let index = self.local_index(d)?;
         self.derived_name(d, |ast, anon| mangle::mangle_guard(ast, anon, d, index))
     }
@@ -643,6 +776,9 @@ impl Unit<'_> {
             return Err(Reason::NotModelled);
         }
         self.exists(self.needs_init(d))?;
+        self.defined_alike(d)?;
+        self.guarded_alike(d)?;
+        self.initialized_alike(d)?;
         self.derives(d)?;
         self.derived_name(d, |ast, anon| mangle::mangle_guard(ast, anon, d, 0))
     }
@@ -670,6 +806,10 @@ impl Unit<'_> {
     }
 
     fn tls_name(&mut self, d: DeclId, prefix: &str) -> Result<SymbolName, Reason> {
+        if self.definition(d).is_some() {
+            self.defined_alike(d)?;
+            self.initialized_alike(d)?;
+        }
         self.derives(d)?;
         self.derived_name(d, |ast, anon| mangle::mangle_thread_local(ast, anon, d, prefix))
     }
@@ -694,6 +834,7 @@ impl Unit<'_> {
 
     fn tls_init(&mut self, d: DeclId) -> Result<SymbolName, Reason> {
         self.exists(self.tls_dynamic(d))?;
+        self.guarded_alike(d)?;
         self.tls_name(d, "_ZTH")
     }
 
@@ -717,8 +858,11 @@ impl Unit<'_> {
             self.uncomputed(subject, Role::Vtt, state);
             self.uncomputed(subject, Role::ConstructionVtable { base_path: None }, state);
         }
-        let ty = Subject::Type(ast.tag_type(d));
-        self.uncomputed(ty, Role::Typeinfo, state);
-        self.uncomputed(ty, Role::TypeinfoName, state);
+        self.type_descriptor(ast.tag_type(d), state);
+    }
+
+    fn type_descriptor(&mut self, t: QualType, state: Result<(), Reason>) {
+        self.uncomputed(Subject::Type(t), Role::Typeinfo, state);
+        self.uncomputed(Subject::Type(t), Role::TypeinfoName, state);
     }
 }

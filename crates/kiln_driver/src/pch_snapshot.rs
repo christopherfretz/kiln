@@ -576,10 +576,12 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// Version 404 (WP-5599) replaces the skipped counter `Sema::unevaluated`
 /// (and what `Sema::immediate` counted of constant evaluation) by the
 /// skipped stack `Sema::eval_ctxs`, at its base when a snapshot is taken.
-/// Version 413 (WP-6441) carries whether a stored braced-init-list was
+/// Version 405 (WP-6279) has three new diagnostic ids (`DiagId`'s schema
+/// hash).
+/// Version 407 (WP-6441) carries whether a stored braced-init-list was
 /// formed again from the braces a pattern kept (`InitList::kept`), and adds
 /// a diagnostic id.
-pub(crate) const FORMAT_VERSION: u32 = 413;
+pub(crate) const FORMAT_VERSION: u32 = 407;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 
@@ -881,9 +883,10 @@ const DEFAULTED_CMP_LOOKUP_POLICY: &str = "1";
 /// The producer's evaluator read the layout of an array, an atomic type or an
 /// enumeration from the completed class or enumeration, and `alignof(T[])`
 /// from the element (WP-5906). Stored constants and class layouts hold the
-/// answers, in C as well.
+/// answers, in C as well. Policy 2: an array of an enumeration
+/// aligned later keeps its size in `offsetof` (WP-6345).
 const DERIVED_LAYOUTS: &str = "array and atomic type layouts";
-const DERIVED_LAYOUTS_POLICY: &str = "1";
+const DERIVED_LAYOUTS_POLICY: &str = "2";
 
 /// The producer derived the stored properties of a class (its definition
 /// bits, layout and key function) without the member functions of other

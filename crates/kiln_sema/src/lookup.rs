@@ -449,7 +449,7 @@ impl Sema<'_, '_> {
     }
 
     /// Filters the results of one scope via [`kiln_ast::Ast::filter_lookup`].
-    fn filter(&self, v: impl IntoIterator<Item = DeclId>, kind: LookupKind) -> Found {
+    pub(crate) fn filter(&self, v: impl IntoIterator<Item = DeclId>, kind: LookupKind) -> Found {
         let filtered = self.ast.filter_lookup(v, kind, &mut |d| self.accept(d, kind), &mut |raw| {
             self.module_visible_redecl(raw)
         });
@@ -992,9 +992,21 @@ impl Sema<'_, '_> {
                     .find(|e| e.0 == name && e.2 == Ns::Tag && !hidden(e.1))
                     .map(|e| e.1)
             }),
-            LookupKind::All => {
-                let v: Vec<DeclId> =
+            LookupKind::All | LookupKind::Elaborated => {
+                let mut v: Vec<DeclId> =
                     s.locals.iter().filter(|e| e.0 == name && !hidden(e.1)).map(|e| e.1).collect();
+                if kind == LookupKind::Elaborated
+                    && v.iter().any(|&d| !self.is_invalid_typedef_name(d))
+                {
+                    v.retain(|&d| !self.is_invalid_typedef_name(d));
+                }
+                if kind == LookupKind::Elaborated {
+                    v.retain(|&d| self.ast.using_result(d) == d);
+                    // Of typedef-names alone, the latest one.
+                    if v.iter().all(|&d| self.is_typedef_name(d)) {
+                        v.drain(..v.len().saturating_sub(1));
+                    }
+                }
                 let found = self.filter(v, kind);
                 return (!found.is_empty()).then_some(found);
             }
@@ -1030,6 +1042,11 @@ impl Sema<'_, '_> {
         n.has(DeclFlags::INVALID)
             && n.misc().friend() == kiln_ast::decl::FriendKind::Undeclared
             && is_tag_kind(n.kind())
+    }
+
+    /// A typedef or alias-declaration, also through a using-declaration.
+    pub(crate) fn is_typedef_name(&self, d: DeclId) -> bool {
+        matches!(self.kind_of(self.ast.strip_shadow(d)), DeclKind::Typedef | DeclKind::TypeAlias)
     }
 
     /// A typedef or alias-declaration diagnosed as invalid.

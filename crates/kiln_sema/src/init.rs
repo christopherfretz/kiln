@@ -2663,8 +2663,7 @@ impl Sema<'_, '_> {
             && designator.is_empty()
         {
             let e = *e;
-            let et = conv::strip_cv(self, self.ety(e));
-            let ce = self.ast.types.canonical(et);
+            let ety = self.ety(e);
             let lvalue = self.ast.exprs.get(e).value_category() == ValueCategory::LValue;
             // An overload set (a function template-id, even one resolved
             // early) initializing a reference to function is resolved for
@@ -2673,9 +2672,7 @@ impl Sema<'_, '_> {
             // Similar types are reference-related too (CWG2352): `const int
             // *const &r = {p};` binds to the `int *` lvalue `p`.
             if self.expr_is_type_dependent(e)
-                || ((self.ref_related(cr, ce, self.begin_loc(e)).0
-                    || conv::similar_ref_relation(self, r, self.ety(e)).is_some())
-                    && (lvalue || !no_temp))
+                || (self.ref_relation(r, ety, self.begin_loc(e)).related && (lvalue || !no_temp))
                 || (self.ast.types.is_function(cr)
                     && (self.overload_operand(e).is_some() || self.template_id_arg(e).is_some()))
                 || (!no_temp

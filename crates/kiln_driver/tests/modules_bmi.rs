@@ -333,8 +333,8 @@ fn kind2_falls_back_to_kind1() {
 }
 
 /// WP-4563, WP-4655, WP-5557 (10 and 11), WP-5556 (12), WP-6087 (17), WP-5792
-/// (30), WP-5906 (31), WP-5944 (32). The importer validates older constant
-/// sections and re-evaluates their source under the current policy.
+/// (30), WP-5906 (31), WP-5944 (32), WP-6345 (33). The importer validates older
+/// constant sections and re-evaluates their source under the current policy.
 #[test]
 fn old_evaluation_policies_recompute_capsule_constants() {
     use kiln_pp::bmi;
@@ -355,7 +355,7 @@ fn old_evaluation_policies_recompute_capsule_constants() {
     assert_eq!(fresh.code, 1, "the importer should use the cached value: {}", fresh.stderr);
     assert!(fresh.stderr.contains("static assertion failed"), "{}", fresh.stderr);
 
-    for version in [7u32, 8, 9, 10, 11, 12, 17, 28, 30, 31, 32] {
+    for version in [7u32, 8, 9, 10, 11, 12, 17, 28, 30, 31, 32, 33] {
         let constants = capsule.sections.iter_mut().find(|s| s.tag == bmi::SECTION_CONSTS).unwrap();
         assert_eq!(&constants.bytes[..4], &u32::MAX.to_le_bytes());
         constants.bytes[4..8].copy_from_slice(&version.to_le_bytes());
@@ -1121,6 +1121,78 @@ int main() {
             ok(&d, &[level, kind, "-fmodule-file=al=al.pcm", "u.cpp", "al.o", "-o", "u"]);
             let status = Command::new(d.join("u")).status().unwrap();
             assert!(status.success(), "{level} {kind} blank: {blank}");
+        }
+    }
+}
+
+/// [EXT] An array of an enumeration that gets its `aligned` attribute later
+/// keeps its size (WP-6345): `offsetof`, a template argument made from it, the
+/// difference of two pointers, a variable array of arrays and the class layout
+/// agree from the text, a PCH, each kind of module file and the image alone.
+#[test]
+fn array_of_an_enumeration_aligned_later_in_every_kind() {
+    use kiln_pp::bmi;
+    let d = scratch("array-of-enumeration-aligned-later");
+    let decls = r"X enum E : char;
+X typedef E A[3];
+X struct M { A m[4]; };
+X enum __attribute__((aligned(8))) E : char { V };
+X template <int N> struct Value { static constexpr int value = N; };
+X typedef char Bound[__builtin_offsetof(M, m[2])];
+X enum Enumerator { enumerator = __builtin_offsetof(M, m[2]) };
+X struct Holder { char c[__builtin_offsetof(M, m[2])]; };
+X constexpr bool unique = __has_unique_object_representations(M);
+X inline int emitted(M &m) { return (char *)&m.m[1] - (char *)&m; }
+X inline int apart(A *p, int n) { A *q = p + n; return q - p; }
+";
+    // An image has no form for a `__builtin_offsetof` expression: of the
+    // declarations above it holds the value 6, and with these there is none.
+    let constants = r"X constexpr int constant = __builtin_offsetof(M, m[1]);
+X using Named = Value<__builtin_offsetof(M, m[2])>;
+";
+    let use_constants = "static_assert(constant == 3 && Named::value == 6);\n";
+    let user = r"static_assert(sizeof(Bound) == 6 && enumerator == 6 && sizeof(Holder) == 6);
+static_assert(unique && Value<__builtin_offsetof(M, m[2])>::value == 6);
+static_assert(sizeof(A) == 3 && sizeof(M) == 32 && __builtin_offsetof(M, m[1]) == 3);
+M m;
+int main() { return emitted(m) == 3 && apart(m.m, 2) == 2 ? 0 : 1; }
+";
+    let text = format!("{decls}{constants}").replace("X ", "");
+    std::fs::write(d.join("al.h"), &text).unwrap();
+    std::fs::write(d.join("t.cpp"), format!("{text}{use_constants}{user}")).unwrap();
+    std::fs::write(d.join("p.cpp"), format!("{use_constants}{user}")).unwrap();
+    let run = |what: &str| {
+        let status = Command::new(d.join("u")).status().unwrap();
+        assert!(status.success(), "{what}");
+    };
+    for level in ["-fclang-compat=22", "-fclang-compat=19"] {
+        ok(&d, &[level, "t.cpp", "-o", "u"]);
+        run(&format!("{level} text"));
+        ok(&d, &[level, "-x", "c++-header", "al.h", "-o", "al.pch"]);
+        ok(&d, &[level, "-include-pch", "al.pch", "p.cpp", "-o", "u"]);
+        run(&format!("{level} PCH"));
+        for (kind, blank) in [
+            ("-fkiln-bmi-kind=1", false),
+            ("-fkiln-bmi-kind=2", false),
+            ("-fkiln-bmi-image", false),
+            ("-fkiln-bmi-image", true),
+        ] {
+            let image = kind == "-fkiln-bmi-image";
+            let (more, use_more) = if image { ("", "") } else { (constants, use_constants) };
+            let unit = format!("export module al;\n{decls}{more}").replace("X ", "export ");
+            std::fs::write(d.join("al.cppm"), unit).unwrap();
+            std::fs::write(d.join("u.cpp"), format!("import al;\n{use_more}{user}")).unwrap();
+            ok(&d, &[level, kind, "--precompile", "al.cppm", "-o", "al.pcm"]);
+            ok(&d, &[level, "-c", "al.pcm", "-o", "al.o"]);
+            if image {
+                let c = bmi::read(&std::fs::read(d.join("al.pcm")).unwrap()).unwrap();
+                assert!(c.section(bmi::SECTION_IMAGE).is_some(), "{level}");
+            }
+            if blank {
+                blank_source(&d, "al.pcm", "al.pcm");
+            }
+            ok(&d, &[level, kind, "-fmodule-file=al=al.pcm", "u.cpp", "al.o", "-o", "u"]);
+            run(&format!("{level} {kind} blank: {blank}"));
         }
     }
 }
@@ -2691,8 +2763,9 @@ fn kind2_declaration_image_fallback() {
 /// whose `sizeof` and `alignof` records are a word shorter and whose stored
 /// layouts of arrays and atomic types can be wrong (WP-5906), 284, whose
 /// enumerators that name their own enumeration can have a wrong value
-/// (WP-5944), and 285, the last one without the class heads that
-/// out-of-class member declarations repeat (WP-5691).
+/// (WP-5944), 285, the last one without the class heads that
+/// out-of-class member declarations repeat (WP-5691), and 293, whose
+/// `offsetof` can have rounded up the size of an array (WP-6345).
 #[test]
 fn kind2_older_image_replays_capsule() {
     use kiln_pp::bmi;
@@ -2700,7 +2773,7 @@ fn kind2_older_image_replays_capsule() {
     ok(&d, &["-fkiln-bmi-image", "--precompile", "im.cppm", "-o", "im.pcm"]);
     let mut c = bmi::read(&std::fs::read(d.join("im.pcm")).unwrap()).unwrap();
     let version = kiln_sema::MODULE_IMAGE_VERSION;
-    for older in [225, 231, 238, 242, 262, 263, 277, 283, 284, 285, version - 1] {
+    for older in [225, 231, 238, 242, 262, 263, 277, 283, 284, 285, 292, version - 1] {
         let image = c.sections.iter_mut().find(|s| s.tag == bmi::SECTION_IMAGE).unwrap();
         image.bytes[..4].copy_from_slice(&older.to_le_bytes());
         std::fs::write(d.join("older.pcm"), bmi::write(&c)).unwrap();
