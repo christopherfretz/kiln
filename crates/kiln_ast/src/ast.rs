@@ -2102,6 +2102,12 @@ impl Ast {
         self.static_init_record(d).map(|r| r.fact)
     }
 
+    /// The static-initialization fact on this declaration alone. Iterating
+    /// declarations with this lookup gives one row per recorded entity.
+    pub fn static_init_fact_on(&self, d: DeclId) -> Option<crate::static_init::StaticInitFact> {
+        self.static_init_records.get(d).map(|r| r.fact)
+    }
+
     /// The value of variable `d`'s constant initializer, as the evaluation
     /// behind its static-initialization fact gave it (§25.3). `None` when
     /// no fact is recorded, the variable is not constant-initialized, or it

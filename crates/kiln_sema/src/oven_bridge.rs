@@ -1809,33 +1809,54 @@ impl<'a, 'sm> Sema<'a, 'sm> {
     }
 
     /// Separates the finished TU's roots and retains its semantic side
-    /// tables for lazy query snapshots when the state is at rest.
+    /// tables, for lazy query snapshots when the state is at rest
+    /// ([`crate::FinishedSema::is_at_rest`]) and for the start-up facts
+    /// ([`crate::FinishedSema::record_static_init_facts`]); after a fatal
+    /// error nothing is retained.
     pub fn into_parts_with_state(mut self) -> (Ast, Oven, Option<crate::FinishedSema<'a, 'sm>>) {
+        let at_rest = self.end_unit();
+        let oven = self.finalize_parts();
+        if self.diags.has_fatal() {
+            return (self.ast, oven, None);
+        }
+        let empty = Ast::new(self.ast.symbols_arc(), kiln_ast::types::TypeContext::default());
+        let ast = std::mem::replace(&mut self.ast, empty);
+        (ast, oven, Some(crate::FinishedSema { sema: self, at_rest }))
+    }
+
+    /// The state after the last work at the end of the unit: ready for
+    /// ordinary lookups. Whether it is at rest.
+    pub(crate) fn end_unit(&mut self) -> bool {
         // The end-of-unit drain can substitute closures after the last
         // top-level declaration has closed. No parser claim remains open.
         self.end_top_level_closures();
         // Queries run as ordinary lookups after the end-of-unit drain.
         self.inst.at_end_of_tu = false;
+        // A snapshot leaves this flag out, so a query session never sees
+        // it. It is cleared so that the state kept says what is true of it.
         self.inst.stack.drain_phase = false;
-        let ready = self.snapshot_ready().is_ok();
-        let oven = self.finalize_parts();
-        if !ready {
-            return (self.ast, oven, None);
-        }
-        let empty = Ast::new(self.ast.symbols_arc(), kiln_ast::types::TypeContext::default());
-        let ast = std::mem::replace(&mut self.ast, empty);
-        (ast, oven, Some(crate::FinishedSema(self)))
+        self.snapshot_ready().is_ok()
+    }
+
+    /// The tables of the AST that are written once nothing is analysed any
+    /// more.
+    pub(crate) fn close_tables(&mut self) {
+        // The parser flushes the failures before it takes the parts, so at
+        // the end of a parse none is left. It stays for an evaluation after
+        // the parse (`FinishedSema::record_static_init_facts`), which can
+        // substitute.
+        self.flush_subst_failed();
+        self.ast.build_route_selection_keys();
     }
 
     fn finalize_parts(&mut self) -> Oven {
-        self.flush_subst_failed();
+        self.close_tables();
         let Some(mut oven) = self.oven.take() else {
             unreachable!("the Oven is out during an evaluation")
         };
         // The splice fast path's count goes to the Oven's report: the
         // evaluations it saved (spec/reflection.md §5).
         oven.note_splice_fast(self.splice_fast);
-        self.ast.build_route_selection_keys();
         *oven
     }
 }

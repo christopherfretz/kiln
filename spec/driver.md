@@ -2732,7 +2732,8 @@ spec/parse.md §2.6; `front_end.rs` test `token_table_of_two_files`).
 `-fkiln-static-init-facts`) records each static or thread variable's
 static-initialization fact at the end of the unit, read as
 `fe.ast.static_init_fact(d)` (spec/ast.md §25;
-`static_init_facts.rs` tests). `consulted_bytes` (default off; WP-3692;
+`static_init_facts.rs` tests; without the option, "Start-up facts of the
+parsed unit" below). `consulted_bytes` (default off; WP-3692;
 no command-line flag) attaches the shared `Arc<[u8]>` read buffer to
 each `Consulted::bytes` — byte-identical to the bytes read (no BOM
 stripping, no newline normalisation, replacements restored from the load
@@ -2763,7 +2764,7 @@ driver's environment (`Args::env`: the process's for the executable,
 | `KILN_VERIFY_HELD_VARS` | the held-variable check (`env::verify_held_vars`, read where the parser's options are made) | routed: `1` checks at the end of a unit without errors that every initialized block-scope variable is declared by a statement and that nothing names one that sema made and none declares; each fault is the error `drv_verify_held_vars` at the variable (spec/ast.md §5.1, WP-5619) |
 | `KILN_VERIFY_WRITTEN_REFS` | the written-reference range check (`env::verify_written_refs`, read where the parser's options are made) | routed: `1` turns the table on and makes every entry whose range breaks the range contract an error at the end of the unit (spec/ast.md §18.2.1, WP-3866); it turns the table on for a PCH producer too, so `tests/conformance/written_refs/pch-off.cpp`, whose premise is a producer without the table, fails under it (expected: no other test changes) |
 | `KILN_FN_NAMES_VERIFY` | the function-name span table's self-check (`env::fn_names_verify`, read where the parser's options are made) | routed: `1` turns the table on and makes a failed self-check an error (spec/ast.md §24.7) |
-| `KILN_STATIC_INIT_FACTS` | the static-initialization facts' self-check (`env::static_init_facts`, read where code generation's parser options are made) | routed: `1` turns `-fkiln-static-init-facts` on for a compile to code; the IR must not change (spec/ast.md §25.6) |
+| `KILN_STATIC_INIT_FACTS` | the static-initialization facts' self-check (`env::static_init_facts`, read where code generation's parser options are made) | routed: `1` turns `-fkiln-static-init-facts` on for a compile to code; the IR must not change, and the start order must be the one derived from the tree, else an error (spec/ast.md §25.6) |
 | `KILN_STATS_LOG` | the statistics log (`stats::log_path`) | routed; the entry writes no log either way |
 | `KILN_HOD_STRICT` | hod's failure handling (`hod::strict`) | routed; code generation only |
 | `KILN_PCH_SNAPSHOT_PASSES` | the PCH snapshot producer (`single_pass_blocker`) | routed; the producer never runs in the entry |
@@ -2929,7 +2930,9 @@ the caller none.
   `overlay_failures` is non-empty. `NotParsed` if and only if no parse
   started; a `NotParsed` report may carry a job fatal (the four routes
   listed under `NotParsed` above), so "a fatal record, hence cut short"
-  holds only once the unit was parsed.
+  holds only once the unit was parsed. One exception to (i) and (ii): the
+  fatal record that `ParsedUnit::static_init_facts` itself can give
+  (below) comes after the parse, whose unit stays `Complete`.
 
 `FrontEndReport::into_value(self) -> Result<R, Withheld>` gives the value
 of a `Complete` unit, else `Withheld::CutShort(CutShort)` or
@@ -3023,6 +3026,47 @@ an existing directory, it returns `Err(FrontEndError::WorkingDirectory { .. })`
 as `run_front_end` does (WP-3699; `std_config_bad_working_directory_is_an_error`).
 `Args::complex_promoted()` is `-fcomplex-arithmetic=promoted`
 as the parser options take it.
+
+#### Start-up facts of the parsed unit (WP-5687)
+
+`front_end::run_front_end_unit(argv0, command_line, options, f)` is
+`run_front_end` with a closure that takes the unit itself:
+`f: FnOnce(ParsedUnit<'_, '_>) -> R + Send`. The same job, options,
+report and errors; `run_front_end` calls it with
+`|unit| f(&unit.front_end())`.
+
+- `ParsedUnit::front_end(&self)` is the view `run_front_end` gives.
+- `ParsedUnit::static_init_facts(&mut self)` decides how every variable of
+  static or thread storage duration is initialized and destroyed and in
+  which order those that need code start, or says why the unit has no such
+  answer (spec/ast.md §25.7: the answer, its limits, the refusals). It
+  needs no option set before the parse; with `static_init_facts` on it
+  evaluates nothing again. Without the option the call's `late` is a
+  superset of the option's; equal on every other field (spec/ast.md
+  §25.7).
+
+**The unit after the call.** The call can be repeated, with the same answer
+or refusal; the second one evaluates nothing. The unit stays readable
+through a new view, with its evaluator, its diagnostics and query sessions
+(`designator_lookup`); a view kept across the call does not compile. The
+first call without the option adds to the unit:
+
+- constants in the table of values (`Ast::consts`);
+- the static-initialization facts and evaluated values of variables, which
+  a dump of the tree then shows;
+- implicit special members nothing had asked for, a destructor for
+  example, with what their definition needs.
+
+So a closure that digests the whole tree does it on one side of the call
+only.
+
+The call adds at most one diagnostic, the fatal `sema_stack_exhausted` (too
+little native stack), through the job's engine: it stands after the last
+record of the parse, in the closure's view (`FrontEnd::diags`) and in
+`FrontEndReport::diagnostics`. The answer is then `Err(Errors)`, `fatal` is
+true, no query session can be opened, and `unit_end`, which is about the
+parse, stays `Complete`. The memory report of `-fkiln-memory-report`
+includes what the call allocated.
 
 #### Preprocessing library entry (WP-5469)
 
