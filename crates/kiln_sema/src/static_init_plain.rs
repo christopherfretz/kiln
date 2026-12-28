@@ -62,11 +62,27 @@ const OVERFLOW: Answer = Err(Why::Not(NotPlain::Overflow));
 #[derive(Default)]
 pub(crate) struct PlainMemo {
     done: FxHashMap<DeclId, Answer>,
+    /// By initializer holder, the declaration whose location the mark uses.
+    late: FxHashMap<DeclId, bool>,
     /// The variables whose walk has begun: a read of one without an answer
     /// is a cycle.
     begun: FxHashSet<DeclId>,
     /// The constants the running walk read that have no answer yet.
     needs: Vec<DeclId>,
+}
+
+impl PlainMemo {
+    /// A read can ask for the mark before the variable's own fact is
+    /// recorded. Both use the same initializer and points of instantiation
+    /// during this pass. Walk the computed constants just once per holder.
+    pub(crate) fn decided_late(
+        &mut self,
+        sema: &mut Sema<'_, '_>,
+        holder: DeclId,
+        e: ExprId,
+    ) -> bool {
+        *self.late.entry(holder).or_insert_with(|| sema.decided_late(holder, e))
+    }
 }
 
 impl Sema<'_, '_> {
@@ -162,7 +178,7 @@ impl Sema<'_, '_> {
                 _ => OTHER,
             };
         };
-        if self.expr_is_value_dependent(e) || self.decided_late(holder, e) {
+        if self.expr_is_value_dependent(e) || memo.decided_late(self, holder, e) {
             return OTHER;
         }
         if self.ast.exprs.get(e).kind() == ExprKind::LambdaExpr {
