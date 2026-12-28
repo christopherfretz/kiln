@@ -202,6 +202,9 @@ pub(crate) struct RunState {
     /// are not usable in constant expressions are read; results are not
     /// memoized.
     pub lax: bool,
+    /// A runtime expression may still be optimized after inlining
+    /// ([`crate::Oven::fold_runtime_rvalue`]).
+    pub defer_constant_p: bool,
     /// A fold (clang `EM_ConstantFold`: [`crate::Oven::try_fold`],
     /// [`crate::Oven::fold_rvalue`], `__builtin_constant_p`): `0` = off,
     /// `1` = outer fold (`Op::Cce` continues and sets `NON_CONSTANT_OP`),
@@ -2753,10 +2756,7 @@ impl Oven {
                 let past = raw != 0
                     && !p.is_fn()
                     && self.types.size(ty) != 0
-                    && self
-                        .mem
-                        .alloc_of(p)
-                        .is_ok_and(|a| p.past || u64::from(p.off) >= u64::from(a.size));
+                    && self.reference_past_end(b, p);
                 if past {
                     if aux == 0 {
                         fail!(Fault::Mem { f: MemFault::PastEnd, ak: ak::READ, ty, p: raw });
@@ -2963,10 +2963,16 @@ impl Oven {
                     // constant context: a lax fold (`EvaluateAsInt`)
                     // of a non-constant argument fails rather than
                     // folding to 0, unless the argument has side effects
-                    // (aux 4: `Arg->HasSideEffects`, any call); a C static
-                    // initializer's fold is a constant context
-                    // ([`crate::Oven::set_fold_c_static`]).
-                    Ok(false) if aux & 6 == 2 && self.run.lax && !self.run.const_context => {
+                    // (aux 4). For runtime expressions leave that decision
+                    // to codegen: it knows which operands are evaluated and
+                    // which calls are pure. A C static initializer's fold
+                    // is a constant context ([`crate::Oven::set_fold_c_static`]).
+                    Ok(false)
+                        if aux & 2 != 0
+                            && self.run.lax
+                            && !self.run.const_context
+                            && (aux & 4 == 0 || self.run.defer_constant_p) =>
+                    {
                         if !self.fold_c_static {
                             fail!(Fault::Invalid);
                         }
@@ -3226,6 +3232,10 @@ impl Oven {
             // A sentinel names the whole object (`DEL_FREE` of an array).
             (ty, 1)
         } else if aux & 1 != 0 {
+            debug_assert!(
+                !matches!(self.types.kind(ty), TyKind::Array { .. }),
+                "a heap array's destruction is registered for its innermost elements"
+            );
             let p = Ptr::decode(raw);
             let n = match self.mem.alloc_of(p) {
                 Ok(a) => u64::from(a.size) / self.types.size(ty).max(1),
@@ -4256,13 +4266,34 @@ impl Oven {
 
     /// A pointer into a variable that is an array of unknown bound here.
     pub(crate) fn is_unsized_array(&self, ast: &kiln_ast::Ast, raw: u64) -> bool {
-        self.alloc_any(Ptr::decode(raw)).is_some_and(|a| {
-            self.types.kind(a.ty) == TyKind::Opaque
-                && matches!(
-                    ast.types.canonical_view(self.types.info(a.ty).q),
-                    kiln_ast::types::TypeView::IncompleteArray(_)
-                )
-        })
+        self.alloc_any(Ptr::decode(raw)).is_some_and(|a| self.is_unbounded_array_type(ast, a.ty))
+    }
+
+    fn is_unbounded_array_type(&self, ast: &kiln_ast::Ast, ty: OTy) -> bool {
+        self.types.kind(ty) == TyKind::Opaque
+            && matches!(
+                ast.types.canonical_view(self.types.info(ty).q),
+                kiln_ast::types::TypeView::IncompleteArray(_)
+            )
+    }
+
+    /// An inner end is known even when the outer array has no bound.
+    fn reference_past_end(&mut self, b: &mut dyn SemaBridge, p: Ptr) -> bool {
+        let Ok(a) = self.mem.alloc_of(p) else { return false };
+        if p.past {
+            return true;
+        }
+        if !self.is_unbounded_array_type(b.ast(), a.ty) {
+            return p.off >= a.size;
+        }
+        // A definition without an initializer can complete the array
+        // without replacing the storage of its first declaration.
+        let (Origin::External(d) | Origin::Global(d)) = a.origin else { return false };
+        let ast = b.ast();
+        let Some(q) = ast.decls.get(ast.latest(d)).ty() else { return false };
+        let latest = self.types.intern(b, q);
+        !self.is_unbounded_array_type(b.ast(), latest)
+            && u64::from(p.off) >= self.types.size(latest)
     }
 
     /// One past the end of a complete object.
@@ -5423,16 +5454,14 @@ impl Oven {
         }
         if self.types.info(ty).has_union {
             let (so, dof) = (u64::from(Ptr::decode(src).off), u64::from(Ptr::decode(dst).off));
-            let (a, z) = self.types.info(ty).upos;
-            for i in a..z {
-                let (o, ut) = self.types.union_pos[i as usize];
+            self.types.unions(ty).each(|o, ut| {
                 let sk = Ptr::union_key(src, so + o, ut);
                 let v = self.mem.unions.get(&sk).copied();
                 self.mem.union_put(Ptr::union_key(dst, dof + o, ut), v);
                 if let Some(&m) = self.mem.union_alts.get(&sk) {
                     self.mem.union_alts_put(Ptr::union_key(dst, dof + o, ut), Some(m));
                 }
-            }
+            });
         }
         Ok(())
     }
@@ -5452,7 +5481,7 @@ impl Oven {
         let so = u64::from(Ptr::decode(src).off);
         // The member ranges of the unions that are alive with a member
         // (active or ended): a destroyed union has no entry.
-        let mut pos = self.types.union_pos[info.upos.0 as usize..info.upos.1 as usize].to_vec();
+        let mut pos: Vec<(u64, OTy)> = self.types.unions(ty).iter().collect();
         if matches!(info.kind, TyKind::Record { union: true, .. }) {
             pos.push((0, ty));
         }
@@ -5627,11 +5656,9 @@ impl Oven {
             TyKind::Record { union, first, count, .. } => {
                 if union {
                     // Clear stale entries of nested unions first.
-                    let (a, z) = self.types.info(t).upos;
-                    for i in a..z {
-                        let (o, ut) = self.types.union_pos[i as usize];
+                    self.types.unions(t).each(|o, ut| {
                         self.mem.union_put(Ptr::union_key(raw, off + o, ut), None);
-                    }
+                    });
                     if count == 0 {
                         return;
                     }
@@ -6306,11 +6333,9 @@ impl Oven {
             // with their lifetimes.
             if self.types.info(ty).has_union {
                 let off = u64::from(Ptr::decode(raw).off);
-                let (a0, z) = self.types.info(ty).upos;
-                for i in a0..z {
-                    let (o, ut) = self.types.union_pos[i as usize];
+                self.types.unions(ty).each(|o, ut| {
                     self.mem.union_put(Ptr::union_key(raw, off + o, ut), None);
-                }
+                });
             }
         }
         Ok(())
@@ -6414,7 +6439,7 @@ impl Oven {
             return false;
         }
         let mut us: Vec<(u64, u64)> =
-            self.types.unions(ty).iter().map(|&(o, u)| (o, o + self.types.size(u))).collect();
+            self.types.unions(ty).iter().map(|(o, u)| (o, o + self.types.size(u))).collect();
         us.sort_unstable();
         let off = u64::from(Ptr::decode(raw).off);
         let live = |a: u64, b: u64| {
@@ -6510,11 +6535,9 @@ impl Oven {
         if size > 0 && abs % crate::mem::GRAN == 0 && size.is_multiple_of(crate::mem::GRAN) {
             sp.set_ptr(abs, size, false);
         }
-        let (a0, z) = self.types.info(uty).upos;
-        for i in a0..z {
-            let (o, ut) = self.types.union_pos[i as usize];
+        self.types.unions(uty).each(|o, ut| {
             self.mem.union_put(Ptr::union_key(raw, off + o, ut), None);
-        }
+        });
         self.mem.union_put(Ptr::union_key(raw, off, uty), Some(idx));
     }
 

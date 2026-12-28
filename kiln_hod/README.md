@@ -47,7 +47,9 @@ empty). `--report <file>` writes one line per job. Each file runs with and witho
 under an address-space cap (`--mem-limit <MiB>`, default 3072 plus
 kiln's stack reservation; `0` none) with at most 8 workers by default
 (`-j N`): some stress files make a runaway `-g` compile (a pre-existing
-frontend cost, not the back end's), which then fails alone. `KILN_HOD_BRIDGE=0`
+frontend cost, not the back end's), which then fails alone. The time limit
+is 600 s; what the `DIFF`, `SLOW` and `LIMIT` lines say is in
+`spec/driver.md` ("The `kiln_hod` workspace"). `KILN_HOD_BRIDGE=0`
 turns the bridge off, `KILN_HOD_BRIDGE_DEBUG=0` keeps `-g` modules on the
 text path, `KILN_HOD_DUAL=1` compares objects in process, and
 `KILN_HOD_BRIDGE_LOG=<file>` logs each module's route.

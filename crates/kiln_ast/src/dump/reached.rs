@@ -31,6 +31,14 @@ pub trait Late {
     fn loc(&mut self, l: Loc) -> bool;
     /// The same for a declaration of an entity.
     fn decl(&mut self, d: DeclId) -> bool;
+    /// The same for a constant computed while `d` was instantiated of which
+    /// the result keeps the value only: an enumerator, an array bound, a
+    /// template argument, `noexcept` and the like. The walk itself does not
+    /// see it, so it is late for whoever does not follow it.
+    fn computed(&mut self, d: DeclId) -> bool {
+        let _ = d;
+        true
+    }
 }
 
 /// Whether the evaluation of variable `var`'s initializer `init` can reach
@@ -50,6 +58,15 @@ pub fn reaches_late(
     budget: u32,
     late: &mut dyn Late,
 ) -> bool {
+    walk(ast, Some(var), init, budget, late)
+}
+
+/// [`reaches_late`] for the constant expression `e` alone.
+pub fn constant_reaches_late(ast: &Ast, e: ExprId, budget: u32, late: &mut dyn Late) -> bool {
+    walk(ast, None, e, budget, late)
+}
+
+fn walk(ast: &Ast, var: Option<DeclId>, init: ExprId, budget: u32, late: &mut dyn Late) -> bool {
     let opts = DumpOptions { all_files: true, implicit: true, ..DumpOptions::default() };
     let mut w = Walk {
         ast,
@@ -57,13 +74,15 @@ pub fn reaches_late(
         late,
         todo: vec![Node::Expr(init)],
         decls: FxHashSet::default(),
+        named: false,
+        named_decls: FxHashSet::default(),
         objects: FxHashSet::default(),
         exprs: FxHashSet::default(),
         values: FxHashSet::default(),
         virtual_call: false,
         virtuals: Vec::new(),
     };
-    if w.template_args(var) {
+    if var.is_some_and(|v| w.template_args(v) || w.computed(v)) {
         return true;
     }
     let mut left = budget;
@@ -88,6 +107,12 @@ struct Walk<'a, 'l> {
     late: &'l mut dyn Late,
     todo: Vec<Node>,
     decls: FxHashSet<DeclId>,
+    /// What a template argument or the operand of a type trait names is
+    /// followed. The constants computed for a class or enumeration do not
+    /// count then: one that matters here was computed for the entity itself.
+    named: bool,
+    /// The classes and enumerations reached only so.
+    named_decls: FxHashSet<DeclId>,
     /// The classes whose destructors are followed.
     objects: FxHashSet<DeclId>,
     exprs: FxHashSet<ExprId>,
@@ -311,7 +336,8 @@ impl Walk<'_, '_> {
                 exprs.trait_type_arg(e).is_some_and(|t| self.ty(t))
             }
             ExprKind::TypeTraitExpr => {
-                ast.lists.iter::<QualType>(exprs.type_trait_args(e)).any(|t| self.ty(t))
+                let mut args = ast.lists.iter::<QualType>(exprs.type_trait_args(e));
+                self.naming(|w| args.any(|t| w.ty(t)))
             }
             ExprKind::ArrayTypeTraitExpr => self.ty(exprs.array_trait_type(e)),
             ExprKind::OffsetOfExpr => exprs.offsetof_designator(e).is_none_or(|(t, path)| {
@@ -588,15 +614,25 @@ impl Walk<'_, '_> {
     fn decl(&mut self, d: DeclId) -> bool {
         let ast = self.ast;
         let first = ast.first(d);
-        if !self.decls.insert(first) {
+        let named = self.named
+            && matches!(
+                ast.decls.get(first).kind(),
+                DeclKind::CXXRecord | DeclKind::ClassTemplateSpecialization | DeclKind::Enum
+            );
+        let new = if named {
+            !self.decls.contains(&first) && self.named_decls.insert(first)
+        } else {
+            self.decls.insert(first)
+        };
+        if !new {
             return false;
         }
-        if self.late.decl(first) || self.template_args(first) {
+        if self.late.decl(first) || self.template_args(first) || !named && self.computed(first) {
             return true;
         }
-        // The class a member belongs to.
+        // The class a member belongs to, the enumeration of an enumerator.
         if let Some(c) = ast.decls.get(first).ctx()
-            && ast.decls.record(c).is_some()
+            && (ast.decls.record(c).is_some() || ast.decls.get(c).kind() == DeclKind::Enum)
             && self.decl(c)
         {
             return true;
@@ -674,6 +710,22 @@ impl Walk<'_, '_> {
         }
     }
 
+    /// Whether a constant computed while `d` was instantiated is late.
+    fn computed(&mut self, d: DeclId) -> bool {
+        let first = self.ast.first(d);
+        let made =
+            self.ast.spec_info(first).is_some() || self.ast.member_spec_info(first).is_some();
+        made && self.late.computed(first)
+    }
+
+    /// `f`, which follows what is only named.
+    fn naming(&mut self, f: impl FnOnce(&mut Self) -> bool) -> bool {
+        let outer = std::mem::replace(&mut self.named, true);
+        let late = f(self);
+        self.named = outer;
+        late
+    }
+
     /// The classes that the template arguments of `d`, and of the
     /// specializations it is declared in, name.
     fn template_args(&mut self, d: DeclId) -> bool {
@@ -681,7 +733,7 @@ impl Walk<'_, '_> {
         let mut at = Some(d);
         while let Some(x) = at {
             if let Some((_, i)) = ast.spec_info(ast.first(x))
-                && ast.types.args(i.args).iter().any(|&a| self.arg(a))
+                && self.naming(|w| ast.types.args(i.args).iter().any(|&a| w.arg(a)))
             {
                 return true;
             }

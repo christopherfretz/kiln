@@ -147,7 +147,7 @@ spec-miss  65:48 spec=<deduction guide for SF>@65:62 frame=discarded-no-key
 61:32-61:39  type  'missing' -> (dependent) q=61:29 in=sf_np@61:58 dep-lookup=type-member
 63:20-63:21  nns  'n' -> n@17:11 in=sf_np_@63:5 routes=ord(::->n@17:11)
 63:23-63:24  type  'S' -> n::S@17:22 q=63:20 in=sf_np_@63:5 routes=qual(n@17:11->n::S@17:22)
-63:14-63:19  expr  'sf_np' -> sf_np<n::S>@62:24 found=sf_np@62:24 in=sf_np_@63:5 adl-ns= routes=ord(::->sf_np@62:24)
+63:14-63:19  expr  'sf_np' -> sf_np<n::S>@62:24 found=sf_np@62:24 in=sf_np_@63:5 adl-ns= routes=ord(::->sf_np@62:24) cand=ord(sf_np@61:58,sf_np@62:24)+adl()
 64:32-64:33  type  'T' -> T@64:17 in=SF::t@64:34
 64:40-64:41  type  'T' -> T@64:17 in=(anonymous)@64:41
 65:45-65:46  nns  'T' -> T@65:17 in=<deduction guide for SF>@65:62

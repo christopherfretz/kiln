@@ -245,3 +245,32 @@ fn namespace_view_refuses_edits_after_a_declaration_image_import() {
         assert!(result.value.is_some(), "the consumer did not parse");
     }
 }
+
+/// WP-6501: a block-scope using-declaration of a function template keeps its
+/// targets in an instantiation when the importer builds the module from its
+/// declaration image as when it replays it: the debug information names both
+/// entities the function's using-declarations introduce.
+#[test]
+fn image_instantiates_block_using_with_targets() {
+    let d = scratch("block");
+    std::fs::write(
+        d.join("b.cppm"),
+        "export module b;\n\
+         namespace n { int g(int) { return 1; } struct K { int v = 4; }; }\n\
+         export template <class T> int f(T t) { using n::g; using n::K; K k; return g(t) + k.v; }\n",
+    )
+    .unwrap();
+    std::fs::write(d.join("u.cpp"), "import b;\nint use() { return f(1); }\n").unwrap();
+    for level in ["-fclang-compat=22", "-fclang-compat=19"] {
+        ok(&d, &[level, "-fkiln-bmi-image", "--precompile", "b.cppm", "-o", "b.pcm"]);
+        for (mode, image) in [("-fkiln-bmi-image", true), ("-fno-kiln-bmi-image", false)] {
+            let args =
+                [level, "-v", mode, "-g", "-S", "-emit-llvm", "-fmodule-file=b=b.pcm", "u.cpp"];
+            let v = ok(&d, &[&args[..], &["-o", "u.ll"]].concat());
+            let from_image = "note: imported 'b' from its declaration image";
+            assert_eq!(v.lines().any(|l| l == from_image), image, "{level} {mode}:\n{v}");
+            let ir = std::fs::read_to_string(d.join("u.ll")).unwrap();
+            assert_eq!(ir.matches("!DIImportedEntity(").count(), 2, "{level} {mode}:\n{ir}");
+        }
+    }
+}

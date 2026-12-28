@@ -1,0 +1,158 @@
+11:46-11:47  type  'T' -> T@11:17 in=Box::type@11:39
+25:9-25:14  type  'Other' -> Other@24:8 in=(anonymous)@25:14 routes=ord(::->Other@24:8)
+32:29-32:30  type  'T' -> T@32:17 in=C@32:27
+32:46-32:47  nns  'T' -> T@32:17 in=C@32:27
+32:49-32:56  nns  'missing' -> (dependent) q=32:46 in=C@32:27 dep-lookup=type-member
+32:49-32:56  nns  'missing' -> (unresolved) key=partial:C@32:27<X, void> naming=X@14:8 failed
+32:58-32:62  type  'type' -> (dependent) q=32:49 in=C@32:27 dep-lookup=type-member
+32:32-32:36  template  'Void' -> Void@10:27 in=C@32:27 routes=ord(::->Void@10:27)
+32:27-32:28  spec-target  'C' -> C@31:41 in=C@32:27
+35:37-35:38  type  'T' -> T@35:17 in=V@35:35
+35:54-35:55  nns  'T' -> T@35:17 in=V@35:35
+35:57-35:64  nns  'missing' -> (dependent) q=35:54 in=V@35:35 dep-lookup=type-member
+35:57-35:64  nns  'missing' -> (unresolved) key=partial:V@35:35<X, void> naming=X@14:8 failed
+35:66-35:70  type  'type' -> (dependent) q=35:57 in=V@35:35 dep-lookup=type-member
+35:40-35:44  template  'Void' -> Void@10:27 in=V@35:35 routes=ord(::->Void@10:27)
+35:35-35:36  spec-target  'V' -> V@34:49 in=V@35:35
+38:41-38:42  type  'T' -> T@38:17 in=Value@38:35
+38:58-38:59  nns  'T' -> T@38:17 in=Value@38:35
+38:61-38:68  nns  'missing' -> (dependent) q=38:58 in=Value@38:35 dep-lookup=type-member
+38:61-38:68  nns  'missing' -> (unresolved) key=partial:Value@38:35<X, void> naming=X@14:8 failed
+38:70-38:75  expr  'value' -> (dependent) q=38:61 in=Value@38:35 dep-lookup=type-member
+38:44-38:48  template  'Void' -> Void@10:27 in=Value@38:35 routes=ord(::->Void@10:27)
+38:35-38:40  spec-target  'Value' -> Value@37:49 in=Value@38:35
+41:43-41:44  type  'T' -> T@41:17 in=Operand@41:35
+41:67-41:71  expr  'miss' -> (dependent) in=Operand@41:35 held def=0+adl
+41:67-41:71  expr  'miss' -> (unresolved) key=partial:Operand@41:35<X, void> how=adl adl-ns=:: adl-cls=X@14:8 adl-bring=::<-X@14:8 routes=none failed
+41:72-41:73  type  'T' -> T@41:17 in=Operand@41:35
+41:55-41:57  nns  'Is' -> Is@12:27 in=Operand@41:35 routes=ord(::->Is@12:27)
+41:80-41:84  type  'type' -> (dependent) q=41:55 in=Operand@41:35 dep-lookup=type-member
+41:35-41:42  spec-target  'Operand' -> Operand@40:49 in=Operand@41:35
+43:27-43:28  type  'T' -> T@43:17 in=(anonymous)@43:28
+43:55-43:56  nns  'T' -> T@43:17 in=f@43:25
+43:58-43:65  type  'missing' -> (dependent) q=43:55 in=f@43:25 dep-lookup=type-member
+43:58-43:65  type  'missing' -> (unresolved) key=deduce:f(type-parameter-0-0) -> typename Box<typename type-parameter-0-0::missing>::type template<type-parameter-0-0><X>#signature/e0 naming=X@14:8 failed
+43:42-43:45  nns  'Box' -> Box@11:27 in=f@43:25 routes=ord(::->Box@11:27)
+43:68-43:72  type  'type' -> (dependent) q=43:42 in=f@43:25 dep-lookup=type-member
+48:22-48:23  type  'T' -> T@47:17 in=Apply@48:16
+48:39-48:40  nns  'T' -> T@47:17 in=Apply@48:16
+48:42-48:49  nns  'missing' -> (dependent) q=48:39 in=Apply@48:16 dep-lookup=type-member
+48:42-48:49  nns  'missing' -> (unresolved) key=partial:Apply@48:16<X, void> naming=X@14:8 failed
+48:70-48:71  type  'T' -> T@47:17 in=Apply@48:16
+48:66-48:69  template  'Box' -> Box@11:27 in=Apply@48:16 routes=ord(::->Box@11:27)
+48:60-48:65  template  'apply' -> (dependent) q=48:42 in=Apply@48:16 dep-lookup=type-member
+48:25-48:29  template  'Void' -> Void@10:27 in=Apply@48:16 routes=ord(::->Void@10:27)
+48:16-48:21  spec-target  'Apply' -> Apply@46:49 in=Apply@48:16
+52:23-52:24  type  'T' -> T@51:17 in=Beside@52:16
+52:47-52:51  expr  'miss' -> (dependent) in=Beside@52:16 held def=0+adl
+52:47-52:51  expr  'miss' -> (unresolved) key=partial:Beside@52:16<X, void> how=adl adl-ns=:: adl-cls=X@14:8 adl-bring=::<-X@14:8 routes=none failed
+52:52-52:53  type  'T' -> T@51:17 in=Beside@52:16
+52:59-52:62  expr  'hit' -> (dependent) in=Beside@52:16 held def=1+adl
+52:59-52:62  expr  'hit' def=hit@25:5
+52:63-52:64  type  'T' -> T@51:17 in=Beside@52:16
+52:57-52:58  operator  '+' -> (dependent) in=Beside@52:16 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
+52:35-52:37  nns  'Is' -> Is@12:27 in=Beside@52:16 routes=ord(::->Is@12:27)
+52:71-52:75  type  'type' -> (dependent) q=52:35 in=Beside@52:16 dep-lookup=type-member
+52:16-52:22  spec-target  'Beside' -> Beside@50:49 in=Beside@52:16
+59:17-59:18  type  'X' -> X@14:8 in=static_assert@59:1 routes=ord(::->X@14:8)
+59:15-59:16  nns  'C' -> C@31:41 in=static_assert@59:1 routes=ord(::->C@31:41)
+59:21-59:22  expr  'v' -> C<X>::v@31:67 q=59:15 in=static_assert@59:1
+59:26-59:31  expr  'given' -> given@57:16 in=static_assert@59:1 routes=ord(::->given@57:16)
+60:17-60:18  type  'X' -> X@14:8 in=static_assert@60:1 routes=ord(::->X@14:8)
+60:15-60:16  expr  'V' -> V@34:49 found=V@34:49 in=static_assert@60:1 routes=ord(::->V@34:49)
+60:23-60:28  expr  'given' -> given@57:16 in=static_assert@60:1 routes=ord(::->given@57:16)
+61:21-61:22  type  'X' -> X@14:8 in=static_assert@61:1 routes=ord(::->X@14:8)
+61:15-61:20  expr  'Value' -> Value@37:49 found=Value@37:49 in=static_assert@61:1 routes=ord(::->Value@37:49)
+61:27-61:32  expr  'given' -> given@57:16 in=static_assert@61:1 routes=ord(::->given@57:16)
+62:23-62:24  type  'X' -> X@14:8 in=static_assert@62:1 routes=ord(::->X@14:8)
+62:15-62:22  expr  'Operand' -> Operand@40:49 found=Operand@40:49 in=static_assert@62:1 routes=ord(::->Operand@40:49)
+62:29-62:34  expr  'given' -> given@57:16 in=static_assert@62:1 routes=ord(::->given@57:16)
+63:34-63:35  expr  'f' -> f@44:6 in=static_assert@63:1 how=both adl-ns=:: adl-cls=X@14:8 adl-bring=::<-X@14:8 routes=ord(::->f@44:6),adl-ns(::->f@44:6) cand=ord(f@43:25,f@44:6)+adl(f@43:25,f@44:6)
+63:36-63:37  type  'X' -> X@14:8 in=static_assert@63:1 routes=ord(::->X@14:8)
+63:52-63:57  expr  'given' -> given@57:16 in=static_assert@63:1 routes=ord(::->given@57:16)
+64:21-64:22  type  'X' -> X@14:8 in=static_assert@64:1 routes=ord(::->X@14:8)
+64:15-64:20  expr  'Apply' -> Apply@46:49 found=Apply@46:49 in=static_assert@64:1 routes=ord(::->Apply@46:49)
+64:27-64:32  expr  'given' -> given@57:16 in=static_assert@64:1 routes=ord(::->given@57:16)
+65:22-65:23  type  'X' -> X@14:8 in=static_assert@65:1 routes=ord(::->X@14:8)
+65:15-65:21  expr  'Beside' -> Beside@50:49 found=Beside@50:49 in=static_assert@65:1 routes=ord(::->Beside@50:49)
+65:28-65:33  expr  'given' -> given@57:16 in=static_assert@65:1 routes=ord(::->given@57:16)
+keys  key=deduce:f(type-parameter-0-0) -> typename Box<typename type-parameter-0-0::missing>::type template<type-parameter-0-0><X>#signature/e0 rows=1 unaccounted=1 failed cert=0
+keys  key=deduce:f(type-parameter-0-0) -> typename Box<typename type-parameter-0-0::missing>::type template<type-parameter-0-0><X>#signature/e0 skipped=1 unrecorded=0 text-only=1 through=0
+keys  key=deduce:f(type-parameter-0-0) -> typename Box<typename type-parameter-0-0::missing>::type template<type-parameter-0-0><X>#signature/e0 skipped-reason=unknown:1
+keys  key=deduce:f(type-parameter-0-0) -> typename Box<typename type-parameter-0-0::missing>::type template<type-parameter-0-0><X>#signature/e0 skipped-at=43:68 reason=unknown
+keys  key=deduce:f(type-parameter-0-0) -> typename Box<typename type-parameter-0-0::missing>::type template<type-parameter-0-0><X>#signature/e0 fail=sema_typename_nested_not_found at=43:58
+keys  key=deduce:f(type-parameter-0-0) -> typename Box<typename type-parameter-0-0::missing>::type template<type-parameter-0-0><X>#signature/e0 place=written:expr@63:34
+keys  key=deduce:f(type-parameter-0-0) -> typename Box<typename type-parameter-0-0::missing>::type template<type-parameter-0-0><X>#signature/e0 discarded-only=candidate:f(type-parameter-0-0) -> typename Box<typename type-parameter-0-0::missing>::type template<type-parameter-0-0>@43:25 for=written:expr@63:34@63:34
+keys  key=partial:Apply@48:16<X, void> rows=1 unaccounted=1 failed cert=0
+keys  key=partial:Apply@48:16<X, void> skipped=1 unrecorded=0 text-only=1 through=0
+keys  key=partial:Apply@48:16<X, void> skipped-reason=unknown:1
+keys  key=partial:Apply@48:16<X, void> skipped-at=48:60 reason=unknown
+keys  key=partial:Apply@48:16<X, void> fail=sema_no_member at=48:42
+keys  key=partial:Apply@48:16<X, void> not-reached=after-failure at=48:60
+keys  key=partial:Apply@48:16<X, void> place=written:expr@64:15
+keys  key=partial:Apply@48:16<X, void> root[0]=X
+keys  key=partial:Apply@48:16<X, void> root[1]=failed
+keys  key=partial:Beside@52:16<X, void> rows=1 unaccounted=2 failed behind-failure=1 cert=0
+keys  key=partial:Beside@52:16<X, void> skipped=2 unrecorded=0 text-only=1 through=0
+keys  key=partial:Beside@52:16<X, void> skipped-reason=unknown:2
+keys  key=partial:Beside@52:16<X, void> skipped-at=52:57 reason=needs-failed-operand
+keys  key=partial:Beside@52:16<X, void> skipped-at=52:59 reason=unknown
+keys  key=partial:Beside@52:16<X, void> skipped-at=52:71 reason=unknown
+keys  key=partial:Beside@52:16<X, void> fail=sema_undeclared_var_use at=52:47
+keys  key=partial:Beside@52:16<X, void> not-reached=after-failure at=52:59
+keys  key=partial:Beside@52:16<X, void> not-reached=after-failure at=52:57
+keys  key=partial:Beside@52:16<X, void> not-reached=after-failure at=52:71
+keys  key=partial:Beside@52:16<X, void> place=written:expr@65:15
+keys  key=partial:Beside@52:16<X, void> root[0]=X
+keys  key=partial:Beside@52:16<X, void> root[1]=failed
+keys  key=partial:C@32:27<X, void> rows=1 unaccounted=1 failed cert=0
+keys  key=partial:C@32:27<X, void> skipped=1 unrecorded=0 text-only=1 through=0
+keys  key=partial:C@32:27<X, void> skipped-reason=unknown:1
+keys  key=partial:C@32:27<X, void> skipped-at=32:58 reason=unknown
+keys  key=partial:C@32:27<X, void> fail=sema_no_member at=32:49
+keys  key=partial:C@32:27<X, void> not-reached=after-failure at=32:58
+keys  key=partial:C@32:27<X, void> place=written:nns@59:15
+keys  key=partial:C@32:27<X, void> place=unplaced reason=unrecorded-selection
+keys  key=partial:C@32:27<X, void> root[0]=X
+keys  key=partial:C@32:27<X, void> root[1]=failed
+keys  key=partial:Operand@41:35<X, void> rows=1 unaccounted=1 failed cert=0
+keys  key=partial:Operand@41:35<X, void> skipped=1 unrecorded=0 text-only=1 through=0
+keys  key=partial:Operand@41:35<X, void> skipped-reason=unknown:1
+keys  key=partial:Operand@41:35<X, void> skipped-at=41:80 reason=unknown
+keys  key=partial:Operand@41:35<X, void> fail=sema_undeclared_var_use at=41:67
+keys  key=partial:Operand@41:35<X, void> not-reached=after-failure at=41:80
+keys  key=partial:Operand@41:35<X, void> place=written:expr@62:15
+keys  key=partial:Operand@41:35<X, void> root[0]=X
+keys  key=partial:Operand@41:35<X, void> root[1]=failed
+keys  key=partial:V@35:35<X, void> rows=1 unaccounted=1 failed cert=0
+keys  key=partial:V@35:35<X, void> skipped=1 unrecorded=0 text-only=1 through=0
+keys  key=partial:V@35:35<X, void> skipped-reason=unknown:1
+keys  key=partial:V@35:35<X, void> skipped-at=35:66 reason=unknown
+keys  key=partial:V@35:35<X, void> fail=sema_no_member at=35:57
+keys  key=partial:V@35:35<X, void> not-reached=after-failure at=35:66
+keys  key=partial:V@35:35<X, void> place=written:expr@60:15
+keys  key=partial:V@35:35<X, void> root[0]=X
+keys  key=partial:V@35:35<X, void> root[1]=failed
+keys  key=partial:Value@38:35<X, void> rows=1 unaccounted=1 failed cert=0
+keys  key=partial:Value@38:35<X, void> skipped=1 unrecorded=0 text-only=1 through=0
+keys  key=partial:Value@38:35<X, void> skipped-reason=unknown:1
+keys  key=partial:Value@38:35<X, void> skipped-at=38:70 reason=unknown
+keys  key=partial:Value@38:35<X, void> fail=sema_no_member at=38:61
+keys  key=partial:Value@38:35<X, void> not-reached=after-failure at=38:70
+keys  key=partial:Value@38:35<X, void> place=written:expr@61:15
+keys  key=partial:Value@38:35<X, void> root[0]=X
+keys  key=partial:Value@38:35<X, void> root[1]=failed
+token-less  59:21  builtin-conversion -> (builtin) in=static_assert@59:1 how=builtin
+token-less  59:26  builtin-conversion -> (builtin) in=static_assert@59:1 how=builtin
+token-less  60:15  builtin-conversion -> (builtin) in=static_assert@60:1 how=builtin
+token-less  60:23  builtin-conversion -> (builtin) in=static_assert@60:1 how=builtin
+token-less  61:15  builtin-conversion -> (builtin) in=static_assert@61:1 how=builtin
+token-less  61:27  builtin-conversion -> (builtin) in=static_assert@61:1 how=builtin
+token-less  62:15  builtin-conversion -> (builtin) in=static_assert@62:1 how=builtin
+token-less  62:29  builtin-conversion -> (builtin) in=static_assert@62:1 how=builtin
+token-less  63:15  builtin-conversion -> (builtin) in=static_assert@63:1 how=builtin
+token-less  63:52  builtin-conversion -> (builtin) in=static_assert@63:1 how=builtin
+token-less  64:15  builtin-conversion -> (builtin) in=static_assert@64:1 how=builtin
+token-less  64:27  builtin-conversion -> (builtin) in=static_assert@64:1 how=builtin
+token-less  65:15  builtin-conversion -> (builtin) in=static_assert@65:1 how=builtin
+token-less  65:28  builtin-conversion -> (builtin) in=static_assert@65:1 how=builtin

@@ -144,12 +144,7 @@ impl Cg<'_> {
                 !ast.types.is_reference(ty) && self.var_destructed_class(d, ty).is_some()
             })
         };
-        self.em().var_must_emit(d, &runs_init, &runs_dtor)
-    }
-
-    /// clang `Expr::HasSideEffects(Ctx, /*IncludePossibleEffects=*/true)`.
-    pub(crate) fn may_have_side_effects(&self, e: ExprId) -> bool {
-        self.em().may_have_side_effects(e)
+        self.em().var_must_emit(d, &self.handed_over_vars, &runs_init, &runs_dtor)
     }
 
     // ---- EmitCXXGlobalVarDeclInitFunc ---------------------------------
@@ -774,7 +769,7 @@ impl Cg<'_> {
             self.gi.temps.insert(t, g);
             return Ok(g);
         }
-        let init = match l.value {
+        let init = match ast.temporary_value(t) {
             Some(c) => {
                 self.gi.temps_in_progress.push(t);
                 let k = self.const_value(c, ty, None, true);
@@ -934,7 +929,7 @@ impl Cg<'_> {
             return err(self.loc_of(m), "static temporary without an extending declaration");
         };
         let fresh = !self.gi.temps.contains_key(&t);
-        let has_value = ast.decls.lifetime_extended(t).is_some_and(|l| l.value.is_some());
+        let has_value = ast.temporary_value(t).is_some();
         let g = self.let_global(t, sq)?;
         let ty = self.mty(sq);
         let align = self.size_align(sq).1;
@@ -1152,10 +1147,10 @@ impl Cg<'_> {
     /// out-of-line definition of a class template's member.
     pub(crate) fn note_used_attrs(&mut self, d: DeclId, v: Value) {
         let ast = self.ast;
-        if ast.inherited_attr(d, kiln_ast::attr::AttrKind::USED).is_some() {
+        if ast.emission_attr(d, kiln_ast::attr::AttrKind::USED).is_some() {
             self.gi.compiler_used.push(v);
         }
-        if ast.inherited_attr(d, kiln_ast::attr::AttrKind::RETAIN).is_some() {
+        if ast.emission_attr(d, kiln_ast::attr::AttrKind::RETAIN).is_some() {
             self.gi.used.push(v);
         }
     }

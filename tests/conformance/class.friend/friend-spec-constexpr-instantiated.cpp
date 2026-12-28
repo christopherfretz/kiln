@@ -1,18 +1,37 @@
-// [dcl.constexpr]/1: a non-dependent friend function template
-// specialization of a class template (`friend constexpr void f<>(int);`) is
-// compared with the template's `constexpr` when the class is instantiated
-// (kiln; GCC 16 and clang 19/22 do not compare a friend specialization's
-// specifier at all). WP-3846.
-//@ expect: compile-fail
-//@ strict-diags
+// [temp.friend]/1.3, [dcl.constexpr]/1: a friend declaration that names a
+// function template specialization does not take part in the agreement of
+// `constexpr` and `consteval`, also when the class template is
+// instantiated: the friend may leave the specifier out, add one, or write
+// the other one (clang 19/22 and GCC 13/14/16 accept). WP-3846, WP-5928.
 //@ args: -std=c++20
-//@ skip(clang): clang 19/22 do not compare a friend template specialization's constexpr specifier
-//@ skip(gcc): GCC 16 does not compare a friend template specialization's constexpr specifier in a class template
-//@ diag: 16:25 error "constexpr declaration of 'f' follows non-constexpr declaration"
-//@ diag: 18:9 note "in instantiation of template class 'A<char>' requested here"
-//@ diag: 14:28 note "previous declaration is here"
+//@ strict-diags
 template <typename T> void f(T);
+template <typename T> constexpr void c(T);
+template <typename T> consteval void i(T);
+namespace N {
+template <typename T> constexpr void n(T);
+}
+struct B {
+  template <typename T> void f(T);
+  template <typename T> constexpr void c(T);
+  template <typename T> consteval void i(T);
+};
 template <class T> class A {
   friend constexpr void f<>(int);
+  friend consteval void f<T>(T);
+  friend void c<>(int);
+  friend consteval void c<T>(T);
+  friend void i<>(int);
+  friend constexpr void i<T>(T);
+  friend void N::n<T>(T);
+  friend constexpr void B::f<T>(T);
+  friend void B::c<T>(T);
+  friend void B::i<T>(T);
+};
+template <class T> class A<T *> {
+  friend constexpr void f<T>(T);
+  friend void c<T>(T);
+  friend void i<T>(T);
 };
 A<char> a;
+A<char *> p;

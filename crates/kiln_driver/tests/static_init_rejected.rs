@@ -206,3 +206,23 @@ fn section_of_a_stored_value() {
         assert_eq!(places, [":5:22:", ":9:17:"], "{level}");
     }
 }
+
+/// A reference past the end of an array fails (at level 22 where it is
+/// bound), but an array without a known bound has no end: its first element
+/// can be referred to.
+#[test]
+fn reference_past_the_end() {
+    let what = "must be initialized by a constant expression";
+    for level in LEVELS {
+        let places = errors("past_the_end.cpp", level, what);
+        let mut want =
+            vec![":8:13:", ":9:13:", ":10:13:", ":13:13:", ":14:13:", ":15:22:", ":16:13:"];
+        if level == LEVELS[0] {
+            // A zero bound and an empty heap allocation both have an end.
+            want.extend([":18:13:", ":25:15:", ":28:13:"]);
+        }
+        // The completed array and the three subobjects have known ends.
+        want.extend([":31:13:", ":33:13:", ":36:13:", ":37:13:"]);
+        assert_eq!(places, want, "{level}");
+    }
+}

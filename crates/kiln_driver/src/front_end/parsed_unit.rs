@@ -41,6 +41,7 @@ pub struct ParsedUnit<'u, 'sm> {
     pub(super) error_diags: &'u [(Option<DiagId>, String)],
     pub(super) args: &'u Args,
     pub(super) search_identity: &'u str,
+    pub(super) gcc: &'u crate::gcc_selection::GccSelection,
     pub(super) end: &'u UnitEnd,
 }
 
@@ -75,6 +76,7 @@ impl<'sm> ParsedUnit<'_, 'sm> {
             error_diags: self.error_diags,
             args: self.args,
             search_identity: self.search_identity,
+            gcc: self.gcc,
             unit_end: self.end,
         }
     }

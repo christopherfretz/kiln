@@ -631,8 +631,10 @@ impl Sema<'_, '_> {
 
     /// The expressions written in template argument `a`: an expression
     /// argument itself, those in a type argument, a template name's
-    /// qualifier, a pack's elements. A converted value is a leaf; a
-    /// canonical profile (no expression) is `false`.
+    /// qualifier, a pack's elements. A converted value is a leaf. `false`
+    /// for a canonical profile (no expression) and for a member template of a
+    /// class template specialization that lost its qualifier: the default of
+    /// a lambda's own template parameter. A written argument keeps it.
     fn arg_operands(&self, a: TemplateArg, held: &mut Vec<ExprId>, depth: u32) -> bool {
         if depth > MAX_TYPE_DEPTH {
             return false;
@@ -642,7 +644,11 @@ impl Sema<'_, '_> {
             ArgView::Null | ArgView::Value { .. } => true,
             ArgView::Type(t) => self.type_operands(t, held, d),
             ArgView::Template(n) | ArgView::TemplateExpansion { name: n, .. } => {
-                self.template_name_operands(n, held, d)
+                let parent = |&d: &DeclId| self.ast.semantic_parent(d);
+                let lost = matches!(self.ast.types.template_name_view(n), TemplateName::Template(t)
+                    if std::iter::successors(parent(&t), parent)
+                        .any(|outer| self.ast.spec_info(outer).is_some()));
+                !lost && self.template_name_operands(n, held, d)
             }
             ArgView::Expr { expr, .. } => {
                 held.push(expr);
