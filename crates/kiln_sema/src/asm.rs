@@ -91,7 +91,7 @@ impl Sema<'_, '_> {
                 if !self.is_complete(t)
                     && !self.ast.types.is_array(t)
                     && !self.ast.types.is_void(t)
-                    && !self.require_complete(t, b)
+                    && !self.completing_at(loc, |s| s.require_complete(t, b))
                 {
                     self.report_incomplete_operand(t, b);
                     return None;
@@ -151,7 +151,7 @@ impl Sema<'_, '_> {
             }
             if (!self.ast.types.is_void(t)
                 || !in_infos.last().is_some_and(ConstraintInfo::allows_memory))
-                && !self.require_complete(t, b)
+                && !self.completing_at(loc, |s| s.require_complete(t, b))
             {
                 self.report_incomplete_operand(t, b);
                 return None;
@@ -371,6 +371,7 @@ impl Sema<'_, '_> {
     /// A namespace-scope `asm ( string-literal ) ;` ([dcl.asm]; clang's
     /// `FileScopeAsmDecl`).
     pub fn act_on_file_scope_asm(&mut self, string: ExprId, loc: Loc) -> DeclId {
+        self.note_file_scope_asm(string);
         let ctx = self.ctx;
         self.builder().file_scope_asm(ctx, loc, string)
     }

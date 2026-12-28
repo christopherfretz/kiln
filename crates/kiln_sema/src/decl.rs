@@ -157,6 +157,19 @@ enum QualifiedFriendMatch {
     Diagnosed,
 }
 
+/// What a qualified friend function is matched against in a namespace when
+/// it may name a function template specialization
+/// ([`Sema::qualified_ns_friend_templates`]).
+pub(crate) enum NsFriendTemplates {
+    /// It redeclares this non-template function ([temp.friend]/1.2).
+    Function(DeclId),
+    /// It would redeclare the second declaration, which the first, a
+    /// using-declaration's shadow, names ([namespace.udecl]/10).
+    Using(DeclId, DeclId),
+    /// The function templates to deduce from, none at all included.
+    Templates(Vec<DeclId>),
+}
+
 /// The bound on [`ClassifyMemo`]'s entries: the table is cleared when
 /// full, so it never holds more than this many results.
 const CLASSIFY_MEMO_MAX: usize = 4096;
@@ -912,7 +925,36 @@ impl Sema<'_, '_> {
             }
             return self.is_complete(elem);
         }
-        target::is_complete_object(&self.ast, q)
+        // One view for both: every use of a type comes through here.
+        match self.ast.types.canonical_view(q) {
+            TypeView::Atomic(v) => self.is_complete(v),
+            view => target::is_complete_view(&self.ast, view),
+        }
+    }
+
+    /// Whether `q` is an enumeration without a fixed underlying type whose
+    /// enumerator list is being instantiated: incomplete until its closing
+    /// brace ([dcl.enum]/6), so an object of it cannot be made.
+    pub(crate) fn is_open_enum_instance(&self, q: QualType) -> bool {
+        self.ast.types.as_enum(q).and_then(|e| self.ast.definition(e)).is_some_and(|def| {
+            let data = self.ast.decls.enumeration(def);
+            data.is_some_and(|x| x.flags & EnumData::OPEN_INSTANCE != 0)
+        })
+    }
+
+    /// clang `GatherArgumentsForCall`: a parameter's type is complete when
+    /// argument `a` initializes it, here for an enumeration in its own
+    /// list ([`Sema::is_open_enum_instance`]). An overloaded operator in
+    /// operator notation does not ask it, as in clang. False after a
+    /// diagnostic.
+    pub(crate) fn require_param_not_open_enum(&mut self, param: QualType, a: ExprId) -> bool {
+        if !self.is_open_enum_instance(param) {
+            return true;
+        }
+        let at = self.begin_loc(a);
+        let msg = self.diag(DiagId::sema_init_incomplete_type, at).arg(self.ty_arg(param));
+        self.emit(msg);
+        false
     }
 
     /// An operator-function-id (literal-operator-id) declarator written
@@ -4257,8 +4299,16 @@ impl Sema<'_, '_> {
     /// `set_decl_qualifier` still records the written qualifier `L` (WP-4235).
     /// Tag declarations (`struct L::C`, `enum L::E`, class templates) keep the
     /// written outer namespace `L` as `Decl::ctx()` to match clang's ABI.
+    /// The namespace of an entity first declared at block scope is the
+    /// innermost one around the block ([dcl.meaning.general]/3.5, WP-5751).
     fn redecl_inline_ns_ctx(&self, ctx: DeclId, qualified: bool, prev: Option<DeclId>) -> DeclId {
-        match prev.and_then(|p| self.ast.decls.get(p).ctx()).map(|c| self.ast.redecl_context(c)) {
+        let home = |p: DeclId| {
+            if self.ast.is_block_scope_extern(p) {
+                return Some(self.ast.enclosing_namespace_by_ctx(p));
+            }
+            self.ast.decls.get(p).ctx().map(|c| self.ast.redecl_context(c))
+        };
+        match prev.and_then(home) {
             Some(pctx)
                 if qualified
                     && matches!(
@@ -4401,14 +4451,30 @@ impl Sema<'_, '_> {
         if let Some(p) = self.find_prev(name, qualifier) {
             return Some(p);
         }
-        if qualifier.is_some() {
-            return None;
+        if let Some(q) = qualifier {
+            // A block-scope declaration ([basic.link]/8, WP-5751). Those of
+            // two entities, in two namespaces of the inline namespace set,
+            // are no previous declaration (clang, GCC), nor is one that an
+            // instantiation of another module's template made here.
+            if self.primary_template_head() {
+                return None;
+            }
+            let mut local = self.local_extern_redecl_set_qualified(q, DeclName::ident(name));
+            local.retain(|&d| {
+                let written = self.local_extern_written(d);
+                !self.is_invalid_decl(d)
+                    && self.ast.module_attachment(d) == self.ast.module_attachment(written)
+            });
+            let last = local.pop()?;
+            let entity = self.ast.first(last);
+            return local.iter().all(|&d| self.ast.first(d) == entity).then_some(last);
         }
         let ns = self.enclosing_namespace()?;
         if self.in_local_scope()
             && let Some(p) =
                 self.lookup_in(ns, name, LookupKind::Ordinary).decls.into_iter().rev().find(|&d| {
                     matches!(self.ast.decls.get(d).kind(), DeclKind::Var | DeclKind::Function)
+                        && !self.is_block_entity_of_inline_ns(ns, d)
                 })
         {
             return Some(p);
@@ -4418,12 +4484,7 @@ impl Sema<'_, '_> {
         if self.primary_template_head() {
             return None;
         }
-        let ns = self.ast.first(ns);
-        self.local_externs
-            .iter()
-            .rev()
-            .find(|&&(n, s, d)| n == ns && s == name && !self.is_invalid_decl(d))
-            .map(|x| x.2)
+        self.local_externs_named(ns, name).rev().find(|&d| !self.is_invalid_decl(d))
     }
 
     /// The previous declaration a function declaration `new` redeclares
@@ -4507,7 +4568,12 @@ impl Sema<'_, '_> {
                 .map(|(d, _)| d)
                 .collect();
             hidden.retain(|x| !visible.contains(x));
-            return Ok(self.pick_prev_function_first(&hidden, new));
+            if let Some(p) = self.pick_prev_function_first(&hidden, new) {
+                return Ok(Some(p));
+            }
+            // Last, a block-scope declaration ([basic.link]/8, WP-5751).
+            let local = self.local_extern_redecl_set_qualified(q, dname);
+            return Ok(self.pick_prev_function_first(&local, new));
         }
         let Some(ns) = self.enclosing_namespace() else { return Ok(None) };
         let mut cands: Vec<DeclId> = Vec::new();
@@ -4533,6 +4599,7 @@ impl Sema<'_, '_> {
                     let ok = if t == d {
                         matches!(k, DeclKind::Var | DeclKind::Function)
                             && !self.is_dependent_friend_fn(t)
+                            && !self.is_block_entity_of_inline_ns(ns, t)
                     } else {
                         k == DeclKind::Var
                     };
@@ -4540,18 +4607,7 @@ impl Sema<'_, '_> {
                 },
             ));
         }
-        let ns = self.ast.first(ns);
-        let ident = dname.as_ident();
-        cands.extend(
-            self.local_externs
-                .iter()
-                .filter(|&&(n, s, x)| {
-                    n == ns
-                        && ident.is_none_or(|name| s == name)
-                        && self.ast.decls.get(x).name() == dname
-                })
-                .map(|x| x.2),
-        );
+        cands.extend(self.local_extern_redecl_set(ns, dname));
         cands.sort_unstable();
         cands.dedup();
         Ok(self.pick_prev_function(&cands, new))
@@ -4744,6 +4800,18 @@ impl Sema<'_, '_> {
         (p, other)
     }
 
+    /// Whether `d` is a friend declaration, or was declared in a class it is
+    /// no member of.
+    pub(crate) fn is_friend_redecl(&self, d: DeclId) -> bool {
+        let n = self.ast.decls.get(d);
+        n.misc().friend() != FriendKind::None
+            || self
+                .ast
+                .decls
+                .lexical_ctx(d)
+                .is_some_and(|l| Some(l) != n.ctx() && is_tag_kind(self.kind_of(l)))
+    }
+
     /// The latest declaration of member function `p`'s entity that is not
     /// a friend declaration of another class: what redeclaration lookup in
     /// the member's class finds (clang `LookupQualifiedName`, friends not
@@ -4752,18 +4820,9 @@ impl Sema<'_, '_> {
     /// exception specification its diagnostics name. The new declaration
     /// still joins the chain after the latest one.
     pub(crate) fn skip_friend_redecls(&self, p: DeclId) -> DeclId {
-        let friend = |d: DeclId| {
-            let n = self.ast.decls.get(d);
-            n.misc().friend() != FriendKind::None
-                || self
-                    .ast
-                    .decls
-                    .lexical_ctx(d)
-                    .is_some_and(|l| Some(l) != n.ctx() && is_tag_kind(self.kind_of(l)))
-        };
         let mut x = p;
         for _ in 0..100_000 {
-            if !friend(x) {
+            if !self.is_friend_redecl(x) {
                 return x;
             }
             match self.ast.prev(x) {
@@ -4778,6 +4837,67 @@ impl Sema<'_, '_> {
     /// explicit-instantiation directive-only redeclaration (WP-4738, WP-4753).
     pub(crate) fn latest_non_directive(&self, d: DeclId) -> DeclId {
         self.ast.latest_non_directive(d)
+    }
+
+    /// Whether `d`, a member of namespace `ns` or of its inline namespace
+    /// set, is first declared at block scope in one of those inline
+    /// namespaces: a later friend or definition qualified by `ns` enters it
+    /// in that namespace's table, and a declaration of `ns` itself declares
+    /// another entity ([basic.scope.scope]/4, WP-5751).
+    fn is_block_entity_of_inline_ns(&self, ns: DeclId, d: DeclId) -> bool {
+        let first = self.ast.first(d);
+        self.ast.is_block_scope_extern(first)
+            && self.ast.enclosing_namespace_by_ctx(first)
+                != self.ast.primary_context(self.ast.redecl_context(ns))
+    }
+
+    /// The block-scope function and `extern` variable declarations of
+    /// `dname` whose target scope is namespace `ns`, in declaration order
+    /// ([basic.link]/8, [dcl.meaning.general]/3.5): a redeclaration outside
+    /// their block finds them, name lookup does not (clang's
+    /// `IDNS_LocalExtern`). Those of a template pattern are not among them
+    /// ([`Sema::note_local_extern`]).
+    fn local_extern_redecl_set(&self, ns: DeclId, dname: DeclName) -> Vec<DeclId> {
+        let ns = self.ast.first(ns);
+        let ident = dname.as_ident();
+        self.local_externs
+            .iter()
+            .filter(|&&(n, s, x)| {
+                n == ns
+                    && ident.is_none_or(|name| s == name)
+                    && self.ast.decls.get(x).name() == dname
+                    && self.module_local_extern_candidate(x)
+            })
+            .map(|x| x.2)
+            .collect()
+    }
+
+    /// [`Sema::local_extern_redecl_set`] of namespace `ns` and the members
+    /// of its inline namespace set, as a name qualified by `ns` sees them.
+    fn local_extern_redecl_set_qualified(&self, ns: DeclId, dname: DeclName) -> Vec<DeclId> {
+        let ns = self.ast.first(ns);
+        let in_set = |mut n: DeclId| {
+            for _ in 0..10_000 {
+                if n == ns {
+                    return true;
+                }
+                if !self.ast.is_inline_namespace(n) {
+                    return false;
+                }
+                let Some(c) = self.ast.decls.get(n).ctx() else { return false };
+                n = self.ast.first(self.ast.redecl_context(c));
+            }
+            false
+        };
+        self.local_externs
+            .iter()
+            .filter(|&&(n, _, x)| {
+                self.ast.decls.get(x).name() == dname
+                    && in_set(n)
+                    && self.module_local_extern_candidate(x)
+            })
+            .map(|x| x.2)
+            .collect()
     }
 
     /// The declarations of `dname` in namespace `ctx` an unqualified friend
@@ -4805,7 +4925,12 @@ impl Sema<'_, '_> {
     /// The innermost namespace (or the translation unit) enclosing the
     /// current context.
     pub(crate) fn enclosing_namespace(&self) -> Option<DeclId> {
-        let mut ns = self.ctx;
+        self.namespace_around(self.ctx)
+    }
+
+    /// The innermost namespace that is or encloses context `ns`, past a
+    /// linkage specification or an `export` block.
+    pub(crate) fn namespace_around(&self, mut ns: DeclId) -> Option<DeclId> {
         for _ in 0..10_000 {
             if matches!(
                 self.ast.decls.get(ns).kind(),
@@ -5694,6 +5819,7 @@ impl Sema<'_, '_> {
         if !attrs.is_empty() {
             let _ = self.builder().attach_attrs(decl, &attrs);
         }
+        self.note_lost_attrs(decl, ds, d);
         if d.qualifier.is_none() && d.op_name.is_none() && d.lit_suffix.is_none() {
             self.record_extern_c(name, decl);
         }
@@ -5794,6 +5920,7 @@ impl Sema<'_, '_> {
         if !attrs.is_empty() {
             let _ = self.builder().attach_attrs(decl, &attrs);
         }
+        self.note_lost_attrs(decl, ds, d);
         Some(decl)
     }
 
@@ -6409,6 +6536,7 @@ impl Sema<'_, '_> {
                 // An alias template is not a type (clang
                 // `ActOnAliasDeclaration`).
                 self.diag_typedef_different_kind(tag, name, alias_using, d.name_loc());
+                invalid = true;
             } else {
                 invalid = !self.check_typedef_of_tag(tag, underlying, d.name_loc());
             }
@@ -7120,6 +7248,11 @@ impl Sema<'_, '_> {
                         }
                     }
                 }
+                if found.is_empty()
+                    && let Some(q) = d.qualifier
+                {
+                    found = self.local_extern_redecl_set_qualified(q, dname);
+                }
                 !found.is_empty()
                     && found.iter().all(|&x| {
                         let k = self.kind_of(self.ast.strip_shadow(x));
@@ -7235,6 +7368,11 @@ impl Sema<'_, '_> {
                 );
                 if non_dep && !invalid_redecl {
                     pattern_prev = self.pattern_friend_prev(ctx, dname, new_fn);
+                    if pattern_prev.is_none() {
+                        let mut local = self.local_extern_redecl_set(ctx, dname);
+                        local.retain(|&x| self.friend_attached_as(lexical, x));
+                        pattern_prev = self.pick_pattern_friend_prev(&local, new_fn);
+                    }
                 }
                 // [dcl.inline]/6 holds now too (clang `MergeFunctionDecl`),
                 // after the attributes are merged (WP-1850).
@@ -7276,13 +7414,30 @@ impl Sema<'_, '_> {
                 invalid_redecl |=
                     self.friend_befriends_using_target(&shadows, new_fn, d.name_loc());
             }
-            prev
+            // Else the entity's block-scope declaration, which only this
+            // lookup sees ([basic.link]/8, WP-5751).
+            if prev.is_none() && !invalid_redecl {
+                let (own, other): (Vec<DeclId>, Vec<DeclId>) = self
+                    .local_extern_redecl_set(ctx, dname)
+                    .into_iter()
+                    .partition(|&x| self.friend_attached_as(lexical, x));
+                // One attached to another module declares another function,
+                // unless the friend conflicts with it (clang).
+                self.pick_prev_function(&own, new_fn).or_else(|| {
+                    let p = self.pick_prev_function(&other, new_fn)?;
+                    let pty = self.declared_fn_type(p)?;
+                    (!self.same_ignoring_exc_spec(pty, ty) && !self.local_extern_unseen(lexical, p))
+                        .then_some(p)
+                })
+            } else {
+                prev
+            }
         } else if friend
             && !method
             && let Some(q) = d.qualifier
             && matches!(self.kind_of(q), DeclKind::Namespace | DeclKind::TranslationUnit)
         {
-            match self.match_qualified_ns_friend(q, dname, new_fn, d.name_loc()) {
+            match self.match_qualified_ns_friend(q, dname, new_fn, lexical, d.name_loc()) {
                 QualifiedFriendMatch::Matched(p) => Some(p),
                 QualifiedFriendMatch::None => None,
                 QualifiedFriendMatch::Diagnosed => {
@@ -8031,8 +8186,12 @@ impl Sema<'_, '_> {
             Some(false) => invalid_redecl = true,
             None => {}
         }
+        // The entity's own namespace: `int q::f(int, int) {...}` defining
+        // `f` of `q`'s inline namespace adds to the default arguments
+        // written there (WP-5941).
+        let own_ns = self.redecl_inline_ns_ctx(ctx, d.qualifier.is_some(), prev_ok);
         let (defaults, redefined) =
-            self.merge_default_args_in(prev_ok, block, &params, !prev_invalid, Some(ctx));
+            self.merge_default_args_in(prev_ok, block, &params, !prev_invalid, Some(own_ns));
         if let Some(p) = prev_ok
             && !redefined
             && !friend
@@ -8083,8 +8242,18 @@ impl Sema<'_, '_> {
         if friend {
             // [namespace.memdef]/3: visible to ordinary lookup only if
             // declared outside the class (before or after).
+            // A qualified friend redeclares a declaration that the namespace
+            // already has, except one at block scope, which no lookup sees:
+            // the friend is then what argument-dependent lookup finds.
             let visible = prev_ok.is_some_and(|p| self.visible_to_ordinary(decl_ctx, dname, p));
-            let k = if visible || d.qualifier.is_some() && !quiet_friend {
+            let only_local = || {
+                prev_ok.is_some_and(|p| {
+                    self.ast.redecls_of(p).all(|r| {
+                        self.ast.is_block_scope_extern(r) || self.is_dependent_friend_fn(r)
+                    })
+                })
+            };
+            let k = if visible || d.qualifier.is_some() && !quiet_friend && !only_local() {
                 FriendKind::Declared
             } else {
                 FriendKind::Undeclared
@@ -8624,7 +8793,8 @@ impl Sema<'_, '_> {
     /// ("redefinition of default argument"; the redeclaration is then
     /// invalid, the second result), one given earlier is inherited.
     /// Declarations in different scopes (a block-scope redeclaration of
-    /// a namespace-scope function) have distinct sets. Then, with
+    /// a namespace-scope function, or of one declared in another block of
+    /// the same function) have distinct sets. Then, with
     /// `trailing`, every parameter after one with a default argument
     /// needs one (clang checks no redeclaration of an invalid function:
     /// `void f(int, int = (int)"s"); void f(int = 1, int);` reports only
@@ -8659,23 +8829,18 @@ impl Sema<'_, '_> {
             })
             .collect();
         let mut redefined = false;
-        let cur = self.ctx;
         let old = prev.and_then(|p| {
+            if block {
+                return self.redecl_in_block(p);
+            }
             self.ast.redecls_of(p).find(|&r| {
-                if block {
-                    self.ast.decls.lexical_ctx(r) == Some(cur)
-                } else {
-                    !self.lexically_local(r)
-                        && target.is_none_or(|t| {
-                            let home =
-                                |c: DeclId| self.ast.primary_context(self.ast.redecl_context(c));
-                            let t = home(t);
-                            !matches!(
-                                self.kind_of(t),
-                                DeclKind::Namespace | DeclKind::TranslationUnit
-                            ) || self.ast.decls.get(r).ctx().is_some_and(|c| home(c) == t)
-                        })
-                }
+                !self.lexically_local(r)
+                    && target.is_none_or(|t| {
+                        let home = |c: DeclId| self.ast.primary_context(self.ast.redecl_context(c));
+                        let t = home(t);
+                        !matches!(self.kind_of(t), DeclKind::Namespace | DeclKind::TranslationUnit)
+                            || self.ast.decls.get(r).ctx().is_some_and(|c| home(c) == t)
+                    })
             })
         });
         if let Some(o) = old {
@@ -8822,6 +8987,19 @@ impl Sema<'_, '_> {
         let msg =
             self.diag(DiagId::sema_default_arg_makes_ctor_special, at).arg(kind).with_note(note);
         self.emit(msg);
+    }
+
+    /// The latest declaration of the entity of `p` in the innermost open
+    /// block. The block is the scope, not the declaration context: every
+    /// block of a function has the function as its context. An
+    /// instantiated body opens the same scopes as a parsed one.
+    fn redecl_in_block(&self, p: DeclId) -> Option<DeclId> {
+        let block = self.scopes.iter().rev().find(|s| s.is_local())?;
+        let entity = self.ast.first(p);
+        let named = block.locals.iter().rev().map(|&(_, d, _)| d);
+        // Operators and literal operators.
+        let other = block.local_names.iter().rev().map(|&(_, d)| d);
+        named.chain(other).find(|&d| self.ast.first(d) == entity)
     }
 
     /// True if `d` was declared inside a function body.
@@ -9564,10 +9742,7 @@ impl Sema<'_, '_> {
                     .decls
                     .iter()
                     .any(|&d| matches!(self.kind_of(d), DeclKind::Var | DeclKind::Function))
-                    || {
-                        let ns = self.ast.first(ns);
-                        self.local_externs.iter().any(|&(n, s, _)| n == ns && s == name)
-                    }
+                    || self.local_externs_named(ns, name).next().is_some()
             })
         };
         let msg = if outer_linkage {
@@ -10605,6 +10780,17 @@ impl Sema<'_, '_> {
             self.discard_initializer(&init);
             return;
         }
+        // [class.abstract]/3 for a type the declarator could not yet tell
+        // to be abstract: a deduced one, or a class template
+        // specialization instantiated just now (clang
+        // `AddInitializerToDecl`'s `RequireNonAbstractType`; of the base
+        // element type, as in `act_on_uninit`).
+        let abs = if self.ast.types.is_array(ty) { self.base_element(ty) } else { ty };
+        if self.require_non_abstract(loc, abs, crate::class::AbstractUse::Variable) {
+            self.invalidate(v);
+            self.discard_initializer(&init);
+            return;
+        }
         let braced = matches!(init, Initializer::List(_));
         let e = self.perform_var_init(v, ty, init, loc, direct);
         if self.ast.exprs.get(e).kind() == ExprKind::CXXParenListInitExpr {
@@ -11464,6 +11650,19 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// Where the default-initialization of variable `v` is: at `v`; for an
+    /// implicit variable template specialization at the definition it is
+    /// instantiated from, which follows `v`'s own location when `v` was used
+    /// before it (clang makes a second declaration there, WP-5674).
+    fn uninit_var_loc(&self, v: DeclId) -> Loc {
+        let at = if self.is_implicit_var_spec(v) {
+            self.ast.spec_info(v).map(|(_, i)| i.from).filter(|&f| self.ast.decls.var(f).is_some())
+        } else {
+            None
+        };
+        self.ast.decls.get(at.unwrap_or(v)).loc()
+    }
+
     fn default_init_var(&mut self, v: DeclId) {
         if self.ast.decls.decomp_bindings(v).is_some() {
             self.decomposition_requires_init(v);
@@ -11500,7 +11699,7 @@ impl Sema<'_, '_> {
         }
         let spec = self.ast.decls.var(v).map(|x| x.spec).unwrap_or_default();
         let ty = vn.ty().unwrap_or(QualType::ERROR);
-        let loc = vn.loc();
+        let loc = self.uninit_var_loc(v);
         let name = self.name_for_diagnostic(v);
         let Some(ty) = self.ctad_uninit(v, ty, loc) else { return };
         // [temp.res.general]/6: checked when instantiated.
@@ -11607,6 +11806,7 @@ impl Sema<'_, '_> {
     fn uninit_array_or_reference(&mut self, v: DeclId) -> bool {
         let vn = *self.ast.decls.get(v);
         let Some(ty) = vn.ty() else { return false };
+        let loc = self.uninit_var_loc(v);
         let spec = self.ast.decls.var(v).map(|x| x.spec).unwrap_or_default();
         if spec.storage() == VarStorage::Extern
             || !self.ast.is_var_definition(v)
@@ -11618,10 +11818,10 @@ impl Sema<'_, '_> {
         if matches!(self.ast.types.canonical_view(ty), TypeView::IncompleteArray(_)) {
             let msg = if spec.is_constexpr() {
                 let name = self.name_for_diagnostic(v);
-                let msg = self.diag(DiagId::sema_constexpr_var_non_constant, vn.loc()).arg(name);
+                let msg = self.diag(DiagId::sema_constexpr_var_non_constant, loc).arg(name);
                 self.about_decl(msg, v)
             } else {
-                self.diag(DiagId::sema_typecheck_incomplete_array_needs_initializer, vn.loc())
+                self.diag(DiagId::sema_typecheck_incomplete_array_needs_initializer, loc)
             };
             self.emit(msg);
             self.invalidate(v);
@@ -11633,7 +11833,7 @@ impl Sema<'_, '_> {
             return false;
         }
         let name = self.decl_name(v);
-        let msg = self.diag(DiagId::sema_reference_var_requires_init, vn.loc()).arg(name);
+        let msg = self.diag(DiagId::sema_reference_var_requires_init, loc).arg(name);
         self.emit(msg);
         true
     }
@@ -11785,6 +11985,7 @@ impl Sema<'_, '_> {
         q: DeclId,
         dname: DeclName,
         new_fn: NewFn,
+        class: DeclId,
         loc: Loc,
     ) -> QualifiedFriendMatch {
         // [namespace.udecl]/10, [dcl.meaning.general]/2: a qualified friend
@@ -11794,14 +11995,11 @@ impl Sema<'_, '_> {
         // corresponding declarations must have the same target scope
         // (WP-3806, WP-3825).
         let raw = self.lookup_in_dn(q, dname, LookupKind::Ordinary).found;
-        if raw.is_empty() {
-            self.note_qualified_friend_lookup_miss(q, dname, loc);
-        }
         let mut visible: Vec<DeclId> = Vec::new();
         let mut direct: Vec<DeclId> = Vec::new();
         let mut direct_matches: Vec<(DeclId, DeclId)> = Vec::new();
         let mut seen_firsts: Vec<DeclId> = Vec::new();
-        for x in raw {
+        for &x in &raw {
             if self.kind_of(x) == DeclKind::UsingShadow {
                 if direct_matches.is_empty()
                     && let Some(t) = self.friend_shadow_matches(x, Some(new_fn))
@@ -11887,23 +12085,81 @@ impl Sema<'_, '_> {
         if let Some(&(_, m)) = direct_matches.first() {
             return QualifiedFriendMatch::Matched(m);
         }
+        if raw.is_empty() || !hidden.is_empty() {
+            // The row's routes come from a second lookup of the entity's
+            // name, which finds neither a miss nor a hidden friend: keep
+            // this one (WP-6391).
+            self.note_qualified_redecl_walk(q, dname, LookupKind::Ordinary, loc);
+        }
         if let Some(&(_, m)) = hidden_matches.first() {
             return QualifiedFriendMatch::Matched(m);
         }
-        match self
-            .pick_prev_function_first(&direct, new_fn)
+        // Last, a block-scope declaration of the entity, which only this
+        // lookup sees ([basic.link]/8, WP-5751): one attached to the
+        // friend's module before others, and of two in sibling namespaces
+        // the first, as clang (GCC: ambiguous).
+        let mut local = self.local_extern_redecl_set_qualified(q, dname);
+        local.sort_by_key(|&x| !self.friend_attached_as(class, x));
+        self.pick_prev_function_first(&direct, new_fn)
             .or_else(|| self.pick_prev_function_first(&hidden, new_fn))
-        {
-            Some(p) => QualifiedFriendMatch::Matched(p),
-            None => QualifiedFriendMatch::None,
-        }
+            .or_else(|| self.pick_prev_function_first(&local, new_fn))
+            .map_or(QualifiedFriendMatch::None, QualifiedFriendMatch::Matched)
     }
 
-    /// The direct table includes hidden friends, even when the
-    /// signature-indexed redeclaration search would skip them.
-    fn note_qualified_friend_lookup_miss(&mut self, q: DeclId, dname: DeclName, loc: Loc) {
-        if self.records_namespace_lookup(q, loc) && self.ast.lookup_local(q, dname).is_empty() {
-            self.note_qualified_redecl_walk(q, dname, LookupKind::Ordinary, loc);
+    /// What a qualified friend `name` of the non-template function type
+    /// `new.ty` is matched against in namespace `q` ([temp.friend]/1): a
+    /// non-template function it redeclares, else the function templates a
+    /// specialization is deduced from ([`Self::match_qualified_ns_friend`]
+    /// has the lookup rules; hidden friends are found by both).
+    pub(crate) fn qualified_ns_friend_templates(
+        &mut self,
+        q: DeclId,
+        name: DeclName,
+        new: NewFn,
+    ) -> NsFriendTemplates {
+        if name.as_operator().is_some_and(|o| is_global_alloc_op(Some(o)))
+            && self.kind_of(self.ast.redecl_context(q)) == DeclKind::TranslationUnit
+        {
+            self.declare_global_new_delete();
+        }
+        let mut found = self.lookup_in_dn(q, name, LookupKind::Ordinary).found;
+        for x in self.ast.lookup_local(q, name).iter().collect::<Vec<_>>() {
+            if !found.contains(&x)
+                && self.kind_of(x) != DeclKind::UsingShadow
+                && !self.is_dependent_friend_fn(x)
+            {
+                found.push(x);
+            }
+        }
+        let mut templates = Vec::new();
+        for x in found {
+            if self.kind_of(x) == DeclKind::UsingShadow {
+                if let Some(t) = self.friend_shadow_matches(x, Some(new)) {
+                    return NsFriendTemplates::Using(x, t);
+                }
+            } else if self.is_undeclared_pattern_friend_fn(x)
+                || self.clang_compat < 22
+                    && (self.missing_typename_fns.contains(&x)
+                        || self
+                            .pattern_of(x)
+                            .is_some_and(|p| self.missing_typename_fns.contains(&p)))
+            {
+            } else if self.kind_of(x) == DeclKind::FunctionTemplate {
+                templates.push(x);
+            } else if let Some(f) = self.corresponding_valid_fn(x, new) {
+                return NsFriendTemplates::Function(f);
+            }
+        }
+        NsFriendTemplates::Templates(self.function_templates_in(&templates))
+    }
+
+    /// The function a friend declarator `d` of type `ty` declares, for
+    /// [`Self::qualified_ns_friend_templates`].
+    pub(crate) fn friend_new_fn(&mut self, ty: QualType, d: &Declarator) -> NewFn {
+        NewFn {
+            requires: d.trailing_requires,
+            enable_if: self.new_fn_enable_if(&d.attrs),
+            ..NewFn::plain(ty)
         }
     }
 
@@ -11970,7 +12226,7 @@ impl Sema<'_, '_> {
 
     /// Emits "cannot befriend target of using declaration" at `loc` with notes
     /// on target `t` and using-shadow `s`.
-    fn emit_friend_using_target(&self, s: DeclId, t: DeclId, loc: Loc) {
+    pub(crate) fn emit_friend_using_target(&self, s: DeclId, t: DeclId, loc: Loc) {
         let msg = self
             .diag(DiagId::sema_using_decl_friend, loc)
             .with_note(self.diag(DiagId::note_using_decl_target, self.ast.decls.get(t).loc()))
@@ -12237,7 +12493,16 @@ impl Sema<'_, '_> {
             self.with_selection_place(Some(param_place), |s| s.mark_callee_destroyed_param(p, pty));
         }
         self.check_abstract_signature(f);
-        self.begin_function_body(f, ret);
+        self.begin_nested_body(f, ret);
+        // A member function's body written in a local class.
+        let discarded = self
+            .fn_saved
+            .last()
+            .and_then(|s| s.func.as_ref())
+            .is_some_and(|f| f.discarded > 0 || f.in_discarded_class);
+        if let Some(f) = &mut self.func {
+            f.in_discarded_class = discarded;
+        }
         // A generic lambda's call operator instantiated later: `this` is
         // the enclosing one, not the closure's ([expr.prim.this]/2).
         let this_ty = if self.is_lambda_call_op(f) {
@@ -12544,7 +12809,7 @@ impl Sema<'_, '_> {
     /// ([temp.class]: it redeclares the template's latest pattern).
     fn tag_redecl_lookup(
         &mut self,
-        n: Symbol,
+        (keyword, n): (TagKeyword, Symbol),
         qualifier: Option<DeclId>,
         use_: TagUse,
         templ: bool,
@@ -12590,9 +12855,12 @@ impl Sema<'_, '_> {
                 let found =
                     self.lookup_qualified_written(q, DeclName::ident(n), LookupKind::Tag, nloc);
                 if self.is_ambiguous_lookup(&found) {
-                    // clang lists these candidates latest-nominated first.
-                    let rev: Vec<DeclId> = found.decls.iter().rev().copied().collect();
-                    self.diagnose_ambiguous_reference(DeclName::ident(n), &rev, false, nloc);
+                    self.diagnose_ambiguous_tag_reference(
+                        keyword,
+                        (n, nloc),
+                        Some(q),
+                        &found.decls,
+                    );
                 }
                 if let Some(via) = friend_via {
                     *via = found.found.last().and_then(|&d| self.ast.shadow_using(d));
@@ -12632,7 +12900,7 @@ impl Sema<'_, '_> {
                     self.lookup_name(n, LookupKind::Tag)
                 };
                 if self.is_ambiguous_lookup(&found) {
-                    self.diagnose_ambiguous_reference(DeclName::ident(n), &found.decls, true, nloc);
+                    self.diagnose_ambiguous_tag_reference(keyword, (n, nloc), None, &found.decls);
                 }
                 found.decls
             }
@@ -12963,7 +13231,7 @@ impl Sema<'_, '_> {
         }
         match use_ {
             TagUse::Reference if !opaque_enum => {
-                let o = self.lookup_name(n, LookupKind::Nested).decls;
+                let o = self.lookup_name(n, LookupKind::Elaborated).decls;
                 self.diagnose_tag_reference_non_tag(keyword, n, &o, nloc)
             }
             TagUse::Reference => false,
@@ -12978,6 +13246,10 @@ impl Sema<'_, '_> {
     /// A class-key or `enum` followed by a name ([dcl.type.elab],
     /// [class.pre], [dcl.enum]). `scoped` is `EnumData::SCOPED[_STRUCT]`
     /// bits; `fixed` the enum-base. Returns the tag declaration.
+    ///
+    /// For a tag no text at the parser's place declares (what a substitution
+    /// makes): it joins no open class or statement (spec/ast.md §6.1
+    /// "Lexical lists"). The parser calls [`Sema::act_on_tag_qual`].
     #[allow(
         clippy::too_many_arguments,
         clippy::too_many_lines,
@@ -12993,7 +13265,8 @@ impl Sema<'_, '_> {
         fixed: Option<QualType>,
         loc: Loc,
     ) -> DeclId {
-        self.act_on_tag_impl(
+        let mark = self.open_lexical_none();
+        let d = self.act_on_tag_impl(
             keyword,
             name,
             qualifier,
@@ -13003,7 +13276,9 @@ impl Sema<'_, '_> {
             fixed,
             loc,
             TagRefMode::Normal,
-        )
+        );
+        self.close_lexical_class(mark);
+        d
     }
 
     /// [`Sema::act_on_tag`] with the tag's written nested-name-specifier
@@ -13175,6 +13450,7 @@ impl Sema<'_, '_> {
                 self.check_template_param_shadow(n, nloc);
             }
             let opaque_enum = is_enum && fixed.is_some();
+            self.opaque_enum_uses.declared |= opaque_enum && use_ != TagUse::Definition;
             // [temp.local]/6, [dcl.type.elab]/2: `struct T *p;` whose
             // name finds a type or template template parameter redeclares
             // it (clang `ActOnTag`: diagnosed, then the lookup result is
@@ -13188,7 +13464,7 @@ impl Sema<'_, '_> {
                 Vec::new()
             } else {
                 self.tag_redecl_lookup(
-                    n,
+                    (keyword, n),
                     qualifier,
                     use_,
                     head.is_some(),
@@ -13226,9 +13502,9 @@ impl Sema<'_, '_> {
             }
             if let Some(&p) = found.last()
                 && use_ == TagUse::Reference
-                && qualifier.is_none()
-                && !self.is_elab_only_local(p)
-                && self.diagnose_tag_hidden_by_type_name(keyword, n, p, nloc)
+                && (qualifier.is_some() || !self.is_elab_only_local(p))
+                && !self.ast.is_ambiguous_ordinary_lookup(&found)
+                && self.diagnose_tag_hidden_by_type_name(keyword, (n, nloc), qualifier, p)
             {
                 // clang's recovery: the elaborated name still denotes the tag.
                 return p;
@@ -13444,7 +13720,13 @@ impl Sema<'_, '_> {
         if redefined || unnamed_template {
             h = h.flags(DeclFlags::INVALID); // ledger: born invalid
         }
-        h.lexical = Some(if qualifier.is_some() || self.is_c() { self.ctx } else { ctx });
+        h.lexical = Some(if self.is_c() {
+            self.c_written_context()
+        } else if qualifier.is_some() {
+            self.ctx
+        } else {
+            ctx
+        });
         if conflict {
             h.misc = h.misc.with_friend(FriendKind::Undeclared);
             h.flags = h.flags.with(DeclFlags::INVALID); // ledger: born invalid
@@ -13459,6 +13741,12 @@ impl Sema<'_, '_> {
             self.check_forward_ref_enum(prev, nloc);
         }
         let d = self.new_tag_decl(h, keyword, (scoped, fixed), prev, plain_ref);
+        // C's lists hold a tag where it is written, but at block scope.
+        if self.is_c() {
+            self.collect_stmt_tag(d, self.c_written_context());
+        } else {
+            self.place_written_tag(d);
+        }
         if plain_ref
             && !conflict
             && fixed.is_none()
@@ -13791,8 +14079,9 @@ impl Sema<'_, '_> {
         let prev = selected.map(|(d, _, _)| d);
         // The class-key cannot name a typedef or template in the same
         // search. Recovery keeps a tag that was also found.
-        let types = self.lookup_friend_class_name(ns, n, LookupKind::Type);
-        let ty = self.friend_tag_candidates(ns, n, &types).next_back().map(|(d, _, _)| d);
+        let types = self.lookup_friend_class_name(ns, n, LookupKind::Elaborated);
+        let ty = self.friend_tag_candidates(ns, n, &types).next_back();
+        let ty = ty.map(|(d, raw, _)| self.friend_using_typedef_name(ns, n, raw).unwrap_or(d));
         let non_tag = !ambiguous && self.diagnose_friend_tag_non_tag(keyword, n, prev, ty, nloc);
         if let Some((p, raw, rule)) = selected {
             if non_tag || self.tag_matches(p, keyword) {
@@ -13843,6 +14132,39 @@ impl Sema<'_, '_> {
         let in_namespace =
             !walk.in_block && walk.scope.is_some_and(|s| self.ast.first(s) == self.ast.first(ns));
         if found.naming.is_some() || in_namespace { found } else { crate::lookup::Found::default() }
+    }
+
+    /// The typedef-name that `friend class-key name;` finds instead of the
+    /// class `raw` of namespace `ns`: the latest one, when each
+    /// using-declaration through which `ns` has the class names a
+    /// typedef-name for it ([`kiln_ast::Ast::using_result`]).
+    fn friend_using_typedef_name(&self, ns: DeclId, ident: Symbol, raw: DeclId) -> Option<DeclId> {
+        if self.ast.using_result(raw) == raw {
+            return None;
+        }
+        let names = |d: DeclId| self.ast.using_result(d) == d;
+        let first = self.ast.first(self.ast.strip_shadow(raw));
+        let name = DeclName::ident(ident);
+        // A later using-declaration of the class replaces the shadow of an
+        // earlier one in the lookup table, so this reads the declarations.
+        let usings = self
+            .ast
+            .redecls_of(ns)
+            .flat_map(|opening| self.ast.members(opening))
+            .filter(|&d| self.kind_of(d) == DeclKind::Using)
+            .flat_map(|using| self.ast.using_shadows(using));
+        let mut classes = self.ast.lookup_local(ns, name).iter_ordinary().chain(usings);
+        if classes.any(|d| {
+            self.ast.first(self.ast.strip_shadow(d)) == first
+                && self.ast.decls.get(d).name() == name
+                && names(d)
+        }) {
+            return None;
+        }
+        let types = self.lookup_friend_class_name(ns, ident, LookupKind::Type);
+        self.friend_tag_candidates(ns, ident, &types)
+            .rfind(|&(d, raw, _)| self.is_typedef_name(d) && names(raw))
+            .map(|(d, _, _)| d)
     }
 
     /// The closest namespace's own spelling of `target`. Ordinary lookup
@@ -14816,8 +15138,10 @@ impl Sema<'_, '_> {
             .with(DefinitionBits::STRUCTURAL);
         if self.ast.decls.record(r).is_some_and(|x| x.lambda.is_some()) {
             // [expr.prim.lambda.closure]/2: a closure type is not an
-            // aggregate.
-            bits = bits.without(DefinitionBits::AGGREGATE);
+            // aggregate. The rules that read the bits of a class being
+            // finished, such as the deleted copy assignment operator of a
+            // closure with a capture (/13), see that it is a closure type.
+            bits = bits.without(DefinitionBits::AGGREGATE).with(DefinitionBits::LAMBDA);
             let captures = self
                 .ast
                 .decls
@@ -15357,7 +15681,9 @@ impl Sema<'_, '_> {
                 .iter()
                 .filter(|&d| {
                     let k = self.ast.decls.get(d).kind();
-                    !is_tag_kind(k) && k != DeclKind::UsingShadow
+                    !is_tag_kind(k)
+                        && k != DeclKind::UsingShadow
+                        && !self.is_block_entity_of_inline_ns(ent, d)
                 })
                 .collect()
         };
@@ -15450,6 +15776,7 @@ impl Sema<'_, '_> {
             self.ast.decls.replace_fixed_enum_int_type(e, t);
         }
         let _ = self.builder().complete_enum_definition(e, computed);
+        self.check_enum_alignment_change(e);
     }
 
     // -- namespaces and linkage --------------------------------------------------
@@ -15547,6 +15874,7 @@ impl Sema<'_, '_> {
         scope.first_decl = ns.index() + 1;
         self.scopes.push(scope);
         self.ctx = ns;
+        self.open_lexical_block(ns);
         ns
     }
 
@@ -15578,6 +15906,7 @@ impl Sema<'_, '_> {
     /// `}` of a namespace.
     pub fn act_on_finish_namespace(&mut self, ns: DeclId) {
         self.pop_namespace_visibility(ns, Loc::INVALID);
+        self.close_lexical_block();
         self.scopes.pop();
         self.ctx = self.ast.decls.lexical_ctx(ns).unwrap_or(self.ast.tu);
         self.close_emission_block();
@@ -15608,6 +15937,7 @@ impl Sema<'_, '_> {
         self.scopes.push(Scope::new(ScopeKind::LinkageSpec, Some(ls)));
         self.ctx = ls;
         self.open_emission_block();
+        self.open_lexical_block(ls);
         Some(ls)
     }
 
@@ -15619,6 +15949,7 @@ impl Sema<'_, '_> {
 
     /// The end of a linkage specification.
     pub fn act_on_finish_linkage_spec(&mut self, ls: DeclId) {
+        self.close_lexical_block();
         self.scopes.pop();
         self.ctx = self.ast.decls.get(ls).ctx().unwrap_or(self.ast.tu);
         self.close_emission_block();
@@ -15839,7 +16170,7 @@ impl Sema<'_, '_> {
         // these probe calls in a constant-evaluated context ([dcl.pre]/12) so
         // `consteval` `size()`/`data()` members never enqueue immediate
         // invocations when the assertion holds.
-        self.enter_constant_evaluated();
+        let context = self.enter_constant_expression();
         let res = (|| {
             let call = |s: &mut Self, sym: Symbol| {
                 let f = s.act_on_member(m, sym, at, at, false);
@@ -15863,7 +16194,7 @@ impl Sema<'_, '_> {
             };
             Some(Some((size, data)))
         })();
-        self.exit_constant_evaluated(None);
+        self.exit_constant_expression(None, context);
         res
     }
 
@@ -19249,7 +19580,7 @@ impl Sema<'_, '_> {
         msg = self.about_name(msg, kiln_diag::SubjectRole::Name, loc, None, name);
         for c in self.ambiguity_order(decls, unqualified) {
             let n = self
-                .diag(DiagId::note_ambiguous_candidate, self.ast.decls.get(c).loc())
+                .diag(DiagId::note_ambiguous_candidate, self.conflict_loc(c))
                 .arg(self.qualified_decl_name(c));
             msg = msg.with_note(n);
         }
@@ -19373,7 +19704,7 @@ impl Sema<'_, '_> {
         true
     }
 
-    fn is_ambiguous_nested_lookup(&self, found: &crate::lookup::Found) -> bool {
+    pub(crate) fn is_ambiguous_nested_lookup(&self, found: &crate::lookup::Found) -> bool {
         if found.decls.len() < 2 || found.ambiguity.is_some() {
             return false;
         }
@@ -19691,7 +20022,9 @@ impl Sema<'_, '_> {
         if scope.is_some() || raw.starts_with("__") {
             self.attr_spellings.insert(loc, (scope, name));
         }
-        let a = self.attribute_node(syntax, scope, name, args, loc)?;
+        let Some(a) = self.attribute_node(syntax, scope, name, args, loc) else {
+            return self.dropped_attr(syntax, name, loc);
+        };
         if scope.is_some_and(|s| norm_attr_scope(&sym_str(self, s)) == "gnu") {
             self.ast.attrs.set_flags(a, AttrNode::GNU_SCOPED);
         }
@@ -20123,7 +20456,12 @@ impl Sema<'_, '_> {
                 let e = self.check_alignment_expr(*e, loc, syntax)?;
                 a = e.raw();
             }
-            (AttrKind::ALIGNED, Some(AttrArg::Type(t))) => b = t.to_raw(),
+            (AttrKind::ALIGNED, Some(AttrArg::Type(t))) => {
+                match self.opaque_enum_alignas(*t, loc, syntax) {
+                    Some(e) => a = e.raw(),
+                    None => b = t.to_raw(),
+                }
+            }
             // The assumption as written; converted by
             // `act_on_attributed_stmt` once its statement is known.
             (AttrKind::ASSUME, Some(AttrArg::Expr(e))) => a = e.raw(),
@@ -20727,6 +21065,11 @@ impl Sema<'_, '_> {
             }
         }
         attrs.extend(transparent);
+        match use_ {
+            TagUse::Friend => self.merge_friend_attrs(d, &mut attrs),
+            TagUse::Declaration | TagUse::Definition => self.take_held_friend_attrs(d, &mut attrs),
+            TagUse::Reference => {}
+        }
         if matches!(use_, TagUse::Declaration | TagUse::Definition) {
             self.finish_visibility_attrs(d, &mut attrs, true, !explicit_inst);
         }

@@ -6,10 +6,11 @@
 //! failure) is recorded.
 
 use kiln_ast::decl::ParamData;
-use kiln_ast::expr::{ExprDeps, ValueCategory};
+use kiln_ast::expr::{BinaryOp, ExprDeps, ExprKind, ValueCategory};
 use kiln_ast::ids::{ArgListId, RawId};
 use kiln_ast::templates::Requirement;
-use kiln_ast::types::{TemplateArg, TypeFlags};
+use kiln_ast::types::{ArgView, TemplateArg, TypeFlags};
+use kiln_ast::written_refs::SkipReason;
 use kiln_ast::{DeclId, ExprId, QualType};
 use kiln_diag::{Diag, DiagId};
 use kiln_oven::{EvalContext, EvalKind};
@@ -18,10 +19,28 @@ use kiln_source::Loc;
 use super::DeferredRequires;
 use super::{SatRecord, Satisfaction};
 use crate::Sema;
-use crate::templ::args::LevelMode;
+use crate::templ::args::{ArgLookup, LevelMode};
 use crate::templ::pack::Expansion;
 use crate::templ::stack::FrameKind;
 use crate::templ::subst::{DeclOrPack, SubstFail, SubstResult, Substituter};
+
+/// A substituted operand of a nested requirement's constraint
+/// (`Substituter::nested_constraint`).
+#[derive(Clone, Copy)]
+struct Spine {
+    x: ExprId,
+    /// The part of `x` its value depends on: the operands before it are
+    /// evaluated already.
+    decider: ExprId,
+    /// The value of `x`, if evaluated.
+    truth: Option<bool>,
+}
+
+impl Spine {
+    fn new(x: ExprId) -> Self {
+        Self { x, decider: x, truth: None }
+    }
+}
 
 impl Substituter<'_, '_, '_> {
     /// Runs `f` in a SFINAE context (§5.7): `None` when the frame could
@@ -64,6 +83,12 @@ impl Substituter<'_, '_, '_> {
     /// Substitutes the parameters `params` of a requires-expression with
     /// body `body`, recording a failure in `recs`: the new parameters and
     /// whether every one substituted.
+    ///
+    /// A written `(void)` is the empty list ([dcl.fct]/4): it is not
+    /// checked, and its parameter stays for the mangled name (`rQv_`, as
+    /// clang's). So is a list whose one type is `void` for every argument
+    /// but names a template parameter (`void_t<T>`, as in GCC), after its
+    /// arguments are substituted.
     fn requires_params(
         &mut self,
         body: DeclId,
@@ -71,103 +96,115 @@ impl Substituter<'_, '_, '_> {
         recs: &mut Vec<SatRecord>,
     ) -> (Vec<DeclId>, bool) {
         let mut new_params = Vec::with_capacity(params.len());
-        let mut ok = true;
+        let void_list = matches!(params, &[p] if self.is_unnamed_void_param(p));
         for &p in params {
             let n = *self.sema.ast.decls.get(p);
-            let ty = n.ty().unwrap_or(QualType::ERROR);
+            let pd = self.sema.ast.decls.param(p).copied();
+            // The type as declared (`T t[]`): the next substitution checks
+            // the array, not the pointer it became.
+            let declared = pd.and_then(|x| x.original_ty);
+            let ty = declared.or(n.ty()).unwrap_or(QualType::ERROR);
             // The function-scope depth stays (`ParamData::scope_depth`).
-            let depth =
-                self.sema.ast.decls.param(p).map_or(0, |x| x.flags & ParamData::SCOPE_DEPTH_MASK);
-            let pack = self
-                .sema
-                .ast
-                .decls
-                .param(p)
+            let depth = pd.map_or(0, |x| x.flags & ParamData::SCOPE_DEPTH_MASK);
+            let pat = pd
                 .is_some_and(|x| x.flags & ParamData::PACK != 0)
-                .then(|| crate::templ::pack::type_pattern(self.sema, ty))
+                // A pack of arrays (`T (...t)[3]`) is declared as its
+                // pattern; the expansion is in the adjusted type.
+                .then(|| crate::templ::pack::type_pattern(self.sema, ty).or(declared))
                 .flatten();
-            if let Some(pat) = pack {
-                // A parameter pack ([temp.variadic]/5): one parameter per
-                // element, or still a pack when its expansion names a
-                // retained level (§7.2, `requires(T... t, U... u)` in a
-                // member template with only `T` known).
-                let r = self.sfinae(body, n.loc(), |s| {
-                    s.with_leading_anchor(n.loc(), |s| {
-                        s.expand_type_pattern(pat, n.loc(), None, false, |s| {
-                            s.element_ty(pat, n.loc())
-                        })
-                        .ok()
-                    })
-                });
-                match r {
-                    Some((Some(Expansion::Elements(v)), Ok(()))) => {
-                        let mut decls = Vec::with_capacity(v.len());
-                        for t in v {
-                            let idx = u16::try_from(new_params.len()).unwrap_or(u16::MAX);
-                            let np =
-                                self.sema.builder().param(body, n.name(), n.loc(), t, idx, depth);
-                            decls.push(np);
-                            new_params.push(np);
-                        }
-                        let l = self.sema.ast.lists.push(&decls);
-                        self.locals.insert(p, DeclOrPack::Pack(l));
-                        continue;
-                    }
-                    Some((Some(Expansion::Unexpanded(x)), Ok(()))) => {
-                        let t = self.sema.ast.types.pack_expansion(x, None);
-                        let idx = u16::try_from(new_params.len()).unwrap_or(u16::MAX);
-                        let np = self.sema.builder().param(
-                            body,
-                            n.name(),
-                            n.loc(),
-                            t,
-                            idx,
-                            ParamData::PACK | depth,
-                        );
-                        self.locals.insert(p, DeclOrPack::Decl(np));
-                        new_params.push(np);
-                        continue;
-                    }
-                    Some((_, st)) => {
-                        let first = st.err().flatten();
-                        recs.push(invalid_record(
-                            self.sema,
-                            first.as_ref(),
-                            n.loc(),
-                            String::new(),
-                        ));
-                        ok = false;
-                        break;
-                    }
-                    None => {
-                        ok = false;
-                        break;
-                    }
-                }
-            }
             let r = self.sfinae(body, n.loc(), |s| {
-                s.with_leading_anchor(n.loc(), |s| s.ty(ty, n.loc()).ok())
+                s.with_leading_anchor(n.loc(), |s| {
+                    if void_list {
+                        let t = s.ty(ty, n.loc()).ok()?;
+                        return Some(Expansion::Elements(vec![(t, t)]));
+                    }
+                    s.requires_param_types(ty, pat, n.loc()).ok()
+                })
             });
             match r {
-                Some((Some(t), Ok(()))) => {
+                Some((Some(Expansion::Elements(v)), Ok(()))) => {
+                    let mut decls = Vec::with_capacity(v.len());
+                    for (t, declared) in v {
+                        let idx = u16::try_from(new_params.len()).unwrap_or(u16::MAX);
+                        let np = self.sema.builder().param(body, n.name(), n.loc(), t, idx, depth);
+                        if declared != t {
+                            self.sema.ast.decls.set_param_original_ty(np, declared);
+                        }
+                        decls.push(np);
+                        new_params.push(np);
+                    }
+                    let new = match decls[..] {
+                        [np] if pat.is_none() => DeclOrPack::Decl(np),
+                        _ => DeclOrPack::Pack(self.sema.ast.lists.push(&decls)),
+                    };
+                    self.locals.insert(p, new);
+                }
+                Some((Some(Expansion::Unexpanded((x, _))), Ok(()))) => {
+                    // As `act_on_param_declarator` types a pack of arrays.
+                    let array = declared.filter(|_| pat == declared).map(|_| x);
+                    let x = array.map_or(x, |a| self.sema.adjust_param_type(a));
+                    let t = self.sema.ast.types.pack_expansion(x, None);
                     let idx = u16::try_from(new_params.len()).unwrap_or(u16::MAX);
-                    let np = self.sema.builder().param(body, n.name(), n.loc(), t, idx, depth);
+                    let flags = ParamData::PACK | depth;
+                    let np = self.sema.builder().param(body, n.name(), n.loc(), t, idx, flags);
+                    if let Some(a) = array {
+                        self.sema.ast.decls.set_param_original_ty(np, a);
+                    }
                     self.locals.insert(p, DeclOrPack::Decl(np));
                     new_params.push(np);
                 }
                 Some((_, st)) => {
                     let first = st.err().flatten();
-                    recs.push(invalid_record(self.sema, first.as_ref(), n.loc(), String::new()));
-                    ok = false;
-                    break;
+                    let name = self.sema.decl_name_str(n.name());
+                    recs.push(invalid_record(self.sema, first.as_ref(), n.loc(), name));
+                    return (new_params, false);
                 }
-                None => {
-                    ok = false;
-                    break;
-                }
+                None => return (new_params, false),
             }
         }
-        (new_params, ok)
+        (new_params, true)
+    }
+
+    /// Whether parameter `p` is written as `void` without a name or
+    /// qualifiers.
+    fn is_unnamed_void_param(&self, p: DeclId) -> bool {
+        let n = self.sema.ast.decls.get(p);
+        let types = &self.sema.ast.types;
+        n.name().is_empty()
+            && n.ty().is_some_and(|t| types.is_void(t) && types.effective_quals(t).is_empty())
+    }
+
+    /// The types of the parameters that a requires-expression's parameter
+    /// of declared type `ty` becomes, each with its type as declared: one,
+    /// or for a parameter pack ([temp.variadic]/5) with the pattern `pat`
+    /// one per element. It is still a pack when its expansion names a
+    /// retained level (§7.2, `requires(T... t, U... u)` in a member
+    /// template with only `T` known).
+    ///
+    /// A type is checked and adjusted as a function parameter's is
+    /// ([`Substituter::param_type`]; [expr.prim.req.general]/4,
+    /// [dcl.fct]/4-5; WP-6276): `void` fails, an array or function type
+    /// becomes a pointer.
+    fn requires_param_types(
+        &mut self,
+        ty: QualType,
+        pat: Option<QualType>,
+        loc: Loc,
+    ) -> SubstResult<Expansion<(QualType, QualType)>> {
+        let mut types = if let Some(pat) = pat {
+            self.expand_type_pattern(pat, loc, None, false, |s| {
+                s.element_ty(pat, loc).map(|t| (t, t))
+            })?
+        } else {
+            let t = self.ty(ty, loc)?;
+            Expansion::Elements(vec![(t, t)])
+        };
+        if let Expansion::Elements(v) = &mut types {
+            for (t, declared) in v {
+                *t = self.param_type(*declared, loc)?;
+            }
+        }
+        Ok(types)
     }
 
     /// Substitutes into requires-expression `e` and evaluates it.
@@ -200,14 +237,31 @@ impl Substituter<'_, '_, '_> {
         // the substituted requirements (clang's `TransformRequiresExpr`).
         let mut dependent = false;
         let mut new_reqs = Vec::with_capacity(items.len());
+        // Whether a requirement stands behind the place that failed.
+        let mut left = !ok && !items.is_empty();
+        // The failed requirement: its number from 1, 0 for a parameter.
+        let mut failed = (!ok).then_some(0);
         if ok {
             let n = items.len();
             for (i, &r) in items.iter().enumerate() {
                 let was = dependent;
-                if let Some(r) = self.requirement(rq.body, r, at, &mut recs, &mut dependent) {
+                let watch = self.sema.miss_watch();
+                let checked = self.requirement(rq.body, r, at, &mut recs, &mut dependent);
+                let range = |s: &Sema<'_, '_>| match r {
+                    Requirement::Simple(x)
+                    | Requirement::Nested(x)
+                    | Requirement::Compound { expr: x, .. } => {
+                        (s.begin_loc(x), Some(s.ast.end_loc(x)))
+                    }
+                    Requirement::Type(_, loc) => (loc, None),
+                };
+                self.sema.end_miss_watch(watch, SkipReason::MissInRequirement, range);
+                if let Some(r) = checked {
                     new_reqs.push(r);
                 } else {
                     ok = false;
+                    left = i + 1 < n;
+                    failed = Some(i as u32 + 1);
                     break;
                 }
                 // The first requirement left dependent decides nothing
@@ -256,6 +310,10 @@ impl Substituter<'_, '_, '_> {
                 self.sema.ast.exprs.mark_value_dependent(x);
             }
             return Ok(x);
+        }
+        if !ok {
+            // The requirements behind the failed one are left out.
+            self.sema.note_skipped_requirements(e, failed, left);
         }
         // An unsatisfied requirement settles the value even when a local
         // parameter's type still names a retained level
@@ -520,7 +578,13 @@ impl Substituter<'_, '_, '_> {
             }
             Requirement::Nested(e) => {
                 let loc = self.sema.begin_loc(e);
-                let Some(x) = self.req_subst_constraint(body, e, loc) else {
+                let pack = self.sema.ast.exprs.get(e).deps().contains(ExprDeps::UNEXPANDED_PACK);
+                let spine = if pack || self.keeps_params() {
+                    self.req_subst_constraint(body, e, loc).map(Spine::new)
+                } else {
+                    self.nested_constraint(body, e, loc)
+                };
+                let Some(Spine { x, decider, truth }) = spine else {
                     // A substitution failure in a nested requirement's
                     // constraint makes it unsatisfied, unless its atoms
                     // checked one by one are satisfied (an argument no
@@ -548,9 +612,18 @@ impl Substituter<'_, '_, '_> {
                     *dependent = true;
                     return Some(Requirement::Nested(x));
                 }
-                let c = crate::conv::contextually_convert_to_bool(self.sema, x).unwrap_or(x);
-                match self.sema.eval_const(c, EvalContext::new(EvalKind::Constraint, loc)) {
-                    Ok(v) if self.sema.const_truth(v) == Some(true) => Some(Requirement::Nested(x)),
+                // No operand is evaluated twice: a second value could differ.
+                let ok = truth.map_or_else(
+                    || {
+                        let c = crate::conv::contextually_convert_to_bool(self.sema, decider)
+                            .unwrap_or(decider);
+                        let ctx = EvalContext::new(EvalKind::Constraint, loc);
+                        self.sema.eval_const(c, ctx).map(|v| self.sema.const_truth(v))
+                    },
+                    |t| Ok(Some(t)),
+                );
+                match ok {
+                    Ok(Some(true)) => Some(Requirement::Nested(x)),
                     Ok(_) => {
                         let r = self.sema.false_atom_records(x);
                         recs.extend(r);
@@ -565,6 +638,99 @@ impl Substituter<'_, '_, '_> {
         }
     }
 
+    /// Substitutes the constraint-expression `e` of a nested requirement
+    /// operand by operand along its normalization spine
+    /// ([temp.constr.normal]/1), left to right: the right operand of a `&&`
+    /// whose left operand is not satisfied, or of a `||` whose left operand
+    /// is, is not substituted ([temp.constr.op]/2, /3), and the left operand
+    /// stands for the whole. A left operand that is not of type `bool` or not
+    /// a constant expression decides nothing: the caller sees the whole
+    /// expression and reports it. `None` when an operand does not substitute.
+    /// `loc`: where `e` begins.
+    ///
+    /// Not for a partial substitution ([`Self::keeps_params`]) nor for an
+    /// operand that names the pack of the expansion around it, which gives the
+    /// expansion its length: they substitute every operand at once (WP-6580).
+    fn nested_constraint(&mut self, body: DeclId, e: ExprId, loc: Loc) -> Option<Spine> {
+        let n = *self.sema.ast.exprs.get(e);
+        match n.kind() {
+            ExprKind::ParenExpr => {
+                self.check_stack(|_| n.loc()).ok()?;
+                let o = self.sema.ast.exprs.operand(e);
+                let o = self.nested_constraint(body, o, loc)?;
+                let end = self.sema.ast.exprs.end_loc(e).unwrap_or(n.loc());
+                let x = self.sema.act_on_paren(o.x, n.loc(), end);
+                self.inherit_written_extent(e, x);
+                Some(Spine { x, ..o })
+            }
+            ExprKind::BinaryOperator
+                if matches!(self.sema.ast.exprs.binary_op(e), BinaryOp::LAnd | BinaryOp::LOr) =>
+            {
+                self.check_stack(|_| n.loc()).ok()?;
+                let op = self.sema.ast.exprs.binary_op(e);
+                let [l, r] = self.sema.ast.exprs.operands(e);
+                let l = self.nested_constraint(body, l, loc)?;
+                let truth = self.spine_truth(&l, loc);
+                if truth == Some(op == BinaryOp::LOr) {
+                    self.sema.note_undecided_operand(r);
+                    return Some(Spine { truth, ..l });
+                }
+                let r = self.nested_constraint(body, r, loc)?;
+                let x = self.sfinae(body, loc, |s| {
+                    let x = s.sema.act_on_constraint_binary(op, l.x, r.x, n.loc());
+                    s.inherit_written_extent(e, x);
+                    (!s.sema.is_err_expr(x)).then_some(x)
+                });
+                let Some((Some(x), Ok(()))) = x else { return None };
+                // The left operand is evaluated: the right one decides.
+                Some(if truth.is_some() { Spine { x, ..r } } else { Spine::new(x) })
+            }
+            _ => self.req_subst_constraint(body, e, loc).map(Spine::new),
+        }
+    }
+
+    /// Whether the substituted operand `s` of a nested requirement's
+    /// constraint is satisfied; `None` when it is an error, which the check of
+    /// the whole constraint reports, or still dependent, which that check
+    /// leaves for the final arguments. A value found already is not evaluated
+    /// again.
+    fn spine_truth(&mut self, s: &Spine, loc: Loc) -> Option<bool> {
+        if s.truth.is_some() {
+            return s.truth;
+        }
+        let x = s.decider;
+        let ty = self.sema.ast.exprs.get(x).ty();
+        if self.sema.expr_is_value_dependent(x)
+            || self.sema.ast.types.canonical(ty).without_quals() != QualType::BOOL
+        {
+            return None;
+        }
+        let c = crate::conv::contextually_convert_to_bool(self.sema, x).ok()?;
+        let v = self.sema.eval_const(c, EvalContext::new(EvalKind::Constraint, loc)).ok()?;
+        self.sema.const_truth(v)
+    }
+
+    /// Whether the substitution is partial: a level is kept or has a
+    /// dependent argument, an argument is not deduced yet, or the
+    /// substitution is inside a template whose own parameters stay (a generic
+    /// lambda; a member template, also behind it). It does not ask which
+    /// parameters an expression names: a name can hide one.
+    fn keeps_params(&self) -> bool {
+        let ast = &self.sema.ast;
+        self.sema.levels_dependent(self.args)
+            || self
+                .args
+                .levels
+                .iter()
+                .any(|l| ast.types.args(l.args).iter().any(|a| matches!(a.view(), ArgView::Null)))
+            || self.locals.keys().any(|p| {
+                !self.left_params.contains(p)
+                    && ast.template_parm(*p).is_some_and(|i| {
+                        matches!(self.lookup(i.depth, i.index), ArgLookup::Retain(_))
+                    })
+            })
+    }
+
     /// Substitutes `e` in a SFINAE context.
     fn req_subst(&mut self, body: DeclId, e: ExprId, loc: Loc) -> Option<ExprId> {
         match self.sfinae(body, loc, |s| s.expr(e).ok()) {
@@ -575,8 +741,13 @@ impl Substituter<'_, '_, '_> {
 
     /// Substitutes a nested-requirement constraint-expression `e` along its
     /// normalization spine ([temp.constr.normal]/1) in a SFINAE context.
+    /// It is a constant-expression, though its requires-expression is an
+    /// unevaluated operand ([expr.prim.req.nested]/2).
     fn req_subst_constraint(&mut self, body: DeclId, e: ExprId, loc: Loc) -> Option<ExprId> {
-        match self.sfinae(body, loc, |s| s.constraint_expr(e).ok()) {
+        self.sema.push_constant_evaluated();
+        let r = self.sfinae(body, loc, |s| s.constraint_expr(e).ok());
+        self.sema.pop_constant_evaluated();
+        match r {
             Some((Some(x), Ok(()))) => Some(x),
             _ => None,
         }

@@ -10,9 +10,9 @@
 // - `->~X`, `->~Q`, or `->~C<int>` on a class object commits a Failed key that
 //   records every selected `operator->` call when the chain finishes on a
 //   pointer or scalar (`ArrowToYPtr`, `Arrow2HopPtr`, `ArrowToInt`,
-//   `ArrowPriv`, `PInt`, complete) and charges (`unaccounted > 0`, fail-closed
-//   on unrecorded `operator '->'`) whenever `operator->` lookup fails in a
-//   class (`Z`, `ArrowToY`, `Arrow2HopBad`, `ArrowDel`, `ArrowCirc`, `Inc`).
+//   `ArrowPriv`, `PInt`) and one `(unresolved)` row for `->` whenever
+//   `operator->` lookup fails in a class (`Z`, `ArrowToY`, `Arrow2HopBad`,
+//   `ArrowDel`, `ArrowCirc`, `Inc`): complete in both cases (WP-5603).
 //@ std: c++17
 //@ args: -fkiln-written-ref-keys
 //@ written-refs: pseudo-dtor-late-and-arrow-attempt.refs
@@ -63,10 +63,10 @@ template <class T> struct LC<T, void_t<decltype(dv<T &>().~C<int>())>> { static 
 static_assert(!LC<int>::v, "");
 static_assert(!LC<Z>::v, "");
 
-// (2a) `->~X` on class objects and scalars: complete when `operator->`
-// selections are recorded; charged (`unaccounted > 0`) whenever `operator->`
-// lookup fails in a class (`Z`, `ArrowToY`, `Arrow2HopBad`, `ArrowDel`,
-// `ArrowCirc`, `Inc`) or on a non-pointer scalar (`int`).
+// (2a) `->~X` on class objects and scalars: the `operator->` selections are
+// recorded, or one `(unresolved)` row whenever `operator->` lookup fails in a
+// class (`Z`, `ArrowToY`, `Arrow2HopBad`, `ArrowDel`, `ArrowCirc`, `Inc`) or
+// on a non-pointer scalar (`int`); complete in both cases (WP-5603).
 template <class T, class = void> struct E { static constexpr bool v = false; };
 template <class T> struct E<T, void_t<decltype(dv<T &>()->~X())>> { static constexpr bool v = true; };
 static_assert(E<ArrowToXPtr>::v, "");
@@ -83,7 +83,7 @@ static_assert(!E<Inc>::v, "");
 static_assert(!E<int>::v, "");
 
 // (2b) Combined `->~Q`: complete Failed key when `operator->` chain ends on a
-// non-class pointer (`PInt`); charged on `W`, `Z`, and `int`.
+// non-class pointer (`PInt`), and on `W`, `Z`, and `int` (WP-5603).
 template <class T, class = void> struct EL { static constexpr bool v = false; };
 template <class T> struct EL<T, void_t<decltype(dv<T &>()->~Q())>> { static constexpr bool v = true; };
 static_assert(!EL<PInt>::v, "");

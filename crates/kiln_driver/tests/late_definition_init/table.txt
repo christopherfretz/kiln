@@ -354,65 +354,37 @@ depth_limit_late | 6 | shallow=global i32 6; v=global i32 0; init 1; guard 0 | v
 depth_limit_late ! 1 ! shallow=global i32 6; v=global i32 1; init 0; guard 0 ! WP-5891: the second evaluation sees `late` defined; 6 is right
 depth_limit_fallback_late | 6 | shallow=global i32 0; v=global i32 0; init 2; guard 0 | v early-static/trivial, shallow dynamic/trivial
 depth_limit_fallback_late ! shallow=global i32 0; v=global i32 6; init 1; guard 0 ! WP-5891: the second evaluation sees `late` defined; clang starts the variable
-# A call inside a default member initializer. kiln does not see it as a side effect (WP-5909): a
-# variable that need not be emitted is dropped if unused, else taken as emitted at the end of the
-# unit. g++ 13 gives the same exit codes as clang.
-member_default_late_constant_array | 55 | _ZL1a=global [2 x %struct.G] zeroinitializer; k=constant i32 30; init 1; guard 0 | a early-static/trivial, k constant/trivial
-member_default_late_constant_array ! _ZL1a=global <{ %struct.G, %struct.G }> <{ %struct.G { i32 55 }, %struct.G { i32 55 } }>; k=constant i32 30; init 0; guard 0 ! WP-5909: kiln takes the variable as emitted at the end of the unit, where the default member initializer folds
+# WP-5909 sees the call in a default member initializer, even for an unused
+# variable. The initialization runs, as it does with clang.
+member_default_late_constant_array | 55 | _ZL1a=global [2 x %struct.G] zeroinitializer; k=constant i32 30; init 1; guard 0 | a dynamic/trivial, k constant/trivial
 member_default_late_constant_extern | 55 | a=global %struct.G zeroinitializer; k=constant i32 30; init 1; guard 0 | a dynamic/trivial, k constant/trivial
-member_default_late_constant_inline | 55 | a=global %struct.G zeroinitializer; k=constant i32 30; init 1; guard 1 | a early-static/trivial, k constant/trivial
-member_default_late_constant_inline ! a=global %struct.G { i32 55 }; k=constant i32 30; init 0; guard 0 ! WP-5909: kiln takes the variable as emitted at the end of the unit, where the default member initializer folds
-member_default_late_constant_member | 55 | _ZN1W1aE=global %struct.G zeroinitializer; k=constant i32 30; init 1; guard 1 | a early-static/trivial, k constant/trivial
-member_default_late_constant_member ! _ZN1W1aE=global %struct.G { i32 55 }; k=constant i32 30; init 0; guard 0 ! WP-5909: kiln takes the variable as emitted at the end of the unit, where the default member initializer folds
-member_default_late_constant_nested | 55 | _ZL1a=global %struct.H zeroinitializer; k=constant i32 30; init 1; guard 0 | a early-static/trivial, k constant/trivial
-member_default_late_constant_nested ! _ZL1a=global %struct.H { %struct.G { i32 55 } }; k=constant i32 30; init 0; guard 0 ! WP-5909: kiln takes the variable as emitted at the end of the unit, where the default member initializer folds
-member_default_late_constant_static | 55 | _ZL1a=global %struct.G zeroinitializer; k=constant i32 30; init 1; guard 0 | a early-static/trivial, k constant/trivial
-member_default_late_constant_static ! _ZL1a=global %struct.G { i32 55 }; k=constant i32 30; init 0; guard 0 ! WP-5909: kiln takes the variable as emitted at the end of the unit, where the default member initializer folds
-member_default_late_constant_unnamed | 55 | _ZN12_GLOBAL__N_11aE=global %struct.G zeroinitializer; k=constant i32 30; init 1; guard 0 | a early-static/trivial, k constant/trivial
-member_default_late_constant_unnamed ! _ZN12_GLOBAL__N_11aE=global %struct.G { i32 55 }; k=constant i32 30; init 0; guard 0 ! WP-5909: kiln takes the variable as emitted at the end of the unit, where the default member initializer folds
-member_default_late_function_array | 55 | _ZL1a=global [2 x %struct.G] zeroinitializer; init 1; guard 0 | a early-static/trivial
-member_default_late_function_array ! _ZL1a=global <{ %struct.G, %struct.G }> <{ %struct.G { i32 55 }, %struct.G { i32 55 } }>; init 0; guard 0 ! WP-5909: kiln takes the variable as emitted at the end of the unit, where the default member initializer folds
+member_default_late_constant_inline | 55 | a=global %struct.G zeroinitializer; k=constant i32 30; init 1; guard 1 | a dynamic/trivial, k constant/trivial
+member_default_late_constant_member | 55 | _ZN1W1aE=global %struct.G zeroinitializer; k=constant i32 30; init 1; guard 1 | a dynamic/trivial, k constant/trivial
+member_default_late_constant_nested | 55 | _ZL1a=global %struct.H zeroinitializer; k=constant i32 30; init 1; guard 0 | a dynamic/trivial, k constant/trivial
+member_default_late_constant_static | 55 | _ZL1a=global %struct.G zeroinitializer; k=constant i32 30; init 1; guard 0 | a dynamic/trivial, k constant/trivial
+member_default_late_constant_unnamed | 55 | _ZN12_GLOBAL__N_11aE=global %struct.G zeroinitializer; k=constant i32 30; init 1; guard 0 | a dynamic/trivial, k constant/trivial
+member_default_late_function_array | 55 | _ZL1a=global [2 x %struct.G] zeroinitializer; init 1; guard 0 | a dynamic/trivial
 member_default_late_function_extern | 55 | a=global %struct.G zeroinitializer; init 1; guard 0 | a dynamic/trivial
-member_default_late_function_inline | 55 | a=global %struct.G zeroinitializer; init 1; guard 1 | a early-static/trivial
-member_default_late_function_inline ! a=global %struct.G { i32 55 }; init 0; guard 0 ! WP-5909: kiln takes the variable as emitted at the end of the unit, where the default member initializer folds
-member_default_late_function_member | 55 | _ZN1W1aE=global %struct.G zeroinitializer; init 1; guard 1 | a early-static/trivial
-member_default_late_function_member ! _ZN1W1aE=global %struct.G { i32 55 }; init 0; guard 0 ! WP-5909: kiln takes the variable as emitted at the end of the unit, where the default member initializer folds
-member_default_late_function_nested | 55 | _ZL1a=global %struct.H zeroinitializer; init 1; guard 0 | a early-static/trivial
-member_default_late_function_nested ! _ZL1a=global %struct.H { %struct.G { i32 55 } }; init 0; guard 0 ! WP-5909: kiln takes the variable as emitted at the end of the unit, where the default member initializer folds
-member_default_late_function_static | 55 | _ZL1a=global %struct.G zeroinitializer; init 1; guard 0 | a early-static/trivial
-member_default_late_function_static ! _ZL1a=global %struct.G { i32 55 }; init 0; guard 0 ! WP-5909: kiln takes the variable as emitted at the end of the unit, where the default member initializer folds
-member_default_late_function_unnamed | 55 | _ZN12_GLOBAL__N_11aE=global %struct.G zeroinitializer; init 1; guard 0 | a early-static/trivial
-member_default_late_function_unnamed ! _ZN12_GLOBAL__N_11aE=global %struct.G { i32 55 }; init 0; guard 0 ! WP-5909: kiln takes the variable as emitted at the end of the unit, where the default member initializer folds
+member_default_late_function_inline | 55 | a=global %struct.G zeroinitializer; init 1; guard 1 | a dynamic/trivial
+member_default_late_function_member | 55 | _ZN1W1aE=global %struct.G zeroinitializer; init 1; guard 1 | a dynamic/trivial
+member_default_late_function_nested | 55 | _ZL1a=global %struct.H zeroinitializer; init 1; guard 0 | a dynamic/trivial
+member_default_late_function_static | 55 | _ZL1a=global %struct.G zeroinitializer; init 1; guard 0 | a dynamic/trivial
+member_default_late_function_unnamed | 55 | _ZN12_GLOBAL__N_11aE=global %struct.G zeroinitializer; init 1; guard 0 | a dynamic/trivial
 member_default_unused_array | 2 | _ZL1a=global [2 x %struct.G] zeroinitializer; n=global i32 0; init 1; guard 0 | n constant/trivial, a dynamic/trivial
-member_default_unused_array ! 0 ! n=global i32 0; init 0; guard 0 ! WP-5909: kiln drops the variable and with it the run of the default member initializer
 member_default_unused_inline | 1 | a=global %struct.G zeroinitializer; n=global i32 0; init 1; guard 1 | n constant/trivial, a dynamic/trivial
-member_default_unused_inline ! 0 ! n=global i32 0; init 0; guard 0 ! WP-5909: kiln drops the variable and with it the run of the default member initializer
 member_default_unused_member | 1 | _ZN1W1aE=global %struct.G zeroinitializer; n=global i32 0; init 1; guard 1 | n constant/trivial, a dynamic/trivial
-member_default_unused_member ! 0 ! n=global i32 0; init 0; guard 0 ! WP-5909: kiln drops the variable and with it the run of the default member initializer
 member_default_unused_nested | 1 | _ZL1a=global %struct.H zeroinitializer; n=global i32 0; init 1; guard 0 | n constant/trivial, a dynamic/trivial
-member_default_unused_nested ! 0 ! n=global i32 0; init 0; guard 0 ! WP-5909: kiln drops the variable and with it the run of the default member initializer
 member_default_unused_reference | 1 | _ZGRL1a_=global %struct.G zeroinitializer; _ZL1a=global ptr null; n=global i32 0; init 1; guard 0 | n constant/trivial, a dynamic/trivial
-member_default_unused_reference ! 0 ! n=global i32 0; init 0; guard 0 ! WP-5909: kiln drops the variable and with it the run of the default member initializer
 member_default_unused_static | 1 | _ZL1a=global %struct.G zeroinitializer; n=global i32 0; init 1; guard 0 | n constant/trivial, a dynamic/trivial
-member_default_unused_static ! 0 ! n=global i32 0; init 0; guard 0 ! WP-5909: kiln drops the variable and with it the run of the default member initializer
 member_default_unused_unnamed | 1 | _ZN12_GLOBAL__N_11aE=global %struct.G zeroinitializer; n=global i32 0; init 1; guard 0 | n constant/trivial, a dynamic/trivial
-member_default_unused_unnamed ! 0 ! n=global i32 0; init 0; guard 0 ! WP-5909: kiln drops the variable and with it the run of the default member initializer
-member_default_late_function_base | 55 | _ZL1a=global %struct.D zeroinitializer; init 1; guard 0 | a early-static/trivial
-member_default_late_function_base ! _ZL1a=global { i32 } { i32 55 }; init 0; guard 0 ! WP-5909: kiln takes the variable as emitted at the end of the unit, where the default member initializer folds
-member_default_late_function_union | 55 | _ZL1a=global %union.U zeroinitializer; init 1; guard 0 | a early-static/trivial
-member_default_late_function_union ! _ZL1a=global %union.U { i32 55 }; init 0; guard 0 ! WP-5909: kiln takes the variable as emitted at the end of the unit, where the default member initializer folds
-member_default_late_function_elided | 55 | _ZL1a=global %struct.H zeroinitializer; init 1; guard 0 | a early-static/trivial
-member_default_late_function_elided ! _ZL1a=global %struct.H { i32 1, %struct.G { i32 2, i32 55 } }; init 0; guard 0 ! WP-5909: kiln takes the variable as emitted at the end of the unit, where the default member initializer folds
-member_default_late_function_argument | 55 | _ZL1a=global %struct.H zeroinitializer; init 1; guard 0 | a early-static/trivial
-member_default_late_function_argument ! _ZL1a=global %struct.H { %struct.A { i32 55 } }; init 0; guard 0 ! WP-5909: kiln takes the variable as emitted at the end of the unit, where the default member initializer folds
+member_default_late_function_base | 55 | _ZL1a=global %struct.D zeroinitializer; init 1; guard 0 | a dynamic/trivial
+member_default_late_function_union | 55 | _ZL1a=global %union.U zeroinitializer; init 1; guard 0 | a dynamic/trivial
+member_default_late_function_elided | 55 | _ZL1a=global %struct.H zeroinitializer; init 1; guard 0 | a dynamic/trivial
+member_default_late_function_argument | 55 | _ZL1a=global %struct.H zeroinitializer; init 1; guard 0 | a dynamic/trivial
 member_default_unused_base | 1 | _ZL1a=global %struct.D zeroinitializer; n=global i32 0; init 1; guard 0 | n constant/trivial, a dynamic/trivial
-member_default_unused_base ! 0 ! n=global i32 0; init 0; guard 0 ! WP-5909: kiln drops the variable and with it the run of the default member initializer
 member_default_unused_union | 1 | _ZL1a=global %union.U zeroinitializer; n=global i32 0; init 1; guard 0 | n constant/trivial, a dynamic/trivial
-member_default_unused_union ! 0 ! n=global i32 0; init 0; guard 0 ! WP-5909: kiln drops the variable and with it the run of the default member initializer
 member_default_unused_elided | 1 | _ZL1a=global %struct.H zeroinitializer; n=global i32 0; init 1; guard 0 | n constant/trivial, a dynamic/trivial
-member_default_unused_elided ! 0 ! n=global i32 0; init 0; guard 0 ! WP-5909: kiln drops the variable and with it the run of the default member initializer
 member_default_unused_argument | 1 | _ZL1a=global %struct.H zeroinitializer; n=global i32 0; init 1; guard 0 | n constant/trivial, a dynamic/trivial
-member_default_unused_argument ! 0 ! n=global i32 0; init 0; guard 0 ! WP-5909: kiln drops the variable and with it the run of the default member initializer
 # `__builtin_constant_p` of an operand with side effects (any call) is 0 in a fold, and does not fail it.
 noted_constant_p@22 | 52 | arr=global [2 x i32] [i32 1, i32 2]; r=global i32 5; s=global i32 3; seen=global i32 0; init 1; guard 0 | seen dynamic/trivial, s early-static/trivial, r early-static/trivial, arr early-static/trivial
 noted_constant_p@19 | 52 | arr=global [2 x i32] [i32 1, i32 2]; r=global i32 5; s=global i32 3; seen=global i32 0; init 1; guard 0 | seen dynamic/trivial, s early-static/trivial, r constant/trivial, arr early-static/trivial
@@ -498,7 +470,7 @@ mark_none_queued | 14 | _Z11by_functionIiE=global i32 5; _ZN1XIiE6memberE=global
 mark_none_place | 5 | _Z1vI1SE=global i32 5; init 0; guard 0 | v constant/trivial, use constant/trivial, v constant/trivial
 mark_none_unreached | 5 | _Z11local_classIN1N1AEE=global i32 1; _Z8argumentIN1N1AEE=global i32 3; first=global i32 0; init 0; guard 0 | local_class constant/trivial, argument constant/trivial, small constant/trivial, first constant/trivial, local_class constant/trivial, argument constant/trivial, small constant/trivial
 mark_none_before_definition | 11 | _ZN1XI4OpenE8by_classE=global i32 8; _ZN1XIiE7by_callE=global i32 3; first=global ptr @_ZN1XIiE7by_callE; init 0; guard 0 | first constant/trivial, use constant/trivial, by_call constant/trivial, by_class constant/trivial
-no_mark | 14 | _ZN1XIiE12const_memberE=global i32 3; _ZN1XIiE16constexpr_memberE=global i32 3; _ZN1XIiE4bodyE=global i32 1; _ZN1XIiE5localE=global i32 3; _ZN1XIiE6memberE=global i32 1; _ZN1XIiE8variableE=global i32 3; body=global %struct.Body zeroinitializer; r=global i32 0; init 2; guard 0 | w constant-late/trivial, k constant-late/trivial, r dynamic/trivial, body dynamic/trivial, variable constant/trivial, w constant-late/trivial, const_member constant/trivial, constexpr_member constant/trivial, local constant/trivial, body constant/trivial, member constant/trivial
+no_mark | 14 | _ZN1XIiE12const_memberE=global i32 3; _ZN1XIiE16constexpr_memberE=global i32 3; _ZN1XIiE4bodyE=global i32 1; _ZN1XIiE5localE=global i32 3; _ZN1XIiE6memberE=global i32 1; _ZN1XIiE8variableE=global i32 3; body=global %struct.Body zeroinitializer; r=global i32 0; init 2; guard 0 | w constant/trivial, k constant-late/trivial, r dynamic/trivial, body dynamic/trivial, variable constant/trivial, w constant/trivial, const_member constant/trivial, constexpr_member constant/trivial, local constant/trivial, body constant/trivial, member constant/trivial
 no_mark_by_naming | 2 | _ZZ1gIiEivE1v=global i32 2; other=global i32 2; r=global i32 0; init 1; guard 0 | v constant/trivial, r dynamic/trivial, other constant/trivial
 # What a name lookup found is kept with the answer of a satisfaction check and with an instantiated function.
 mark_satisfaction | 20 | _Z11by_functionIN1M1BEE=global i32 5; _Z11by_functionIN1N1AEE=global i32 5; _Z11by_variableIN1M1BEE=global i32 5; _Z11by_variableIN1N1AEE=global i32 5; init 0; guard 0 | by_variable constant-late/trivial, by_variable constant/trivial, by_function constant-late/trivial, by_function constant/trivial, by_variable constant-late/trivial, by_function constant-late/trivial, by_variable constant/trivial, by_function constant/trivial

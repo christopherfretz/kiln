@@ -511,6 +511,56 @@ fn specifier_rows_survive_a_snapshot() {
     assert_eq!(restored, direct);
 }
 
+/// [dcl.constexpr]/1 (WP-5928): a friend that names a function template
+/// specialization changes nothing of the specialization's `constexpr` or
+/// `consteval`, also when the template comes from a module's declaration
+/// image and the friend is written by the importer.
+#[test]
+fn friend_specialization_keeps_an_image_templates_constexpr() {
+    let dir = scratch("friend-spec-image");
+    let unit = "export module fs;\n\
+                export template <class T> constexpr T f(T x) { return x; }\n\
+                export template <class T> consteval T now(T x) { return x; }\n\
+                export template <class T> T plain(T x) { return x; }\n";
+    std::fs::write(dir.join("fs.cppm"), unit).unwrap();
+    let friends = "import fs;\n\
+                   template <class T> struct A {\n\
+                     friend T f<T>(T);\n\
+                     friend T now<T>(T);\n\
+                     friend constexpr T plain<T>(T);\n\
+                   };\n\
+                   template struct A<int>;\n\
+                   struct B { friend long f<long>(long); friend long now<long>(long); };\n";
+    let valid = "static_assert(f(5) == 5 && now(5) == 5 && f(5L) == 5 && now(5L) == 5);\n\
+                 int arr[f(3)];\n\
+                 int run(int x) { return plain(x) + f(x); }\n";
+    std::fs::write(dir.join("use.cpp"), format!("{friends}{valid}")).unwrap();
+    let invalid = "static_assert(plain(5) == 5);\nint (*p)(int) = &now<int>;\n";
+    std::fs::write(dir.join("bad.cpp"), format!("{friends}{invalid}")).unwrap();
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        let common = ["-std=c++20", compat, "-v", "-fkiln-bmi-image"];
+        let (code, _, err) =
+            kiln(&dir, &[&common[..], &["--precompile", "fs.cppm", "-o", "fs.pcm"]].concat());
+        assert_eq!(code, 0, "{err}");
+        assert!(err.contains("with a declaration image of "), "{err}");
+        let import = |file: &str| {
+            let (code, _, err) = kiln(
+                &dir,
+                &[&common[..], &["-fsyntax-only", "-fmodule-file=fs=fs.pcm", file]].concat(),
+            );
+            assert!(err.contains("imported 'fs' from its declaration image"), "{err}");
+            (code, err)
+        };
+        let (code, err) = import("use.cpp");
+        assert_eq!(code, 0, "{err}");
+        let (code, err) = import("bad.cpp");
+        assert_eq!(code, 1, "{err}");
+        assert_eq!(err.matches(" error: ").count(), 2, "{err}");
+        assert!(err.contains("non-constexpr function 'plain<int>' cannot be used"), "{err}");
+        assert!(err.contains("cannot take address of consteval function 'now<int>'"), "{err}");
+    }
+}
+
 /// §23.2 / §23.5 (WP-3732): unqualified friend decl-specifiers and their token
 /// locations survive a module declaration image round-trip.
 #[test]
@@ -1465,4 +1515,468 @@ static_assert(::acme::g(legacy::Box<int>{}) == 2);\n";
         assert_eq!(ns, "legacy", "unexpected enclosing namespace {ns}");
     }
     assert_eq!(restored, direct);
+}
+
+/// Each `FunctionDecl` of `names` in a `-fdump-ast=ids` dump, in dump order,
+/// as the position in that list of its previous declaration (`-` without one).
+fn function_chains(dump: &str, names: &[&str]) -> Vec<String> {
+    let rows: Vec<(&str, Option<&str>)> = dump
+        .lines()
+        .filter(|l| l.contains("FunctionDecl #d"))
+        .map(|l| l.split_whitespace().collect::<Vec<_>>())
+        .filter(|words| names.iter().any(|n| words.contains(n)))
+        .map(|words| {
+            let id = *words.iter().find(|w| w.starts_with("#d")).unwrap();
+            (id, words.iter().find_map(|w| w.strip_prefix("prev=")))
+        })
+        .collect();
+    let place = |p: &str| {
+        rows.iter().position(|r| r.0 == p).map_or_else(|| "?".to_owned(), |i| i.to_string())
+    };
+    rows.iter().map(|r| r.1.map_or_else(|| "-".to_owned(), place)).collect()
+}
+
+const BLOCK_THEN_FRIEND: &str = "struct A { int v; };\n\
+inline int other() { int hook(A); return 1; }\n\
+struct S { friend int hook(A); };\n\
+template <class T> struct R { friend int hook(A); };\n\
+inline R<int> r;\n";
+
+/// [basic.link]/8 (WP-5751): a friend declaration redeclares the function an
+/// earlier block-scope declaration declared, also when the block or the
+/// friend comes from a precompiled header or a module.
+#[test]
+fn friend_after_block_declaration_chain_survives_pch_and_module() {
+    let dir = scratch("friend-after-block-chain");
+    let user = "struct Q { friend int hook(A); };\nR<long> rl;\nint hook(A) { return 0; }\n";
+    std::fs::write(dir.join("p.h"), BLOCK_THEN_FRIEND).unwrap();
+    std::fs::write(dir.join("use.cpp"), user).unwrap();
+    std::fs::write(
+        dir.join("m.cppm"),
+        format!("export module m;\nexport extern \"C++\" {{\n{BLOCK_THEN_FRIEND}}}\n"),
+    )
+    .unwrap();
+    std::fs::write(dir.join("um.cpp"), format!("import m;\n{user}")).unwrap();
+    // The block's, S's, R's, R<int>'s, R<long>'s, Q's and the definition, as
+    // the dump prints them: R<long>'s redeclares Q's, printed after it.
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        let run = |args: &[&str]| {
+            let (code, out, err) = kiln(&dir, &[&["-std=c++20", compat], args].concat());
+            assert_eq!(code, 0, "{err}");
+            (out, err)
+        };
+        let dump = ["-fsyntax-only", "-fdump-ast=ids,all-files"];
+        let direct = run(&[&dump[..], &["-include", "p.h", "use.cpp"]].concat()).0;
+        let want = function_chains(&direct, &["hook"]);
+        assert_eq!(want, ["-", "0", "1", "1", "5", "3", "4"], "{direct}");
+
+        run(&["-x", "c++-header", "p.h", "-o", "p.pch"]);
+        let (restored, err) = run(&[&dump[..], &["-include-pch", "p.pch", "use.cpp"]].concat());
+        assert!(err.contains("snapshot-timing: restore"), "{err}");
+        assert_eq!(function_chains(&restored, &["hook"]), want, "{restored}");
+
+        // The block-scope declaration keeps this module from having an image.
+        let (_, err) = run(&["-v", "-fkiln-bmi-image", "--precompile", "m.cppm", "-o", "m.pcm"]);
+        assert!(err.contains("no declaration image: "), "{err}");
+        for file in ["-fmodule-file=m=m.pcm", "-fmodule-file=m=m.cppm"] {
+            let (out, _) = run(&[&dump[..], &["-fkiln-bmi-image", file, "um.cpp"]].concat());
+            assert_eq!(function_chains(&out, &["hook"]), want, "{file}\n{out}");
+        }
+    }
+}
+
+/// [basic.link]/8 (WP-6014): the friend `Holder<int>` instantiates redeclares
+/// the block-scope declaration of a body that was instantiated before the class
+/// was complete, for each way to declare the function around the block; where
+/// nothing completes the class, nothing is joined. Direct, through a
+/// precompiled header and through a module; the answer of the builtin and the
+/// warning that the function is not defined, which follow the chain, also for a
+/// target with another `char`.
+#[test]
+fn friend_instantiated_after_the_body_joins_its_block_declaration() {
+    let dir = scratch("friend-after-early-body");
+    // Each row: the declarer of `run`, the call, and the chain with the class
+    // completed and without. The declarations are, in dump order, the pattern's
+    // block-scope one, the instantiated body's, the friend in the template and
+    // the instantiated friend. The dump does not print a lambda's instantiated
+    // call operator, so the friend there names an id without a line (`?`); a
+    // plain function has one body only; a template with a written return type is
+    // instantiated last, and its block-scope declaration redeclares the friend.
+    let template = (&["-", "-", "-", "1"][..], &["-", "-", "-"][..]);
+    let declarers = [
+        (
+            "inline constexpr auto run = [](auto) { BODY };",
+            "run(1)",
+            (&["-", "-", "?"][..], &["-", "-"][..]),
+        ),
+        ("template <class U> constexpr auto run(U) { BODY }", "run(1)", template),
+        ("constexpr auto run(auto) { BODY }", "run(1)", template),
+        (
+            "template <class U> struct Runner { constexpr auto go(U) const { BODY } };",
+            "Runner<int>{}.go(1)",
+            template,
+        ),
+        (
+            "template <class U> constexpr auto run(U u) {\n\
+             struct Local { constexpr auto go(U) const { BODY } };\nreturn Local{}.go(u); }",
+            "run(1)",
+            template,
+        ),
+        (
+            "inline constexpr auto run(int) { BODY }",
+            "run(1)",
+            (&["-", "-", "0"][..], &["-", "-"][..]),
+        ),
+        (
+            "template <class U> constexpr int run(U) { BODY }",
+            "run(1)",
+            (&["-", "3", "-", "-"][..], template.1),
+        ),
+    ];
+    let body = "constexpr int ready(Token);\n\
+                return __builtin_constant_p(ready(Token{})) ? 50 : 7;";
+    for (declarer, call, (joined, apart)) in declarers {
+        let header = format!(
+            "struct Token {{}};\n{}\nconstexpr int size = sizeof({call});\n\
+             template <class T> struct Holder {{\n\
+             friend constexpr int ready(Token) {{ return 1; }} }};\n\
+             int accept(...);\nnamespace shop {{ int accept(const Holder<int> &); }}\n",
+            declarer.replace("BODY", body)
+        );
+        std::fs::write(dir.join("p.h"), &header).unwrap();
+        std::fs::write(
+            dir.join("m.cppm"),
+            format!("export module m;\nexport extern \"C++\" {{\n{header}}}\n"),
+        )
+        .unwrap();
+        let layouts = [("shop", joined, "ret i32 50\n"), ("depot", apart, "ret i32 7\n")];
+        for (space, ..) in layouts {
+            let user = format!(
+                "namespace {space} {{ struct Item {{ int v; }}; }}\n\
+                 constexpr int pick = sizeof(accept({space}::Item{{}}));\n\
+                 int main() {{ return {call}; }}\n"
+            );
+            std::fs::write(dir.join(format!("{space}.cpp")), &user).unwrap();
+            std::fs::write(dir.join(format!("m-{space}.cpp")), format!("import m;\n{user}"))
+                .unwrap();
+        }
+        for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+            let run = |args: &[&str]| {
+                let (code, out, err) = kiln(&dir, &[&["-std=c++20", compat], args].concat());
+                assert_eq!(code, 0, "{err}");
+                (out, err)
+            };
+            run(&["-x", "c++-header", "p.h", "-o", "p.pch"]);
+            run(&["-fkiln-bmi-image", "--precompile", "m.cppm", "-o", "m.pcm"]);
+            for (space, want, answer) in layouts {
+                let user = format!("{space}.cpp");
+                let importer = format!("m-{space}.cpp");
+                for args in [
+                    ["-include", "p.h", &user],
+                    ["-include-pch", "p.pch", &user],
+                    ["-fmodule-file=m=m.pcm", "-fkiln-bmi-image", &importer],
+                    ["-fmodule-file=m=m.cppm", "-fkiln-bmi-image", &importer],
+                ] {
+                    let dump = ["-fsyntax-only", "-fdump-ast=ids,all-files"];
+                    let (out, err) = run(&[&dump[..], &args[..]].concat());
+                    assert_eq!(
+                        err.contains("snapshot-timing: restore"),
+                        args[0] == "-include-pch",
+                        "{err}"
+                    );
+                    let what = format!("{declarer} {compat} {args:?}");
+                    assert_eq!(function_chains(&out, &["ready"]), want, "{what}\n{out}");
+                }
+                for target in [&[][..], &["--target=aarch64-linux-gnu", "-funsigned-char"][..]] {
+                    let emit = ["-S", "-emit-llvm", "-o", "-", "-include", "p.h", &user];
+                    let (out, err) = run(&[target, &emit[..]].concat());
+                    assert!(out.contains(answer), "{declarer} {compat} {target:?}\n{out}");
+                    assert_eq!(err.contains("is not defined"), space == "depot", "{err}");
+                }
+            }
+        }
+    }
+}
+
+/// The same with the friends in a module read from its declaration image and
+/// the block-scope declaration in the importer, and the reverse: a block-scope
+/// declaration attached to the module is another entity ([module.unit]/7,
+/// [basic.link]/8), so the importer's friend and its other declarations of the
+/// name do not redeclare it (WP-5751).
+#[test]
+fn friend_after_block_declaration_with_a_module_image() {
+    let dir = scratch("friend-after-block-image");
+    std::fs::write(
+        dir.join("m.cppm"),
+        "export module m;\nexport extern \"C++\" {\nstruct A { int v; };\n\
+         template <class T> struct R { friend int hook(A); };\n}\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("um.cpp"),
+        "import m;\nint other() { int hook(A); return 1; }\n\
+         struct S { friend int hook(A); };\nR<int> r;\nint hook(A) { return 0; }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("p.cppm"),
+        "export module p;\nint other() { int hook(int); return hook(0); }\n\
+         export struct A { int v; };\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("up.cpp"),
+        "import p;\nstruct S { friend long hook(int); };\n\
+         template <class T> struct R { friend long hook(int); };\nR<int> r;\n\
+         void f() { long hook(int); }\nlong hook(int);\nA a;\n",
+    )
+    .unwrap();
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        let run = |args: &[&str]| {
+            let (code, out, err) =
+                kiln(&dir, &[&["-std=c++20", compat, "-v", "-fkiln-bmi-image"], args].concat());
+            assert_eq!(code, 0, "{err}");
+            (out, err)
+        };
+        for (m, main) in [("m", "um.cpp"), ("p", "up.cpp")] {
+            let (cppm, pcm) = (format!("{m}.cppm"), format!("{m}.pcm"));
+            let (_, err) = run(&["--precompile", &cppm, "-o", &pcm]);
+            assert!(err.contains("with a declaration image of "), "{err}");
+            let mut chains = Vec::new();
+            for file in [&pcm, &cppm] {
+                let (out, err) = run(&[
+                    "-fsyntax-only",
+                    "-fdump-ast=ids",
+                    &format!("-fmodule-file={m}={file}"),
+                    main,
+                ]);
+                assert_eq!(
+                    err.contains(&format!("imported '{m}' from its declaration image")),
+                    *file == pcm,
+                    "{err}"
+                );
+                chains.push(function_chains(&out, &["hook"]));
+            }
+            assert_eq!(chains[0], chains[1], "{m}");
+            assert_eq!(chains[0].iter().filter(|c| *c == "-").count(), 1, "{m}: {chains:?}");
+        }
+    }
+}
+
+/// [basic.link]/8 (WP-5751): an importer's friend redeclares a function a
+/// module's block-scope declaration declared when both name one function: the
+/// friend of a class template of that module, instantiated in the importer,
+/// counts as the module's; a declaration in a linkage-specification is
+/// attached to no module. The call takes the block's assembler name.
+#[test]
+fn friend_after_block_declaration_of_an_imported_module() {
+    let dir = scratch("friend-after-block-import");
+    for (file, text) in [
+        (
+            "t.cppm",
+            "export module t;\nexport struct A {};\n\
+             export int other() { int hook(A) __asm__(\"lab\"); return hook(A()); }\n\
+             export template <class T> struct Set : A { friend int hook(T); };\n",
+        ),
+        ("ut.cpp", "import t;\nSet<A> s;\nint z = hook(s);\n"),
+        (
+            "n.cppm",
+            "export module n;\nexport struct A {};\n\
+             int other() { int hook(A) __asm__(\"lab\"); return hook(A()); }\n\
+             export template <class T> struct Set : A { friend int hook(T); };\n",
+        ),
+        ("un.cpp", "import n;\nSet<A> s;\nint z = hook(s);\n"),
+        (
+            "g.cppm",
+            "export module g;\n\
+             extern \"C++\" { int other() { int hook(int) __asm__(\"lab\"); return hook(0); } }\n\
+             export struct A {};\n",
+        ),
+        (
+            "ug.cpp",
+            "import g;\nstruct S { friend int hook(int); };\nint hook(int);\nint z = hook(1);\n",
+        ),
+    ] {
+        std::fs::write(dir.join(file), text).unwrap();
+    }
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        for (m, main) in [("t", "ut.cpp"), ("n", "un.cpp"), ("g", "ug.cpp")] {
+            let (cppm, pcm) = (format!("{m}.cppm"), format!("{m}.pcm"));
+            let (code, _, err) =
+                kiln(&dir, &["-std=c++20", compat, "--precompile", &cppm, "-o", &pcm]);
+            assert_eq!(code, 0, "{err}");
+            for file in [&pcm, &cppm] {
+                let import = format!("-fmodule-file={m}={file}");
+                let (code, out, err) = kiln(
+                    &dir,
+                    &["-std=c++20", compat, "-S", "-emit-llvm", "-o", "-", &import, main],
+                );
+                assert_eq!(code, 0, "{err}");
+                assert!(out.contains("call noundef i32 @lab("), "{compat} {file}\n{out}");
+            }
+        }
+    }
+}
+
+/// [basic.lookup.argdep]/4.2 (WP-5751): argument-dependent lookup finds a
+/// qualified friend whose only earlier declaration is at block scope, also
+/// when both come from a precompiled header or a module (which then has no
+/// declaration image).
+#[test]
+fn qualified_friend_after_block_declaration_is_found_after_pch_and_module() {
+    let dir = scratch("qualified-friend-after-block");
+    let header = "struct A {};\ninline int other() { int hook(A); return 1; }\n\
+                  struct S : A { friend int ::hook(A); };\n\
+                  template <class T> struct R : A { friend int ::hook(A); };\n";
+    let user = "int y = hook(S());\nint z = hook(R<int>());\n";
+    std::fs::write(dir.join("p.h"), header).unwrap();
+    std::fs::write(dir.join("use.cpp"), user).unwrap();
+    std::fs::write(
+        dir.join("m.cppm"),
+        format!("export module m;\nexport extern \"C++\" {{\n{header}}}\n"),
+    )
+    .unwrap();
+    std::fs::write(dir.join("um.cpp"), format!("import m;\n{user}")).unwrap();
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        let run = |args: &[&str]| {
+            let (code, out, err) = kiln(&dir, &[&["-std=c++20", compat, "-v"], args].concat());
+            assert_eq!(code, 0, "{err}");
+            (out, err)
+        };
+        let calls = |out: &str| out.matches("call noundef i32 @_Z4hook1A(").count();
+        let ir = ["-S", "-emit-llvm", "-o", "-"];
+        run(&["-x", "c++-header", "p.h", "-o", "p.pch"]);
+        let (out, err) = run(&[&ir[..], &["-include-pch", "p.pch", "use.cpp"]].concat());
+        assert!(err.contains("snapshot-timing: restore"), "{err}");
+        assert_eq!(calls(&out), 2, "{out}");
+
+        let (_, err) = run(&["-fkiln-bmi-image", "--precompile", "m.cppm", "-o", "m.pcm"]);
+        assert!(err.contains("no declaration image: "), "{err}");
+        for file in ["-fmodule-file=m=m.pcm", "-fmodule-file=m=m.cppm"] {
+            let (out, _) = run(&[&ir[..], &["-fkiln-bmi-image", file, "um.cpp"]].concat());
+            assert_eq!(calls(&out), 2, "{file}\n{out}");
+        }
+    }
+}
+
+/// [basic.link]/8, [module.unit]/7 (WP-5751): the friend that an instantiation
+/// of a named module's class template declares is attached to the module, so
+/// it does not redeclare a block-scope declaration in the importer, whether
+/// the template comes from the module's declaration image or its source; a
+/// declaration in an exported function is found by the importer's. The friend
+/// does redeclare one in its own module, in a function that is not exported:
+/// another return type is an error (clang 19; not clang 22, docs/status/deviations.md).
+#[test]
+fn block_declaration_and_friend_of_two_modules() {
+    let dir = scratch("block-and-friend-of-two-modules");
+    for (file, text) in [
+        (
+            "m.cppm",
+            "export module m;\nexport template <class T> struct R { friend int hook(T); };\n",
+        ),
+        ("um.cpp", "import m;\nvoid f() { int hook(int); }\nR<int> r;\n"),
+        ("e.cppm", "export module e;\nexport inline int f() { int hook(int); return hook(1); }\n"),
+        ("ue.cpp", "import e;\nint hook(int);\n"),
+        (
+            "n.cppm",
+            "export module n;\ninline void f() { long hook(int); }\n\
+             export template <class T> struct R { friend int hook(T); };\n",
+        ),
+        ("un.cpp", "import n;\nR<int> r;\n"),
+        (
+            "g.cppm",
+            "module;\nint f() { int hook(int); return 1; }\nexport module g;\n\
+             export template <class T> struct R { friend long hook(int); };\n",
+        ),
+        ("ug.cpp", "import g;\nR<int> r;\n"),
+    ] {
+        std::fs::write(dir.join(file), text).unwrap();
+    }
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        let run = |args: &[&str]| {
+            kiln(&dir, &[&["-std=c++20", compat, "-v", "-fkiln-bmi-image"], args].concat())
+        };
+        for m in ["m", "e", "n", "g"] {
+            let (cppm, pcm) = (format!("{m}.cppm"), format!("{m}.pcm"));
+            let (code, _, err) = run(&["--precompile", &cppm, "-o", &pcm]);
+            assert_eq!(code, 0, "{err}");
+            assert_eq!(err.contains("with a declaration image of "), m == "m", "{err}");
+        }
+        for file in ["m.pcm", "m.cppm"] {
+            let import = format!("-fmodule-file=m={file}");
+            let dump = "-fdump-ast=ids,all-files";
+            let (code, out, err) = run(&["-fsyntax-only", dump, &import, "um.cpp"]);
+            assert_eq!(code, 0, "{err}");
+            assert_eq!(
+                err.contains("imported 'm' from its declaration image"),
+                file == "m.pcm",
+                "{err}"
+            );
+            assert_eq!(function_chains(&out, &["hook"]), ["-", "-", "-"], "{file}\n{out}");
+        }
+        for file in ["e.pcm", "e.cppm"] {
+            let (code, _, err) =
+                run(&["-fsyntax-only", &format!("-fmodule-file=e={file}"), "ue.cpp"]);
+            assert_eq!(code, 1, "{err}");
+            let want = "ue.cpp:2:5: error: declaration of 'hook' in the global module follows \
+                        declaration in module e";
+            assert!(err.contains(want), "{file}\n{err}");
+        }
+        // The friend sees the declarations of its template's unit: one of the
+        // module (`n`) and one of its global module fragment (`g`).
+        for (m, file) in [("n", "n.pcm"), ("n", "n.cppm"), ("g", "g.pcm"), ("g", "g.cppm")] {
+            let import = format!("-fmodule-file={m}={file}");
+            let (code, _, err) = run(&["-fsyntax-only", &import, &format!("u{m}.cpp")]);
+            assert_eq!(code, 1, "{file}\n{err}");
+            let want =
+                "error: functions that differ only in their return type cannot be overloaded";
+            assert!(err.contains(want), "{file}\n{err}");
+        }
+    }
+}
+
+/// WP-5751: the friend in a class template's pattern is linked to the
+/// block-scope declaration as well, and checked against it without an
+/// instantiation; a qualified definition finds the friend an instantiation
+/// declared; a variable template's qualified definition does not take a
+/// block-scope variable for its declaration.
+#[test]
+fn block_declaration_before_template_heads() {
+    let dir = scratch("block-before-template-heads");
+    let pattern = "struct A {};\nvoid f() { int hook(A); }\n\
+                   template <class T> struct R { friend int hook(A); };\n";
+    std::fs::write(dir.join("p.cpp"), pattern).unwrap();
+    let rejected = [
+        (
+            "e.cpp",
+            "void f() { int h(int); }\n\
+             template <class T> struct S { friend int h(int) noexcept; };\n",
+            "2:42: error: exception specification in declaration does not match previous declaration",
+        ),
+        (
+            "d.cpp",
+            "namespace n { template <class T> struct S { friend int h(int); }; S<int> s; }\n\
+             long n::h(int) { return 1; }\n",
+            "2:9: error: functions that differ only in their return type cannot be overloaded",
+        ),
+        (
+            "v.cpp",
+            "namespace n { void f() { extern int v; } }\ntemplate <class T> int n::v = 1;\n",
+            "2:27: error: no member named 'v' in namespace 'n'",
+        ),
+    ];
+    for (file, text, _) in rejected {
+        std::fs::write(dir.join(file), text).unwrap();
+    }
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        let (code, out, err) =
+            kiln(&dir, &["-std=c++20", compat, "-fsyntax-only", "-fdump-ast=ids", "p.cpp"]);
+        assert_eq!(code, 0, "{err}");
+        assert_eq!(function_chains(&out, &["hook"]), ["-", "0"], "{out}");
+        for (file, _, want) in rejected {
+            let (code, _, err) = kiln(&dir, &["-std=c++20", compat, "-fsyntax-only", file]);
+            assert_eq!(code, 1, "{err}");
+            assert!(err.contains(&format!("{file}:{want}")), "{err}");
+        }
+    }
 }

@@ -34,7 +34,7 @@ use std::cell::{Cell, RefCell};
 use std::hash::Hash;
 
 use kiln_ast::DeclId;
-use kiln_source::fx::FxHashMap;
+use kiln_source::fx::{FxHashMap, FxHashSet};
 
 use super::{FieldInfo, OTy, TyKind, Types};
 
@@ -84,8 +84,15 @@ type Key = (OTy, u64, OTy);
 /// An extent answer ([`Types::extent`]): start, length, is an array.
 type Extent = Option<(u64, u64, bool)>;
 
-/// The path cache's maps (owned by [`Types`]; interior mutability, since
-/// the walks read the type table through shared references).
+/// What the type table keeps only while the compiler runs: the path cache's
+/// maps (interior mutability, since the walks read the type table through
+/// shared references) and the state of filling entries ([`Work`]).
+///
+/// Nothing in this struct is ever written: [`Types`] skips it in a snapshot,
+/// so it is empty after a precompiled header or a declaration image was
+/// loaded. A field that must survive one belongs in [`Types`] itself (and
+/// changes the stored form: spec/pch.md "Format versioning"). The struct
+/// keeps its name because the schema hash holds it.
 #[derive(Debug, Default)]
 pub(crate) struct PathCache {
     hops: RefCell<FxHashMap<HopKey, Hop>>,
@@ -95,10 +102,46 @@ pub(crate) struct PathCache {
     /// one the second is alike (WP-1864).
     holds: RefCell<FxHashMap<(OTy, OTy), bool>>,
     front: ExtentFront,
+    pub(super) work: Work,
+}
+
+/// The state of filling and rebuilding type entries. Everything but the
+/// index `derived` is empty between two calls of [`Types::intern`] and
+/// [`Types::refresh`], and that is rebuilt after a restore.
+#[derive(Debug, Default)]
+pub(super) struct Work {
+    /// The provisional entries that copy the layout of a class or
+    /// enumeration slot ([`Types::layout_base`]), by that slot, oldest
+    /// first: what [`Types::rebuild_derived`] rebuilds with it. An index
+    /// of `Types::provisional_slots`, made from it on first use
+    /// (`indexed`).
+    pub(super) derived: FxHashMap<OTy, Vec<OTy>>,
+    pub(super) indexed: bool,
+    /// The class slots whose entries are being filled, the outermost
+    /// first: each is held by value by the one before it.
+    pub(super) filling: Vec<OTy>,
+    /// Classes met only behind a pointer or reference while `filling`: a
+    /// slot each, filled once the outermost class is done, so that no
+    /// entry copies flags or a layout of one half filled
+    /// ([`Types::fill_pending`]).
+    pub(super) pending: Vec<OTy>,
+    pub(super) draining: bool,
+    /// Whether the type being interned is the pointee of a pointer or
+    /// reference in a class being filled.
+    pub(super) behind_pointer: bool,
+    /// Whether the entry being built is only named: the pointee of a
+    /// pointer or reference, of a class being filled or not.
+    pub(super) named: bool,
+    /// The classes only named so far whose first use by value the bridge
+    /// asked to be told of ([`crate::SemaBridge::awaits_layout_use`]).
+    pub(super) unused: FxHashSet<OTy>,
+    /// The number of slots when the outermost class began to be filled: no
+    /// walk has been through a younger one.
+    pub(super) exposed: u32,
 }
 
 impl PathCache {
-    /// Forgets every entry (a type was rebuilt in place).
+    /// Forgets every cached path (a type was rebuilt in place).
     pub(crate) fn clear(&mut self) {
         self.hops.get_mut().clear();
         self.extents.get_mut().clear();

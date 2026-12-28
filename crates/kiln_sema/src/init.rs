@@ -2,7 +2,7 @@
 //! of scalars, references, arrays and aggregates (spec/sema.md §6).
 
 use kiln_ast::decl::{DeclFlags, DeclKind, DefinitionBits, FieldData, TagKind};
-use kiln_ast::expr::{ExprKind, UnaryOp, ValueCategory};
+use kiln_ast::expr::{CastKind, ExprKind, UnaryOp, ValueCategory};
 use kiln_ast::{DeclId, ExprId, QualType};
 use kiln_diag::{Diag, DiagId};
 use kiln_source::symbol::Symbol;
@@ -53,6 +53,11 @@ pub struct InitList {
     pub lbrace: Loc,
     /// `}`.
     pub rbrace: Loc,
+    /// Formed again by substitution from the braces a pattern keeps
+    /// ([`kiln_ast::ExprArena::is_braced_element`]), which were checked
+    /// there: too many of them do not fail the substitution
+    /// (spec/sema-templates.md §8.5).
+    pub kept: bool,
 }
 
 /// One initializer-clause, possibly designated ([dcl.init.aggr]/3).
@@ -293,13 +298,24 @@ impl Sema<'_, '_> {
     /// clang's `CXXConstructExpr ... list` (spec/ast.md §21.2, WP-2723).
     /// Nothing changes when no construction was made (a prvalue of the
     /// class initializes the object itself, [dcl.init.general]/16.6.1).
-    fn keep_list_copy_braces(&mut self, e: ExprId, x: ExprId, begin: Loc, rbrace: Loc) -> ExprId {
+    /// `temporary`: the list is a written `T{x}` ([expr.type.conv]/2) whose
+    /// construction is a `CXXTemporaryObjectExpr`. A list-flagged
+    /// `CXXConstructExpr` is a bare list `{x}` to the substitution, which
+    /// would initialize again from the list without the type (WP-5987).
+    fn keep_list_copy_braces(
+        &mut self,
+        e: ExprId,
+        x: ExprId,
+        begin: Loc,
+        rbrace: Loc,
+        temporary: bool,
+    ) -> ExprId {
         let mut c = e;
         while self.ast.exprs.get(c).kind() == ExprKind::ConstantExpr {
             c = self.ast.exprs.operand(c);
         }
         if c != x && self.ast.exprs.get(c).kind() == ExprKind::CXXConstructExpr {
-            self.ast.exprs.set_construct_list_braces(c, begin, rbrace);
+            self.ast.exprs.set_construct_list_braces(c, begin, rbrace, temporary);
         }
         e
     }
@@ -373,7 +389,8 @@ impl Sema<'_, '_> {
                 ConvCtx::Initialization
             };
             let e = self.init_from_expr(ty, *x, ctx, at);
-            return Some(self.keep_list_copy_braces(e, *x, ctor_at, l.rbrace));
+            let temporary = temp_end.is_some();
+            return Some(self.keep_list_copy_braces(e, *x, ctor_at, l.rbrace, temporary));
         }
         // [dcl.init.list]/3.5-3.6: an empty list value-initializes a class
         // with a default constructor; only an `initializer_list<E>` without
@@ -769,10 +786,10 @@ impl Sema<'_, '_> {
         ctor_at: Loc,
         param_note: Option<&Diag>,
     ) -> Option<ExprId> {
-        use crate::class::{CtorCall, Selected, SpecialKind};
+        use crate::class::{CtorCall, InitEntity, Selected, SpecialKind};
         use crate::overload::{ArgInfo, IcsOptions, SetKind};
         use crate::written_keys::AttemptBuf;
-        use kiln_ast::expr::ConstructInfo;
+        use kiln_ast::expr::{ConstructInfo, ConstructionKind};
         let target = self.ast.types.as_record(ty)?;
         // G7 (spec/ast.md §18.14.11, WP-5055): the class is read.
         self.note_class_read(target);
@@ -798,6 +815,8 @@ impl Sema<'_, '_> {
         {
             return None;
         }
+        // Not seen by what the overload resolution makes.
+        let entity = self.ctor_entity.take();
         let collecting = self.push_attempt_collector();
         let idx = u32::try_from(self.ovl.lists.len()).unwrap_or(u32::MAX);
         self.ovl.lists.push(l.clone());
@@ -814,8 +833,10 @@ impl Sema<'_, '_> {
                 let attempts = self.pop_attempt_collector();
                 self.propagate_selection_attempts(attempts);
             }
+            self.ctor_entity = entity;
             return None;
         }
+        let (entity, ck) = entity.unwrap_or((InitEntity::Var, ConstructionKind::Complete));
         let out = self.best_viable(&mut set);
         let sel = self.selected_of(set, out);
         self.ovl.lists.pop();
@@ -826,7 +847,6 @@ impl Sema<'_, '_> {
             // initializer-list constructors without a best one make the
             // initialization ill-formed (clang's `err_ovl_ambiguous_init`
             // with the candidates as notes, at the initialized entity).
-            let (entity, _) = self.take_ctor_entity();
             let mut site = ConstructSite::at(at);
             site.sites.access = ctor_at;
             if let Some(n) = param_note {
@@ -846,7 +866,6 @@ impl Sema<'_, '_> {
             let flat = Self::list_exprs(l);
             return Some(self.recover(ty, &flat, l.lbrace));
         };
-        let (entity, ck) = self.take_ctor_entity();
         let p = self.param_decls(f)[0];
         let pty = self.ast.decls.get(p).ty().unwrap_or(QualType::ERROR);
         let pty = if self.ast.types.is_reference(pty) { pty } else { conv::strip_cv(self, pty) };
@@ -933,6 +952,16 @@ impl Sema<'_, '_> {
         }
         let n = u64::try_from(l.items.len()).unwrap_or(u64::MAX);
         let celem = self.ast.types.qualify(elem, kiln_ast::types::Quals::CONST);
+        // [class.abstract]/3: the backing array holds objects of the
+        // element type, also those a call returns (no constructor call,
+        // from C++17 on, that `use_ctor` could check).
+        let made = self.base_element(elem);
+        if let Some(r) = self.ast.types.as_record(made).filter(|_| n > 0) {
+            self.instantiate_for_init(r, at);
+        }
+        if n > 0 && self.require_non_abstract_alloc(at, celem) {
+            return Some(self.recover(ty, &[], at));
+        }
         let arr = self.ast.types.constant_array(celem, n, None);
         let init = self.init_from_list_at(arr, l, Some(at));
         let mte = self.materialize_temporary(init, arr, false);
@@ -1387,7 +1416,7 @@ impl Sema<'_, '_> {
         let v = conv::strip_cv(self, v);
         let x = self.init_from_expr(v, e, ctx, at);
         let to = conv::strip_cv(self, ty);
-        let ck = kiln_ast::expr::CastKind::NonAtomicToAtomic;
+        let ck = CastKind::NonAtomicToAtomic;
         Some(conv::cast_to(self, ck, x, to, None))
     }
 
@@ -1433,6 +1462,17 @@ impl Sema<'_, '_> {
     /// as a braced scalar, and the user conversion's second standard
     /// conversion must not narrow. `None` if the rule does not apply.
     pub(crate) fn class_element_list_init(
+        &mut self,
+        ty: QualType,
+        l: &InitList,
+        ctx: ConvCtx,
+        at: Loc,
+        param: Option<Diag>,
+    ) -> Option<ExprId> {
+        self.in_init_list(|s| s.class_element_list_init_in(ty, l, ctx, at, param))
+    }
+
+    fn class_element_list_init_in(
         &mut self,
         ty: QualType,
         l: &InitList,
@@ -1527,10 +1567,77 @@ impl Sema<'_, '_> {
         param: Option<Diag>,
     ) -> ExprId {
         let e = self.init_list_entity_unbound(ty, l, entity, ctx, param);
-        if ctx == ConvCtx::Argument && !self.is_err_expr(e) {
-            self.maybe_bind_temporary(e)
-        } else {
-            e
+        if self.is_err_expr(e) {
+            return e;
+        }
+        match ctx {
+            ConvCtx::Argument => {
+                let e = self.maybe_bind_temporary(e);
+                self.keep_argument_braces(e, l)
+            }
+            // The argument of a direct-initialization's copy or move
+            // constructor ([over.match.ref]/1.1).
+            ConvCtx::DirectInitialization => self.keep_argument_braces(e, l),
+            _ => e,
+        }
+    }
+
+    /// The braced argument or member initializer `l`, initialized as `e`, with its braces kept in
+    /// a template pattern. A reference bound directly to the list's single
+    /// element ([dcl.init.list]/3.9) and a prvalue element that initializes
+    /// the parameter itself ([dcl.init.general]/16.6.1) leave the element
+    /// alone, so `{{x}}` and `{x}` would be one tree. Instantiation starts
+    /// again from the written list ([`Self::list_source`]): without the inner
+    /// braces a reference binds to `x` instead of a copy of it, and overload
+    /// resolution sees an expression. clang keeps a transparent
+    /// `InitListExpr` around the element (spec/ast.md §21.2, WP-6441).
+    fn keep_argument_braces(&mut self, e: ExprId, l: &InitList) -> ExprId {
+        if !self.in_template() || self.list_source(e).is_some() {
+            return e;
+        }
+        // Only a written list of one element leaves no node of its own: `{}`
+        // and a longer list are an `InitListExpr` or a list construction, and
+        // a type-dependent argument is not converted before instantiation.
+        debug_assert!(
+            l.items.len() == 1 && l.lbrace.is_valid() && !self.expr_is_type_dependent(e),
+            "a braced argument without its list"
+        );
+        self.builder().braced_element(e, l.lbrace, l.rbrace)
+    }
+
+    /// Whether a member of type `ty` initialized from `sub` is a reference to
+    /// the list's one element, of class type. Alone in the aggregate's own
+    /// list, that element could be of the aggregate's class: `A x = {{a}};`
+    /// initializes the member of `struct A { const A &r; };`, `{a}` copies
+    /// `a` ([dcl.init.list]/3.2). A pattern keeps the inner braces.
+    fn binds_class_element(&self, ty: QualType, sub: &InitList) -> bool {
+        let [InitItem { value: InitValue::Expr(x), .. }] = sub.items.as_slice() else {
+            return false;
+        };
+        self.ast.types.is_reference(ty) && self.ast.types.as_record(self.ety(*x)).is_some()
+    }
+
+    /// The node an analyzed operand `x` keeps the braced-init-list it was
+    /// initialized from in ([dcl.init.list]/1), seen through the implicit
+    /// nodes semantic analysis added: an `InitListExpr`, the backing array of
+    /// a `std::initializer_list` (`CXXStdInitializerListExpr`,
+    /// [dcl.init.list]/5), a list-initializing `CXXConstructExpr`, or the
+    /// element of a braced argument or of a reference member's list
+    /// ([`Self::keep_argument_braces`]).
+    pub(crate) fn list_source(&self, mut x: ExprId) -> Option<ExprId> {
+        let ex = &self.ast.exprs;
+        loop {
+            match ex.get(x).kind() {
+                ExprKind::ImplicitCastExpr if ex.is_braced_element(x) => return Some(x),
+                ExprKind::ExprWithCleanups
+                | ExprKind::MaterializeTemporaryExpr
+                | ExprKind::CXXBindTemporaryExpr
+                | ExprKind::ImplicitCastExpr => x = ex.operand(x),
+                ExprKind::CXXStdInitializerListExpr => x = ex.operand(ex.operand(x)),
+                ExprKind::InitListExpr => return Some(x),
+                ExprKind::CXXConstructExpr if ex.construct_info(x).list => return Some(x),
+                _ => return None,
+            }
         }
     }
 
@@ -1595,7 +1702,7 @@ impl Sema<'_, '_> {
             base = e;
         }
         if self.ast.types.as_record(base).is_some() {
-            let empty = InitList { items: Vec::new(), lbrace: at, rbrace: at };
+            let empty = InitList { items: Vec::new(), lbrace: at, rbrace: at, kept: false };
             return self.init_from_list(ty, &empty);
         }
         self.builder().implicit_value_init(ty)
@@ -1866,10 +1973,7 @@ impl Sema<'_, '_> {
         let braced = self.braced_args.clone();
         let tl = self.token_less_rollback_mark();
         let (e, _) = self.discarding_pending_uses(|s| {
-            s.enter_unevaluated();
-            let res = s.capturing(|s| s.paren_aggregate_init(ty, args, at, rparen));
-            s.exit_unevaluated();
-            res
+            s.in_aggregate_trial(|s| s.capturing(|s| s.paren_aggregate_init(ty, args, at, rparen)))
         });
         self.rollback_token_less(tl);
         self.braced_args = braced;
@@ -2198,6 +2302,35 @@ impl Sema<'_, '_> {
         e
     }
 
+    /// The elements of `int x = {{1}};` ([dcl.init.list]/3.9 with a nested
+    /// list `inner`): clang warns and initializes from the inner list. An
+    /// instantiation warns again, for it starts from the written list; for
+    /// braces the pattern kept, with an id that is no substitution failure.
+    fn nested_scalar_list(
+        &mut self,
+        ty: QualType,
+        inner: &InitList,
+        entity: Option<Loc>,
+    ) -> Vec<ExprId> {
+        let id = if inner.kept {
+            DiagId::sema_many_braces_around_scalar_kept
+        } else {
+            DiagId::sema_many_braces_around_scalar
+        };
+        self.emit(self.diag(id, inner.lbrace).per_instantiation());
+        let e = self.init_from_list_at(ty, inner, entity);
+        let list = self.ast.exprs.init_list_inits(e);
+        let mut elements: Vec<ExprId> = self.ast.lists.iter(list).collect();
+        if self.in_template() {
+            // A pattern keeps the inner braces too: `const int &r = {{i}};`
+            // binds to a copy, `{i}` to `i` ([dcl.init.list]/3.9, /3.10).
+            for x in &mut elements {
+                *x = self.builder().braced_element(*x, inner.lbrace, inner.rbrace);
+            }
+        }
+        elements
+    }
+
     fn init_from_list_in(&mut self, ty: QualType, l: &InitList, entity: Option<Loc>) -> ExprId {
         // `__mfp8` is neither scalar nor aggregate: no braces, even around
         // one `__mfp8` (clang `InitListChecker::CheckListElementTypes`,
@@ -2249,7 +2382,9 @@ impl Sema<'_, '_> {
             {
                 let e = self.init_from_expr(ty, *x, ConvCtx::Initialization, l.lbrace);
                 let begin = self.list_copy_begin(l);
-                return self.keep_list_copy_braces(e, *x, begin, l.rbrace);
+                // `T{x}` of an aggregate has its type in the functional
+                // cast around this copy (`Sema::act_on_list_cast`).
+                return self.keep_list_copy_braces(e, *x, begin, l.rbrace, false);
             }
             if self.ast.types.as_record(ty).is_some() && !self.require_complete(ty, l.lbrace) {
                 // clang reports it at the variable (WP-1312).
@@ -2259,12 +2394,13 @@ impl Sema<'_, '_> {
                 self.emit(self.incomplete_note(msg, ty));
                 return self.recover(ty, &[], l.lbrace);
             }
-            return self.aggregate_list_init(ty, l);
+            return self.in_init_list(|s| s.aggregate_list_init(ty, l));
         }
         if self.is_vector_type(ty) {
-            return self.vector_list_init(ty, l, entity.unwrap_or(l.lbrace));
+            let at = entity.unwrap_or(l.lbrace);
+            return self.in_init_list(|s| s.vector_list_init(ty, l, at));
         }
-        if let Some(e) = self.complex_list_init(ty, l) {
+        if let Some(e) = self.in_init_list(|s| s.complex_list_init(ty, l)) {
             return e;
         }
         if let Some(e) =
@@ -2284,8 +2420,26 @@ impl Sema<'_, '_> {
         if let Some(e) = self.class_element_list_init(ty, l, ConvCtx::Initialization, at, None) {
             return e;
         }
+        self.in_init_list(|s| s.scalar_list_init(ty, l, entity))
+    }
+
+    /// Runs `f`, the check of a list whose elements initialize the
+    /// elements of an aggregate, a vector or a scalar, in the evaluation
+    /// context of the list ([`Sema::enter_init_list`]): what the element
+    /// conversions and the fillers call is needed for constant evaluation
+    /// there. A constructor called with the elements is not (clang's
+    /// `InitListChecker` against `PerformConstructorInitialization`).
+    pub(crate) fn in_init_list<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
+        let mark = self.enter_init_list();
+        let r = f(self);
+        self.exit_init_list(mark);
+        r
+    }
+
+    /// List-initialization of the scalar `ty` ([dcl.init.list]/3.9-10)
+    /// from a list with no designator.
+    fn scalar_list_init(&mut self, ty: QualType, l: &InitList, entity: Option<Loc>) -> ExprId {
         let mut inits = Vec::new();
-        // (A designated list was rejected above.)
         match l.items.first() {
             Some(InitItem { value: InitValue::Expr(e), designator }) if designator.is_empty() => {
                 inits.push(self.scalar_list_element(*e, ty));
@@ -2293,13 +2447,7 @@ impl Sema<'_, '_> {
             Some(InitItem { value: InitValue::List(inner), designator })
                 if designator.is_empty() =>
             {
-                // `int x = {{1}};` ([dcl.init.list]/3.9 with a nested
-                // list): clang warns and initializes from the inner list.
-                let msg = self.diag(DiagId::sema_many_braces_around_scalar, inner.lbrace);
-                self.emit(msg);
-                let e = self.init_from_list_at(ty, inner, entity);
-                let list = self.ast.exprs.init_list_inits(e);
-                inits.extend(self.ast.lists.iter::<ExprId>(list));
+                inits = self.nested_scalar_list(ty, inner, entity);
             }
             _ => {}
         }
@@ -2512,15 +2660,16 @@ impl Sema<'_, '_> {
             && designator.is_empty()
         {
             let e = *e;
-            let et = conv::strip_cv(self, self.ety(e));
-            let ce = self.ast.types.canonical(et);
+            let ety = self.ety(e);
             let lvalue = self.ast.exprs.get(e).value_category() == ValueCategory::LValue;
             // An overload set (a function template-id, even one resolved
             // early) initializing a reference to function is resolved for
             // the binding first and then binds directly (clang
             // `ResolveOverloadedFunctionForReferenceBinding`).
+            // Similar types are reference-related too (CWG2352): `const int
+            // *const &r = {p};` binds to the `int *` lvalue `p`.
             if self.expr_is_type_dependent(e)
-                || (self.ref_related(cr, ce, self.begin_loc(e)).0 && (lvalue || !no_temp))
+                || (self.ref_relation(r, ety, self.begin_loc(e)).related && (lvalue || !no_temp))
                 || (self.ast.types.is_function(cr)
                     && (self.overload_operand(e).is_some() || self.template_id_arg(e).is_some()))
                 || (!no_temp
@@ -2562,7 +2711,10 @@ impl Sema<'_, '_> {
         // [class.abstract]/3: the temporary would be an object of an
         // abstract class (clang's `checkAbstractType` when performing a
         // valid sequence, at the initialization's location).
-        if !self.is_err_expr(tmp) && self.require_non_abstract_alloc(at, r) {
+        // Either way nothing is bound, and no lifetime is judged.
+        if self.abstract_class(r).is_some()
+            && (self.is_err_expr(tmp) || self.require_non_abstract_alloc(at, r))
+        {
             let flat = Self::list_exprs(l);
             return self.recover(ty, &flat, l.lbrace);
         }
@@ -2608,7 +2760,7 @@ impl Sema<'_, '_> {
         self.note_enum_fact_read(t);
         self.check_narrowing(e, u, ty);
         let r = conv::lvalue_to_rvalue(self, e);
-        let c = conv::cast_to(self, kiln_ast::expr::CastKind::IntegralCast, r, t, None);
+        let c = conv::cast_to(self, CastKind::IntegralCast, r, t, None);
         Some(self.builder().init_list(ty, &[c], None, None, l.lbrace, l.rbrace))
     }
 
@@ -2672,6 +2824,12 @@ impl Sema<'_, '_> {
             self.note_enum_fact_read(from);
         }
         let value = self.try_fold(e);
+        if value.is_none() && self.bmi.reforming_spec && self.inst.sfinae.borrow().is_empty() {
+            // The imported unit formed this specialization with the value
+            // and found that it fits; the body of the constexpr function
+            // that gives it is not read yet (spec/modules.md §11.11).
+            return;
+        }
         let n = conv::narrowing_kind(self, &scs, e, value);
         if let Some(d) = conv::narrowing_diag(self, &n, e, entity) {
             self.emit(d);
@@ -2808,7 +2966,11 @@ impl Sema<'_, '_> {
                 // unless a `.m{...}` designator located it.
                 let scalar = self.is_scalar(ty);
                 let at = entity.or(scalar.then_some(sub.lbrace));
-                self.init_from_list_at(ty, sub, at)
+                let e = self.init_from_list_at(ty, sub, at);
+                if items.len() == 1 && self.binds_class_element(ty, sub) {
+                    return self.keep_argument_braces(e, sub);
+                }
+                e
             }
             InitValue::Expr(e) => {
                 let e = *e;
@@ -2949,6 +3111,9 @@ impl Sema<'_, '_> {
         lbrace: Loc,
         rbrace: Loc,
     ) -> ExprId {
+        // No constructor makes the aggregate, and its elements are complete
+        // objects ([`Sema::ctor_entity`]).
+        self.ctor_entity = None;
         if self.ast.types.is_array(ty) {
             return self.check_array(ty, items, pos, sub, lbrace, rbrace);
         }
@@ -3191,8 +3356,15 @@ impl Sema<'_, '_> {
                     }),
                     _ => {
                         let k = if cur < nb { entity::BASE } else { entity::MEMBER };
+                        if cur >= nb && self.ast.types.as_record(ety).is_some() {
+                            self.ctor_entity = Some((
+                                crate::class::InitEntity::Field(fields[cur - nb]),
+                                kiln_ast::expr::ConstructionKind::Complete,
+                            ));
+                        }
                         let e =
                             self.with_init_entity(k, |s| s.init_element(ety, items, pos, lbrace));
+                        self.ctor_entity = None;
                         if cur >= nb {
                             let at = self.begin_loc(e);
                             self.check_bit_field_init(fields[cur - nb], e, at);

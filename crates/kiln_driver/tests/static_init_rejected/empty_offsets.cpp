@@ -7,3 +7,4 @@ struct T { int y[2]; int z; };
 extern const T b[];
 int past = __builtin_constant_p(A(b[0].y[2]).k);
 int inside = __builtin_constant_p(A(b[0].y[1]).k);
+int stride = __builtin_constant_p(A(a[0].s[1].x[0]).k);

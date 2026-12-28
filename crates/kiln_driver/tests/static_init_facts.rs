@@ -2,10 +2,9 @@
 //! `-fkiln-static-init-facts` (`FrontEndOptions::static_init_facts`) sema
 //! records, at the end of the translation unit, how each variable of
 //! static or thread storage duration is initialized and destroyed, and
-//! code generation reads the record. Each test checks the recorded facts
-//! through the front-end entry, and that the IR is byte for byte the same
-//! with the option on and off (the facts are code generation's own
-//! decisions).
+//! code generation reads the record. The tests check facts and reliance
+//! flags through the front-end entry, compare IR with the option on and
+//! off and check how code generation uses the recorded values.
 #![forbid(unsafe_code)]
 
 mod scratch;
@@ -17,7 +16,9 @@ use std::process::Command;
 use kiln_ast::Ast;
 use kiln_ast::consts::{ConstValue, PtrBase, Scalar};
 use kiln_ast::ids::DeclId;
-use kiln_ast::static_init::{NotEvaluatedWhy, StaticDestruction, StaticInit, StaticInitFact};
+use kiln_ast::static_init::{
+    NotEvaluatedWhy, NotPlain, StaticDestruction, StaticInit, StaticInitFact, StaticPlain,
+};
 use kiln_driver::front_end::{FrontEndOptions, run_front_end};
 
 /// A fresh temporary directory, removed when dropped.
@@ -51,6 +52,9 @@ fn ident(ast: &Ast, d: DeclId) -> &str {
 /// The recorded fact of every named variable that has one, by name (a
 /// name with several facts keeps the first; the tests use distinct
 /// names).
+///
+/// Whether the variable is plain is left out ([`UNSAID`]):
+/// `static_init_plain.rs` tests that answer.
 fn facts(src: &str, extra: &[&str]) -> (Scratch, BTreeMap<String, StaticInitFact>) {
     let s = Scratch::new("facts");
     let main = s.write("main.cpp", src);
@@ -64,6 +68,7 @@ fn facts(src: &str, extra: &[&str]) -> (Scratch, BTreeMap<String, StaticInitFact
         let mut m = BTreeMap::new();
         for d in fe.ast.decls.ids() {
             if let Some(f) = fe.ast.static_init_fact(d) {
+                let f = StaticInitFact { plain: UNSAID, ..f };
                 m.entry(ident(fe.ast, d).to_owned()).or_insert(f);
             }
         }
@@ -139,10 +144,8 @@ fn value_of_constant_words_only() {
     );
 }
 
-/// Compiles `src` to IR with the option off and on, and asserts the two
-/// are the same; returns the IR.
-fn same_ir(src: &str, extra: &[&str]) -> (Scratch, String) {
-    let s = Scratch::new("ir");
+/// The IR of `src` with the option off and with it on.
+fn ir_off_on(s: &Scratch, src: &str, extra: &[&str]) -> (String, String) {
     let main = s.write("main.cpp", src);
     let ir = |on: bool, out: &str| {
         let mut c = Command::new(kiln());
@@ -154,14 +157,22 @@ fn same_ir(src: &str, extra: &[&str]) -> (Scratch, String) {
         assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
         std::fs::read_to_string(out).unwrap()
     };
-    let off = ir(false, &s.path("off.ll"));
-    let on = ir(true, &s.path("on.ll"));
+    (ir(false, &s.path("off.ll")), ir(true, &s.path("on.ll")))
+}
+
+/// Compiles `src` to IR with the option off and on, and asserts the two
+/// are the same; returns the IR.
+fn same_ir(src: &str, extra: &[&str]) -> (Scratch, String) {
+    let s = Scratch::new("ir");
+    let (off, on) = ir_off_on(&s, src, extra);
     assert_eq!(off, on, "the IR differs with -fkiln-static-init-facts");
     (s, off)
 }
 
+const UNSAID: StaticPlain = StaticPlain::No(NotPlain::Other);
+
 fn fact(init: StaticInit, destruction: StaticDestruction) -> StaticInitFact {
-    StaticInitFact { init, late: false, destruction: Some(destruction) }
+    StaticInitFact { init, late: false, plain: UNSAID, destruction: Some(destruction) }
 }
 
 use StaticDestruction::{Constant as DConst, Registered, Trivial};
@@ -173,6 +184,101 @@ fn check(src: &str, extra: &[&str], want: &[(&str, StaticInitFact)]) -> (Scratch
         assert_eq!(got.get(*name), Some(f), "{name}: {got:?}");
     }
     same_ir(src, extra)
+}
+
+/// A member whose declaration already evaluated it has its constant
+/// in the debug entry either way. With the facts, a member that waits
+/// for the end of the unit has it too. Nothing else in the IR differs.
+#[test]
+fn debug_info_has_the_constant_of_a_static_member() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/codegen");
+    let file = |n: &str| std::fs::read_to_string(root.join(n)).unwrap();
+    let member = "struct S { static inline int x = 5; }; int f() { return S::x; }\n".to_owned();
+    // Members with a constant: with the facts, without them.
+    let cases = [
+        (member, 1, 0),
+        (file("class_static_members.cpp"), 4, 3),
+        (file("var_template_defined_after_use.cpp"), 2, 2),
+        (file("used_member_implicit_inst.cpp"), 1, 0),
+    ];
+    for level in ["-fclang-compat=22", "-fclang-compat=19"] {
+        for (i, (src, with, without)) in cases.iter().enumerate() {
+            let s = Scratch::new("debug");
+            let (off, on) = ir_off_on(&s, src, &["-std=c++23", "-g", level]);
+            let count = |ir: &str| ir.matches(", extraData: ").count();
+            assert_eq!((count(&on), count(&off)), (*with, *without), "{level} case {i}");
+            for (a, b) in off.lines().zip(on.lines()) {
+                let entry = a == b
+                    || b.split_once(", extraData: ").is_some_and(|(b, _)| {
+                        b.contains("DIFlagStaticMember") && a == format!("{b})")
+                    });
+                assert!(entry, "{level} case {i}:\n{a}\n{b}");
+            }
+            assert_eq!(off.lines().count(), on.lines().count(), "{level} case {i}");
+            if i == 0 {
+                assert!(on.contains("DIFlagStaticMember, extraData: i32 5)"), "{level}: {on}");
+            }
+        }
+    }
+}
+
+/// The IR takes the value of a temporary of extended lifetime from the
+/// facts: the temporary is emitted initialized, and what reads it folds.
+#[test]
+fn temporaries_of_extended_lifetime() {
+    let src = "struct A { int a; };\nconst A &l = A{6};\nA &&m = A{7};\nconst int &n = l.a;\n\
+               struct L { const A &r; int i; };\nL ag{A{8}, 9};\nstruct D { ~D(); };\n\
+               const D &d = D();\nint use() { static const A &s = A{11}; return s.a + m.a + n; }\n";
+    for level in ["-fclang-compat=22", "-fclang-compat=19"] {
+        let (_s, ir) = same_ir(src, &[level]);
+        for value in ["i32 6", "i32 7", "i32 8", "i32 11"] {
+            assert!(ir.contains(&format!("{{ {value} }}")), "{level} {value}: {ir}");
+        }
+        same_ir(src, &[level, "-g"]);
+    }
+}
+
+/// The evaluator reads the temporary recorded for a variable template
+/// specialization when it folds the return value (spec/ast.md §25.2).
+#[test]
+fn a_variable_template_reads_its_extended_temporary() {
+    let src = "template <class T> const T &vt = T{17}; int h() { return vt<int>; }\n";
+    for level in ["-fclang-compat=22", "-fclang-compat=19"] {
+        let s = Scratch::new("template-temporary");
+        let (_, on) = ir_off_on(&s, src, &[level]);
+        assert!(on.contains("ret i32 17"), "{level}: {on}");
+    }
+}
+
+/// At level 19 the out-of-range enum conversion leaves a reliance flag.
+/// Readers inherit it through references, including a second reference
+/// and a read of a subobject (spec/ast.md §25.3).
+#[test]
+fn readers_inherit_the_recorded_rejection() {
+    let s = Scratch::new("fact-rejection");
+    let src = "enum E { A, B };\n\
+               const int &r = (int)(E)5; const int &r2 = r; int y = r2;\n\
+               struct S { int a; }; const S &sr = S{(int)(E)5}; int u = sr.a;\n\
+               const double &dr = (int)(E)5; double d2 = dr;\n";
+    let args = [
+        "-fsyntax-only".into(),
+        "-std=c++26".into(),
+        "-fclang-compat=19".into(),
+        "-w".into(),
+        s.write("main.cpp", src),
+    ];
+    let mut o = FrontEndOptions::default();
+    o.static_init_facts = true;
+    let r = run_front_end("kiln++", &args, o, |fe| {
+        ["u", "r2", "y", "d2"].map(|name| {
+            let d = fe.ast.decls.ids().find(|&d| ident(fe.ast, d) == name).expect("declared");
+            fe.ast.static_init_record(d).expect("recorded");
+            fe.ast.var_value_rejected(d)
+        })
+    })
+    .unwrap();
+    assert_eq!(r.errors, 0);
+    assert_eq!(r.value.expect("parsed"), [1; 4], "rejected for u, r2, y, d2");
 }
 
 /// The case reduced from real code: a static data member of a class
@@ -326,12 +432,48 @@ fn inline_and_variable_templates() {
     );
 }
 
+/// A variable that a default member initializer names through another
+/// initializer has the fact of its start where the object file starts it
+/// (WP-5852); from clang 22 one in a discarded statement is only declared:
+/// the object has none, and the fact is that of a variable without a start.
+#[test]
+fn started_by_a_nested_default_initializer() {
+    let src = "int f();\n\
+               template <int> int nsdmi = f();\n\
+               template <int> int arg = f();\n\
+               template <int> int discarded = f();\n\
+               template <class T> struct G { int g = nsdmi<sizeof(T)>; };\n\
+               template <class T> int gd(T, int = arg<sizeof(T)>) { return 0; }\n\
+               template <class T> int d(T, int = discarded<sizeof(T)>) { return 0; }\n\
+               struct S { G<int> a{}; int b = gd(1); };\n\
+               struct D { int a = [] { if constexpr (false) { d(1); } return 0; }(); };\n";
+    for (compat, starts) in [("-fclang-compat=22", false), ("-fclang-compat=19", true)] {
+        let (_dir, got) = facts(src, &[compat]);
+        assert_eq!(got.get("nsdmi"), Some(&fact(Dynamic, Trivial)), "{compat}: {got:?}");
+        assert_eq!(got.get("arg"), Some(&fact(Dynamic, Trivial)), "{compat}: {got:?}");
+        let init = if starts { Dynamic } else { Constant };
+        assert_eq!(got.get("discarded"), Some(&fact(init, Trivial)), "{compat}: {got:?}");
+        let (_dir, ir) = same_ir(src, &[compat]);
+        let globals: Vec<&str> = ["5nsdmi", "3arg", "9discarded"]
+            .into_iter()
+            .filter(|n| ir.contains(&format!("@_Z{n}ILi4EE = ")))
+            .collect();
+        let want: &[&str] =
+            if starts { &["5nsdmi", "3arg", "9discarded"] } else { &["5nsdmi", "3arg"] };
+        assert_eq!(globals, want, "{compat}");
+    }
+}
+
 /// An evaluation that hits a budget gives no verdict: not evaluated, and
 /// why; code generation then decides on its own.
 #[test]
 fn failed_evaluation_is_not_evaluated() {
-    let not_evaluated =
-        |why| StaticInitFact { init: NotEvaluated(why), late: false, destruction: None };
+    let not_evaluated = |why| StaticInitFact {
+        init: NotEvaluated(why),
+        late: false,
+        plain: UNSAID,
+        destruction: None,
+    };
     let deep = "constexpr int g(int n) { return n ? g(n - 1) : 0; }\n\
                 int deep = g(100000);\n";
     check(deep, &[], &[("deep", not_evaluated(NotEvaluatedWhy::DepthLimit))]);
@@ -384,7 +526,7 @@ fn off_records_nothing_and_dump_shows_on() {
     let on = dump(true);
     assert!(
         on.lines().any(|l| l.contains("VarDecl dyn 'int'")
-            && l.ends_with("static-init=dynamic static-destroy=trivial")),
+            && l.ends_with("static-init=dynamic static-destroy=trivial static-plain=other")),
         "{on}"
     );
 }
@@ -528,5 +670,153 @@ fn imported_variables() {
                 ("element", fact(EarlyStatic, Trivial)),
             ],
         );
+    }
+}
+
+/// WP-5674: a static data member template used before its definition,
+/// which has no initializer: the constructor call sema makes at the end
+/// of the unit is recorded. It was missing, and the fact was `Constant`.
+#[test]
+fn variable_template_defined_after_its_use() {
+    let src = "struct C { int id; C(); };\n\
+               struct D { int id; D(); ~D(); };\n\
+               struct Z { int id; ~Z(); };\n\
+               struct K { int id = 6; constexpr K() {} };\n\
+               struct M { template <class T> static T ctor; template <class T> static T both;\n\
+                 template <class T> static T dtor; template <class T> static const T constant;\n\
+                 template <class T> static T zero; template <class T> static T bound[]; };\n\
+               int use() { return M::ctor<C>.id + M::both<D>.id + M::dtor<Z>.id + M::constant<K>.id\n\
+                 + M::zero<int> + M::bound<C>[1].id; }\n\
+               template <class T> T M::ctor;\n\
+               template <class T> T M::both;\n\
+               template <class T> T M::dtor;\n\
+               template <class T> const T M::constant;\n\
+               template <class T> T M::zero;\n\
+               template <class T> T M::bound[2];\n";
+    check(
+        src,
+        &["--target=x86_64-unknown-linux-gnu"],
+        &[
+            ("ctor", fact(Dynamic, Trivial)),
+            ("both", fact(Dynamic, Registered)),
+            ("dtor", fact(Constant, Registered)),
+            ("constant", fact(Constant, Trivial)),
+            ("zero", fact(Constant, Trivial)),
+            ("bound", fact(Dynamic, Trivial)),
+        ],
+    );
+}
+
+/// WP-5674: a variable specialization named in a template without depending
+/// on the template's parameters starts when the template is instantiated,
+/// never without that: the 14 forms by 3 kinds of variable of
+/// `tests/conformance/temp.inst/Inputs/var-template-start-forms.h`, with the
+/// templates in the unit itself, a precompiled header, a replayed module and
+/// a declaration image, and the instantiations in the unit. Checked for each
+/// start call in the IR, and for the facts.
+#[test]
+fn variable_template_starts() {
+    let inputs =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/conformance/temp.inst/Inputs");
+    let input = |name: &str| std::fs::read_to_string(inputs.join(name)).unwrap();
+    let (forms, uses) = (input("var-template-start-forms.h"), input("var-template-start-check.h"));
+    for level in ["-fclang-compat=22", "-fclang-compat=19"] {
+        for target in ["--target=x86_64-unknown-linux-gnu", "--target=aarch64-unknown-linux-gnu"] {
+            let s = Scratch::new("starts");
+            let run = |args: &[&str]| {
+                let mut c = Command::new(kiln());
+                c.args(["-std=c++20", "-w", "-v", level, target]).args(args);
+                let o = c.output().unwrap();
+                let err = String::from_utf8_lossy(&o.stderr).into_owned();
+                assert!(o.status.success(), "{args:?}: {err}");
+                err
+            };
+            let on = "-fkiln-static-init-facts";
+            let image = "-fkiln-bmi-image";
+            let header = s.write("forms.h", &forms);
+            let interface = format!("export module forms;\n#define EXPORT export\n{forms}");
+            let interface = s.write("forms.cppm", &interface);
+            let (pch, pcm, ipcm) = (s.path("f.pch"), s.path("m.pcm"), s.path("i.pcm"));
+            run(&[on, "-x", "c++-header", &header, "-o", &pch]);
+            run(&["--precompile", &interface, "-o", &pcm]);
+            run(&[image, "--precompile", &interface, "-o", &ipcm]);
+            let text = s.write("text.cpp", &format!("{forms}{uses}"));
+            let restored = s.write("restored.cpp", &uses);
+            let import = s.write("import.cpp", &format!("import forms;\n{uses}"));
+            let (module, from_image) =
+                (format!("-fmodule-file=forms={pcm}"), format!("-fmodule-file=forms={ipcm}"));
+            for (route, args, main, note) in [
+                ("text", &[][..], &text, ""),
+                ("pch", &["-include-pch", pch.as_str()][..], &restored, "snapshot matches"),
+                ("module", &[module.as_str()][..], &import, ""),
+                (
+                    "image",
+                    &[image, from_image.as_str()][..],
+                    &import,
+                    "imported 'forms' from its declaration image",
+                ),
+            ] {
+                let ir = |facts: &[&str]| {
+                    let out = s.path("out.ll");
+                    let err =
+                        run(&[args, facts, &["-S", "-emit-llvm", main.as_str(), "-o", &out]]
+                            .concat());
+                    assert!(err.contains(note), "{route}: {err}");
+                    std::fs::read_to_string(out).unwrap()
+                };
+                let with = ir(&[on]);
+                assert_eq!(with, ir(&[]), "{route} {level} {target}");
+                let mut starts: Vec<(u32, u32)> = with
+                    .lines()
+                    .filter(|l| l.contains(" call ") && l.contains("5startii("))
+                    .map(|l| {
+                        let args = l.rsplit_once('(').unwrap().1;
+                        let args = args.split_once(')').unwrap().0;
+                        let n: Vec<u32> = args
+                            .split(", ")
+                            .map(|a| a.rsplit_once(' ').unwrap().1.parse().unwrap())
+                            .collect();
+                        (n[0], n[1])
+                    })
+                    .collect();
+                starts.sort_unstable();
+                let want: Vec<_> = (0..3).flat_map(|k| (21..=34).map(move |f| (k, f))).collect();
+                assert_eq!(starts, want, "{route} {level} {target}");
+                // The entry takes no precompiled header; the IR above is
+                // made from its facts.
+                if route == "pch" {
+                    continue;
+                }
+                let mut cl: Vec<String> =
+                    ["-fsyntax-only", "-std=c++20", "-w", level, target].map(str::to_owned).into();
+                cl.extend(args.iter().map(|&a| a.to_owned()));
+                cl.push(main.clone());
+                let mut o = FrontEndOptions::default();
+                o.static_init_facts = true;
+                let r = run_front_end("kiln++", &cl, o, |fe| {
+                    let mut n: BTreeMap<(String, bool), u32> = BTreeMap::new();
+                    for d in fe.ast.decls.ids() {
+                        let name = ident(fe.ast, d);
+                        if !matches!(name, "m" | "v") {
+                            continue;
+                        }
+                        if let Some(f) = fe.ast.static_init_fact(d) {
+                            let f = StaticInitFact { plain: UNSAID, ..f };
+                            let started = f == fact(Dynamic, Trivial);
+                            assert!(started || f == fact(Constant, Trivial), "{name}: {f:?}");
+                            *n.entry((name.to_owned(), started)).or_default() += 1;
+                        }
+                    }
+                    n
+                });
+                // Of the 14 that start, `X`'s member has a fact on both of
+                // its declarations, `I`'s on one. Of the others only the
+                // variable template has one, that of a specialization that
+                // is named and not defined.
+                let want = [("m", true, 14 * 3), ("v", false, 14), ("v", true, 14)]
+                    .map(|(name, started, n)| ((name.to_owned(), started), n));
+                assert_eq!(r.unwrap().value.unwrap(), want.into(), "{route} {level} {target}");
+            }
+        }
     }
 }

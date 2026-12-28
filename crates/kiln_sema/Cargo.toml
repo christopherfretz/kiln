@@ -27,6 +27,10 @@ inst-work-counter = []
 # `odr_verify_dropped_mark` loses its records (spec/ast.md §29.6.10);
 # kiln_parse's and kiln_codegen's dev-dependencies enable it.
 odr-verify-mutation = []
+# The mutation of the held-variable check's test: sema does not retire the
+# variables of a function or class named `held_verify_kept`, nor of one
+# nested in it (spec/ast.md §5.1); kiln_driver's dev-dependencies enable it.
+held-verify-mutation = []
 
 [lints]
 workspace = true

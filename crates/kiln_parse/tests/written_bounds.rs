@@ -657,6 +657,7 @@ fn parse_module(
         ParseOptions { std: kiln_lex::Std::Cxx26, record_image: record, ..ParseOptions::default() };
     let mut ppo = kiln_pp::PpOptions::new(opts.std);
     ppo.modules = Some(kiln_pp::ModuleOptions {
+        build: "test".to_owned(),
         module_files: files,
         record,
         image: true,
