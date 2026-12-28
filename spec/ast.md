@@ -34056,7 +34056,9 @@ one of:
   unsigned value is;
 - `sizeof` a type or expression and `alignof` a type, when every array
   bound in the operand's type is listed, and is a constant by the rule
-  below where it reads one (*bounds*, below);
+  below where it reads one (*bounds*, below). For an opaque enumeration
+  the walk uses the alignment saved on the `alignof` expression, even
+  when a later definition changes the alignment (spec/sema.md §4.2);
 - `&f` or `f` for a function, `&x` for an object of static storage
   duration, a member `x.m` or an element `x[i]` of one with `i` listed and
   less than the bound, an array decaying to a pointer. Not for a reference

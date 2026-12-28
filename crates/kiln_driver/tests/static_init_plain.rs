@@ -381,6 +381,27 @@ fn addresses_chosen_at_load_time() {
     }
 }
 
+/// [expr.alignof] uses the alignment at the operand. Using the later
+/// alignment would make the unsigned subtraction look like 8 - 2 and
+/// give the aggregate a false yes even without debug assertions.
+#[test]
+fn alignment_before_the_enum_definition() {
+    let src = r"
+enum E : char;
+constexpr int first = alignof(E);
+constexpr int array = alignof(E[2]);
+unsigned long wrapped[] = {alignof(E) - 2};
+enum __attribute__((aligned(8))) E : char { X };
+static_assert(first == 1 && array == 1);
+";
+    for level in LEVELS {
+        let args = ["-std=c++20", level];
+        for (name, want) in [("first", "yes"), ("array", "yes"), ("wrapped", "other")] {
+            assert_eq!(word(src, &args, name), want, "{level} {name}");
+        }
+    }
+}
+
 /// Array bounds in the operands of `sizeof` and `alignof`.
 #[test]
 fn bounds_in_operands() {

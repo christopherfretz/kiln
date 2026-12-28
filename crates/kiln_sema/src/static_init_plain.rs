@@ -317,6 +317,11 @@ impl Sema<'_, '_> {
             }
             _ => return OTHER,
         };
+        // An opaque enumeration's definition may have changed its
+        // alignment since this operand was written (WP-5906).
+        if let Some(align) = self.ast.exprs.fixed_alignof(e) {
+            return self.plain_int(i128::from(align), ty, OTHER);
+        }
         // [expr.sizeof]/2, [expr.alignof]/3: the referenced type.
         let operand = if self.ast.types.is_reference(operand) {
             self.ast.types.pointee(operand).unwrap_or(operand)
