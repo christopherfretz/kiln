@@ -741,6 +741,92 @@ void h() {{ g(&lib::S::m); }}
     check_unsearched_overload(&member, &["lib", "user", "al", "(anonymous)", "lib::S"]);
 }
 
+/// A lambda in an alias template is declared at the use of the alias.
+/// Its body can return a closure whose immediate owner leads back to
+/// that use, even through a local class (WP-6876).
+#[test]
+fn a_nested_closure_named_by_an_overload_brings_the_alias_namespace() {
+    for (expr, classes) in [
+        ("[]{ return []{}; }()", "(anonymous)@1:64,(anonymous)@1:53"),
+        ("[]{ auto x = []{}; return x; }()", "(anonymous)@1:66,(anonymous)@1:53"),
+        ("[]{ return []{ return []{}; }(); }()", "(anonymous)@1:75,(anonymous)@1:64"),
+        (
+            "[]{ struct S { static auto f() { return []{}; } }; return S::f(); }()",
+            "(anonymous)@1:93,S@1:64",
+        ),
+        ("[x = []{}]{ return x; }()", "(anonymous)@1:58"),
+    ] {
+        let src = format!("\
+namespace al {{ template<class T> using L = decltype({expr}); }}
+namespace user {{ using C = al::L<int>; }}
+namespace lib {{ template<class, class> struct W {{}}; template<class T> void f2(W<T, user::C>*) {{}} }}
+namespace al {{ void g(void(*)(lib::W<int, user::C>*)) {{}} }}
+void g(void(*)(lib::W<char, user::C>*)) {{}}
+void h() {{ g(lib::f2); }}
+");
+        let dir = scratch("wp6876-overload");
+        std::fs::write(dir.join("t.cpp"), src).unwrap();
+        let expected =
+            format!("+incomplete:unsearched unsearched=lib@3:11,user@2:11,al@1:11,{classes}");
+        for compat in ["-fclang-compat=22", "-fclang-compat=19"] {
+            let out = kiln(
+                &dir,
+                &["-std=c++20", compat, "-fsyntax-only", "-fkiln-dump-written-refs", "t.cpp"],
+            );
+            let row =
+                out.stdout.lines().find(|l| l.contains("expr  'g' -> g@5:6 ")).expect("call of g");
+            assert!(row.ends_with(&expected), "{compat} {expr}: {row}");
+        }
+    }
+}
+
+/// A direct argument brings the inner class to the lookup. The outer
+/// class, like the alias's namespace, was left out (WP-6876).
+#[test]
+fn a_nested_closure_argument_leaves_the_outer_class_unsearched() {
+    let src = "\
+namespace al { template<class T> using L = decltype([]{ return []{}; }()); }
+namespace user { using C = al::L<int>; }
+namespace al { int g(user::C) { return 0; } }
+int g(...) { return 1; }
+int main() { return g(user::C{}); }
+";
+    let dir = scratch("wp6876-direct");
+    std::fs::write(dir.join("t.h"), src).unwrap();
+    std::fs::write(dir.join("use.cpp"), "").unwrap();
+    for compat in ["-fclang-compat=22", "-fclang-compat=19"] {
+        let args = ["-std=c++20", compat, "-fsyntax-only", "-fkiln-dump-written-refs"];
+        let text = kiln(&dir, &[&args[..], &["-include", "t.h", "use.cpp"]].concat());
+        let row =
+            text.stdout.lines().find(|l| l.contains("expr  'g' -> g@t.h:4:5 ")).expect("call of g");
+        assert!(
+            row.contains(" adl-ns=user@t.h:2:11 adl-cls=(anonymous)@t.h:1:64 "),
+            "{compat}: {row}"
+        );
+        assert!(
+            row.ends_with("+incomplete:unsearched unsearched=al@t.h:1:11,(anonymous)@t.h:1:53"),
+            "{compat}: {row}"
+        );
+
+        kiln(
+            &dir,
+            &[
+                "-std=c++20",
+                compat,
+                "-fkiln-written-refs",
+                "-x",
+                "c++-header",
+                "t.h",
+                "-o",
+                "t.h.pch",
+            ],
+        );
+        let pch = kiln(&dir, &[&args[..], &["-include-pch", "t.h.pch", "use.cpp"]].concat());
+        assert!(pch.stderr.contains("matches; restoring it"), "{}", pch.stderr);
+        assert_eq!(pch.stdout, text.stdout, "{compat}: through the PCH");
+    }
+}
+
 /// [basic.lookup.argdep]/4.2: a class reached only through the named walk
 /// can itself befriend a function in another namespace.
 #[test]

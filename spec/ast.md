@@ -20803,6 +20803,23 @@ place holds a function of the name.
   including closures reached only through the named types, and among the
   namespaces last those of befriended functions. No place is listed twice,
   and none that the lookup searched.
+- For a nested closure kiln takes the namespace of the outermost
+  lambda-expression, as measured for `g(lib::f2)` below, where the list
+  includes `al` alongside `lib`, `user` and the two closure classes
+  (`a_nested_closure_named_by_an_overload_brings_the_alias_namespace`, WP-6876).
+
+  ```cpp
+  namespace al { template<class T> using L = decltype([]{ return []{}; }()); }
+  namespace user { using C = al::L<int>; }
+  namespace lib {
+    template<class, class> struct W {};
+    template<class T> void f2(W<T, user::C>*) {}
+  }
+  namespace al { void g(void(*)(lib::W<int, user::C>*)) {} }
+  void g(void(*)(lib::W<char, user::C>*)) {}
+  void h() { g(lib::f2); }
+  ```
+
 - **The list is whole or empty.** It holds every place the causes above
   give, or, when one of them is not known, none. That is so when the walk
   over what the arguments name is itself incomplete

@@ -10127,29 +10127,11 @@ mod tests {
         assert_eq!(ct.subst_place_incomplete(sibling), None);
     }
 
-    /// spec/ast.md §18.13.11 (WP-5763): a candidate the image does not
-    /// carry, or the importer cannot map, is left out and the set says so;
-    /// the others stay. In the ordinary and the argument-dependent part.
-    #[test]
-    fn a_candidate_without_a_counterpart_marks_its_set() {
-        use kiln_abi::Target;
-        use kiln_ast::written_refs::AdlSet;
-        use kiln_ast::{Ast, types::TypeContext};
-        use kiln_diag::{DiagEngine, DiagOptions, MemorySink};
-        use kiln_source::{SourceManager, symbol::Interner};
-        use std::sync::Arc;
-
-        let sm = SourceManager::new();
-        let main = sm.add_virtual("lost.cppm", "struct A; struct U; x\n".into()).unwrap();
-        let diag = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
-        let sema = || {
-            let target = Target::from_triple("x86_64-unknown-linux-gnu").unwrap();
-            let mut ast =
-                Ast::new(Arc::new(Interner::new()), TypeContext::new(target.types.clone()));
-            ast.written_refs.set_on(true);
-            Sema::for_target(ast, &diag, target)
-        };
-        let mut producer = sema();
+    fn call_with_two_classes(
+        producer: &mut Sema<'_, '_>,
+        main: FileId,
+    ) -> (DeclId, DeclId, WrittenRefId) {
+        let sm = producer.diags.sm();
         let kw_loc = sm.loc(main, 0);
         producer.act_on_module_directive(
             kw_loc,
@@ -10184,6 +10166,92 @@ mod tests {
                 how: RefLookup::Unqualified,
             })
             .unwrap();
+        (a, uncarried, entry)
+    }
+
+    /// Lose the second place either when writing the image or when
+    /// mapping its declarations on import. A surviving first place
+    /// would make the answer look exhaustive (WP-6876).
+    #[test]
+    fn a_place_without_a_counterpart_withholds_the_entire_list() {
+        crate::written_keys::tests::with_sema(|producer| {
+            let sm = producer.diags.sm();
+            let main = sm.add_virtual("lost.cppm", "struct A; struct U; x\n".into()).unwrap();
+            let (a, u, entry) = call_with_two_classes(producer, main);
+            let t = &mut producer.ast.written_refs;
+            let found = t.intern_found(&[], RefLookup::Adl, FOUND_INCOMPLETE_UNSEARCHED);
+            let set = AdlSet::new(&[], &[], &[]).with_found(Some(found));
+            t.set_adl(entry, set.with_unsearched(vec![a, u]));
+
+            for carry_both in [false, true] {
+                let mut writer = Writer::new(producer, main, false).unwrap();
+                let mut pass = super::super::Pass::default();
+                writer.one(a, &mut pass).unwrap();
+                if carry_both {
+                    writer.one(u, &mut pass).unwrap();
+                }
+                writer.refs_section().unwrap();
+                (writer.img.files, writer.img.slocs) = writer.lt.into_inner().finish();
+                let mut img = decode(&encode(&writer.img)).unwrap();
+                let places = &table(&mut img).sets[0].unsearched;
+                assert_eq!(places.len(), if carry_both { 2 } else { 0 });
+
+                // A validated image normally has a complete declaration
+                // map. Give the reference reader only A in both cases.
+                let bases = super::super::locs::validate(&img.files, &img.slocs).unwrap();
+                let locs = Locs::build(sm, &img.files, &img.slocs, &bases, &[main]).unwrap();
+                let mut consumer = Sema::for_target(
+                    kiln_ast::Ast::new(
+                        std::sync::Arc::new(kiln_source::symbol::Interner::new()),
+                        kiln_ast::types::TypeContext::new(producer.target.clone()),
+                    ),
+                    producer.diags,
+                    producer.abi.clone(),
+                );
+                consumer.ast.written_refs.set_on(true);
+                let name = DeclName::ident(consumer.intern("A"));
+                let head = kiln_ast::DeclHead::new(consumer.ast.tu, name, sm.loc(main, 7));
+                let ids = [consumer.builder().record(head, kiln_ast::decl::TagKind::Struct, None)];
+                let mut tys = Vec::new();
+                let built =
+                    consumer.image_bodies(&img, &mut tys, &ids, &[], Default::default(), &locs);
+                let cx =
+                    RefsCtx { ids: &ids, params: &[], built: &built, main: &locs, files: &[main] };
+                consumer.image_refs(&img, &mut tys, &cx);
+                let refs = &consumer.ast.written_refs;
+                let (id, _) = refs.iter().find(|(_, r)| r.role == RefRole::Expr).unwrap();
+                let call = refs.call_candidates(id).unwrap();
+                assert_eq!(call.incomplete(), FOUND_INCOMPLETE_UNSEARCHED);
+                assert!(call.unsearched.is_empty(), "{carry_both}: {:?}", call.unsearched);
+            }
+        });
+    }
+
+    /// spec/ast.md §18.13.11 (WP-5763): a candidate the image does not
+    /// carry, or the importer cannot map, is left out and the set says so;
+    /// the others stay. In the ordinary and the argument-dependent part.
+    #[test]
+    fn a_candidate_without_a_counterpart_marks_its_set() {
+        use kiln_abi::Target;
+        use kiln_ast::written_refs::AdlSet;
+        use kiln_ast::{Ast, types::TypeContext};
+        use kiln_diag::{DiagEngine, DiagOptions, MemorySink};
+        use kiln_source::{SourceManager, symbol::Interner};
+        use std::sync::Arc;
+
+        let sm = SourceManager::new();
+        let main = sm.add_virtual("lost.cppm", "struct A; struct U; x\n".into()).unwrap();
+        let diag = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+        let sema = || {
+            let target = Target::from_triple("x86_64-unknown-linux-gnu").unwrap();
+            let mut ast =
+                Ast::new(Arc::new(Interner::new()), TypeContext::new(target.types.clone()));
+            ast.written_refs.set_on(true);
+            Sema::for_target(ast, &diag, target)
+        };
+        let mut producer = sema();
+        let (a, uncarried, entry) = call_with_two_classes(&mut producer, main);
+        let t = &mut producer.ast.written_refs;
         let both = [a, uncarried].map(|decl| FoundDecl { decl, found: decl });
         let ordinary = t.intern_found(&both, RefLookup::Unqualified, 0);
         t.set_ordinary_candidates(entry, ordinary);
