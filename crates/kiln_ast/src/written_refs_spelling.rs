@@ -19,6 +19,7 @@ use kiln_source::fx::{FxHashMap, FxHashSet};
 use crate::ids::{ArgListId, QualType, TypeId};
 use crate::types::{ArgView, Nns, TypeContext, TypeOfOperand, TypeView};
 
+use super::named::Named;
 use super::{RootTag, SubstKeyId, SubstKind, WrittenRefs};
 
 /// What a key's opening site knew of the template-id it converted
@@ -49,8 +50,10 @@ pub struct KeySpelling {
     /// when it was made in this run.
     pub run_start: u32,
     /// A later run of the key converted a template-id whose sugar differs
-    /// from the record's: the record holds the sugar of whichever run
-    /// formed the key first, which depends on instantiation order.
+    /// from the record's in more than the names of template parameters, or
+    /// names another declaration by the same text: the
+    /// record holds the sugar of whichever run formed the key first, which
+    /// depends on instantiation order.
     pub order_dependent: bool,
 }
 
@@ -59,22 +62,37 @@ const _: () = assert!(size_of::<KeySpelling>() == 20);
 
 impl KeySpelling {
     /// Whether `other`, another run's record of the same key, spells the
-    /// key as this record does: sugared arguments and root that print the
-    /// same, with their `decltype` operands at the same positions. How the
-    /// arguments were obtained (written positions, rest, formed) is not
-    /// compared: a definition writes a template-id that each substitution
-    /// of it then forms again, with the same forms.
+    /// key as this record does: sugared arguments and root that
+    ///
+    /// - print the same when a template parameter counts by its position
+    ///   (depth, index, pack-ness, and a constant parameter's type), or by
+    ///   where it is written, and not by its name;
+    /// - have their `decltype` operands at the same source positions;
+    /// - name the same ([`Named`]): a text does not say which `h` a call
+    ///   finds, nor what a `...` stands for.
+    ///
+    /// The key fixes the canonical arguments, so nothing a run makes can
+    /// depend on a parameter's name (WP-5693). How the arguments were
+    /// obtained (written positions, rest, formed) is not compared: a
+    /// definition writes a template-id that each substitution of it then
+    /// forms again, with the same forms.
     pub fn spells_as(&self, ast: &crate::Ast, other: &KeySpelling) -> bool {
-        self.args == other.args && self.root == other.root
-            || printed(ast, self) == printed(ast, other)
+        if self.args == other.args && self.root == other.root {
+            return true;
+        }
+        let ((a, at), (b, bt)) = (printed(ast, self), printed(ast, other));
+        at == bt
+            && crate::types::same_but_parm_names(&a, &b, |p, q| ast.same_written_parm(p, q))
+            && Named::of(ast, self.args, self.root)
+                .same_as(ast, &Named::of(ast, other.args, other.root))
     }
 }
 
 /// A record's sugared arguments and root as [`KeySpelling::spells_as`]
-/// compares them: their text, and the positions of their `decltype` types'
-/// operands.
+/// compares them: their text, template parameters by position, and the
+/// source positions of their `decltype` types' operands.
 fn printed(ast: &crate::Ast, s: &KeySpelling) -> (String, Vec<kiln_source::Loc>) {
-    let names = crate::diag_names::DiagNames::new(ast, None, 22);
+    let names = crate::diag_names::DiagNames::new(ast, None, 22).with_param_positions();
     let mut out = String::new();
     for &x in ast.types.args(s.args) {
         crate::types::write_template_arg(&ast.types, &names, x, &mut out);

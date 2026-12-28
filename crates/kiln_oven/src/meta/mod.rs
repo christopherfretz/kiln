@@ -419,6 +419,10 @@ impl From<Vec<Note>> for MetaError {
 }
 
 #[cfg(test)]
+#[path = "../../../kiln_driver/tests/toolchain/mod.rs"]
+mod toolchain;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -546,14 +550,15 @@ mod tests {
         out
     }
 
-    /// With `KILN_GCC16_ROOT` set (an unpacked GCC 16.1 image;
-    /// docs/VALIDATION.md "GCC 16.1 header sweep"), the checked-in list
-    /// is exactly the header's, so a new GCC header fails loudly.
+    /// With GCC 16.1's `<meta>` on the host (`KILN_GCC`; spec/harness.md
+    /// "Missing toolchains"), the checked-in list is exactly the header's,
+    /// so a new GCC header fails loudly.
     #[test]
     fn gcc16_meta_names_match_the_header() {
-        let Some(root) = std::env::var_os("KILN_GCC16_ROOT") else { return };
-        let path = std::path::Path::new(&root).join("usr/local/include/c++/16.1.0/meta");
-        let Ok(header) = std::fs::read_to_string(&path) else { return };
+        let test = "gcc16_meta_names_match_the_header";
+        let Some(prefix) = toolchain::gcc16_meta(test) else { return };
+        let path = prefix.join(toolchain::GCC16_META);
+        let header = std::fs::read_to_string(&path).expect("the header");
         let header: Vec<(String, bool)> =
             consteval_functions(&header).into_iter().map(|(n, body)| (n, !body)).collect();
         let listed: Vec<(String, bool)> =

@@ -1,0 +1,26 @@
+reflect_operand_image_mod.cppm:8:64-8:70  expr  'hidden' -> n::hidden@reflect_operand_image_mod.cppm:8:28 op=^^ in=n::inner@reflect_operand_image_mod.cppm:8:49 routes=ord(n@reflect_operand_image_mod.cppm:8:11->n::hidden@reflect_operand_image_mod.cppm:8:28)
+reflect_operand_image_mod.cppm:11:24-11:25  expr  'f' -> f@reflect_operand_image_mod.cppm:7:5 op=^^ in=hf@reflect_operand_image_mod.cppm:11:12 routes=ord(::->f@reflect_operand_image_mod.cppm:7:5)
+reflect_operand_image_mod.cppm:11:41-11:42  expr  'v' -> v@reflect_operand_image_mod.cppm:7:21 op=^^ in=hv@reflect_operand_image_mod.cppm:11:29 routes=ord(::->v@reflect_operand_image_mod.cppm:7:21)
+reflect_operand_image_mod.cppm:11:58-11:59  nns  'n' -> n@reflect_operand_image_mod.cppm:8:11 op=^^ in=hn@reflect_operand_image_mod.cppm:11:46 routes=ord(::->n@reflect_operand_image_mod.cppm:8:11)
+reflect_operand_image_mod.cppm:11:75-11:76  nns  'S' -> S@reflect_operand_image_mod.cppm:9:8 in=ha@reflect_operand_image_mod.cppm:11:63 routes=ord(::->S@reflect_operand_image_mod.cppm:9:8)
+reflect_operand_image_mod.cppm:11:78-11:79  expr  'a' -> S::a@reflect_operand_image_mod.cppm:9:16 q=reflect_operand_image_mod.cppm:11:75 op=^^ in=ha@reflect_operand_image_mod.cppm:11:63
+reflect_operand_image_mod.cppm:11:95-11:96  type  'S' -> S@reflect_operand_image_mod.cppm:9:8 op=^^ in=hs@reflect_operand_image_mod.cppm:11:83 routes=ord(::->S@reflect_operand_image_mod.cppm:9:8)
+reflect_operand_image_mod.cppm:12:24-12:26  template  'CT' -> CT@reflect_operand_image_mod.cppm:9:54 op=^^ in=ht@reflect_operand_image_mod.cppm:12:12 routes=ord(::->CT@reflect_operand_image_mod.cppm:9:54)
+reflect_operand_image_mod.cppm:12:42-12:43  concept  'C' -> C@reflect_operand_image_mod.cppm:9:89 op=^^ in=hc@reflect_operand_image_mod.cppm:12:30 routes=ord(::->C@reflect_operand_image_mod.cppm:9:89)
+reflect_operand_image_mod.cppm:12:59-12:60  nns  'n' -> n@reflect_operand_image_mod.cppm:8:11 in=hq@reflect_operand_image_mod.cppm:12:47 routes=ord(::->n@reflect_operand_image_mod.cppm:8:11)
+reflect_operand_image_mod.cppm:12:62-12:63  expr  'x' -> n::x@reflect_operand_image_mod.cppm:8:19 q=reflect_operand_image_mod.cppm:12:59 op=^^ in=hq@reflect_operand_image_mod.cppm:12:47 routes=qual(n@reflect_operand_image_mod.cppm:8:11->n::x@reflect_operand_image_mod.cppm:8:19)
+reflect_operand_image_mod.cppm:12:79-12:80  nns  'S' -> S@reflect_operand_image_mod.cppm:9:8 in=hd@reflect_operand_image_mod.cppm:12:67 routes=ord(::->S@reflect_operand_image_mod.cppm:9:8)
+reflect_operand_image_mod.cppm:12:83-12:84  expr  'S' -> S::~S@reflect_operand_image_mod.cppm:9:19 q=reflect_operand_image_mod.cppm:12:79 tilde=reflect_operand_image_mod.cppm:12:82 op=^^ in=hd@reflect_operand_image_mod.cppm:12:67
+reflect_operand_image_mod.cppm:12:83-12:84  type  'S' -> S@reflect_operand_image_mod.cppm:9:8 q=reflect_operand_image_mod.cppm:12:79 tilde=reflect_operand_image_mod.cppm:12:82 dtor-of=expr@reflect_operand_image_mod.cppm:12:83 in=hd@reflect_operand_image_mod.cppm:12:67 how=injected
+reflect_operand_image_mod.cppm:12:100-12:102  expr  'ft' -> ft<int>@reflect_operand_image_mod.cppm:10:24 found=ft@reflect_operand_image_mod.cppm:10:24 op=^^ in=hi@reflect_operand_image_mod.cppm:12:88 routes=ord(::->ft@reflect_operand_image_mod.cppm:10:24)
+12:23-12:24  expr  'f' -> f@reflect_operand_image_mod.cppm:7:5 op=^^ in=mf@12:16 routes=ord(::->f@reflect_operand_image_mod.cppm:7:5)
+12:33-12:34  nns  'n' -> n@reflect_operand_image_mod.cppm:8:11 op=^^ in=mn@12:26 routes=ord(::->n@reflect_operand_image_mod.cppm:8:11)
+12:43-12:44  nns  'S' -> S@reflect_operand_image_mod.cppm:9:8 in=ma@12:36 routes=ord(::->S@reflect_operand_image_mod.cppm:9:8)
+12:46-12:47  expr  'a' -> S::a@reflect_operand_image_mod.cppm:9:16 q=12:43 op=^^ in=ma@12:36
+12:56-12:58  template  'CT' -> CT@reflect_operand_image_mod.cppm:9:54 op=^^ in=mt@12:49 routes=ord(::->CT@reflect_operand_image_mod.cppm:9:54)
+12:67-12:68  nns  'n' -> n@reflect_operand_image_mod.cppm:8:11 in=mq@12:60 routes=ord(::->n@reflect_operand_image_mod.cppm:8:11)
+12:70-12:71  expr  'x' -> n::x@reflect_operand_image_mod.cppm:8:19 q=12:67 op=^^ in=mq@12:60 routes=qual(n@reflect_operand_image_mod.cppm:8:11->n::x@reflect_operand_image_mod.cppm:8:19)
+13:22-13:24  expr  'hf' -> hf@reflect_operand_image_mod.cppm:11:12 in=static_assert@13:1 routes=ord(::->hf@reflect_operand_image_mod.cppm:11:12)
+13:50-13:52  expr  'mf' -> mf@12:16 in=static_assert@13:1 routes=ord(::->mf@12:16)
+13:64-13:66  expr  'hq' -> hq@reflect_operand_image_mod.cppm:12:47 in=static_assert@13:1 routes=ord(::->hq@reflect_operand_image_mod.cppm:12:47)
+13:78-13:80  expr  'hf' -> hf@reflect_operand_image_mod.cppm:11:12 in=static_assert@13:1 routes=ord(::->hf@reflect_operand_image_mod.cppm:11:12)

@@ -157,6 +157,10 @@ pub struct Layouter<'a> {
     /// The classes this session laid out, in order (for
     /// [`Layouter::into_complete_cache`]).
     fresh: Vec<DeclId>,
+    /// The type of a class member is being laid out: an array of
+    /// enumerations takes a multiple of its alignment there
+    /// ([`Layouter::member_info`]).
+    in_member: bool,
 }
 
 impl<'a> Layouter<'a> {
@@ -168,6 +172,7 @@ impl<'a> Layouter<'a> {
             records: FxHashMap::default(),
             in_progress: FxHashSet::default(),
             fresh: Vec::new(),
+            in_member: false,
         }
     }
 
@@ -179,6 +184,7 @@ impl<'a> Layouter<'a> {
             records: cache.records,
             in_progress: FxHashSet::default(),
             fresh: Vec::new(),
+            in_member: false,
         }
     }
 
@@ -386,11 +392,7 @@ impl<'a> Layouter<'a> {
                 };
                 Info { width: size * 8, align: t.pointer_size * 8 }
             }
-            TypeView::ConstantArray(a) => {
-                let e = self.type_info(a.elem);
-                let width = e.width.saturating_mul(a.size);
-                Info { width: align_to(width, e.align), align: e.align }
-            }
+            TypeView::ConstantArray(a) => self.array_info(a.elem, a.size),
             TypeView::IncompleteArray(elem) => Info { width: 0, align: self.type_info(elem).align },
             TypeView::VariableArray { elem, .. } | TypeView::DependentSizedArray { elem, .. } => {
                 Info { width: 0, align: self.type_info(elem).align }
@@ -471,6 +473,42 @@ impl<'a> Layouter<'a> {
         }
     }
 
+    /// [`Self::type_info`] of an array of `count` elements of type `elem`:
+    /// their size, rounded up to their alignment. An array of an enumeration
+    /// is not rounded: the enumeration's definition may raise the alignment
+    /// after the array type was written, and the array keeps its size
+    /// (WP-6345), except as a class member ([`Self::member_info`]).
+    fn array_info(&mut self, elem: QualType, count: u64) -> Info {
+        let e = self.type_info(elem);
+        let width = e.width.saturating_mul(count);
+        let rounded = align_to(width, e.align);
+        let keeps = rounded != width && !self.in_member && self.is_enum_element(elem);
+        Info { width: if keeps { width } else { rounded }, align: e.align }
+    }
+
+    /// Whether the elements of an array of `q` are enumerations, through
+    /// arrays of arrays.
+    fn is_enum_element(&self, mut q: QualType) -> bool {
+        loop {
+            q = match self.ast.types.canonical_view(q) {
+                TypeView::ConstantArray(a) => a.elem,
+                TypeView::QualifiedArray { base, .. } => QualType::unqual(base),
+                TypeView::Enum(_) => return true,
+                _ => return false,
+            }
+        }
+    }
+
+    /// [`Self::type_info`] of the type of a class member. Only an array that
+    /// [`Self::array_info`] does not round differs: each of its dimensions
+    /// takes a multiple of the alignment, unlike clang (WP-6641).
+    fn member_info(&mut self, q: QualType) -> Info {
+        let outer = std::mem::replace(&mut self.in_member, true);
+        let info = self.type_info(q);
+        self.in_member = outer;
+        info
+    }
+
     fn enum_info(&mut self, d: DeclId) -> Info {
         let ast = self.ast;
         let first = ast.first(d);
@@ -506,6 +544,13 @@ pub(crate) fn align_to(v: u64, a: u64) -> u64 {
 /// `size_align`).
 pub fn type_size_align(ast: &Ast, q: QualType, target: &Target) -> TypeLayout {
     Layouter::new(ast, target).type_layout(q)
+}
+
+/// The size in bytes that `q` takes as the type of a class member: that of
+/// [`type_size_align`], except for an array of an enumeration that was given a
+/// larger alignment after the array type was written (`Layouter::member_info`).
+pub fn member_type_size(ast: &Ast, q: QualType, target: &Target) -> u64 {
+    Layouter::new(ast, target).member_info(q).width / 8
 }
 
 /// The largest alignment, in bits, that `alignas` /
