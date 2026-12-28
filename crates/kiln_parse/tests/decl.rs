@@ -354,6 +354,19 @@ fn dcl_attr_nodiscard_type() {
     p.assert_diag("warning: ignoring return value of function declared with 'nodiscard' attribute");
 }
 
+/// [temp.dep.expr], [dcl.init.general]: kiln still converts a known scalar
+/// to another scalar in the definition. Nothing instantiates X here.
+#[test]
+fn dcl_init_dependent_scalar_to_scalar() {
+    let p = parse(
+        "template<class T> struct D {};\n\
+         struct B { int m; };\n\
+         template<class T> struct X : B, D<T> { void f() { long k = m; } };",
+    );
+    p.assert_clean();
+    p.assert_dump("ImplicitCastExpr 'long' <IntegralCast>");
+}
+
 /// [dcl.init.list]: narrowing in list-initialization.
 #[test]
 fn dcl_init_list_narrowing() {

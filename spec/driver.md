@@ -1574,7 +1574,7 @@ without compiling, as `search_list(&args)` does for the search list:
 Tests: `crates/kiln_driver/tests/gcc_selection.rs`, and
 `gcc_selection::tests::build_default_gcc` for step 4.
 
-### Options of a GCC driver's command (WP-6144, WP-6267)
+### Options of a GCC driver's command (WP-6144, WP-6267, WP-6866)
 
 A compilation database written for g++ 13 has options that only GCC knows,
 such as `-fno-lifetime-dse` on every unit. When the command's program is a
@@ -1586,7 +1586,32 @@ all of them: some it knows itself, for others it warns that the optimization
 flag is not supported or that the argument is unused, and some it takes
 silently (`-funroll-loops`, `-fno-jump-tables`).
 
-**When.** All of these hold:
+**Warning options (WP-6866).** The program test below also selects the
+warning rules for direct driver options. kiln keeps its own diagnostic
+controls and groups at the final compatibility level. For a name that
+kiln does not implement, `-Wno-<name>` and `-Wno-error=<name>` are
+ignored and recorded. So are `-W<name>` and `-Werror=<name>` if the name
+appears in `crates/kiln_driver/src/gcc_warnings.txt`. For any other
+positive setting kiln keeps its usual unknown-warning diagnostic and
+promotion or suppression rules. For example, g++ 13.3 rejects `-Wmade-up`
+as an unrecognized command-line option, while kiln warns and succeeds
+unless the warning is promoted to an error. A value or level for a listed
+GCC spelling is unchecked and activates no kiln warning (for example,
+`-Wshadow=locl` is accepted and `-Wimplicit-fallthrough=3` does not enable
+fallthrough warnings). The list adds no group to `__has_warning` and does
+not change commands of clang.
+
+`scripts/gen-gcc-warnings.py` takes GCC warning names across front ends.
+It reads `--help=warnings` and `-Q --help=warnings -fsyntax-only -x <lang>
+/dev/null` for C++ and C, keeping entries marked available in other
+languages. It also reads `--help=Modula-2` for names listed only there.
+The checked-in list uses GCC 13 and 14 for AArch64 and x86-64 and GCC
+16.1 for AArch64. No driver is run to parse a command. For example, with
+`-Werror`, g++ 13.3 and kiln accept `-Wno-error=maybe-uninitialized` and
+`-Wno-made-up`. kiln also accepts `-Wno-error=made-up`, which g++ 13.3
+rejects.
+
+**When.** For the code-generation options all of these hold:
 
 - kiln does not know the option. One that kiln implements, ignores or
   refuses by name keeps that meaning with every program
@@ -1635,7 +1660,10 @@ GCC's listing one verdict, by the first of these that applies:
    position independence, the machine), `isa`, `asm`, `hardening`, `sanitizer`,
    `instrumentation`, `output` (dumps, reports and other actions),
    `debug-info`, `diagnostics`, `language` and `lto`.
-2. An option that GCC lists for C++, for C or as a warning is `refused`.
+2. An option that GCC lists for C++, for C or as a warning is `refused`
+   by this table, except for the code-generation choices
+   `-fimplement-inlines` and `-fno-implement-inlines`. Warning names have
+   their own rule above.
 3. An option with a measured effect is `refused`: in some form, for some value
    tried, at `-O0` or `-O2` (parameters at `-O2`), `g++ <option>` predefines
    other macros, or answers one of the script's questions about the program
@@ -1643,12 +1671,14 @@ GCC's listing one verdict, by the first of these that applies:
    values, exception specifications, feature tests). So is one that no GCC
    accepted when it was measured.
 4. An option that `--help=optimizers` or `--help=params` lists is `ignored`,
-   and so is one that every GCC with it says does nothing. Of ten names only
-   some forms or values are (`KEPT` in the script, "Forms that are refused"),
+   and so is one that every GCC with it says does nothing. For certain names this
+   applies only to selected forms or values (`KEPT` in the script, "Forms that are refused"),
    and of one name a form has a limit (`LIMITED`).
-5. The options chosen by name in the script are `ignored`: 44 that GCC
-   lists only under `common` or `target`, such as `-fvect-cost-model` and
-   `-mbranch-cost=`.
+5. The options chosen by name in the script are `ignored`, including
+   `-fvect-cost-model`, `-mbranch-cost=`, `-frecord-gcc-switches` and
+   `-fno-record-gcc-switches` (recording the command in the object),
+   `-fimplement-inlines` and `-fno-implement-inlines` (emission of
+   out-of-line copies).
 6. Every other one is `refused`.
 
 The seven names in the script's `HONOURED` pass the same rules and are then
@@ -1762,6 +1792,9 @@ g++ --help=params
 g++ --help=common
 g++ --help=target
 ```
+
+The entry for `-fimplement-inlines` comes from `g++ --help=c++` on the
+same versions and targets as the warning list.
 
 Only names, forms and versions are stored, no text of GCC's. To make it again, or
 to add a version, give the script all the compilers. `--check` compares

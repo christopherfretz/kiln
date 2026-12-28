@@ -62,7 +62,13 @@ impl Group {
     /// True if `name` (without `-W`) names a warning group clang 19
     /// accepts, whether or not kiln has diagnostics in it (`__has_warning`).
     pub fn is_known_name(name: &str) -> bool {
-        Group::from_name(name).is_some() || CLANG_GROUP_NAMES.binary_search(&name).is_ok()
+        Self::is_known_name_at(name, 19)
+    }
+
+    /// Whether the warning policy at `compat` accepts this group name,
+    /// including groups for which kiln has no diagnostic.
+    pub fn is_known_name_at(name: &str, compat: u32) -> bool {
+        Group::from_name(name).is_some() || listed_name(name, compat)
     }
 
     /// True if `id` is a member of this group (directly, through a
@@ -146,9 +152,12 @@ pub(crate) fn group_members(flavor: Flavor, name: &str, compat: u32) -> Option<V
     if let Some(g) = Group::from_name(name) {
         return Some(g.members_at(compat).filter(|&id| flavor.matches(id)).collect());
     }
-    (CLANG_GROUP_NAMES.binary_search(&name).is_ok()
-        || (compat >= 22 && CLANG_POST19_GROUP_NAMES.binary_search(&name).is_ok()))
-    .then(Vec::new)
+    listed_name(name, compat).then(Vec::new)
+}
+
+fn listed_name(name: &str, compat: u32) -> bool {
+    CLANG_GROUP_NAMES.binary_search(&name).is_ok()
+        || (compat >= 22 && CLANG_POST19_GROUP_NAMES.binary_search(&name).is_ok())
 }
 
 /// The closest group name to `name` with at least one member of

@@ -3331,7 +3331,7 @@ impl SourceManager {
 
     /// `loc` moved back over the line splices (`\\`, or `??/` with
     /// `trigraphs`, then optional blanks and a newline) that end at it.
-    fn before_splices(&self, loc: Loc, trigraphs: bool) -> Loc {
+    pub fn before_splices(&self, loc: Loc, trigraphs: bool) -> Loc {
         let Some((file, offset)) = self.offset_of(loc) else { return loc };
         let Some(mut rest) = self.text(file).as_bytes().get(..offset as usize) else { return loc };
         let mut at = rest.len();
