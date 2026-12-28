@@ -12,6 +12,15 @@ use kiln_source::symbol::Interner;
 
 /// Expected location and type are independent of written-reference recording.
 fn inspect(src: &str, method: &str, pattern: &str, instance: Option<&str>) {
+    inspect_tables(src, method, Tables::Names { pattern, instance });
+}
+
+enum Tables<'a> {
+    Names { pattern: &'a str, instance: Option<&'a str> },
+    EmptyInBoth,
+}
+
+fn inspect_tables(src: &str, method: &str, tables: Tables<'_>) {
     for clang_compat in [22, 19] {
         for written_refs in [false, true] {
             let sm = SourceManager::new();
@@ -54,7 +63,6 @@ fn inspect(src: &str, method: &str, pattern: &str, instance: Option<&str>) {
                 let slot = usize::from(instantiated);
                 assert!(!seen[slot]);
                 seen[slot] = true;
-                let expected = if instantiated { instance.unwrap() } else { pattern };
                 let stmt = ast.lists.iter::<StmtId>(ast.stmts.compound_body(body)).last().unwrap();
                 let call = ast.stmts.expr_stmt_expr(stmt);
                 let e = ast.exprs.callee(call);
@@ -65,6 +73,15 @@ fn inspect(src: &str, method: &str, pattern: &str, instance: Option<&str>) {
                 eprintln!(
                     "{method} {clang_compat} inst={instantiated} {kind:?} nns={nns:?} first={first:?} begin={begin:?}"
                 );
+                let Tables::Names { pattern, instance } = tables else {
+                    assert_eq!((nns, first), (None, None));
+                    assert_eq!(
+                        kind,
+                        if instantiated { MemberExpr } else { CXXPseudoDestructorExpr }
+                    );
+                    continue;
+                };
+                let expected = if instantiated { instance.unwrap() } else { pattern };
                 if expected.is_empty() {
                     assert_eq!((nns, first, begin), (None, None, None));
                     if instance.is_some() && !instantiated {
@@ -102,7 +119,7 @@ fn inspect(src: &str, method: &str, pattern: &str, instance: Option<&str>) {
                     assert_eq!(show(ty), expected);
                 }
             }
-            assert_eq!(seen, [true, instance.is_some()]);
+            assert_eq!(seen, [true, !matches!(tables, Tables::Names { instance: None, .. })]);
         }
     }
 }
@@ -147,5 +164,86 @@ fn ordinary_namespace_qualifier_stays_on_the_member() {
         "ns",
         "",
         None,
+    );
+}
+
+#[test]
+fn qualified_destructor_outside_the_named_class() {
+    for (object, call, arg) in
+        [("X<T>* p", "p->X<T>::~X()", "a"), ("X<T>& x", "x.X<T>::~X()", "*a")]
+    {
+        let src = format!(
+            "template<class T> struct X {{ ~X() {{}} }};
+             template<class T> void destroy({object}) {{ {call}; }}
+             void use(X<int>* a) {{ destroy({arg}); }}"
+        );
+        inspect(&src, "destroy", "X<T>", Some("X<int>"));
+    }
+    inspect(
+        "template<class T> struct X { ~X() {} };
+         template<class T> void destroy(X<T*>* p) { p->X<T *>::~X(); }
+         void use(X<int*>* a) { destroy(a); }",
+        "destroy",
+        "X<T *>",
+        Some("X<int *>"),
+    );
+    inspect(
+        "template<class T, class U> struct R { ~R() {} };
+         template<class T, class U> void destroy(R<T, U>* p) { p->R<T, U>::~R(); }
+         void use(R<int, long>* a) { destroy(a); }",
+        "destroy",
+        "R<T, U>",
+        Some("R<int, long>"),
+    );
+    inspect(
+        "struct Outer {
+           template<class U> struct In { ~In() {} };
+           template<class U> void destroy(In<U>* p) { p->In<U>::~In(); }
+         };
+         void use(Outer& o, Outer::In<int>* a) { o.destroy(a); }",
+        "destroy",
+        "In<U>",
+        Some("In<int>"),
+    );
+}
+
+#[test]
+fn qualified_destructor_after_base_conversion() {
+    for suffix in ["", "<T>"] {
+        let src = format!(
+            "template<class T> struct Base {{ ~Base() {{}} }};
+             template<class T> struct D : Base<T> {{
+               void destroy() {{ this->Base<T>::~Base{suffix}(); }}
+             }};
+             void use(D<int>& d) {{ d.destroy(); }}"
+        );
+        inspect(&src, "destroy", "Base<T>", Some("Base<int>"));
+    }
+    inspect(
+        "template<class M> struct E : M { void destroy() { this->M::~M(); } };
+         struct B { ~B() {} };
+         void use(E<B>& e) { e.destroy(); }",
+        "destroy",
+        "M",
+        Some("B"),
+    );
+    inspect(
+        "struct B { ~B() {} };
+         template<class T> struct E : B { void destroy() { this->B::~B(); } };
+         void use(E<int>& e) { e.destroy(); }",
+        "destroy",
+        "B",
+        Some("B"),
+    );
+}
+
+#[test]
+fn a_namespace_prefix_can_leave_both_tables_empty() {
+    inspect_tables(
+        "namespace N { template<class T> struct Rep { ~Rep() {} void release(); }; }
+         template<class T> void N::Rep<T>::release() { this->N::Rep<T>::~Rep(); }
+         void use(N::Rep<int>& r) { r.release(); }",
+        "release",
+        Tables::EmptyInBoth,
     );
 }

@@ -11824,21 +11824,30 @@ sema is gone) sees them in a template pattern:
   `CXXDependentScopeMemberExpr` its qualifier and arguments without a
   naming class; `None` for an expression that is not a member access.
   `ExprArena::member_overload(e)` reads the raw record.
-- For a dependent destructor call with a single type qualifier naming
-  the destroyed type (WP-6864), the callee's
-  `templates.pseudo_dtor_first` holds the qualifier as written and the
-  location of its first token. For example, `this->X<T>::~X()` keeps
-  `X<T>` and `p->T::~T()` keeps `T`. When substitution produces a
-  `MemberExpr`, `templates.expr_nns` holds the resolved member qualifier
-  and `templates.expr_begin` holds that original location. A result that
-  remains a `CXXPseudoDestructorExpr` keeps the substituted type and the
-  original location in `templates.pseudo_dtor_first`. An unqualified
-  destructor call acquires no qualifier. These entries are independent
-  of written-reference recording.
 - Snapshots carry the map (§17); memory row `cold.member_overload`.
 
 Tests: `crates/kiln_parse/tests/sema_facts.rs` (a non-dependent object, an
 implicit `this->`, `p->Base::f<int>(x)` and `p->Base::f<T>(x)`).
+
+- For a dependent destructor call with a single type qualifier naming
+  the destroyed type (WP-6864), the callee's
+  `templates.pseudo_dtor_first` holds the qualifier as written and the
+  location of its first token. For example, `p->X<T>::~X()` keeps
+  `X<T>` and `p->T::~T()` keeps `T`. When substitution produces a
+  `MemberExpr`, `templates.expr_nns` holds the resolved member qualifier
+  and `templates.expr_begin` holds that original location, including
+  after a derived-to-base conversion of the object. A result that
+  remains a `CXXPseudoDestructorExpr` keeps the substituted type and the
+  original location in `templates.pseudo_dtor_first`. An unqualified
+  destructor call acquires no qualifier. These entries are independent
+  of written-reference recording.
+- A qualifier with its own nested-name-specifier can leave both tables
+  empty. For example, `this->N::Rep<T>::~Rep()` and `p->N::Y<T>::~Y()`
+  have neither entry in the pattern or the instance. For `p->N::S::~S()`
+  on a dependent object and `p->T::type::~type()`, the pattern retains
+  lookup information but the instantiated member has no `expr_nns`.
+
+Tests: `crates/kiln_parse/tests/destructor_qualifier.rs`.
 
 ### 5.11 Type operands as written (WP-3589)
 **Stability promise.** Each type operand below is kept as written: the

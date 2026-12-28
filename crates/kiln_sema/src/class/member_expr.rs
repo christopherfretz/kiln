@@ -1966,13 +1966,17 @@ impl Sema<'_, '_> {
             // An alias template has no injected-class-name: `p->A<T>::~A()`
             // goes on as `p->~A()` below (WP-1155).
             if self.is_dependent_ctx(q.ctx)
-                && let kiln_ast::types::Nns::Type { ty, .. } = self.ast.types.nns_view(q.nns)
+                && let kiln_ast::types::Nns::Type { prefix, ty, .. } =
+                    self.ast.types.nns_view(q.nns)
                 && self.nns_last_name(q.nns) == Some(name)
                 && !self.is_alias_specialization(ty)
             {
                 let e = self.builder().pseudo_destructor_q(obj.b, obj.arrow, true, ty, loc);
                 if op_loc != loc {
                     let _ = self.ast.templates.member_op_loc.insert(e, op_loc);
+                }
+                if prefix.is_none() {
+                    let _ = self.ast.templates.pseudo_dtor_first.insert(e, (ty, q.loc));
                 }
                 return e;
             }
@@ -3836,6 +3840,14 @@ impl Sema<'_, '_> {
         // or qualification object conversions (WP-4715).
         if let Some(ty) = self.ast.exprs.dtor_written_type(x) {
             self.builder().set_dtor_written_type(r, ty);
+        }
+        // A base-class destructor call can have a new callee after the
+        // object conversion. Keep the resolved qualifier with its begin
+        // location, which keep_template_id_end copies below (WP-6864).
+        if self.kind_of(m) == DeclKind::CXXDestructor
+            && let Some(&nns) = self.ast.templates.expr_nns.get(x)
+        {
+            let _ = self.ast.templates.expr_nns.insert(r, nns);
         }
         // The name's written extent (`a.operator==`, `B::f`).
         self.keep_template_id_end(x, r);
