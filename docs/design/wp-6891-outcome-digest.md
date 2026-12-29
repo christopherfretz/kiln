@@ -813,8 +813,8 @@ so the trees would be there; the builtin-literal table would not (spec/ast.md
 
 ### 6.4 Lambdas, local classes and other block-scope entities
 
-A block-scope entity has no key and needs none where it is only used inside
-its owner: the owner's stream holds it. A closure, local class or local
+A block-scope entity needs no separate key for uses within a stream
+that writes its definition. A closure, local class or local
 enumeration is written where its declaration appears, once, with its members'
 bodies, and is referred to afterwards by its ordinal among the block-scope
 types of the row. All call-operator specializations of a generic lambda that

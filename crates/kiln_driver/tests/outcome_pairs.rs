@@ -1537,3 +1537,91 @@ fn a_forced_local_member_outside_a_numbered_body_is_not_equal() {
         );
     }
 }
+
+const DEFAULT_WITH_CLOSURE: &str = "template<class T> auto h(T t) { return sizeof(t); }
+    void g(int x = h([a=1]{return a;})) {}";
+
+#[test]
+fn unwritten_default_type_changes_the_keyed_specialization_row() {
+    let dir = scratch::scratch("default-specialization");
+    let read = |file: &str, text: &str| {
+        let p = dir.join(file);
+        std::fs::write(&p, text).unwrap();
+        side(&p, &["-std=c++23".into()], &Map::Identity)
+    };
+    let a = format!("{DEFAULT_WITH_CLOSURE} int f() {{ g(); return 0; }}");
+    let one = read("before.cpp", &a);
+    let two = read("after.cpp", &a.replace("a=1", "a=1L"));
+    for (left, right) in [(&one, &two), (&two, &one)] {
+        let c = compare(&left.outcome, &right.outcome);
+        // A second, unkeyed diagnostic for h cannot stand in for the
+        // specialization itself. Its key must pair the two declarations.
+        let mut paired = c.rows.iter().filter(|r| {
+            r.before.is_some_and(|d| left.names[&d.index()].starts_with("h<"))
+                && r.after.is_some_and(|d| right.names[&d.index()].starts_with("h<"))
+        });
+        let row = paired.next().expect("paired specialization of h");
+        assert!(row.live && paired.next().is_none());
+        assert_eq!(
+            verdict_text(row.verdict),
+            "unknown NotCovered(unwritten default-argument type)"
+        );
+    }
+}
+
+#[test]
+fn an_unrelated_row_does_not_inherit_default_types() {
+    let text = format!("{DEFAULT_WITH_CLOSURE} int plain(int v) {{ return v; }}");
+    rows_are("plain", &["-std=c++23"], &[(&text, &text)], RowVerdict::Equal);
+}
+
+fn forced_in_alias(attr: &str) {
+    let a = format!(
+        "int gv; using T = decltype([] {{
+        struct L {{ __attribute__(({attr})) static void k() {{ gv=1; }} }};
+        return 0;
+    }});"
+    );
+    unknown_pair(
+        &a,
+        &a.replace("gv=1", "gv=2"),
+        "L::k()",
+        "unknown NotCovered(emitted member outside a numbered scope)",
+    );
+}
+
+#[test]
+fn a_constructor_in_an_alias_forces_emission() {
+    forced_in_alias("constructor");
+}
+
+#[test]
+fn a_destructor_in_an_alias_forces_emission() {
+    forced_in_alias("destructor");
+}
+
+#[test]
+fn a_numbered_inner_closure_can_have_an_unnumbered_owner() {
+    let a = format!("using T = decltype([] {{ return [] {{ {USED_MEMBER} return 0; }}; }});");
+    unknown_pair(
+        &a,
+        &a.replace("return 1;", "return 2;"),
+        "L::k()",
+        "unknown NotCovered(emitted member outside a numbered scope)",
+    );
+}
+
+#[test]
+fn a_numbered_closure_in_a_body_needs_no_extra_diagnostic() {
+    let a = format!("inline void f() {{ auto l = [] {{ {USED_MEMBER} return 0; }}; }}");
+    let b = a.replace("return 1;", "return 2;");
+    let wrong = inline_pair(&a, &b, "identity\nunit different\ndifferent f");
+    assert!(wrong.is_empty(), "{wrong}");
+}
+
+#[test]
+fn a_parameter_bound_is_not_a_default_argument() {
+    let text = "void g(int (&a)[sizeof([]{ enum E{n=1}; return 0; }())]) {}";
+    let wrong = inline_pair(text, text, "identity\nunit equal\nequal g");
+    assert!(wrong.is_empty(), "{wrong}");
+}
