@@ -586,6 +586,11 @@ fn assert_exhaustive_one_to_one(ast: &Ast, sm: &kiln_source::SourceManager) {
                 | DeclIdentityMoveError::StayInUnnamedNamespace(_)
                 | DeclIdentityMoveError::StayIsSpecialization(_),
             ) => panic!("unexpected stay error without stays"),
+            Err(DeclIdentityMoveError::FollowerWithoutOwner { follower, owner }) => {
+                assert_eq!(follower, d);
+                assert_ne!(owner, d);
+                assert_eq!(query_res, Ok(Vec::new()), "{d:?}");
+            }
             Err(DeclIdentityMoveError::SpecializationWithoutTemplate(id)) => {
                 let pairs = query_res.unwrap_or_else(|e| {
                     panic!(

@@ -1139,3 +1139,19 @@ fn an_overloaded_stay_needs_its_parameters() {
     let e = parse_expect("move old -> app\nstay f\nunit equal");
     side(&alone(&p, &[]), &e.map).unwrap();
 }
+
+#[test]
+fn retained_arguments_preclude_an_inverse_even_without_a_removed_row() {
+    let dir = scratch::scratch("outcome-stay-inverse");
+    let path = dir.join("test.cpp");
+    std::fs::write(
+        &path,
+        "namespace old { template<class T> int size(T v) { return v; } }
+        int one() { return old::size(1); }",
+    )
+    .unwrap();
+    let e = parse_expect("move old -> app: size\nstay size<int>\nunit equal");
+    let before = side(&alone(&path, &[]), &e.map).unwrap();
+    let same = compare(&before.outcome, &before.outcome);
+    assert!(e.map.inverse(&before, &same).is_none());
+}
