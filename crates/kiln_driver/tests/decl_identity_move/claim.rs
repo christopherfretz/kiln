@@ -472,6 +472,22 @@ fn an_explicit_instantiation_can_go_to_another_template() {
     assert_eq!(old, key);
 }
 
+/// `OneEntity` says that kiln found no disagreement. These two it does not
+/// see: the edited unit has an error, and the plan is refused all the same.
+#[test]
+fn some_disagreements_are_answered_as_one_entity() {
+    let dir = scratch("claim-unseen");
+    let path = dir.join("test.cpp");
+    for (there, arriving, wanted) in [
+        ("void f(int = 1);", "void f(int = 2);", "one function legacy::f(int) / acme::f(int)"),
+        ("int f();", "auto f() { return 1; }", "one function legacy::f() / acme::f()"),
+    ] {
+        let before = format!("namespace acme {{ {there} }} namespace legacy {{ {arriving} }}");
+        answers("claim-unseen", false, &[(&before, wanted)]);
+        assert_eq!(errors(&path, &before.replace("legacy", "acme")), 1, "{before}");
+    }
+}
+
 /// A move into a namespace of the same namespace. What is there moves on,
 /// one level deeper, and is not in the way.
 #[test]
