@@ -889,6 +889,8 @@ pub(super) fn in_function(ast: &Ast, d: DeclId) -> bool {
 pub(crate) struct Ordinals {
     members: OnceCell<FxHashMap<DeclId, u32>>,
     owners: RefCell<FxHashMap<DeclId, FxHashMap<DeclId, u32>>>,
+    /// The local types [`Self::get`] was asked for, by first declaration.
+    asked: RefCell<Vec<DeclId>>,
 }
 
 type LocalId = (DeclId, u32, u32);
@@ -941,6 +943,7 @@ impl Ordinals {
         } else {
             ast.semantic_parent(d).filter(|&c| ast.decls.get(c).kind().is_function())?
         };
+        self.asked.borrow_mut().push(ast.first(d));
         let mut cache = self.owners.borrow_mut();
         let index = cache.entry(owner).or_insert_with(|| type_declarations(ast, owner));
         let Some(&ordinal) = index.get(&ast.first(d)) else {
@@ -962,6 +965,12 @@ impl Ordinals {
             return Some(Ok((f, slot as u32 + 1, ordinal)));
         }
         Some(Ok((owner, 0, ordinal)))
+    }
+
+    /// The local types [`Self::get`] was asked for since the last call, with
+    /// an ordinal or not.
+    pub(super) fn take_asked(&self) -> Vec<DeclId> {
+        self.asked.take()
     }
 }
 

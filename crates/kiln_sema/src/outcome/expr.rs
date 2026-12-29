@@ -14,6 +14,7 @@ use kiln_source::fx::{FxHashMap, FxHashSet};
 
 use super::local::{Locals, closure};
 use super::masks::{Masks, Site};
+use super::names::sorted;
 use super::stream::{Stream, Walker, Work, Written, fact, id, tag};
 use super::{Digest, UnknownReason};
 
@@ -35,6 +36,8 @@ struct Shared {
     refs: Box<[DeclId]>,
     /// The block-scope definitions its stream holds.
     defined: Box<[DeclId]>,
+    /// The local types its keys name.
+    named: Box<[DeclId]>,
 }
 
 /// The default arguments and default member initializers a walk is inside
@@ -56,9 +59,10 @@ struct Outer {
     out: Stream,
     masks: Masks,
     locals: Locals,
-    /// How many references the walk had, and how many definitions.
+    /// How many references, definitions and named local types the walk had.
     refs: usize,
     defined: usize,
+    named: usize,
     /// What the walk had discarded and reached. The references of a shared
     /// tree are all of its own, whichever use is met first.
     discarded: u32,
@@ -498,13 +502,14 @@ impl Walker<'_, '_> {
         let located = outer.or_else(|| x.source_loc_values(e).map(|_| e));
         if !rebuilt
             && located.is_none()
-            && let Some(Shared { digest, refs, defined }) = self.names.defaults.0.get(&tree)
+            && let Some(Shared { digest, refs, defined, named }) = self.names.defaults.0.get(&tree)
         {
             if !self.is_discarded() {
                 self.refs.extend(refs);
             }
             // The stream holds them through the digest, discarded or not.
             self.defined.extend(defined);
+            self.names.named.extend(named);
             let digest = *digest;
             self.embed(digest);
             return Ok(());
@@ -523,6 +528,7 @@ impl Walker<'_, '_> {
             let discarded = std::mem::take(&mut self.discarded);
             let reached_types = std::mem::take(&mut self.reached_types);
             let (refs, defined) = (self.refs.len(), self.defined.len());
+            let named = self.names.named_mark();
             let masks = std::mem::take(&mut self.masks);
             self.uses.outer.push(Outer {
                 out,
@@ -530,6 +536,7 @@ impl Walker<'_, '_> {
                 locals,
                 refs,
                 defined,
+                named,
                 discarded,
                 reached_types,
             });
@@ -552,22 +559,21 @@ impl Walker<'_, '_> {
             unreachable!("invariant: `default_use` pushes both before it defers the end")
         };
         self.check_numbered()?;
-        let Outer { out, masks, locals, refs, defined, discarded, reached_types } = o;
+        let Outer { out, masks, locals, refs, defined, named, discarded, reached_types } = o;
         let digest = self.digest();
         self.out = out;
         self.masks = masks;
         self.locals = locals;
         self.discarded = discarded;
         self.reached_types = reached_types;
-        let mut named = self.refs.split_off(refs);
-        named.sort_unstable_by_key(|d| d.index());
-        named.dedup();
+        let refs = sorted(self.refs.split_off(refs));
         if !self.is_discarded() {
-            self.refs.extend(&named);
+            self.refs.extend(&refs);
         }
         self.embed(digest);
         let defined = self.defined[defined..].into();
-        self.names.defaults.0.insert(tree, Shared { digest, refs: named.into(), defined });
+        let named = self.names.named_since(named);
+        self.names.defaults.0.insert(tree, Shared { digest, refs, defined, named });
         Ok(())
     }
 

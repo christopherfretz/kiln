@@ -1,0 +1,5 @@
+identity
+unit unknown
+unknown NotCovered(emitted block-scope definition held by no row) (lambda at after.cpp:1:16)::operator()() const
+unknown NotCovered(emitted block-scope definition held by no row) (lambda at before.cpp:1:16)::operator()() const
+unknown NotCovered(emitted block-scope definition held by no row) g(int)

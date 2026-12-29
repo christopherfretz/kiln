@@ -71,7 +71,7 @@ use kiln_driver::outcome::{
     compare, unit_outcome,
 };
 use kiln_driver::{DeclIdentityMove, DeclIdentityMoveError, NamespaceRename};
-use kiln_sema::outcome::{OutcomeConfig, unit_outcome as walk};
+use kiln_sema::outcome::{OutcomeConfig, RowReferences, row_references, unit_outcome as walk};
 
 /// The name map of an `expect` file.
 #[derive(Clone, Debug)]
@@ -2437,6 +2437,111 @@ fn a_shared_stream_holds_its_definitions_for_every_row() {
         let expect = "unit unknown\nequal f\nunknown RefersToUnkeyable(Local) u\n";
         wrong += &inline_pair(&text, &text, expect);
     }
+    assert!(wrong.is_empty(), "\n{wrong}");
+}
+
+/// The live rows of a program and the rows each refers to, by name.
+fn references(text: &str) -> Vec<(String, Vec<String>)> {
+    let dir = scratch::scratch("outcome-references");
+    let p = dir.join("unit.cpp");
+    std::fs::write(&p, text).unwrap();
+    let input = alone(&p, &["-std=c++23", "-Wno-everything"]);
+    let report = run_front_end("kiln++", &input.line, FrontEndOptions::default(), |fe| {
+        let names = AstNames::for_keys(fe.ast, fe.sm);
+        let name = |d: DeclId| name_of(&names, fe.ast, d);
+        let all = row_references(fe.ast, fe.sm, &OutcomeConfig::default(), OutcomeMap::Identity);
+        let named = |RowReferences { decl, references }: &RowReferences| {
+            (name(*decl), references.iter().map(|&d| name(d)).collect())
+        };
+        all.iter().map(named).collect()
+    })
+    .unwrap();
+    assert_eq!(report.errors, 0, "{:?} in {text}", report.first_error);
+    report.value.unwrap()
+}
+
+/// Every live row whose name starts with `row` refers to each of `wanted`,
+/// and there is one.
+fn refer_to(text: &str, row: &str, wanted: &[&str]) {
+    let all = references(text);
+    let mut rows = all.iter().filter(|(n, _)| n.starts_with(row)).peekable();
+    assert!(rows.peek().is_some(), "no live row {row} in {text}\n{all:?}");
+    for (name, refs) in rows {
+        for w in wanted {
+            assert!(refs.iter().any(|r| is_named(r, w)), "{name} not to {w} in {text}\n{refs:?}");
+        }
+    }
+}
+
+/// A row that names a closure or local class it does not define refers to
+/// the rows that hold the definition. For one in a default argument these
+/// are the rows of the callers.
+#[test]
+fn a_row_that_names_a_local_type_refers_to_the_rows_that_define_it() {
+    let pair = |name: &str| {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/outcome").join(name);
+        std::fs::read_to_string(dir).unwrap()
+    };
+    refer_to(&pair("block-named-default/before.cpp"), "h<", &["f"]);
+    refer_to(&pair("block-named-block-declaration/before.cpp"), "h<", &["f"]);
+    refer_to(&pair("block-named-class/before.cpp"), "mk<", &["f"]);
+    refer_to(&pair("block-named-class/before.cpp"), "V<", &["f"]);
+    refer_to(&pair("block-named-member-function/before.cpp"), "h<", &["f"]);
+    refer_to(&pair("block-sort-closure/before/a.cpp"), "std::sort<", &["f"]);
+    refer_to(&pair("block-returned-closure/before.cpp"), "f", &["mk"]);
+    refer_to(&pair("block-returned-closure-size/before.cpp"), "f", &["mk"]);
+    refer_to(&pair("block-generic-two-templates/before.cpp"), "one<", &["f"]);
+    refer_to(&pair("block-generic-two-templates/before.cpp"), "two<", &["f"]);
+}
+
+const DEFAULT_H: &str = "template<class T> auto h(T t) { return sizeof(t); }
+    void g(int x = h([a = 1] { return a; })) {}";
+
+/// All rows that use a default argument define what is in it, whichever
+/// wrote its stream.
+#[test]
+fn every_user_of_a_default_argument_defines_its_closures() {
+    refer_to(
+        &format!("{DEFAULT_H} void f1() {{ g(); }} void f2() {{ g(); g(); }}"),
+        "h<",
+        &["f1", "f2"],
+    );
+    // The type is in the key of `k` alone, and that key is made for `h`
+    // before `k` has its row.
+    let key_only = "template<class T> int k() { return 0; }
+        template<class T> int h(T) { return k<T>(); }
+        void g(int x = h([a = 1] { return a; })) {} void f() { g(); }";
+    refer_to(key_only, "k<", &["f"]);
+    refer_to(key_only, "h<", &["f"]);
+    // In a discarded statement `mk` is no reference, but the key of its
+    // closure is in the stream both rows share.
+    let discarded = "inline auto mk() { return [n = 1] { return n; }; }
+        void g(int x = [] { if constexpr (false) return (int)sizeof(mk()); else return 1; }()) {}
+        void f1() { g(); } void f2() { g(); }";
+    refer_to(discarded, "f1", &["mk"]);
+    refer_to(discarded, "f2", &["mk"]);
+    // A shared stream inside another names what the inner one names.
+    let nested = "template<class T> int h(T) { return 1; }
+        int i(int x = h([a = 1] { return a; })) { return x; }
+        void g(int x = i()) {} void f1() { g(); } void f2() { i(); g(); }";
+    refer_to(nested, "h<", &["f1", "f2"]);
+}
+
+/// The definition of a type that a row names is owed by a row that is
+/// itself unknown, or by none for a type without one. The pair
+/// `block-named-unheld` has one that no row holds.
+#[test]
+fn a_named_type_does_not_make_every_row_unknown() {
+    let mut wrong = String::new();
+    // `mk` is unknown and `f` refers to it.
+    let text = "inline auto mk() { (void)static_cast<struct Tag *>(nullptr); return [n = 1] { return n; }; }
+        int f() { return sizeof(mk()); }";
+    wrong +=
+        &inline_pair(text, text, "unit unknown\nequal f\nunknown RefersToUnkeyable(Local) mk()\n");
+    refer_to(text, "f", &["mk"]);
+    // No definition is owed for an incomplete type.
+    let text = "template<class T> struct S {}; void f() { struct L; S<L *> s; }";
+    wrong += &inline_pair(text, text, "unit equal\nequal f\n");
     assert!(wrong.is_empty(), "\n{wrong}");
 }
 

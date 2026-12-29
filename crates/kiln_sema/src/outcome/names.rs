@@ -1,6 +1,7 @@
 //! The keys of entities and types under the name map: the only place that
 //! calls the identity encoder. A key is the 128-bit hash of the encoder's
-//! bytes, kept per first declaration and per canonical type for one run.
+//! bytes, kept per first declaration and per canonical type for one run,
+//! with the local types it names.
 
 use kiln_ast::types::TypeView;
 use kiln_ast::{Ast, DeclId, QualType};
@@ -17,14 +18,30 @@ use crate::target::Target;
 
 type Key = Result<u128, UnkeyableReason>;
 
+/// A key and the local types it names.
+#[derive(Debug)]
+struct Keyed {
+    key: Key,
+    named: Box<[DeclId]>,
+}
+
+/// Each declaration once, by index.
+pub(super) fn sorted(mut decls: Vec<DeclId>) -> Box<[DeclId]> {
+    decls.sort_unstable_by_key(|d| d.index());
+    decls.dedup();
+    decls.into()
+}
+
 /// The key tables of one run.
 #[derive(Debug)]
 pub(super) struct Names<'a> {
     ast: &'a Ast,
     map: OutcomeMap<'a>,
     pub(super) ordinals: Ordinals,
-    decls: FxHashMap<DeclId, Key>,
-    types: FxHashMap<QualType, Key>,
+    decls: FxHashMap<DeclId, Keyed>,
+    types: FxHashMap<QualType, Keyed>,
+    /// The local types the keys of the current row name.
+    pub(super) named: Vec<DeclId>,
     written: WrittenTypes<'a>,
     /// The records of the masked sites, and the unit's symbols.
     pub(super) sites: Sites<'a>,
@@ -47,6 +64,7 @@ impl<'a> Names<'a> {
             ordinals: Ordinals::default(),
             decls: FxHashMap::default(),
             types: FxHashMap::default(),
+            named: Vec::new(),
             written: WrittenTypes::new(ast, target),
             sites,
             defaults: Defaults::default(),
@@ -62,34 +80,60 @@ impl<'a> Names<'a> {
     /// The key of `d`'s entity.
     pub(super) fn decl_key(&mut self, d: DeclId) -> Key {
         let first = self.ast.first(d);
-        if let Some(&k) = self.decls.get(&first) {
-            return k;
+        if let Some(Keyed { key, named }) = self.decls.get(&first) {
+            self.named.extend(named);
+            return *key;
         }
         let k = encode_decl_mapped(self.ast, first, self.map, &self.ordinals);
         let k = self.note(k);
+        let key = k.key;
         self.decls.insert(first, k);
-        k
+        key
     }
 
     /// The key of the canonical type of `q`.
     pub(super) fn type_key(&mut self, q: QualType) -> Key {
         let canonical = self.ast.types.canonical(q);
-        if let Some(&k) = self.types.get(&canonical) {
-            return k;
+        if let Some(Keyed { key, named }) = self.types.get(&canonical) {
+            self.named.extend(named);
+            return *key;
         }
         let k = encode_type_mapped(self.ast, canonical, self.map, &self.ordinals);
         let k = self.note(k);
+        let key = k.key;
         self.types.insert(canonical, k);
-        k
+        key
     }
 
     /// Argument order of the call-operator specializations of one closure.
     pub(super) fn args_key(&mut self, args: kiln_ast::ids::ArgListId) -> Key {
-        self.note(encode_args_mapped(self.ast, args, self.map, &self.ordinals))
+        self.note(encode_args_mapped(self.ast, args, self.map, &self.ordinals)).key
     }
 
-    fn note(&mut self, k: Result<Box<[u8]>, UnkeyableReason>) -> Key {
-        match k {
+    /// The local types the keys asked for so far name, cached or not.
+    /// [`Self::named_since`] takes what this is as the start.
+    pub(super) const fn named_mark(&self) -> usize {
+        self.named.len()
+    }
+
+    /// The local types that the keys asked for since `mark` name, each once.
+    pub(super) fn named_since(&mut self, mark: usize) -> Box<[DeclId]> {
+        let named = sorted(self.named.split_off(mark));
+        self.named.extend(&named);
+        named
+    }
+
+    /// The local types the keys of one row name. The next row starts empty.
+    pub(super) fn take_named(&mut self) -> Box<[DeclId]> {
+        sorted(std::mem::take(&mut self.named))
+    }
+
+    /// The hash of the bytes the encoder just made, with the local types it
+    /// asked the ordinals for. A refused key has named some too.
+    fn note(&mut self, k: Result<Box<[u8]>, UnkeyableReason>) -> Keyed {
+        let named = sorted(self.ordinals.take_asked());
+        self.named.extend(&named);
+        let key = match k {
             Ok(bytes) => Ok(digest(&bytes)),
             Err(r) => {
                 match r {
@@ -109,7 +153,8 @@ impl<'a> Names<'a> {
                 }
                 Err(r)
             }
-        }
+        };
+        Keyed { key, named }
     }
 
     /// The first class or enumeration `q` names through pointers,
@@ -132,5 +177,47 @@ impl<'a> Names<'a> {
             }
         }
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::{Path, PathBuf};
+
+    fn sources(dir: &Path, out: &mut Vec<PathBuf>) {
+        for e in std::fs::read_dir(dir).unwrap() {
+            let p = e.unwrap().path();
+            if p.is_dir() {
+                sources(&p, out);
+            } else if p.extension().is_some_and(|x| x == "rs") {
+                out.push(p);
+            }
+        }
+    }
+
+    /// What a row names is recorded here. A key made elsewhere would name a
+    /// local type unseen.
+    #[test]
+    fn only_the_key_tables_call_the_encoder() {
+        let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut files = Vec::new();
+        sources(&src, &mut files);
+        let mut callers = Vec::new();
+        for p in files {
+            let text = std::fs::read_to_string(&p).unwrap();
+            let code = |l: &&str| !l.trim_start().starts_with("//");
+            let calls = |l: &str| {
+                ["encode_decl_mapped", "encode_type_mapped", "encode_args_mapped"].iter().any(|f| {
+                    let mut at = l.match_indices(f);
+                    at.any(|(i, _)| !l[..i].ends_with("fn ") && !l.trim_start().starts_with("pub"))
+                })
+            };
+            if text.lines().filter(code).any(calls) {
+                callers.push(p.strip_prefix(&src).unwrap().to_str().unwrap().replace('\\', "/"));
+            }
+        }
+        callers.sort();
+        // The first is the encoder with its own tests.
+        assert_eq!(callers, ["bmi_ast/inst/identity/unit.rs", "outcome/names.rs"]);
     }
 }
