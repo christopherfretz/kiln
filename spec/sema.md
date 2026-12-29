@@ -16480,7 +16480,7 @@ list with its length:
 | 17 | constructor initializer | kind, target, initializer |
 | 18 | the result of an unevaluated expression | the value |
 | 19, 20 | an opaque value at its first use, and after it | its index; the expression at the first use |
-| 21 | a header word | an enumerator's number, a count, a boolean |
+| 21 | a header word | an enumerator's number, a count, a code, a boolean |
 | 22 | a variable's evaluation state | the state, the stored value |
 | 32, 33 | floating-point value, null pointer value | its kind, type and bits; its kind and type |
 | 34 | pointer value | past the end or not, type, offset, designated type, the union members its stored path names, what it points into |
@@ -16511,6 +16511,17 @@ list with its length:
 - Header words are written by their role in `kiln_ast::roles`: an operand is
   walked, an entity or type is its key, a string its bytes, a location is
   skipped. The radix of an integer literal is spelling and is not written.
+  A word that can be an index into a table of the parse
+  (`roles::PARSE_INDEX_VALUES`) is never written as it is: the row is
+  unknown, or an arm writes what the word names, as for the strings of an
+  `availability` attribute (WP-6922).
+- A cast's base path is kiln's `Role::BaseSpec` list, the indices of
+  base-specifiers in the unit. It is written as its bases: the number of
+  steps, then for each step the type of the base and whether it is virtual
+  (WP-6922). In `struct A { int a() const; }; struct B : A { int f() const {
+  return this->a(); } };` one more class with a base before `A` leaves the
+  row of `B::f` equal, and `struct B : virtual A` makes it different. A
+  step's access is not written: no code depends on it.
 - Of an expression's flags the bits in the kind's `semantic` mask are written,
   not the `spelling_only` ones. A bit in the `conditional_abi` mask is never
   written as it is stored: what is written is the answer of the ABI query that
