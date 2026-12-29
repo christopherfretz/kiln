@@ -622,10 +622,8 @@ impl<'a> DeclIdentityMove<'a> {
         blocks: &BlockExterns,
     ) -> Result<(), DeclIdentityMoveError> {
         let ast = self.ast;
-        let name = occupied_name(ast, incoming);
-        if name.is_empty() {
-            return Ok(());
-        }
+        let occupant = occupied_decl(ast, incoming);
+        let name = ast.decls.get(occupant).name();
         let candidates = match ast.lookup_ns_qualified(scope, name, LookupKind::All) {
             NsLookupResult::NotFound => Vec::new(),
             NsLookupResult::Found(v) => v,
@@ -639,7 +637,7 @@ impl<'a> DeclIdentityMove<'a> {
         let hidden = blocks.get(&(scope, name)).into_iter().flatten().copied();
         let candidates =
             candidates.into_iter().map(|entry| entry.found).chain(local.iter()).chain(hidden);
-        let mut arrival = Arrival::new(ast, incoming, scope);
+        let mut arrival = Arrival::new(ast, incoming, scope, occupant);
         let mut seen = FxHashSet::default();
         for candidate in candidates {
             let entity = canonical_selection(ast, ast.strip_shadow(candidate));
@@ -663,7 +661,15 @@ impl<'a> DeclIdentityMove<'a> {
     ) -> Result<(), DeclIdentityMoveError> {
         let ast = self.ast;
         let Arrival { incoming, scope, source, .. } = *arrival;
-        let home = |d| identity_parent(ast, d).map(|p| ast.first(p));
+        // [dcl.enum] An unscoped enumerator also belongs to the scope
+        // containing its enumeration. Its identity still includes the enum.
+        let home = |d| {
+            let mut parent = identity_parent(ast, d)?;
+            if ast.decls.get(d).kind() == DeclKind::EnumConstant && !ast.is_scoped_enum(parent) {
+                parent = identity_parent(ast, parent)?;
+            }
+            Some(ast.first(parent))
+        };
         for d in [entity, existing] {
             // A using at the destination can find what moves there now.
             // Two such siblings already are distinct entities of one scope.
@@ -680,47 +686,36 @@ impl<'a> DeclIdentityMove<'a> {
         if direct && self.repeats(incoming, existing)? {
             return Err(collision(DestinationCollisionKind::Redundant));
         }
-        // [namespace.udecl] A using-declaration that names what the
-        // destination has under this name adds no entity to it.
-        if arrival.entities.contains(&entity) {
-            return Ok(());
+        let clash = collision(DestinationCollisionKind::Clash);
+        if arrival.entities.is_empty() {
+            return Err(clash);
         }
-        let node = |d| ast.decls.get(d);
-        let overloadable = |d: DeclId| {
-            node(d).kind().is_function() || node(d).kind() == DeclKind::FunctionTemplate
-        };
-        let functions = overloadable(entity)
-            && !arrival.entities.is_empty()
-            && arrival.entities.iter().all(|&d| overloadable(d));
-        if functions {
-            let ambiguity = DeclIdentityMoveError::DestinationAmbiguous { incoming, scope };
+        // [namespace.udecl] One using-declaration can name both a tag
+        // and overloads. Compare each target with the destination entity.
+        let ambiguity = DeclIdentityMoveError::DestinationAmbiguous { incoming, scope };
+        let mut existing_shape = None;
+        for target in &mut arrival.entities {
+            let d = target.decl;
+            if d == entity || direct && tag_and_value(ast, d, entity) {
+                continue;
+            }
+            if !overloadable(ast, d) || !overloadable(ast, entity) {
+                return Err(clash);
+            }
             if !direct && !inline_member(ast, existing, scope) {
                 return Err(ambiguity);
             }
-            let shape = encode_overload_signature(ast, entity, self, ambiguity)?;
-            if arrival.shapes.is_empty() {
-                for &d in &arrival.entities {
-                    arrival.shapes.push(encode_overload_signature(ast, d, self, ambiguity)?);
-                }
+            if existing_shape.is_none() {
+                existing_shape = Some(encode_overload_signature(ast, entity, self, ambiguity)?);
             }
-            return if !arrival.shapes.contains(&shape) {
-                Ok(())
-            } else if direct {
-                Err(collision(DestinationCollisionKind::Clash))
-            } else {
-                Err(ambiguity)
-            };
+            if target.shape.is_none() {
+                target.shape = Some(encode_overload_signature(ast, d, self, ambiguity)?);
+            }
+            if target.shape == existing_shape {
+                return Err(if direct { clash } else { ambiguity });
+            }
         }
-        // [basic.scope.hiding] A function hides a class of its name.
-        let class =
-            |d| node(d).kind() == DeclKind::CXXRecord && ast.described_template(d).is_none();
-        let function = |d| node(d).kind() == DeclKind::Function;
-        if direct
-            && (class(existing) && function(incoming) || class(incoming) && function(existing))
-        {
-            return Ok(());
-        }
-        Err(collision(DestinationCollisionKind::Clash))
+        Ok(())
     }
 
     /// Whether two introductions of one name say the same thing.
@@ -752,22 +747,42 @@ struct Arrival {
     scope: DeclId,
     source: Option<DeclId>,
     /// What it declares, or what a using-declaration names.
-    entities: Vec<DeclId>,
-    /// The overload signatures of `entities`, once one was needed.
-    shapes: Vec<Box<[u8]>>,
+    entities: Vec<ArrivalEntity>,
+}
+
+struct ArrivalEntity {
+    decl: DeclId,
+    /// Computed once, only if this target meets another function.
+    shape: Option<Box<[u8]>>,
 }
 
 impl Arrival {
-    fn new(ast: &Ast, incoming: DeclId, scope: DeclId) -> Self {
+    fn new(ast: &Ast, incoming: DeclId, scope: DeclId, occupant: DeclId) -> Self {
+        let target = |decl| ArrivalEntity { decl, shape: None };
         let entities = if ast.decls.get(incoming).kind() == DeclKind::Using {
-            let targets = ast.using_shadows(incoming);
-            targets.map(|s| canonical_selection(ast, ast.strip_shadow(s))).collect()
+            ast.using_shadows(incoming)
+                .map(|s| target(canonical_selection(ast, ast.strip_shadow(s))))
+                .collect()
         } else {
-            vec![incoming]
+            vec![target(occupant)]
         };
         let source = identity_parent(ast, incoming).map(|p| ast.first(p));
-        Self { incoming, scope, source, entities, shapes: Vec::new() }
+        Self { incoming, scope, source, entities }
     }
+}
+
+fn overloadable(ast: &Ast, d: DeclId) -> bool {
+    let kind = ast.decls.get(d).kind();
+    kind.is_function() || kind == DeclKind::FunctionTemplate
+}
+
+/// [basic.scope.hiding] A value can hide a tag in the same scope.
+fn tag_and_value(ast: &Ast, a: DeclId, b: DeclId) -> bool {
+    use DeclKind as K;
+    let kind = |d| ast.decls.get(d).kind();
+    let tag = |d| matches!(kind(d), K::CXXRecord | K::Enum) && ast.described_template(d).is_none();
+    let value = |d| overloadable(ast, d) || matches!(kind(d), K::Var | K::EnumConstant);
+    tag(a) && value(b) || tag(b) && value(a)
 }
 
 /// Whether `d` is a member of an inline namespace of `scope`, at any depth.
@@ -793,17 +808,14 @@ struct NamespaceMembers {
     unnamed: FxHashMap<DeclId, DeclId>,
 }
 
-/// The name under which `d` can meet another entity of its scope. An
-/// unnamed enumeration has its first enumerator's ([dcl.enum]).
-fn occupied_name(ast: &Ast, d: DeclId) -> DeclName {
+/// [dcl.enum] For an unnamed enumeration the first enumerator occupies
+/// the name. Use that value for hiding and the enumeration for diagnostics.
+fn occupied_decl(ast: &Ast, d: DeclId) -> DeclId {
     let node = ast.decls.get(d);
     if !node.name().is_empty() || node.kind() != DeclKind::Enum {
-        return node.name();
+        return d;
     }
-    ast.decls
-        .members(d)
-        .find(|&m| ast.decls.get(m).kind() == DeclKind::EnumConstant)
-        .map_or(DeclName::EMPTY, |m| ast.decls.get(m).name())
+    ast.decls.members(d).find(|&m| ast.decls.get(m).kind() == DeclKind::EnumConstant).unwrap_or(d)
 }
 
 struct BlockHost {

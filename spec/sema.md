@@ -16328,11 +16328,10 @@ a namespace (`DeclIdentityMove`). The parse before the edit takes the edit's
 map and the parse after it the identity, so an entity has one key on both
 sides. A row has a kind, its declaration in this parse (to report, never
 compared), a `live` flag (true for every row today) and a digest or a reason.
-A move can merge a namespace into one that exists (spec/ast.md §18.12.9). The
-entities keep partners by key. A function that calls one of an overload set
-that the merge made from single functions is *different*: in
-`tests/outcome/move-merge-nested`, `acme::there()` calls `detail::f(2L)`,
-which finds one function before the edit and two after it.
+A move can merge a namespace into one that exists (spec/ast.md §18.12.9).
+Measured in `tests/outcome/move-merge-nested`, the keys pair across the
+merge, but the row of `acme::there()` is *different*. Its call to
+`detail::f(2L)` finds one function before the edit and two after it.
 A digest has the components `core`, `position`, `name_text` and
 `spelled_text`; the last three are 0 today, and what they will hold is in
 `core`.

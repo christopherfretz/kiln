@@ -635,3 +635,255 @@ int g(int v);
 ";
     moves_to("move-merge-parameters", before, &[], &before.replace("legacy", "acme"));
 }
+
+#[test]
+fn unscoped_enumerators_move_with_their_namespace() {
+    answers(
+        "move-enumerator-home",
+        true,
+        &[
+            ("namespace legacy { enum { A }; } namespace acme { using legacy::A; }", "accepted"),
+            (
+                "namespace legacy { enum { A }; } namespace acme { using namespace legacy; }",
+                "accepted",
+            ),
+            (
+                "namespace legacy { enum E { A }; struct A {}; } namespace acme { using legacy::A; }",
+                "accepted",
+            ),
+            (
+                "namespace legacy { enum E { A }; struct A {}; } namespace acme { using namespace legacy; }",
+                "accepted",
+            ),
+            ("namespace acme { struct A {}; } namespace legacy { enum { A }; }", "accepted"),
+            ("namespace acme { enum E { A }; } namespace legacy { struct A {}; }", "accepted"),
+        ],
+    );
+}
+
+#[test]
+fn direct_tags_and_values_can_share_a_name() {
+    answers(
+        "move-tag-hiding",
+        true,
+        &[
+            (
+                "namespace o { struct S {}; } namespace acme { using o::S; } namespace legacy { void S(int){} }",
+                "accepted",
+            ),
+            (
+                "namespace o { struct S {}; } namespace acme { void S(int){} } namespace legacy { using o::S; }",
+                "accepted",
+            ),
+            (
+                "namespace acme { struct S {}; } namespace legacy { template<class T> void S(T){} }",
+                "accepted",
+            ),
+            ("namespace acme { struct S {}; } namespace legacy { inline int S = 1; }", "accepted"),
+            ("namespace acme { enum E { x }; } namespace legacy { void E(int){} }", "accepted"),
+            ("namespace acme { inline int S = 1; } namespace legacy { struct S {}; }", "accepted"),
+            (
+                "namespace o { int E; } namespace acme { using o::E; } namespace legacy { enum E { x }; }",
+                "accepted",
+            ),
+            (
+                "namespace o { int E; } namespace acme { enum E { x }; } namespace legacy { using o::E; }",
+                "accepted",
+            ),
+            (
+                "namespace o { int x; } namespace acme { using namespace o; } namespace legacy { int x; }",
+                "clash legacy::x / o::x",
+            ),
+            (
+                "namespace acme { using S = int; } namespace legacy { void S(int){} }",
+                "clash legacy::S(int) / acme::S",
+            ),
+        ],
+    );
+}
+
+#[test]
+fn an_inline_typedef_does_not_repeat_a_direct_alias() {
+    answers(
+        "move-indirect-repeat",
+        true,
+        &[(
+            "namespace acme { inline namespace v { typedef int T; } } namespace legacy { using T = int; }",
+            "clash legacy::T / acme::v::T",
+        )],
+    );
+}
+
+#[test]
+fn a_using_declaration_tests_its_class_and_its_overload_separately() {
+    let both = "namespace o { struct X {}; void X(int){} } namespace legacy { using o::X; }";
+    answers(
+        "move-mixed-using",
+        true,
+        &[
+            (&format!("{both} namespace acme {{ void X(char){{}} }}"), "accepted"),
+            (
+                &format!("{both} namespace acme {{ void X(int){{}} }}"),
+                "clash using legacy::X / acme::X(int)",
+            ),
+            (
+                &format!("{both} namespace acme {{ struct X {{}}; }}"),
+                "clash using legacy::X / acme::X",
+            ),
+            (
+                "namespace o { struct X {}; void X(int){} } namespace acme { using o::X; } namespace legacy { void X(char){} }",
+                "accepted",
+            ),
+        ],
+    );
+}
+
+#[test]
+fn a_class_in_an_inline_namespace_is_not_a_direct_tag() {
+    answers(
+        "move-inline-tag",
+        true,
+        &[(
+            "namespace acme { inline namespace v { struct S {}; } } namespace legacy { void S(int){} }",
+            "clash legacy::S(int) / acme::v::S",
+        )],
+    );
+}
+
+#[test]
+fn a_class_template_competes_with_a_function() {
+    answers(
+        "move-template-tag",
+        true,
+        &[(
+            "namespace acme { template<class T> struct S {}; } namespace legacy { void S(int){} }",
+            "clash legacy::S(int) / acme::S",
+        )],
+    );
+}
+
+#[test]
+fn an_unnamed_namespace_can_make_a_function_ambiguous_or_a_variable_clash() {
+    answers(
+        "move-unnamed-name",
+        true,
+        &[
+            (
+                "namespace acme { inline namespace { void f(char){} } } namespace legacy { void f(int){} }",
+                "ambiguous legacy::f(int) in acme",
+            ),
+            (
+                "namespace acme { namespace { void f(int){} } } namespace legacy { void f(int){} }",
+                "ambiguous legacy::f(int) in acme",
+            ),
+            (
+                "namespace acme { namespace { int a = 2; } } namespace legacy { inline int a = 1; }",
+                "clash legacy::a / acme::(anonymous namespace)::a",
+            ),
+            (
+                "namespace acme { namespace { struct a {}; } } namespace legacy { struct a {}; }",
+                "clash legacy::a / acme::(anonymous namespace)::a",
+            ),
+            (
+                "namespace acme { namespace { enum E { a }; } } namespace legacy { int a; }",
+                "clash legacy::a / acme::(anonymous namespace)::a",
+            ),
+        ],
+    );
+}
+
+#[test]
+fn overloads_can_come_from_two_nested_inline_namespaces() {
+    answers(
+        "move-inline-depth",
+        true,
+        &[(
+            "namespace acme { inline namespace v { inline namespace w { void f(char){} } } } namespace legacy { void f(int){} }",
+            "accepted",
+        )],
+    );
+}
+
+#[test]
+fn a_namespace_reached_through_another_path_does_not_land_here() {
+    answers(
+        "move-path-tail",
+        false,
+        &[(
+            "namespace legacy { namespace d { void f(){} } namespace sub { namespace d { void g(){} } } } namespace acme { using namespace legacy::sub; }",
+            "ambiguous legacy::d in acme",
+        )],
+    );
+}
+
+#[test]
+fn a_function_specialization_is_not_a_separate_arrival() {
+    answers(
+        "move-explicit-specialization",
+        true,
+        &[(
+            "namespace legacy { template<class T> void f(T){} template<> void f<int>(int){} } namespace acme { void f(int){} }",
+            "accepted",
+        )],
+    );
+}
+
+#[test]
+fn unnamed_declarations_do_not_compete_for_an_empty_name() {
+    answers(
+        "move-empty-name",
+        false,
+        &[(
+            "namespace legacy { struct { int x; } v; static_assert(true); } \
+             namespace acme { namespace { int z; } }",
+            "accepted",
+        )],
+    );
+}
+
+#[test]
+fn a_new_overload_can_change_a_parameter_or_a_partial_specialization() {
+    let dir = scratch("move-merge-decltype");
+    let path = dir.join("test.cpp");
+    for compat in [22, 19] {
+        for (before, after, partial) in [
+            (
+                "namespace acme { long f(long); void h(decltype(acme::f(1))*); } namespace legacy { int f(int); }",
+                "namespace acme { int f(int); } namespace acme { long f(long); void h(decltype(acme::f(1))*); }",
+                false,
+            ),
+            (
+                "namespace legacy { int f(int); } namespace acme { long f(long); template<class A, class B> struct P {}; template<class T> struct P<T, decltype(acme::f(T()))> {}; }",
+                "namespace acme { int f(int); } namespace acme { long f(long); template<class A, class B> struct P {}; template<class T> struct P<T, decltype(acme::f(T()))> {}; }",
+                true,
+            ),
+        ] {
+            let key = |text, project| {
+                parse(&path, text, compat, |fe| {
+                    let ast = fe.ast;
+                    let d = if partial {
+                        ast.decls.ids().find(|&d| ast.partial_spec_info(d).is_some()).unwrap()
+                    } else {
+                        super::lookup(ast, namespace(fe, "acme"), "h")
+                    };
+                    if project {
+                        let ns = namespace(fe, "legacy");
+                        DeclIdentityMove::new(ast, fe.sm, RENAME, &[ns], &[])
+                            .unwrap()
+                            .declaration_key(d)
+                            .unwrap()
+                    } else {
+                        plain(fe, d)
+                    }
+                })
+            };
+            let projected = key(before, true);
+            let edited = key(after, false);
+            assert_ne!(projected, edited);
+            if !partial {
+                assert_eq!(projected, key("namespace acme { void h(long*); }", false));
+                assert_eq!(edited, key("namespace acme { void h(int*); }", false));
+            }
+        }
+    }
+}
