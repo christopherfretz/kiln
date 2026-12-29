@@ -226,6 +226,10 @@ fn only_a_competing_member_is_a_collision() {
                 "namespace legacy { extern \"C\" int f(); } namespace acme { extern \"C\" int f(); }",
                 "accepted",
             ),
+            (
+                "namespace legacy { struct S; } namespace acme { inline namespace v { struct S; } }",
+                "clash legacy::S / acme::v::S",
+            ),
             // The same thing said twice is one key too.
             (
                 "namespace legacy { using T = int; } namespace acme { typedef int T; }",
@@ -265,6 +269,8 @@ fn an_unnamed_enumeration_competes_by_its_first_enumerator() {
                 "clash legacy:: / acme::A",
             ),
             ("namespace legacy { enum { A }; } namespace acme { enum { B }; }", "accepted"),
+            // The keys differ. The edited unit does not compile.
+            ("namespace legacy { enum E { A }; } namespace acme { int A; }", "accepted"),
         ],
     );
 }
@@ -528,6 +534,10 @@ fn an_alias_or_a_used_namespace_is_no_destination() {
                 "namespace legacy { int f(); } namespace x { namespace acme {} } using namespace x;",
                 "ambiguous legacy in ",
             ),
+            (
+                "namespace legacy::d { int f(); } namespace acme { inline namespace v { namespace d {} } }",
+                "ambiguous legacy::d in acme",
+            ),
         ],
     );
 }
@@ -552,4 +562,32 @@ namespace acme { int f(long); int f(int); int f(unsigned char); }
         assert_eq!(answer(fe, &ns, &[stay]), "accepted");
         assert_eq!(answer(fe, &ns, &[]), "clash legacy::f(char) / acme::f(char)");
     });
+}
+
+/// [temp.over.link] A signature holds the overloads that its qualified name
+/// finds. A merge can add one, and the key says so. A using-declaration's
+/// key is its route.
+#[test]
+fn a_signature_that_finds_the_merged_set_changes_its_key() {
+    let before = "
+namespace acme { int f(char); }
+namespace legacy { int f(int); }
+namespace p { using acme::f; }
+template <class T> auto q(T t) -> decltype(acme::f(t));
+";
+    let after = before.replace("legacy", "acme");
+    let dir = scratch("move-merge-reference");
+    let path = dir.join("test.cpp");
+    for compat in [22, 19] {
+        let moved = parse(&path, before, compat, |fe| {
+            let ns = namespace(fe, "legacy");
+            let plan = DeclIdentityMove::new(fe.ast, fe.sm, RENAME, &[ns], &[]).unwrap();
+            keys(fe, Some(&plan))
+        });
+        let after = parse(&path, &after, compat, |fe| keys(fe, None));
+        assert_eq!(moved["Using p::f"], after["Using p::f"]);
+        let q = "FunctionTemplate q";
+        assert!(moved[q].is_some() && after[q].is_some());
+        assert_ne!(moved[q], after[q]);
+    }
 }

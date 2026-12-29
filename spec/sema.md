@@ -16335,6 +16335,10 @@ map and the parse after it the identity, so an entity has one key on both
 sides. A row has a kind, its declaration in this parse (to report, never
 compared), a `live` flag, and a digest, a reason, or neither when it is not
 live.
+A move can merge a namespace into one that exists (spec/ast.md §18.12.9). The
+entities keep partners by key. A caller whose name finds more functions after
+the merge, and selects the same one, stays equal: `acme::there()` in
+`tests/outcome/move-merge-nested`.
 A digest has the components `core`, `position`, `name_text` and
 `spelled_text`; section 8d says what the last three hold.
 
@@ -16647,7 +16651,7 @@ header word that must hold an id and holds none is an `ErrorNode`.
 | `CMode` | the unit is C |
 | `UnitImportsModule` | the unit imports a module or a header unit |
 | `ReservedNamespace` | the map's source or target is `std` or inside it: code generation and the evaluator know some of its functions by name |
-| `MapRejected(r)` | the key encoder refuses the map: it is malformed, or an entity with a row or named by one is in the rename's target already. Such an edit is a move that lists the declarations |
+| `MapRejected(r)` | the key encoder refuses the map: it is malformed, or an entity with a row or named by one is in the rename's target already. Such an edit is a move (`DeclIdentityMove`) |
 | `UnitHasErrors`, `UnitCutShort` | for the caller, which knows how the run ended |
 | `Unkeyable(r)` | the entity has no identity key |
 | `RefersToUnkeyable(d, r)` | the row names `d`, which has none |

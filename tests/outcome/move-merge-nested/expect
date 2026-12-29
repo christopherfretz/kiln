@@ -1,0 +1,9 @@
+# `detail` is on both sides, `fresh` is new at the destination. The call in
+# `there` finds two functions after the merge, which changes no row.
+move legacy -> acme
+unit equal
+equal legacy::detail::f(int)
+equal legacy::fresh::h()
+equal legacy::g()
+equal acme::detail::f(long)
+equal acme::there()

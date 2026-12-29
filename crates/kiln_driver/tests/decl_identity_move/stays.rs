@@ -180,3 +180,60 @@ fn block_externs_follow_the_host_unless_a_stay_would_split_the_chain() {
         assert_eq!(plan(data).unwrap_err(), Error::ConflictingSelection(data));
     });
 }
+
+#[test]
+fn a_friend_defined_in_a_class_cannot_stay_without_its_class() {
+    let dir = scratch("move-stay-friends");
+    let text = "
+namespace legacy::pkg {
+    struct S {
+        friend int hid(S) { return 1; }
+        template<class T> friend int gen(S, T) { return 2; }
+        friend int outside(S);
+        struct Inner { friend int nested(Inner) { return 3; } };
+    };
+    int outside(S) { return 4; }
+    template<class T> struct C {
+        friend int inside(C) { return 5; }
+        template<class U> friend int both(C, U) { return 6; }
+    };
+}
+int use(legacy::pkg::C<int> c) { return inside(c) + both(c, 0); }
+";
+    for compat in [22, 19] {
+        parse(&dir.join("test.cpp"), text, compat, |fe| {
+            let ast = fe.ast;
+            let ns = lookup(ast, ast.tu, "legacy");
+            let pkg = lookup(ast, ns, "pkg");
+            let plan =
+                |stays: &[_]| DeclIdentityMove::with_stays(ast, fe.sm, RENAME, &[pkg], stays, &[]);
+            let named = |name: &str| {
+                let id = DeclName::ident(ast.symbols().get(name).unwrap());
+                ast.decls.ids().filter(move |&d| {
+                    ast.decls.get(d).name() == id
+                        && ast.spec_info(d).is_none()
+                        && ast.decls.get(d).kind().is_function()
+                })
+            };
+            for (name, class) in
+                [("hid", "S"), ("gen", "S"), ("nested", "S"), ("inside", "C"), ("both", "C")]
+            {
+                let owner = lookup(ast, pkg, class);
+                let friends = named(name).collect::<Vec<_>>();
+                assert!(!friends.is_empty(), "{name}");
+                for friend in friends {
+                    assert_eq!(plan(&[friend]).unwrap_err(), Error::InvalidStay(friend), "{name}");
+                    plan(&[friend, owner]).unwrap();
+                    plan(&[owner, friend]).unwrap();
+                }
+            }
+            // A declaration in the class and a definition in the
+            // namespace do not bind this function to the class.
+            let outside = named("outside").collect::<Vec<_>>();
+            assert_eq!(outside.len(), 2);
+            for d in outside {
+                plan(&[d]).unwrap();
+            }
+        });
+    }
+}

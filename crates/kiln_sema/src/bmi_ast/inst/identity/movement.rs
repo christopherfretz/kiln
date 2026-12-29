@@ -13,9 +13,8 @@ use kiln_source::fx::{FxHashMap, FxHashSet};
 use super::super::MAX_DEPTH;
 use super::{
     IdentityTarget, NamespaceRename, decl_identity_target, encode, encode_overload_signature,
-    encode_type_mapped, identity_parent, namespace_path, valid_rename,
+    identity_parent, namespace_path, valid_rename,
 };
-use crate::outcome::{Ordinals, OutcomeMap};
 
 /// A block declaration can occupy an identity without introducing a
 /// binding into its target namespace. Index those names for this check only.
@@ -40,7 +39,7 @@ pub enum DeclIdentityMoveError {
     InvalidNamespacePath,
     /// This declaration cannot be selected in the source namespace.
     InvalidSelection(DeclId),
-    /// The stay is not a namespace-level entity of a selected namespace.
+    /// The stay is outside the selection or would split a class.
     InvalidStay(DeclId),
     /// Stays cannot single out an unnamed namespace or an entity in one.
     StayInUnnamedNamespace(DeclId),
@@ -160,6 +159,25 @@ impl<'a> Selection<'a> {
         namespace_path(ast, ns)?.starts_with(self.rename.from).then_some(id)
     }
 
+    fn add_stays(&mut self, stays: &[DeclId]) -> Result<(), DeclIdentityMoveError> {
+        let ast = self.ast;
+        for &d in stays {
+            self.add_stay(d)?;
+        }
+        // A friend defined in a class belongs to the namespace but moves
+        // with its defining class. Check after collecting every stay so
+        // that the class may be listed on either side of its friend.
+        for &d in stays {
+            if let Some(owner) = defined_friend_owner(ast, canonical_selection(ast, d))
+                && is_moved_in(ast, &self.moved, &self.retained, None, owner)
+                    .ok_or(DeclIdentityMoveError::Unkeyable(d))?
+            {
+                return Err(DeclIdentityMoveError::InvalidStay(d));
+            }
+        }
+        Ok(())
+    }
+
     fn add_stay(&mut self, d: DeclId) -> Result<(), DeclIdentityMoveError> {
         let ast = self.ast;
         if d.index() as usize > ast.decls.len() {
@@ -177,7 +195,7 @@ impl<'a> Selection<'a> {
         }
         // Only a selected namespace permits exceptions. A selected class
         // or function cannot be split by listing one of its members.
-        if !namespace_level(ast, id) || !under_namespace(ast, id, &self.moved)? {
+        if !under_namespace(ast, id, &self.moved)? {
             return Err(DeclIdentityMoveError::InvalidStay(d));
         }
         self.retained.insert(id);
@@ -225,7 +243,8 @@ impl<'a> DeclIdentityMove<'a> {
     ///
     /// In addition to [`Self::new`]'s checks, each stay must be a namespace
     /// member beneath a selected namespace, outside unnamed namespaces,
-    /// and must not itself be selected.
+    /// and must not itself be selected. A friend defined in a class
+    /// can stay only when the defining class stays too.
     pub fn with_stays(
         ast: &'a Ast,
         _sm: &'a SourceManager,
@@ -235,9 +254,7 @@ impl<'a> DeclIdentityMove<'a> {
         retained_specializations: &[DeclId],
     ) -> Result<Self, DeclIdentityMoveError> {
         let mut sel = Selection::prepare(ast, rename, moved, retained_specializations)?;
-        for &d in stays {
-            sel.add_stay(d)?;
-        }
+        sel.add_stays(stays)?;
         for &d in moved {
             let id = canonical_selection(ast, d);
             if !stays.is_empty() && under_namespace(ast, id, &sel.retained)? {
@@ -717,11 +734,9 @@ impl<'a> DeclIdentityMove<'a> {
         let kind = |d| ast.decls.get(d).kind();
         let typedef = |d| matches!(kind(d), DeclKind::Typedef | DeclKind::TypeAlias);
         if typedef(a) && typedef(b) {
-            let ordinals = Ordinals::default();
-            let ty = |d| {
-                let ty = ast.decls.get(d).ty()?;
-                encode_type_mapped(ast, ty, OutcomeMap::Move(self), &ordinals).ok()
-            };
+            // The map makes no two types of a parse one: their
+            // declarations would collide.
+            let ty = |d| ast.decls.get(d).ty().map(|t| ast.types.canonical(t));
             return Ok(ty(a).is_some_and(|a| ty(b) == Some(a)));
         }
         Ok(match (kind(a), kind(b)) {
