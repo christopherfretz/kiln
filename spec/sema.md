@@ -16605,8 +16605,14 @@ core*, and the comparison names the components.
   stored constant is masked as the literal is. `__func__` in a stored
   constant is not: no record leads from its literal to the `PredefinedExpr`.
 - Of a masked string's array type the core has the element type. The bound is
-  not written when it is the string's own length, which follows from the
-  parts; the bound of an array that the string initializes is in the core.
+  left out only where the string becomes a pointer (the operand of an
+  array-to-pointer conversion, through parentheses, `__extension__` and casts
+  to that same type, or the pointee of a pointer in a stored constant):
+  nothing there takes the array's size, and the parts give the string's
+  length. Everywhere else it is in the core, so a member `char a[9]` that
+  `__FILE__` initializes differs from a member `char a[10]` whatever the
+  length of the name. A stored pointer into a string whose array is longer
+  than the string has the bound too.
   `__extension__` and a cast that pass the string
   on with that same type, through parentheses and each other, have the marker
   of the string's site in the core in place of their type. A
@@ -16666,7 +16672,9 @@ __PRETTY_FUNCTION__`, is equal in core with `name_text` when its namespace is
 renamed to a longer name. A function whose string is `"error 17 at "` before
 a `#` of `__LINE__` is different when the written number changes.
 Tests: the pairs of `tests/outcome/`, each without the table and with
-it (a line of `expect` after `plain` or `table` holds in one mode).
+it (a line of `expect` after `plain` or `table` holds in one mode), and in
+`outcome_pairs.rs` generated expressions of `#`, `##`, builtin macros and
+written tokens: at one place on both sides no difference is one of position.
 
 ## 9. Target (`target.rs`)
 - `pub use kiln_abi::{Arch, Target}`.

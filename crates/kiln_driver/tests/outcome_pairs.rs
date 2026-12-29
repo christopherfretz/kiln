@@ -36,8 +36,9 @@ use std::process::Command;
 use kiln_ast::decl::DeclKind;
 use kiln_ast::dump::AstNames;
 use kiln_ast::{Ast, DeclId};
+use kiln_diag::{Level, MacroChain, Physical, SharedBuffer};
 use kiln_driver::front_end::{FrontEnd, FrontEndOptions, run_front_end};
-use kiln_driver::{DeclIdentityMove, NamespaceRename};
+use kiln_driver::{DeclIdentityMove, Io, NamespaceRename, SharedWriter, run_as};
 use kiln_sema::outcome::{
     Comparison, Components, OutcomeConfig, OutcomeMap, RowState, RowVerdict, UnitOutcome,
     UnitVerdict, UnknownReason, compare, unit_outcome,
@@ -517,6 +518,195 @@ fn every_pair_has_its_verdicts_in_both_orders() {
 #[test]
 fn every_unit_equals_itself_and_two_runs_agree() {
     each(itself);
+}
+
+/// The macros of the generated pairs, and the names they can make.
+const MADE: &str = "\
+#define S2(x) #x
+#define S(x) S2(x)
+#define C2(x, y) x##y
+#define C(x, y) C2(x, y)
+#define ID(x) x
+#define W(x) C(L, x)
+#define Q(...) #__VA_OPT__(__VA_ARGS__)
+void v(...);
+extern int a, b, a1, b2, aa, bb, a100, b100, a2000, a0, b0;
+";
+
+/// Expressions of at most three levels over the tokens and macros of
+/// interest, as (before, after): the edit changes each written token and no
+/// builtin macro. All of two levels; at the third one operand of two is a
+/// single token.
+fn made_expressions() -> Vec<(String, String)> {
+    type Pair = (String, String);
+    let one = |f: &str, x: &Pair| (format!("{f}({})", x.0), format!("{f}({})", x.1));
+    let two = |f: &str, x: &Pair, y: &Pair| {
+        let with = |x: &str, y: &str| {
+            if f.is_empty() { format!("{x} {y}") } else { format!("{f}({x}, {y})") }
+        };
+        (with(&x.0, &y.0), with(&x.1, &y.1))
+    };
+    let tokens: Vec<Pair> = [
+        ("__LINE__", "__LINE__"),
+        ("__FILE__", "__FILE__"),
+        ("__INCLUDE_LEVEL__", "__INCLUDE_LEVEL__"),
+        ("__COUNTER__", "__COUNTER__"),
+        ("a", "b"),
+        ("1", "2"),
+        ("\"x\"", "\"y\""),
+        ("L", "U"),
+        ("u8", "u"),
+        ("", ""),
+    ]
+    .map(|(x, y)| (x.to_owned(), y.to_owned()))
+    .to_vec();
+    let mut all = tokens.clone();
+    for level in [2, 3] {
+        let last = all.clone();
+        for x in &last {
+            all.extend(["S", "S2", "ID", "W", "Q"].iter().map(|f| one(f, x)));
+            for y in &tokens {
+                for f in ["C", "C2", ""] {
+                    all.push(two(f, x, y));
+                    if level == 3 {
+                        all.push(two(f, y, x));
+                    }
+                }
+            }
+        }
+    }
+    all.sort();
+    all.dedup();
+    all
+}
+
+/// A unit with a function for each of `cases`, all at the place `line`, and
+/// where each function begins in it.
+fn made_unit<'a>(line: &str, cases: impl Iterator<Item = &'a str>) -> (String, Vec<usize>) {
+    let mut text = MADE.to_owned();
+    let mut at = Vec::new();
+    for (i, e) in cases.enumerate() {
+        let _ = writeln!(text, "#line {line}");
+        at.push(text.len());
+        let _ = writeln!(text, "void f{i}() {{ v({e}); }}");
+    }
+    (text, at)
+}
+
+/// The functions of a unit that has errors, by index.
+fn with_errors(path: &Path, at: &[usize]) -> Vec<usize> {
+    let line = ["-fsyntax-only", "-std=c++20", "-ferror-limit=0", path.to_str().unwrap()];
+    let report =
+        run_front_end("kiln++", &line.map(str::to_owned), FrontEndOptions::default(), |_| ())
+            .unwrap();
+    let mut bad: Vec<usize> = report
+        .diagnostics
+        .iter()
+        .filter(|d| d.level >= Level::Error)
+        .map(|d| {
+            let Physical::Known { loc, macro_chain } = &d.physical else {
+                panic!("{d:?}");
+            };
+            let use_of = macro_chain.as_ref().and_then(MacroChain::outermost);
+            let offset = use_of.map_or(loc.offset, |l| l.offset) as usize;
+            at.partition_point(|&start| start <= offset) - 1
+        })
+        .collect();
+    bad.sort_unstable();
+    bad.dedup();
+    bad
+}
+
+/// The tokens of each function of a unit, as the preprocessor writes them.
+fn expanded(path: &Path) -> Vec<String> {
+    let (out, err) = (SharedBuffer::default(), SharedBuffer::default());
+    let io = Io {
+        stdout: Box::new(SharedWriter::new(out.clone())),
+        stderr: SharedWriter::new(err.clone()),
+        stdin: Box::new(std::io::empty()),
+    };
+    let line = ["-E", "-std=c++20", path.to_str().unwrap()].map(str::to_owned);
+    assert_eq!(run_as("kiln++", &line, io), 0, "{}", err.contents());
+    let text = out.contents();
+    text.lines()
+        .filter(|l| l.starts_with("void f"))
+        .map(|l| l.split_once('{').unwrap().1.to_owned())
+        .collect()
+}
+
+/// The rule that a token is `position` only as a function of one place,
+/// over [`made_expressions`]. With every function at one place on both sides
+/// no difference is one of position, and where the place alone changes, or
+/// what is written, no function whose tokens changed is equal.
+#[test]
+fn a_made_token_is_a_position_only_when_the_place_alone_decides_it() {
+    let dir = scratch::scratch("outcome-made");
+    let path = |side: &str| dir.join(format!("{side}.cpp"));
+    let unit = |side: &str, line: &str, cases: Vec<&str>| {
+        let (text, at) = made_unit(line, cases.into_iter());
+        std::fs::write(path(side), text).unwrap();
+        at
+    };
+    let here = "100 \"unit.cpp\"";
+    let mut cases = made_expressions();
+    // Until both sides are without an error: one can hide another.
+    loop {
+        let before = unit("before", here, cases.iter().map(|c| &*c.0).collect());
+        let after = unit("after", here, cases.iter().map(|c| &*c.1).collect());
+        let bad = std::thread::scope(|s| {
+            let other = s.spawn(|| with_errors(&path("after"), &after));
+            let mut bad = with_errors(&path("before"), &before);
+            bad.extend(other.join().unwrap());
+            bad
+        });
+        if bad.is_empty() {
+            break;
+        }
+        let mut keep = vec![true; cases.len()];
+        for f in bad {
+            keep[f] = false;
+        }
+        let mut keep = keep.into_iter();
+        cases.retain(|_| keep.next().unwrap());
+    }
+    unit("moved", "2000 \"other_unit.cpp\"", cases.iter().map(|c| &*c.0).collect());
+    let tokens = ["before", "after", "moved"].map(|side| expanded(&path(side)));
+    assert!(tokens.iter().all(|t| t.len() == cases.len()));
+    // What is wrong in one mode, and how many differences are of position.
+    let mode = |table: bool| {
+        let (mut wrong, mut positions) = (String::new(), 0);
+        let args = if table { vec![TABLE.to_owned()] } else { Vec::new() };
+        let side = |name: &str| side(&path(name), &args, &Map::Identity);
+        let first = side("before");
+        for (i, name) in [(1, "after"), (2, "moved")] {
+            let second = side(name);
+            let c = compare(&first.outcome, &second.outcome);
+            for (row, verdict, _) in rows(&c, &first, &second, false) {
+                let Some(f) = row.strip_prefix('f').and_then(|r| r.strip_suffix("()")) else {
+                    continue;
+                };
+                let f: usize = f.parse().unwrap();
+                let changed = tokens[0][f] != tokens[i][f];
+                let position = verdict.contains("position");
+                positions += usize::from(position);
+                if (changed && verdict == "equal")
+                    || (position && !(table && name == "moved"))
+                    || verdict.starts_with("unknown")
+                {
+                    let _ = writeln!(wrong, "{name}, table {table}: {verdict} {:?}", cases[f]);
+                }
+            }
+        }
+        (wrong, positions)
+    };
+    let (plain, with_table) = std::thread::scope(|s| {
+        let table = s.spawn(|| mode(true));
+        (mode(false), table.join().unwrap())
+    });
+    let (wrong, positions) = (plain.0 + &with_table.0, with_table.1);
+    assert!(wrong.is_empty(), "\n{wrong}");
+    // The set is not empty of what it is about.
+    assert!(cases.len() > 1000 && positions > 100, "{} {positions}", cases.len());
 }
 
 const COMMON: &str = "

@@ -570,10 +570,11 @@ again at its spelling and checks that they give the stored string; where they
 do not, the whole literal is `core`.
 
 The array type of a masked string holds its length, which follows from the
-parts and is not written; the element type, and the bound of an array that
-the string initializes, are `core`. `__extension__` or a cast that passes the string
-on has the same type, and a marker stands for it in `core`: the usual
-assertion macro passes `__extension__ __PRETTY_FUNCTION__`. A cast to a
+parts and is not written where the string becomes a pointer; the element
+type, and the bound everywhere else, are `core`. `__extension__` or a cast
+that passes the string on has the same type, and a marker stands for it in
+`core`: the usual assertion macro passes `__extension__
+__PRETTY_FUNCTION__`. A cast to a
 typedef-name with written facts (section 2) keeps its type in `core`.
 
 ### 4.5 Strings that name symbols

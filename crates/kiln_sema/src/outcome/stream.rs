@@ -162,6 +162,9 @@ pub(super) struct Walker<'a, 'n> {
     /// Functions and variables the stream names.
     pub(super) refs: Vec<DeclId>,
     pub(super) uses: Uses,
+    /// The string that the last array-to-pointer conversion written applies
+    /// to (`Walker::string_under`).
+    pub(super) decayed: Option<ExprId>,
     stack: Vec<Work>,
 }
 
@@ -176,6 +179,7 @@ impl<'a, 'n> Walker<'a, 'n> {
             owner,
             refs: Vec::new(),
             uses: Uses::default(),
+            decayed: None,
             stack: Vec::new(),
         }
     }

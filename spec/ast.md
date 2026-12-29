@@ -33038,7 +33038,7 @@ macro and as arguments; pasted into an integer, a suffixed and a
 floating literal; stringized; a middle and a last string piece; written
 literals; the builtins and the class of each token; off by default),
 `crates/kiln_pp/src/builtin.rs` (the three functions, over tokens of every
-class), and
+class), `crates/kiln_pp/tests/token_class.rs` (tokens as delivered), and
 `tests/conformance/cpp.predefined/builtin-literal-provenance.cpp`.
 
 ## 23. A friend's written form (WP-3164)

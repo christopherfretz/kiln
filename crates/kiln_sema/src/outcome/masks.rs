@@ -9,7 +9,7 @@ use kiln_ast::attr::AttrKind;
 use kiln_ast::builtin_literals::{PlaceMacro, Shape, TokenClass};
 use kiln_ast::consts::{PtrBase, Scalar};
 use kiln_ast::expr::{
-    ExprKind, ExprNode, PredefinedKind, SourceLocValues, SrcLocRole, StringMaker, UnaryOp,
+    CastKind, ExprKind, ExprNode, PredefinedKind, SourceLocValues, SrcLocRole, StringMaker, UnaryOp,
 };
 use kiln_ast::ids::StringLitId;
 use kiln_ast::side_effects::callee_decl;
@@ -471,6 +471,10 @@ impl Walker<'_, '_> {
     /// length: the marker stands for it, and the component has it with the
     /// string.
     pub(super) fn wrapper(&mut self, e: ExprId, n: &ExprNode) -> Written {
+        let x = &self.ast.exprs;
+        if n.kind().is_cast() && x.cast_kind(e) == CastKind::ArrayToPointerDecay {
+            self.decayed = self.string_under(x.operand(e));
+        }
         let Some(site) = self.passed_on(e, n)? else { return self.node(e, n) };
         if self.names.written_facts(n.ty())?.is_some() {
             // The type says more than the length.
@@ -484,47 +488,65 @@ impl Walker<'_, '_> {
     /// The first site of the string that `e` passes on with its array type.
     fn passed_on(&self, e: ExprId, n: &ExprNode) -> Result<Option<Site>, UnknownReason> {
         let x = &self.ast.exprs;
-        let types = &self.ast.types;
-        if types.canonical_kind(n.ty()) != TypeKind::ConstantArray {
+        if self.ast.types.canonical_kind(n.ty()) != TypeKind::ConstantArray {
             return Ok(None);
         }
-        let ty = types.canonical(n.ty());
+        let Some(string) = self.string_under(e) else { return Ok(None) };
+        if x.get(string).kind() == ExprKind::PredefinedExpr {
+            return Ok(Some(Site::Predefined(x.predefined_kind(string))));
+        }
+        let runs = self.names.sites.string(string, x.string_lit(string))?;
+        Ok(runs.and_then(|runs| runs.iter().find_map(|r| r.site)))
+    }
+
+    /// The string literal or `PredefinedExpr` that `e` is, itself or through
+    /// parentheses, `__extension__` and casts that all have its type.
+    fn string_under(&self, e: ExprId) -> Option<ExprId> {
+        let x = &self.ast.exprs;
+        let types = &self.ast.types;
+        let ty = types.canonical(x.get(e).ty());
         let mut e = e;
         loop {
             let n = x.get(e);
             let kind = n.kind();
             if types.canonical(n.ty()) != ty {
-                return Ok(None);
+                return None;
             }
-            if kind == ExprKind::StringLiteral {
-                let runs = self.names.sites.string(e, x.string_lit(e))?;
-                return Ok(runs.and_then(|runs| runs.iter().find_map(|r| r.site)));
-            }
-            if kind == ExprKind::PredefinedExpr {
-                return Ok(Some(Site::Predefined(x.predefined_kind(e))));
+            if kind == ExprKind::StringLiteral || kind == ExprKind::PredefinedExpr {
+                return Some(e);
             }
             let through = kind == ExprKind::ParenExpr
                 || kind.is_cast()
                 || (kind == ExprKind::UnaryOperator && x.unary_op(e) == UnaryOp::Extension);
             if !through {
-                return Ok(None);
+                return None;
             }
             e = x.operand(e);
         }
     }
 
     /// The expression `e` whose value is the string of literal `lit`: the
-    /// header without the array type.
+    /// header without the array type, whose bound follows. It is left out
+    /// only where the string becomes a pointer: nothing there takes the
+    /// array's size, and the parts give the string's length. Everywhere else
+    /// the bound can be that of an array which the string initializes.
     fn masked_string(&mut self, e: ExprId, n: &ExprNode, lit: ExprId, runs: &[Run]) -> Written {
         self.out.bytes(&[tag::EXPR, n.kind() as u8, self.meaning_flags(e, n), n.aux()]);
-        self.runs(self.ast.exprs.string_lit(lit), lit, runs)
+        let ty = self.ast.exprs.get(lit).ty();
+        let bound = if self.decayed == Some(e) { None } else { self.ast.types.array_size(ty) };
+        self.runs(self.ast.exprs.string_lit(lit), lit, bound, runs)
     }
 
     /// The object of string `lit` that literal `origin` made, for a pointer
-    /// into it.
+    /// into it. The parts give the length of the string, so a bound that is
+    /// just that is not written.
     pub(super) fn pointee_string(&mut self, lit: StringLitId, origin: ExprId) -> Written {
         if let Some(runs) = self.names.sites.string(origin, lit)? {
-            self.runs(lit, origin, &runs)
+            let ast = self.ast;
+            let (encoding, stored) = ast.strings.get(lit);
+            let own = (stored.len() / encoding.unit_bytes() as usize) as u64 + 1;
+            let bound = ast.types.array_size(ast.exprs.get(origin).ty()).filter(|&n| n != own);
+            self.runs(lit, origin, bound, &runs)
         } else {
             self.string(lit);
             self.ty(self.ast.exprs.get(origin).ty())
@@ -532,19 +554,23 @@ impl Walker<'_, '_> {
     }
 
     /// String `lit` that literal `origin` made. The core has its encoding,
-    /// the type of its elements, what is written of it and a marker where a
-    /// made part is, whose component has the text. The parts give the length
-    /// of the whole, so an array bound that is just that is not written. Any
-    /// other one is that of an array the literal initializes.
-    fn runs(&mut self, lit: StringLitId, origin: ExprId, runs: &[Run]) -> Written {
+    /// the type of its elements, the array's `bound` if it says more than the
+    /// parts, what is written of the string and a marker where a made part
+    /// is, whose component has the text.
+    fn runs(
+        &mut self,
+        lit: StringLitId,
+        origin: ExprId,
+        bound: Option<u64>,
+        runs: &[Run],
+    ) -> Written {
         let ast = self.ast;
-        let (encoding, stored) = ast.strings.get(lit);
+        let (encoding, _) = ast.strings.get(lit);
         self.out.byte(encoding as u8);
         let ty = ast.exprs.get(origin).ty();
         let Some(element) = ast.types.element(ty) else { return Err(UnknownReason::ErrorNode) };
         self.ty(element)?;
-        let own = (stored.len() / encoding.unit_bytes() as usize) as u64 + 1;
-        match ast.types.array_size(ty).filter(|&n| n != own) {
+        match bound {
             Some(bound) => {
                 self.out.byte(1);
                 self.out.u64(bound);
