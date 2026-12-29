@@ -6,3 +6,81 @@
 #
 # The list only gets shorter. The run fails on a pair that is not here, and
 # on a line whose pair is equal.
+tests/conformance/atomics.types.generic/run-libcxx-atomic-struct-sizes.cpp shift lines # unknown NotCovered(variable of an enclosing function) function std::__1::__atomic_base<T1, false>::load(std::__1::memory_order) const
+tests/conformance/basic.contract.eval/not-manifest.cpp shift lines # unknown NotCovered(function contracts) function f(int)
+tests/conformance/basic.contract.eval/run-coroutine-post-completes-in-ramp-asan.cpp shift lines # unknown NotCovered(function contracts) function f()
+tests/conformance/basic.contract.eval/run-enforce.cpp shift lines # different function main()
+tests/conformance/basic.contract.eval/run-observe.cpp shift lines # different function g(int)
+tests/conformance/basic.def.odr/odr-use/m25-local-placements-used.cpp shift lines # unknown RefersToUnkeyable(Local) function A18<int>::A18()
+tests/conformance/basic.link/tu-local-specialization-linkage-ir.cpp rename legacy # unknown RefersToUnkeyable(Unsupported) function use()
+tests/conformance/basic.link/tu-local-specialization-linkage-ir.cpp shift lines # unknown RefersToUnkeyable(Unsupported) function use()
+tests/conformance/cfenv.syn/ir-fp-model-strict.cpp shift lines # unknown NotCovered(floating-point environment) variable g
+tests/conformance/class.friend/local-class-friend-base-member-run.cpp shift lines # unknown Unkeyable(Unsupported) function f()
+tests/conformance/class.temporary/dangling-gsl-libstdcxx.cpp shift lines # unknown NotCovered(alignment of an expression) class __gnu_cxx::__aligned_membuf<std::pair<const int, int>>
+tests/conformance/class.union.anon/class-template-members.cpp shift lines # unknown RefersToUnkeyable(UnnamedClass) class str<char16_t>
+tests/conformance/class.union/global-non-first-member.cpp shift lines # unknown RefersToUnkeyable(UnnamedClass) function S::S(S &&)
+tests/conformance/cpp.pragma/ir-fenv-round-default-args.cpp shift lines # unknown NotCovered(floating-point environment) function C::C(double)
+tests/conformance/cpp.pragma/late-parse-pragmas-ir.cpp shift lines # unknown NotCovered(floating-point pragma) function FpLoopO::fp_reassoc(float, float, float)
+tests/conformance/dcl.align/redecl-aligned-layout-order-run.cpp shift lines # unknown NotCovered(alignment of an expression) function align_v_after()
+tests/conformance/dcl.array/run-array-of-enumeration-redeclared-in-template.cpp shift lines # unknown RefersToUnkeyable(Unsupported) function nested_variable<int>(int)
+tests/conformance/dcl.array/vla-folded-with-initializer-run.cpp shift lines # unknown RefersToUnkeyable(Unsupported) function main()
+tests/conformance/dcl.array/vla-type-name-namespace-scope-run.cpp shift lines # unknown RefersToUnkeyable(Unsupported) function S::S()
+tests/conformance/dcl.attr/enable-if-ranking.cpp shift lines # unknown DuplicateKey function k(int)
+tests/conformance/dcl.contract.func/dump-function.cpp rename test # unknown NotCovered(function contracts) function test::f(int)
+tests/conformance/dcl.contract.func/dump-function.cpp shift lines # unknown NotCovered(function contracts) function test::f(int)
+tests/conformance/dcl.fct/p22-auto-generic-lambda-in-requires-clause-gcc.cpp shift lines # unknown RefersToUnkeyable(Unsupported) function main()
+tests/conformance/dcl.init.list/template-requirement-braces-run.cpp shift lines # unknown RefersToUnkeyable(Unsupported) function main()
+tests/conformance/dcl.struct.bind/cwg3135-prvalue-get-object-run.cpp shift lines # unknown NotCovered(variable of an enclosing function) function main()
+tests/conformance/dcl.struct.bind/static-thread-local-cxx17.cpp shift lines # unknown NotCovered(variable of an enclosing function) function f()
+tests/conformance/dcl.type.class.deduct/dependent-ctad-overload-redecl-run.cpp shift lines # unknown RefersToUnkeyable(Unsupported) function main()
+tests/conformance/dcl.type.elab/dependent-definition-with-elaborated-class-run.cpp shift lines # unknown RefersToUnkeyable(Local) function h<int>(int)
+tests/conformance/decl_extents/groups.cpp shift lines # unknown Unkeyable(UnnamedClass) variable 
+tests/conformance/driver.sanitize/ubsan-trap-o2-ir.cpp shift lines # unknown RefersToUnkeyable(Unsupported) function vla(int)
+tests/conformance/except.spec/ir-dynamic-spec-filter-cxx14.cpp shift lines # unknown NotCovered(dynamic exception specification) function S::S()
+tests/conformance/except.spec/run-dynamic-spec-unexpected-O2-cxx11.cpp shift lines # unknown NotCovered(dynamic exception specification) function K::K()
+tests/conformance/expr.alignof/run-aligned-typedef-template-argument.cpp shift lines # unknown NotCovered(alignment of an expression) function f3<double>()
+tests/conformance/expr.const.imm/p1-constant-contexts-dependent-run.cpp rename c_fn_arg_r # unknown Reflection function arity(std::meta::info)
+tests/conformance/expr.const.imm/p1-constant-contexts-dependent-run.cpp rename c_static_assert_b # unknown Reflection function arity(std::meta::info)
+tests/conformance/expr.const.imm/p1-constant-contexts-dependent-run.cpp shift lines # unknown Reflection function arity(std::meta::info)
+tests/conformance/expr.const/plainly-table.cpp shift lines # unknown Unkeyable(Unsupported) function in_block()
+tests/conformance/expr.eq/reflection-namespace-alias.cpp rename N # unknown Reflection variable eq
+tests/conformance/expr.eq/reflection-namespace-alias.cpp rename N::Inner # unknown Reflection variable eq
+tests/conformance/expr.eq/reflection-namespace-alias.cpp shift lines # unknown Reflection variable eq
+tests/conformance/expr.prim.lambda.capture/init-capture-requires-clause-odr-used-run.cpp shift lines # unknown RefersToUnkeyable(Local) function deducing_this_capture()
+tests/conformance/expr.prim.lambda.capture/vla-bound-from-type-run.cpp shift lines # unknown RefersToUnkeyable(Unsupported) function f(int, int)
+tests/conformance/expr.prim.lambda/reopened-namespace-closure-numbering-run.cpp rename N # unknown RefersToUnkeyable(Local) function main()
+tests/conformance/expr.prim.lambda/reopened-namespace-closure-numbering-run.cpp rename O::I # unknown RefersToUnkeyable(Local) function main()
+tests/conformance/expr.prim.lambda/reopened-namespace-closure-numbering-run.cpp shift lines # unknown RefersToUnkeyable(Local) function main()
+tests/conformance/expr.prim.lambda/template-operator-call.cpp shift lines # unknown RefersToUnkeyable(Local) function main()
+tests/conformance/ext.c11.atomic/is-lock-free-integer-pointer-run.cpp shift lines # unknown NotCovered(alignment of an expression) function std::__atomic_base<int *>::is_lock_free() const
+tests/conformance/ext.clang.address_space/address-space-constexpr.cpp shift lines # unknown RefersToUnkeyable(Unsupported) variable g
+tests/conformance/ext.clang.swift-param-abi/ir-x86_64.cpp shift lines # unknown RefersToUnkeyable(Unsupported) function call(void *)
+tests/conformance/ext.gnu.builtins/constant-p-statement-expression-cxx26-run.cpp shift lines # different function assertion(int)
+tests/conformance/ext.gnu.extension/wgnu-umbrella-clang22.cpp shift lines # unknown RefersToUnkeyable(Unsupported) function g(int, int)
+tests/conformance/ext.multiversion/x86-multiversion-valid.cpp shift lines # unknown DuplicateKey declared c3()
+tests/conformance/ext.vector/convertvector.cpp shift lines # unknown RefersToUnkeyable(Unsupported) variable t1
+tests/conformance/format.string.std/gnu23-format-specs.cpp shift lines # unknown RefersToUnkeyable(UnnamedClass) function std::__format::_Arg_value<std::basic_format_context<std::__format::_Sink_iter<char>, char>>::_Arg_value(const std::__format::_Arg_value<std::basic_format_context<std::__format::_Sink_iter<char>, char>> &)
+tests/conformance/meta.reflection.annotation/queries-of.cpp shift lines # unknown NotCovered(annotation) variable v
+tests/conformance/over.match.class.deduct/p3-alias-lambda-template-argument.cpp shift lines # unknown RefersToUnkeyable(Local) variable a
+tests/conformance/range.chunk/gnu23-ranges-chunk.cpp shift lines # unknown RefersToUnkeyable(UnnamedClass) class __mbstate_t
+tests/conformance/stmt.contract.assert/run-ignore.cpp shift lines # different function main()
+tests/conformance/stmt.ranged/vla-range-run.cpp shift lines # unknown RefersToUnkeyable(Unsupported) function evaluated_once(int)
+tests/conformance/temp.arg.nontype/mutually-recursive-constexpr-nttp-run.cpp shift lines # unknown RefersToUnkeyable(Unsupported) function main()
+tests/conformance/temp.arg.nontype/reference-arg-const-fold-run.cpp shift lines # unknown RefersToUnkeyable(Unsupported) function main()
+tests/conformance/temp.deduct.call/libstdcxx-variant-assign-emplace-run.cpp shift lines # unknown RefersToUnkeyable(Unsupported) function std::__detail::__variant::_Uninitialized<name, false>::_Uninitialized<const char (&)[2]>(std::in_place_index_t<0>, const char (&)[2])
+tests/conformance/temp.dep.constexpr/address-of-templated-static-alias-run.cpp shift lines # unknown RefersToUnkeyable(Local) function main()
+tests/conformance/temp.dep.type/out-of-line-current-instantiation-using-typename-run.cpp shift lines # unknown RefersToUnkeyable(Unsupported) class Box<Base>
+tests/conformance/temp.inst/nsdmi-anonymous-member-deferred.cpp shift lines # unknown RefersToUnkeyable(Unsupported) function V<int *>::V()
+tests/conformance/temp.inst/vla-scalar-value-init-run.cpp shift lines # unknown NotCovered(name for a type with a run-time bound) function value_init<int>(int)
+tests/conformance/temp.names/dependent-operator-template-id.cpp shift lines # unknown Unkeyable(Unsupported) function g<A>(S<&A::operator int()>)
+tests/conformance/temp.names/splice-type.cpp shift lines # unknown RefersToUnkeyable(Unsupported) function main()
+tests/conformance/temp.param/class-template-placeholder-nttp.cpp shift lines # unknown Unkeyable(Unsupported) variable test<arr<int, 3>{{4, 5, 6}}>::value
+tests/conformance/written_refs/call-candidates-not-searched.cpp rename acme # unknown RefersToUnkeyable(Local) variable alias_closure
+tests/conformance/written_refs/call-candidates-not-searched.cpp shift lines # unknown RefersToUnkeyable(Local) variable alias_closure
+tests/conformance/written_refs/declared-targets.cpp rename unqualified_controls # unknown Unkeyable(Unsupported) function elaborated_tags::local()
+tests/conformance/written_refs/declared-targets.cpp rename via_directive # unknown Unkeyable(Unsupported) function elaborated_tags::local()
+tests/conformance/written_refs/declared-targets.cpp shift lines # unknown Unkeyable(Unsupported) function elaborated_tags::local()
+tests/conformance/written_refs/extent-namespace-declarations.cpp rename nq # unknown RefersToUnkeyable(UnnamedClass) variable tb
+tests/conformance/written_refs/extent-namespace-declarations.cpp shift lines # unknown RefersToUnkeyable(UnnamedClass) variable tb
+tests/conformance/written_refs/failed-requirement-declared-type.cpp shift lines # unknown RefersToUnkeyable(Unsupported) variable x
+tests/conformance/written_refs/token-less-pch-include.cpp shift lines # unknown RefersToUnkeyable(UnnamedClass) variable pa

@@ -418,7 +418,15 @@ fn functions(
             let same = after.get(item.compared_name.as_str()).unwrap_or(&NONE);
             if same.iter().any(|a| a.compared == item.compared) {
                 out.checked += 1;
-            } else if anywhere || item.symbols.iter().any(|s| unequal.contains(s)) {
+            } else if anywhere
+                || item.symbols.iter().any(|s| unequal.contains(s))
+                // A closure is in the row of its function, whose name an
+                // internal symbol does not have.
+                || c.rows.iter().any(|p| p.live && !is_equal(p))
+                    && item.symbols.iter().any(|s| s.contains("$_"))
+                // Another function no longer needs it.
+                || same.is_empty() && item.discardable && c.unit != UnitVerdict::Equal
+            {
                 out.undecided += 1;
             } else {
                 out.checked += 1;

@@ -239,8 +239,10 @@ A row is live when it is a root or a live row refers to it. Roots are the
 rows for which `kiln_abi::emission` answers `Emit::Always` or
 `Emit::Unknown` for the entity (`crates/kiln_abi/src/emission.rs`; code
 generation's own emission decisions are matches over the same answer), and
-every class row whose vtable the unit must emit (`Emit::vtable`). References
-are:
+every class row whose vtable the unit must emit (`Emit::vtable`). Also every
+variable that `alias` defines, which code generation emits whatever its
+linkage, and a function without a body that emission answers so for (a
+`cpu_dispatch` declaration), as a declared row. References are:
 
 - from a function, variable or member-initializer row: every entity and
   every class or enumeration type its stream names, outside unevaluated
@@ -548,8 +550,9 @@ that accepts that ignores this component.
   not. So the string is never compared as text: the walker resolves it
   through `kiln_abi::unit_symbols` to the entity of this unit that has the
   symbol, and writes that entity's reference. A string that names no symbol
-  of the unit makes the row `SymbolNameString`. Until that step is
-  implemented, every row with such an attribute is `SymbolNameString`.
+  of the unit makes the row `SymbolNameString`. `alias` and `ifunc` define an
+  entity that has no body and no initializer: it has a function or variable
+  row all the same, and is a root.
 - The text of an `asm` statement and of file-scope `asm` is in `core` raw. A
   symbol named inside assembly text is not followed (section 10.4).
 

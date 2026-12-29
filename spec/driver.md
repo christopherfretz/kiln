@@ -3566,7 +3566,9 @@ through the entry.
 The driver reexports `DeclIdentityMove` and `DeclIdentityMoveError` for
 clients that compare two parses across a partial namespace move
 (spec/ast.md §18.12.9). Prepare the move against the original parse using
-its declaration IDs. Read its definition-time candidates with
+its declaration IDs. To move a namespace with exceptions, pass those
+entities to `DeclIdentityMove::with_stays` (WP-6903). A stay can be a
+single overload, such as `f(char)`. Read its definition-time candidates with
 `definition_candidates_after_move`, or encode an individual target or
 introducer with the plan. Compare the opaque keys to keys from the
 revised parse using the same compiler, language and target configuration.

@@ -6,3 +6,19 @@
 #
 # The run fails on a violation that is not here, and on a line whose
 # violation is gone.
+tests/conformance/basic.indet/uninit-suppress.cpp shift @_Z10asm_outputv # the !srcloc of an asm statement is its place in the source
+tests/conformance/basic.indet/uninit-suppress.cpp shift @_Z8asm_gotob # the !srcloc of an asm statement is its place in the source
+tests/conformance/basic.scope.pdecl/elaborated-type-local-class-member-run.cpp swap @_Z5blockv # `nounwind` is inferred from the callees defined earlier in the unit
+tests/conformance/cpp.include/pch-defaulted-cmp-template-run.cpp literal @_ZNK1n1LI1EEeqERKS2_ # `nounwind` is inferred from the callees defined earlier in the unit
+tests/conformance/cpp.pragma/ir-clang-attribute-declarator-paths.cpp shift @_Z6localsv # the line that an `annotate` attribute writes is not in the row
+tests/conformance/dcl.attr.param/inherited-ast.cpp shift @_Z1fPiS_S_S_S_ii # the line that an `annotate` attribute writes is not in the row
+tests/conformance/dcl.attr.param/inherited-ast.cpp swap @_Z1fPiS_S_S_S_ii # the line that an `annotate` attribute writes is not in the row
+tests/conformance/dcl.attr/annotate-encoded-string-arg.cpp shift @llvm.global.annotations # the line that an `annotate` attribute writes is not in the row
+tests/conformance/dcl.attr/annotate-encoded-string-arg.cpp swap @llvm.global.annotations # the line that an `annotate` attribute writes is not in the row
+tests/conformance/dcl.attr/clang-attr-valid-forms-run.cpp shift @_ZN2ACC2Ev # the line that an `annotate` attribute writes is not in the row
+tests/conformance/dcl.attr/clang-attr-valid-forms-run.cpp swap @llvm.global.annotations # the line that an `annotate` attribute writes is not in the row
+tests/conformance/dcl.contract.func/dump-function.cpp shift @_ZN4test1gEi # the contract is on an earlier declaration than the definition
+tests/conformance/dcl.contract.func/dump-function.cpp swap @_ZN4test1gEi # the contract is on an earlier declaration than the definition
+tests/conformance/expr.typeid/ir-fundamental-type-info-key-function.cpp rename @_ZTIN10qqqqqqqqqq23__fundamental_type_infoE # the type infos that a class of the name `__cxxabiv1::__fundamental_type_info` brings
+tests/conformance/expr.typeid/ir-fundamental-type-info-key-function.cpp wrap @_ZTIN10__cxxabiv123__fundamental_type_infoE # the type infos that a class of the name `__cxxabiv1::__fundamental_type_info` brings
+tests/conformance/stmt.for/for-loop-analysis.cpp shift @_Z3u39i # the !srcloc of an asm statement is its place in the source
