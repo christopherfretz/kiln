@@ -1,7 +1,7 @@
 //! Expressions: one arm per kind.
 
 use kiln_ast::ExprId;
-use kiln_ast::expr::{DeclRefExtra, ExprKind as K, ExprNode, TypeidOperand};
+use kiln_ast::expr::{DeclRefExtra, ExprKind as K, ExprNode, TraitKind, TypeidOperand};
 use kiln_ast::ids::ListId;
 use kiln_ast::roles::{Words, expr_roles};
 
@@ -154,11 +154,22 @@ impl Walker<'_, '_> {
     /// the alignment an `alignof` of a declaration keeps.
     fn unary_trait(&mut self, e: ExprId, n: &ExprNode) -> Written {
         let x = &self.ast.exprs;
+        let fixed = x.fixed_alignof(e);
         let operand = match x.trait_type_arg(e) {
             Some(t) => t,
-            None => x.get(x.operand(e)).ty(),
+            None => {
+                // An `alignas` of the variable or field the operand names
+                // counts, and its type does not have it.
+                let kind = x.trait_kind(e);
+                if fixed.is_none()
+                    && (kind == TraitKind::AlignOf || kind == TraitKind::PreferredAlignOf)
+                {
+                    return Err(fact("alignment of an expression"));
+                }
+                x.get(ExprId::new(n.a())).ty()
+            }
         };
-        self.result(n, x.fixed_alignof(e).unwrap_or(0))?;
+        self.result(n, fixed.unwrap_or(0))?;
         self.ty(operand)
     }
 

@@ -1,0 +1,7 @@
+# `emit<int>` finds `put(int)` too, and it is the better match.
+move old -> app: put(double), emit
+unit different
+different old::emit<int>
+removed old::put(double)
+added app::put(int)
+equal use
