@@ -17083,9 +17083,15 @@ A member of a class type, or an array of one, whose default, copy or move
 constructor or destructor is not trivial, or that has any other constructor
 that is not, makes the row
 `NotCovered(anonymous union with a member that is not trivial)`, also inside
-an anonymous struct of the union. A lambda cannot capture a member: that is an
-error, and the function has no digest. An initializer of an init-capture can
-read one.
+an anonymous struct of the union. So does a class that declares no default
+constructor and gets none, and one whose copy constructors, or whose move
+constructors, are all ruled out by a constraint. An anonymous struct or union
+is not itself such a member, whatever its own constructor is: it is written
+as a definition of its own, and its members are asked instead. So
+`union { struct { int a = 1; int b; }; long l; };` is covered, and another
+initializer of `a` makes the row different. A lambda cannot capture a member:
+that is an error, and the function has no digest. An initializer of an
+init-capture can read one.
 
 Measured, the row of `f` for `int f() { union { int i; char c; }; i = 7;
 return i; }` against a change of the union alone:

@@ -869,8 +869,10 @@ fn local_class(w: &mut Walker<'_, '_>, d: DeclId) -> Written {
 /// Whether member `f` of an anonymous union is of a class, or an array of
 /// one, that has a constructor or a destructor that is not trivial.
 fn holds_nontrivial_class(ast: &Ast, f: DeclId) -> bool {
-    // An implicit member function can be not declared yet: the bits say
-    // what it would be.
+    // The bits say what the declared constructors do not: an implicit member
+    // function can be not declared yet, a class can have no default
+    // constructor, and a defaulted copy or move constructor that its
+    // constraint rules out is itself trivial.
     const TRIVIAL: DefinitionBits = DefinitionBits::TRIVIAL_DEFAULT_CTOR
         .with(DefinitionBits::TRIVIAL_COPY_CTOR)
         .with(DefinitionBits::TRIVIAL_MOVE_CTOR)
@@ -882,6 +884,7 @@ fn holds_nontrivial_class(ast: &Ast, f: DeclId) -> bool {
     }
     let Some(class) = types.as_record(q) else { return false };
     // An anonymous struct is a definition of its own, with its own check.
+    // An initializer in it makes its constructor not trivial.
     if ast.is_anonymous_record(class) {
         return false;
     }

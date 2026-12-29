@@ -1,0 +1,6 @@
+# M has no default constructor, and those it has are trivial.
+identity
+args -std=c++26
+unit unknown
+unknown NotCovered(anonymous union with a member that is not trivial) f
+equal g
