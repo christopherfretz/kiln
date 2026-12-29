@@ -16550,33 +16550,40 @@ core*, and the comparison names the components.
 | the line and column in the object of `__builtin_source_location()` | the object is the `location` of a recorded `SourceLocValues` | `position` |
 | a string made for a contract site | `StringMaker::ContractSite` | `name_text` |
 | `__func__`, `__FUNCTION__`, `__PRETTY_FUNCTION__` | `PredefinedExpr`, `PredefinedKind` | `name_text` |
-| a literal from `__LINE__`, `__FILE__`, `__FILE_NAME__`, `__BASE_FILE__`, `__INCLUDE_LEVEL__` | the literal table (spec/ast.md §22) | `position` |
-| another literal with a token spelled in the scratch space | the source manager | `spelled_text` |
+| a token that is the result of `__LINE__`, `__FILE__`, `__FILE_NAME__`, `__BASE_FILE__` or `__INCLUDE_LEVEL__` and nothing else | the literal table (spec/ast.md §22) | `position` |
+| another token spelled in the scratch space, with no result of the builtins that stay in the core | the source manager, the literal table | `spelled_text` |
 | the file and line beside an `annotate` attribute of a function, a parameter or a variable | the attribute; the place is that of the entity's latest declaration | `position` |
 | the `!srcloc` of an `asm` statement | `AsmData::srclocs` | `position` |
 | the line and column of a contract assertion | `Ast::contract_sites` | `position` |
 | the `!srcloc` of a call of a function with `error` or `warning` | the attribute on the callee, or a callee that is not known in a unit with such an attribute | `position` |
 
 - The literal table is read only with `OutcomeConfig::literal_table`, and the
-  unit must then have been parsed with it. A literal from `__COUNTER__`,
-  `__DATE__`, `__TIME__`, `__TIMESTAMP__` or `__FLT_EVAL_METHOD__` then stays
-  in the core. Without the table every literal made by a builtin macro, `#`
+  unit must then have been parsed with it. A token that holds a result of
+  `__COUNTER__`, `__DATE__`, `__TIME__`, `__TIMESTAMP__` or
+  `__FLT_EVAL_METHOD__` then stays in the core, whatever else `#` or `##` put
+  into it. Without the table every literal made by a builtin macro, `#`
   or `##` is `spelled_text`, `__COUNTER__` too. The mode is in `config`.
 - Of a string literal of several pieces ([lex.string]/7) only the pieces
   spelled in the scratch space are masked. The core has the encoding, the
-  code units of the written pieces and the places of the made ones; adjacent
-  pieces of one sort count as one, so how the written text is split and
+  code units of the written pieces and the places of the masked ones; adjacent
+  pieces of one site count as one, so how the written text is split and
   escaped is spelling. The `Ast` holds the joined string only: each piece is
   lexed and decoded again where it is spelled, and when the pieces do not
   give the stored string (one with a trigraph) the literal is in the core.
-- The table lists the first builtin macro of a literal. All made pieces of
-  the literal go to the component of that one, an operand of `#` beside a
-  `__LINE__` too.
+- Each token has its own site, by the builtins the table has for that token.
+  In `__FILE__ ": " S(c)`, where `S` applies `#`, the file is `position` and
+  the operand `spelled_text`; in `__FILE__ S(__COUNTER__)` the counter is in
+  the core. A token that `#` or `##` made of a place and other text (`at 17`,
+  or `117` from `1` and `__LINE__`) is `spelled_text` as a whole, because its
+  parts are not recorded. An encoding prefix pasted to a string is no other
+  text.
 - A string is classified by the literal that made it, so a pointer to it in a
   stored constant is masked as the literal is. `__func__` in a stored
   constant is not: no record leads from its literal to the `PredefinedExpr`.
-- A masked string's array type goes to the component with its bytes, because
-  the type holds the length. `__extension__` and a cast that pass the string
+- Of a masked string's array type the core has the element type. The bound is
+  not written when it is the string's own length, which follows from the
+  parts; the bound of an array that the string initializes is in the core.
+  `__extension__` and a cast that pass the string
   on with that same type, through parentheses and each other, have the marker
   of the string's site in the core in place of their type. A
   type elsewhere that holds the length, as `sizeof(__func__)` writes, is in
@@ -16619,9 +16626,13 @@ none, or of more than one, makes the row `SymbolNameString`. A function that
 C++ function has the symbol its name spells, so that target is
 `SymbolNameString` unless it is `extern "C"`. `#pragma weak f` is an
 attribute and `#pragma redefine_extname` an `asm` label of the declaration
-they apply to. On a declaration without a definition they are part of its
-`declared` row, and there is none when no function row names it: the object
-file then has no such symbol.
+they apply to. On a declaration without a definition they are facts of its
+`declared` row, which only a function row that names it calls for. A
+declaration that only a variable's initializer names has no such row, and its
+attributes and label are then not in the outcome although the object file has
+the symbol: for `#pragma weak u`, `extern "C" void u();` and
+`void (*gp)() = &u;` kiln writes `declare extern_weak void @u()`, and
+`declare void @u()` without the pragma.
 
 Measured: a function with an assertion macro that moves into a namespace and
 down two lines is equal in core with `position` and `name_text` (with the
