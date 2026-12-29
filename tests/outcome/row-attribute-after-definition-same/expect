@@ -1,0 +1,5 @@
+# The neighbour of `row-attribute-after-definition`: the declaration after the
+# definition adds no attribute.
+identity
+unit equal
+equal f

@@ -1,0 +1,5 @@
+# A definition in the class is inline without the word. It is emitted either
+# way and its visibility is written, so the linkage alone differs.
+identity
+unit different
+different S::f

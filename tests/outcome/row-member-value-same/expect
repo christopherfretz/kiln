@@ -1,0 +1,5 @@
+# The neighbour of `row-member-value`: the same value, written differently.
+identity
+unit equal
+equal S::v
+equal g

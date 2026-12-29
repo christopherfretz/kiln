@@ -1,0 +1,6 @@
+# The template is declared `inline` after its instantiation, whose own
+# declaration does not say it: `inlinehint`, which `-O0` does not write.
+identity
+args -O2
+unit different
+different f<int>

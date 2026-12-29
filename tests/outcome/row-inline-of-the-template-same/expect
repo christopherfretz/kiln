@@ -1,0 +1,5 @@
+# The neighbour of `row-inline-of-the-template`: declared again without it.
+identity
+args -O2
+unit equal
+equal f<int>
