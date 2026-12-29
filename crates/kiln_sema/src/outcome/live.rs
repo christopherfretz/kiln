@@ -44,6 +44,7 @@ impl Live {
             .iter()
             .filter(|&&(d, kind)| is_root(ast, d, kind, &handed_over))
             .map(|&(d, _)| d)
+            .chain(ast.decls.ids().filter(|&d| is_declared_root(ast, d)))
             .collect();
         live.reach(&roots);
         live
@@ -80,6 +81,9 @@ fn is_root(ast: &Ast, d: DeclId, kind: RowKind, handed_over: &FxHashSet<DeclId>)
     match kind {
         RowKind::Function => emitted(ast.fn_emission(d, opts)),
         RowKind::Class => emitted(ast.vtable_emission(d, opts)),
+        // Code generation emits every alias at namespace scope, an unused
+        // one with internal linkage too.
+        RowKind::Variable if ast.alias_definition(d).is_some() => true,
         RowKind::Variable => {
             let em = Emit::new(ast, opts);
             let runs = |d: DeclId| runs_code_at_start(em, d, StaticDestructors::All);
@@ -96,6 +100,21 @@ fn is_root(ast: &Ast, d: DeclId, kind: RowKind, handed_over: &FxHashSet<DeclId>)
         // Emitted where they are used.
         RowKind::MemberInit | RowKind::Enumeration | RowKind::Declared => false,
     }
+}
+
+/// A function without a body can have code of its own: the resolver of a
+/// `cpu_dispatch` declaration. Emission answers for it as for a definition.
+/// A `weakref` is emitted where it is used.
+fn is_declared_root(ast: &Ast, d: DeclId) -> bool {
+    d == ast.first(d)
+        && ast.decls.function(d).is_some()
+        && row_kind(ast, d).is_none()
+        && ast.weakref_target(d).is_none()
+        && !kiln_abi::odr::is_templated(ast, d)
+        && match ast.fn_emission(d, EmissionOpts::default()) {
+            Emission::Always(_) | Emission::Unknown(_) => true,
+            Emission::OnUse(_) | Emission::Elsewhere(_) | Emission::NoSymbol(_) => false,
+        }
 }
 
 /// The variables that need code at the start of the program, by row key and

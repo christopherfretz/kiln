@@ -51,14 +51,7 @@ pub(super) fn unit(
     let mut live = Live::new(ast);
     while let Some((d, kind)) = live.next() {
         let mut w = Walker::new(ast, &mut names, d);
-        let written = match kind {
-            RowKind::Function => w.function(d, &visibility),
-            RowKind::Variable => w.variable_row(d, &visibility),
-            RowKind::MemberInit => w.member_init_row(d),
-            RowKind::Class => w.class_row(d, &visibility),
-            RowKind::Enumeration => w.enumeration_row(d, &visibility),
-            RowKind::Declared => w.declared_row(d, &visibility),
-        };
+        let written = write(&mut w, kind, d, &visibility);
         live.reach(&w.refs);
         let state = match written {
             Ok(()) => RowState::Digest(core_only(w.out)),
@@ -77,6 +70,18 @@ pub(super) fn unit(
         out.unkeyed.clear();
     }
     out
+}
+
+/// Writes the row of `d`.
+fn write(w: &mut Walker<'_, '_>, kind: RowKind, d: DeclId, vis: &VisibilityQuery<'_>) -> Written {
+    match kind {
+        RowKind::Function => w.function(d, vis),
+        RowKind::Variable => w.variable_row(d, vis),
+        RowKind::MemberInit => w.member_init_row(d),
+        RowKind::Class => w.class_row(d, vis),
+        RowKind::Enumeration => w.enumeration_row(d, vis),
+        RowKind::Declared => w.declared_row(d, vis),
+    }
 }
 
 fn add(out: &mut UnitOutcome, names: &mut Names<'_>, mut row: Row) {
@@ -174,8 +179,10 @@ pub(super) fn is_predeclared_tag(ast: &Ast, d: DeclId) -> bool {
 pub(super) fn row_kind(ast: &Ast, d: DeclId) -> Option<RowKind> {
     let kind = match ast.decls.get(d).kind() {
         K::Function | K::CXXMethod | K::CXXConstructor | K::CXXDestructor | K::CXXConversion => {
-            let def = ast.definition(d)?;
-            ast.decls.function(def)?.body?;
+            // `alias` and `ifunc` define a function without a body.
+            if ast.alias_definition(d).is_none() {
+                ast.decls.function(ast.definition(d)?)?.body?;
+            }
             RowKind::Function
         }
         K::CXXRecord | K::ClassTemplateSpecialization => {
@@ -198,7 +205,9 @@ pub(super) fn row_kind(ast: &Ast, d: DeclId) -> Option<RowKind> {
         K::Var | K::VarTemplateSpecialization => {
             let defines =
                 |r| ast.is_var_definition(r) || ast.decls.var(r).is_some_and(|v| v.init.is_some());
-            if in_function(ast, d) || !ast.redecls_of(d).any(defines) {
+            // `alias` defines a variable that is only declared.
+            let defined = ast.redecls_of(d).any(defines) || ast.alias_definition(d).is_some();
+            if in_function(ast, d) || !defined {
                 return None;
             }
             RowKind::Variable

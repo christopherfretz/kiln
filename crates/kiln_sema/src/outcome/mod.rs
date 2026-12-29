@@ -22,6 +22,7 @@ mod names;
 mod rows;
 mod stmt;
 mod stream;
+mod symbol;
 #[cfg(test)]
 mod tables;
 mod value;
