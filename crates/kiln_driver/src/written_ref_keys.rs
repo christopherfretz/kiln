@@ -4,6 +4,7 @@
 //! an alias-like `entity` the key of what it denotes, and for a class or
 //! alias template-id the key of the class it formed (WP-5450).
 
+use kiln_ast::names::DeclName;
 use kiln_ast::written_refs::{
     FormedType, REF_BUILTIN, REF_DEPENDENT, REF_UNRESOLVED, WrittenRef, WrittenRefId,
 };
@@ -81,6 +82,13 @@ pub enum NoKeyReason {
     InvalidRename,
     /// [`UnkeyableReason::Unsupported`].
     Unsupported,
+    /// [`UnkeyableReason::UndecidedQualifier`].
+    UndecidedQualifier {
+        /// The namespace the qualifier names.
+        ns: DeclId,
+        /// The name looked up in it.
+        name: DeclName,
+    },
 }
 
 impl From<UnkeyableReason> for NoKeyReason {
@@ -97,6 +105,9 @@ impl From<UnkeyableReason> for NoKeyReason {
             UnkeyableReason::RenameCollision => NoKeyReason::RenameCollision,
             UnkeyableReason::InvalidRename => NoKeyReason::InvalidRename,
             UnkeyableReason::Unsupported => NoKeyReason::Unsupported,
+            UnkeyableReason::UndecidedQualifier { ns, name } => {
+                NoKeyReason::UndecidedQualifier { ns, name }
+            }
         }
     }
 }

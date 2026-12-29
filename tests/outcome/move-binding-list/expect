@@ -1,0 +1,8 @@
+move legacy -> acme: P, source, a, b, f
+unit unknown
+unknown Unkeyable(UnnamedClass) acme::
+unknown Unkeyable(UnnamedClass) legacy::
+unknown NotCovered(class) legacy::P
+unknown NotCovered(variable) legacy::source
+unknown NotCovered(variable of an enclosing function) use
+equal legacy::f

@@ -41,9 +41,11 @@ use super::{
 
 mod identity;
 pub use identity::{
-    DeclIdentityMove, DeclIdentityMoveError, IdentityTarget, NamespaceRename, NoIdentityTarget,
-    UnkeyableReason, decl_identity_key, decl_identity_key_or_reason, decl_identity_target,
+    DeclIdentityMove, DeclIdentityMoveError, DestinationCollisionKind, IdentityTarget,
+    NamespaceRename, NoIdentityTarget, UnkeyableReason, decl_identity_key,
+    decl_identity_key_or_reason, decl_identity_target,
 };
+pub(crate) use identity::{encode_decl_mapped, encode_type_mapped};
 
 /// The deepest nesting a key may have (entities, argument lists and
 /// types together); deeper keys are not formed.

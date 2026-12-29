@@ -1,0 +1,6 @@
+# The repeat is allowed. The call now selects the destination overload.
+move legacy -> acme
+unit different
+equal o::h
+equal acme::h
+different legacy::f

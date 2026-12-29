@@ -1,0 +1,12 @@
+# The constrained `hashOf` becomes viable and is selected.
+move model -> geo: Point
+unit different
+different use
+different probe
+removed hashing::hashOf<model::Point>
+added hashing::hashOf<geo::Point>
+added geo::addHash<geo::Point>
+unknown NotCovered(class) hashing::Builder
+unknown NotCovered(member-initializer) hashing::Builder::h
+unknown NotCovered(class) model::Point
+unknown NotCovered(CXXDefaultInitExpr) hashing::Builder::Builder()

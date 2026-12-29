@@ -581,6 +581,11 @@ fn assert_exhaustive_one_to_one(ast: &Ast, sm: &kiln_source::SourceManager) {
         let new_res = DeclIdentityMove::new(ast, sm, RENAME, &[d], &[]);
         let query_res = DeclIdentityMove::specializations_without_template(ast, RENAME, &[d], &[]);
         match new_res {
+            Err(
+                DeclIdentityMoveError::InvalidStay(_)
+                | DeclIdentityMoveError::StayInUnnamedNamespace(_)
+                | DeclIdentityMoveError::StayIsSpecialization(_),
+            ) => panic!("unexpected stay error without stays"),
             Err(DeclIdentityMoveError::SpecializationWithoutTemplate(id)) => {
                 let pairs = query_res.unwrap_or_else(|e| {
                     panic!(
@@ -606,7 +611,9 @@ fn assert_exhaustive_one_to_one(ast: &Ast, sm: &kiln_source::SourceManager) {
             Ok(_)
             | Err(
                 DeclIdentityMoveError::DestinationCollision { .. }
-                | DeclIdentityMoveError::DestinationAmbiguous { .. },
+                | DeclIdentityMoveError::DestinationAmbiguous { .. }
+                | DeclIdentityMoveError::UndecidedQualifier { .. }
+                | DeclIdentityMoveError::DestinationInlineMismatch { .. },
             ) => {
                 assert_eq!(query_res, Ok(Vec::new()), "{d:?}");
             }

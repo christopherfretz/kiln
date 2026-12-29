@@ -19029,13 +19029,57 @@ meaning as in `NamespaceRename`. The declaration IDs are pre-edit IDs.
 Selecting a namespace moves its entire subtree. Selecting a declaration
 selects its canonical entity, including all redeclarations, nested
 members, and specializations. Selecting a typedef that names an anonymous
-tag for linkage or selecting that tag moves both together. A friend defined
-in a moved class follows
-the class's placement through its entity anchor (§4.4, [temp.friend]).
+tag for linkage or selecting that tag moves both together. A member
+defined outside its class follows the class through its semantic parent.
+A structured binding selects its declaration, including all other
+bindings and any tuple holding variables ([dcl.struct.bind]). Selecting
+an injected member of a namespace-scope anonymous union selects the
+union, its object and all its members ([class.union.anon]). For example,
+listing `b` in `auto [a,b] = source;` also checks the destination of `a`.
+
+A deduction guide follows the template it names ([temp.deduct.guide]).
+A friend defined in a templated class follows that class ([temp.friend]).
+An entry for either is accepted and has no effect. A friend defined in
+a non-templated class follows its class unless listed separately. A body,
+`= default` and `= delete` each define a function ([dcl.fct.def.general]).
+Selecting `S` alone in
+`struct S { int x; friend bool operator==(const S&, const S&) = default; friend int del(S) = delete; };`
+moves both friends, with or without a call to the comparison.
+
+In `namespace legacy { struct S { friend int get(S) { extern int counter; return counter; } }; }`,
+moving only `get` to `acme` gives the keys of `acme::get(legacy::S)` and
+`acme::counter`. Moving the namespace but listing `get` as a stay gives
+`legacy::get(acme::S)` and `legacy::counter`. In both cases the keys
+match an independent parse with the function defined outside the class.
+The list is taken literally. In `move-stay-friend-violated` the map
+keeps `get` in `legacy` but the edit moves it with `S`. The comparison
+reports both `get` and `counter` removed and added.
+
 A partial or other specialization listed as retained keeps its
 pre-edit placement, as do its members and the instances of a retained
 partial specialization ([temp.spec]). Selecting a specialization to move
 also requires its primary or originating partial specialization to move.
+
+**Exceptions to a namespace move (WP-6903).**
+`DeclIdentityMove::with_stays(ast, sm, rename, moved, stays, retained_specializations)`
+applies the same rule with exceptions. With empty `stays` it is exactly
+`new`. A stay names one namespace-level entity by any redeclaration.
+It keeps its placement, including its nested declarations and its own
+specializations. For example, moving `old::pkg` can leave
+`old::pkg::detail::Keep` and its members behind. An unnamed namespace
+inside `pkg` follows the move, even though it has no selectable path.
+Likewise, retaining `f(char)` leaves `f(int)` and `f(unsigned char)`
+moving. This changes placement only, not which declarations admit keys.
+
+A stay outside a selected namespace or of a class member alone gives
+`InvalidStay`. A friend declared in the class and defined in the namespace may stay
+independently. An unnamed namespace or a declaration inside one gives
+`StayInUnnamedNamespace`. Selecting the same entity to move and stay,
+including through redeclarations, or moving part of a staying namespace
+gives `ConflictingSelection`. Individual specializations belong in
+`retained_specializations` as before (`StayIsSpecialization` if passed
+in `stays`).
+
 `DeclIdentityMove::new` keeps its single-error
 `DeclIdentityMoveError::SpecializationWithoutTemplate(DeclId)` result
 when a selected specialization's placement owner stays behind. To
@@ -19068,6 +19112,79 @@ as `decl_identity_key` under the namespace-wide rule when both produce
 a key. Exhausting the placement walk's depth limit gives `Unkeyable`
 when encoding an entity or when preparation needs its placement.
 `entity_key` follows the introductions described below.
+
+**Namespace qualifiers under a map (WP-6908).** The key of a name whose
+lookup the tree leaves unresolved (`in::k` in `decltype(in::k(t))`) holds
+the name and its qualifier, not the declarations found. Under a
+`DeclIdentityMove` or a `NamespaceRename` a qualifier that names a
+namespace (the global namespace included) is written at the namespace's own
+path or at its mapped path:
+
+- at its own path when, in the unit with the map applied, the name reaches
+  from that path the declarations that it reaches in the unit as parsed,
+  each as a member or each through a using-directive as before;
+- otherwise at the mapped path when the same holds there;
+- otherwise the key has no value (`UndecidedQualifier { ns, name }`, the
+  namespace the qualifier names and the name looked up). A name that
+  reaches nothing has none either when the map selects its namespace.
+
+`UnkeyableReason`, `NoKeyReason` and `DeclIdentityMoveError` have this
+variant. `DeclIdentityMove::new` reports it when the destination check needs
+such a signature; a using-declaration without a key is no repeated
+introduction there.
+
+The unit with the map applied holds the declarations of the unit as parsed
+and no other, each in the namespace the map gives it, in their order.
+Namespaces are matched by path, and the one that exists at a path says
+whether it is inline. A using-directive goes with the namespace that holds
+it. A using-directive that stays and nominates a selected namespace is not
+followed: a name that reaches a declaration through it has no key. The same
+holds for a listed member of an inline namespace that is not selected and
+does not exist at the destination.
+
+Both sets are read at the end of the unit, without the rule that a member
+hides what a using-directive reaches ([namespace.qual]). The recorded result
+of one lookup would not do: a canonical `decltype` or array bound keeps the
+expression of its first equivalent use ([temp.over.link]), which can have
+found other declarations. Reading the hidden ones can refuse a key although
+the name finds the same before and after the edit. Measured: `legacy::in`
+with `k(T)`, which moves to an `acme::in` that has a `k(T *)` in an unnamed
+namespace, gives no key; each unit's `in::k` finds `k(T)` alone.
+
+A using-declaration among the declarations reached must keep what it names,
+by the same test for the namespace its own qualifier names. A name without a
+qualifier, and a name that resolves to one entity, are not subjects of this
+rule. The rename of a whole namespace answers as the plan that selects the
+namespace at its source path. A plan that selects nothing writes the bytes of
+no map.
+
+Measured with `namespace legacy { namespace in { template <class T> int k(T); }
+template <class T> auto f(T t) -> decltype(in::k(t)); }` and the namespace
+`legacy` selected:
+
+- as it is, the qualifier in `f` is `acme::in`;
+- with a `k(T *)` in `acme::in` before it, `f` has no key;
+- with a second `k(T *)` in `legacy::in` and both on the stays list, the
+  qualifier is `legacy::in`; with one of the two on it, `f` has no key.
+
+To get a key where the rule gives none, qualify the name where it is
+declared, or keep the overloads of one name together.
+
+The qualifier `N` of a using-declaration is placed by what that declaration
+found, which no other declaration shares. The key of a using-shadow places
+it by what the shadow names, the key of the declaration by all it
+introduces. Members of `N` and of its inline namespaces decide: all move,
+the mapped path; all stay, the original path; a set of which a part moves
+is refused. Declarations reached only by a using-directive leave `N` at its
+own placement if the map moves `N` or none of them moves. If they move and
+`N` stays, the key is refused; only a shadow's key, which also names what it
+found, keeps the spelling of an `N` outside the source path. An outer
+component goes where the next component found in it goes.
+
+Without a map no byte differs. Two keys are equal when the names and mapped
+qualifiers are: a change of the using-directives of `N` does not show in
+them (`crates/kiln_driver/tests/decl_identity_move/qualified.rs`,
+`qualified_closure.rs`, `qualifier_rows.rs`, `qualifier_grid.rs`).
 
 `entity_key(d)` follows using-shadows, a using-declaration with one target,
 and namespace aliases to their targets. A typedef or type alias denoting
@@ -19104,6 +19221,111 @@ identity or ambiguous destination returns a typed error. Missing
 identity evidence is `Unkeyable`. This correspondence compares recorded
 identities across parses. The client still checks the edited program's
 lookup and its other edit obligations.
+
+**Merging into an existing namespace (WP-6917).** When the selected
+namespace reaches an existing namespace, kiln checks each moving member
+as it would check a member selected alone ([namespace.def.general]).
+Members that stay are skipped. Template and function parameters are
+outside this check. A nested namespace merges recursively if its
+destination exists. Otherwise it moves as a whole.
+
+```cpp
+namespace acme { inline int there() { return 3; } }
+namespace legacy { inline int g() { return 4; } }
+int main() { return acme::there() + legacy::g() - 7; }
+```
+
+Measured in both declaration orders, moving `legacy` to `acme` gives
+`legacy::g()` the key of `acme::g()` in the edited unit. The keys of
+`acme::there()` and `main` match too. Replacing `there()` with another
+`g()` makes the move fail with `DestinationCollision`. Its `incoming` and
+`existing` fields identify the two functions.
+
+Kiln checks every name introduced by each moving declaration against
+qualified lookup in the destination. Local entries such as hidden friends
+and block-scope extern declarations with that namespace as their home also
+count. Declarations moving together from one scope already coexisted, so
+they do not compete with each other.
+
+- A function (including a friend), variable, binding, member of an anonymous
+  union, tag, alias, typedef, template or concept introduces its name.
+  A deduction guide follows its template and introduces no separate name.
+- An unscoped enumeration introduces its name, if any, and each enumerator
+  ([dcl.enum]). A scoped enumeration introduces only its name. Measured
+  beside `int A;`, both `enum E { A };` and `enum { B, A };` clash.
+- A using-declaration introduces every entity its shadows name
+  ([namespace.udecl]). A `using enum o::E;` introduces the enumerators,
+  leaving the name `E` free. With `enum class E { A };` in `o`, the move
+  succeeds beside `int E;` and clashes beside `int A;`.
+- A using-directive changes lookup and introduces no name here.
+
+Kiln compares each pair of introductions. The same entity can be named
+by several routes. When a using-declaration brings two functions and one
+already inhabits the destination, the other still competes with it. A
+function and a function template have distinct overload signatures.
+Two callables can coexist if their signatures under the move differ.
+In one scope a non-template class or enumeration tag can share its name
+with a callable or value, including through a using-declaration. For
+example, moving `struct S {};` beside `void S();` succeeds. A class
+template, alias or typedef does not get that rule.
+
+| Result | When kiln refuses |
+|---|---|
+| `DestinationCollision` with `Clash` | Two competing introductions inhabit the destination scope. Even two `extern int v;` declarations, two `struct S;` declarations or two `void f();` declarations would make distinct entities of the parse one. Rename or reconcile the entities first. |
+| `DestinationCollision` with `Redundant` | Two direct typedef-names for one canonical type, or two namespace aliases for one namespace. Drop the redundant declaration. |
+| `DestinationCollision` with `DifferentTargets` | A repeated using-declaration has no match for its set of entities, as described below. Check which overloads are visible at each declaration. |
+| `DestinationAmbiguous` | Lookup is ambiguous or an indirect introduction competes. The error identifies the incoming declaration, the scope and one declaration in the way. |
+
+A repeated using-declaration has the same name and projected declaration
+key as one already in the scope. Before comparing individual targets,
+kiln compares the sets of entities named at each point of declaration.
+An exact match with **any** such declaration suffices, including one a
+later lookup misses. If none matches, `existing` identifies the last
+declaration of that key. For example, two `using o::h;` around a new
+overload name different sets. A third one may repeat either set. With
+different qualifiers the keys can differ and the ordinary pair rules
+apply. Kiln also checks another scope where the move makes two keys
+equal, as in `namespace p { using acme::f; using legacy::f; }`.
+Declarations arriving together are not compared to each other.
+
+A member of an inline namespace, a member of an unnamed namespace and
+a name reached through a using-directive are indirect. For example,
+`void f(int);` can move beside an indirectly visible `void f(char);`.
+An indirect `void f(int);`, a variable beside a variable and a tag
+beside a function give `DestinationAmbiguous`. An entity in the arriving
+set already reached indirectly is the same lookup result. Of refusals
+for one ordinary arrival, a clash takes precedence over a redundancy,
+then ambiguity. Kiln checks arrivals in an inline namespace there only,
+without comparing them to the enclosing scope. It accepts a moving
+using-directive without checking names that directive makes visible.
+
+A namespace alias in the destination path gives a collision. A namespace
+found only through a directive or inline namespace gives ambiguity unless
+that very namespace lands there. Merging an inline namespace with a
+non-inline one gives `DestinationInlineMismatch`. If both contain an
+unnamed namespace kiln reports `Unkeyable` for the moving one.
+
+The client still checks lookup in the edited unit. Measured by comparing
+the projected keys with a separate parse of the edit, adding an overload
+of `acme::f` changes keys even outside the moving namespace. Examples
+include the template `template<class T> auto q(T t) -> decltype(acme::f(t));`
+and the partial specialization `P<T, decltype(acme::f(T()))>`. For
+`void h(decltype(acme::f(1))*);` with only `long f(long);` visible,
+adding `int f(int);` before the declaration changes the parameter from
+`long *` to `int *`.
+
+A repeated using-declaration does not guarantee an unchanged call.
+In `move-merge-lookup`, both namespaces import `o::h(long)`. After
+the merge an unqualified `h(1)` calls the destination's `h(int)` and
+the calling function reads different. A using-declaration elsewhere
+can also find a new set when a direct declaration hides a function
+previously visible through a directive. When a listed using-declaration
+lands where its target was visible through a directive, the measured
+candidate's `found_key` changes from the target to the arriving shadow
+while `decl_key` agrees, so compare entities by `decl_key`.
+
+See `crates/kiln_driver/tests/decl_identity_move/merge.rs` and the
+`move-merge` pairs in `tests/outcome/`.
 
 #### 18.12.10 Identity keys of rows (WP-5445, WP-5450)
 
@@ -19189,6 +19411,7 @@ class of an unnamed namespace is `UnnamedNamespace`):
 | `RenameCollision` | under `rename`, the declaration's namespace is under the destination prefix in this parse |
 | `InvalidRename` | the rule has an empty path or component, or a component holding `::` |
 | `Unsupported` | another declaration kind, type, template argument, value or expression form §18.12.9 lists as unkeyable, or a cyclic reference |
+| `UndecidedQualifier { ns, name }` | under `rename`, from neither path of `ns` the name reaches the same declarations as without it (§18.12.9, WP-6908) |
 
 A `REF_INEXACT` row keeps its key: only its range is inexact (§18.2.1). A
 `REF_WOULD_BE_DEPENDENT` row has the key of the definition-time binding; a

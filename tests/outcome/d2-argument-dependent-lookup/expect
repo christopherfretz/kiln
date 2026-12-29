@@ -1,0 +1,8 @@
+# `render<Pt>` calls `geo::show`, then `draw::show<Pt>`.
+move geo -> draw: Pt
+unit different
+different ui::render<geo::Pt>
+added draw::show<draw::Pt>
+unknown NotCovered(class) geo::Pt
+equal geo::show
+equal use

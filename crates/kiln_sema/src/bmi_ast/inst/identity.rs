@@ -31,9 +31,10 @@ use super::{
 mod cycle_tests;
 mod expressions;
 mod movement;
+mod qualifier;
 mod target;
 mod written;
-pub use movement::{DeclIdentityMove, DeclIdentityMoveError};
+pub use movement::{DeclIdentityMove, DeclIdentityMoveError, DestinationCollisionKind};
 pub use target::{IdentityTarget, NoIdentityTarget, decl_identity_target};
 
 const ENT_IDENTITY: u8 = b'I';
@@ -46,6 +47,8 @@ const TY_DECLTYPE: u8 = 17;
 const TY_DEPENDENT_NAME: u8 = 18;
 const TY_DEPENDENT_TEMPLATE: u8 = 19;
 const TY_PLACEHOLDER: u8 = 20;
+const NNS_NAMESPACE: u8 = 1;
+const NNS_ALIAS: u8 = 2;
 const ARG_EXPRESSION: u8 = b'E';
 const ARG_TEMPLATE_EXPANSION: u8 = b'X';
 /// Linkage tag for a non-`static`, non-`[[clang::internal_linkage]]` `const`
@@ -87,7 +90,7 @@ pub struct NamespaceRename<'a> {
 /// the key needs rather than the declaration asked about: a member of a
 /// local class is `Local`, a function taking a class of an unnamed
 /// namespace by value is `UnnamedNamespace`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, kiln_snap::Snap)]
 pub enum UnkeyableReason {
     /// A block-scope entity or a function parameter, or a member of a
     /// local class ([basic.scope.block]).
@@ -122,6 +125,15 @@ pub enum UnkeyableReason {
     /// expression form the encoder does not key (spec/ast.md §18.12.9
     /// lists them), or a cyclic reference.
     Unsupported,
+    /// Under a namespace map only: the name reaches the same declarations
+    /// from neither path of the namespace its qualifier names, its own or the
+    /// mapped one (spec/ast.md §18.12.9, WP-6908).
+    UndecidedQualifier {
+        /// The namespace the qualifier names.
+        ns: DeclId,
+        /// The name looked up in it.
+        name: DeclName,
+    },
 }
 
 /// Active recursion node on the explicit work stack, guarding against cyclic
@@ -155,7 +167,11 @@ pub(super) enum Work {
     Expr(ExprId),
     OptExpr(Option<ExprId>),
     Nns(NnsId),
-    UsingScope(NnsId),
+    /// The written qualifier of using-declaration or using-shadow `of`.
+    UsingScope {
+        nns: NnsId,
+        of: DeclId,
+    },
     Head(TemplateParamListId),
     TemplateName(TemplateNameId),
     WrittenName(DeclId),
@@ -202,6 +218,10 @@ pub(super) struct IdentityCx<'a> {
     pub(super) ast: &'a Ast,
     rename: Option<NamespaceRename<'a>>,
     movement: Option<&'a DeclIdentityMove<'a>>,
+    /// The selection of `rename`: the namespace at its source path.
+    renamed: Option<FxHashSet<DeclId>>,
+    /// Answers for qualifiers under `rename`; a plan keeps its own.
+    placed: FxHashMap<qualifier::PlacedKey, qualifier::Placed>,
     /// The entity whose placement prevents a signature comparison.
     unknown_placement: Option<DeclId>,
     /// Local requires-expression binders, from outermost to innermost.
@@ -265,11 +285,7 @@ pub fn decl_identity_key_or_reason(
     d: DeclId,
     rename: Option<NamespaceRename<'_>>,
 ) -> Result<Box<[u8]>, UnkeyableReason> {
-    let rename = rename.filter(|r| r.from != r.to);
-    if rename.is_some_and(|r| !valid_rename(r)) {
-        return Err(UnkeyableReason::InvalidRename);
-    }
-    encode(ast, d, rename, None)
+    encode_decl_mapped(ast, d, rename, None)
 }
 
 fn valid_rename(r: NamespaceRename<'_>) -> bool {
@@ -295,6 +311,45 @@ fn encode<'a>(
     Ok(cx.out.into_boxed_slice())
 }
 
+/// The identity of `d` under one name map, of either form: the bytes of
+/// [`decl_identity_key_or_reason`] or of [`DeclIdentityMove`]'s keys.
+pub(crate) fn encode_decl_mapped<'a>(
+    ast: &'a Ast,
+    d: DeclId,
+    rename: Option<NamespaceRename<'a>>,
+    movement: Option<&'a DeclIdentityMove<'a>>,
+) -> Result<Box<[u8]>, UnkeyableReason> {
+    let rename = checked_rename(rename)?;
+    encode(ast, d, rename, movement)
+}
+
+/// The bytes a declaration identity holds for a parameter of type `q`,
+/// under the same maps as [`encode_decl_mapped`].
+pub(crate) fn encode_type_mapped<'a>(
+    ast: &'a Ast,
+    q: QualType,
+    rename: Option<NamespaceRename<'a>>,
+    movement: Option<&'a DeclIdentityMove<'a>>,
+) -> Result<Box<[u8]>, UnkeyableReason> {
+    let mut cx = IdentityCx::new(ast, checked_rename(rename)?, movement);
+    cx.work.push(Work::Ty(q));
+    if cx.run().is_none() {
+        return Err(cx.why.unwrap_or(UnkeyableReason::Unsupported));
+    }
+    Ok(cx.out.into_boxed_slice())
+}
+
+/// `rename` when it changes something, or the refusal of an invalid one.
+fn checked_rename(
+    rename: Option<NamespaceRename<'_>>,
+) -> Result<Option<NamespaceRename<'_>>, UnkeyableReason> {
+    let rename = rename.filter(|r| r.from != r.to);
+    if rename.is_some_and(|r| !valid_rename(r)) {
+        return Err(UnkeyableReason::InvalidRename);
+    }
+    Ok(rename)
+}
+
 fn encode_overload_signature<'a>(
     ast: &'a Ast,
     d: DeclId,
@@ -312,8 +367,12 @@ fn encode_overload_signature<'a>(
     }
     cx.work.push(Work::FnSig { pattern, templated: template.is_some(), overload_only: true });
     cx.reverse_from(mark);
-    cx.run().ok_or_else(|| {
-        cx.unknown_placement.map_or(unavailable, DeclIdentityMoveError::Unkeyable)
+    cx.run().ok_or(match (cx.unknown_placement, cx.why) {
+        (Some(d), _) => DeclIdentityMoveError::Unkeyable(d),
+        (None, Some(UnkeyableReason::UndecidedQualifier { ns, name })) => {
+            DeclIdentityMoveError::UndecidedQualifier { ns, name }
+        }
+        (None, _) => unavailable,
     })?;
     Ok(cx.out.into_boxed_slice())
 }
@@ -335,6 +394,8 @@ impl<'a> IdentityCx<'a> {
             ast,
             rename,
             movement,
+            renamed: None,
+            placed: FxHashMap::default(),
             unknown_placement: None,
             requirements: Vec::new(),
             out: Vec::new(),
@@ -418,7 +479,7 @@ impl<'a> IdentityCx<'a> {
                             }
                         }
                         Work::Nns(nns) => self.step_nns(nns)?,
-                        Work::UsingScope(nns) => self.step_using_scope(nns)?,
+                        Work::UsingScope { nns, of } => self.step_using_scope(nns, of)?,
                         Work::Head(head) => self.step_head(head)?,
                         Work::TemplateName(name) => self.step_template_name(name)?,
                         Work::WrittenName(d) => self.step_written_name(d)?,
@@ -624,7 +685,7 @@ impl<'a> IdentityCx<'a> {
             return Some(());
         }
         if kind == DeclKind::Using {
-            self.work.push(Work::UsingScope(ast.using_qualifier(d)?));
+            self.work.push(Work::UsingScope { nns: ast.using_qualifier(d)?, of: d });
             return Some(());
         }
         if linkage == LanguageLinkage::C {
@@ -717,7 +778,9 @@ impl<'a> IdentityCx<'a> {
         let mark = self.work.len();
         self.work.push(Work::Ent { d: parent, moved });
         match using_kind {
-            DeclKind::Using => self.work.push(Work::UsingScope(ast.using_qualifier(using)?)),
+            DeclKind::Using => {
+                self.work.push(Work::UsingScope { nns: ast.using_qualifier(using)?, of: d });
+            }
             DeclKind::UsingEnum => {}
             _ => return None,
         }
@@ -731,7 +794,7 @@ impl<'a> IdentityCx<'a> {
         Some(())
     }
 
-    fn step_using_scope(&mut self, nns: NnsId) -> Option<()> {
+    fn step_using_scope(&mut self, nns: NnsId, of: DeclId) -> Option<()> {
         let ast = self.ast;
         // Keep lookup through alias and non-enclosing namespace
         // components. An ordinary namespace ancestor is already in
@@ -739,24 +802,29 @@ impl<'a> IdentityCx<'a> {
         let mut extra = Vec::new();
         let mut seen = FxHashSet::default();
         let mut inner = nns;
+        let last = self.using_qualifier_part(nns, of)?;
+        let mut outer = last;
         seen.insert(inner);
         while let Some(prefix) = ast.types.nns_prefix(inner) {
             if !seen.insert(prefix) {
                 return None;
             }
-            match ast.types.nns_view(prefix) {
-                Nns::Global => {}
-                Nns::Namespace { ns, .. }
-                    if self.identity_nns_parent(inner) == Some(ast.first(ns)) => {}
-                _ => extra.push(prefix),
+            let written = match ast.types.nns_view(prefix) {
+                Nns::Global => false,
+                Nns::Namespace { ns, .. } => self.identity_nns_parent(inner) != Some(ast.first(ns)),
+                _ => true,
+            };
+            outer = self.outer_qualifier_part(prefix, inner, outer, written)?;
+            if written {
+                extra.push((prefix, outer));
             }
             inner = prefix;
         }
         let mark = self.work.len();
-        self.work.push(Work::Nns(nns));
+        self.push_qualifier_part(nns, last);
         self.work.push(Work::U32(u32::try_from(extra.len()).ok()?));
-        for part in extra.into_iter().rev() {
-            self.work.push(Work::Nns(part));
+        for (part, moved) in extra.into_iter().rev() {
+            self.push_qualifier_part(part, moved);
         }
         self.reverse_from(mark);
         Some(())
@@ -782,11 +850,11 @@ impl<'a> IdentityCx<'a> {
         match self.ast.types.nns_view(nns) {
             Nns::Global => self.out.push(0),
             Nns::Namespace { ns, .. } => {
-                self.out.push(1);
+                self.out.push(NNS_NAMESPACE);
                 self.work.push(Work::Ent { d: ns, moved: None });
             }
             Nns::NamespaceAlias { alias, ns, .. } => {
-                self.out.push(2);
+                self.out.push(NNS_ALIAS);
                 self.work.push(Work::Ent { d: alias, moved: None });
                 self.work.push(Work::Ent { d: ns, moved: None });
             }
@@ -1046,13 +1114,12 @@ impl<'a> IdentityCx<'a> {
                 },
             );
         };
-        let (prefix, suffix) = match (self.rename, self.movement, moved) {
-            (_, Some(movement), Some(true)) => {
-                let rename = movement.rename;
-                (rename.to, path.strip_prefix(rename.from)?)
-            }
-            (Some(r), _, _) if path.starts_with(r.from) => (r.to, &path[r.from.len()..]),
-            (Some(r), _, _) if path.starts_with(r.to) => {
+        let map = self.movement.map(|m| m.rename).or(self.rename);
+        let (prefix, suffix) = match (self.rename, map, moved) {
+            (_, Some(r), Some(true)) => (r.to, path.strip_prefix(r.from)?),
+            // Under a rename only a qualifier comes with its placement.
+            (Some(r), _, None) if path.starts_with(r.from) => (r.to, &path[r.from.len()..]),
+            (Some(r), _, None) if path.starts_with(r.to) => {
                 return self.fail(UnkeyableReason::RenameCollision);
             }
             _ => (&[][..], path.as_slice()),

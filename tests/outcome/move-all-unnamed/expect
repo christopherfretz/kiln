@@ -1,0 +1,6 @@
+move old -> app
+stay Keep
+unit unknown
+unknown Unkeyable(UnnamedNamespace) app::(anonymous namespace)::h()
+unknown Unkeyable(UnnamedNamespace) old::(anonymous namespace)::h()
+unknown RefersToUnkeyable(UnnamedNamespace) old::f()

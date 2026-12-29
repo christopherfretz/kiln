@@ -1,0 +1,5 @@
+move legacy -> acme
+unit equal
+equal legacy::g()
+equal acme::there()
+equal main

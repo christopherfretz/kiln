@@ -1,0 +1,8 @@
+# The unqualified `Scalar` in the moved text names another type.
+move units -> calc: read
+unit different
+different units::read<Reading>
+different use
+removed Reading::operator int() const
+added Reading::operator double() const
+unknown NotCovered(class) Reading
