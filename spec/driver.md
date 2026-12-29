@@ -3450,6 +3450,85 @@ lookup on the edited program `P'`:
   `crates/kiln_driver/tests/exact_path_wrap_diff.rs`,
   `crates/kiln_driver/tests/exact_path_matrix.rs`.
 
+### Spelling query
+
+A tooling client can ask which namespace prefixes would let a written name
+find a declaration in the parsed unit. The query runs in the callback of
+`run_front_end`. Its types are exported from `kiln_driver::spelling` and
+from `kiln_driver`.
+
+`SpellingSession::new(fe)` needs a complete C++ unit with `written_refs`,
+`written_ref_marks`, `ns_layout`, `decl_extents` and `pp_record` enabled.
+A missing table, a declined layout, a cut-short unit or module imports
+give `UnitNotUsable`. Ordinary errors are allowed. In that case every
+list carries `unit_has_errors`. Recovery can leave gaps in the tables.
+
+`denotable(name)` lists the entries for a `DeclName` in namespace and
+class lookup tables, ordered by declaration id. Each `Denoted` gives
+the first declaration through any using-shadow (`entity`), the actual
+entry (`found`), its `context`, and the flags `in_class` and `adl_only`.
+The index includes namespace aliases, internal linkage and unnamed
+namespaces. It does not require an identity key.
+
+`spellings_at(&Site { range, role }, wanted)` takes the terminal token
+range of a written-reference row and an optional role to distinguish
+rows. The wanted declaration belongs to this parse. Redeclarations and
+using-shadows can name the same entity. In `a::I::size`, with `I` a
+class, ask at `I`. A query at `size` gives `NotLeader` with the range of
+`I`. A namespace can be terminal in a using-directive or namespace alias.
+
+The result is a nonempty `SpellingList` or a `SpellingRefusal` with a
+stable `word()`. The site facts identify the row, role, plain name or
+call, original rootedness and component count, calibration and macro
+argument status. The candidate's `text` replaces all `replaced` namespace
+components and any leading `::` with the indicated `rooted` flag and
+`components`, leaving the terminal untouched.
+
+1. Generate the bare name, suffixes of the enclosing namespace path and
+   the full path rooted with `::`. Omit unnamed namespaces. Try paths
+   with inline namespaces omitted and with them written. Order by length
+   counting the root as one, preferring omission on ties. Remove duplicates.
+   If the written spelling is absent, try it first. This retains a written
+   alias without introducing one. Mark the original with `as_written`.
+2. Replay lookup at the written position in the unmodified unit.
+   Expressions, types, templates and concepts use ordinary lookup, bases
+   use type lookup, qualifier leaders use nested lookup, and namespace
+   nominations use namespace lookup. Unscoped enumerators can be found
+   where their enum is declared. A function or function template needs
+   membership in the set, including the primary for a specialization.
+   Other names need the one entity of the appropriate kind.
+3. Calibrate against the row's own entity, independently of the wanted
+   declaration. Agreement gives `Agrees`. A mismatch gives
+   `Undecided/ReplayDisagrees`. An unanswerable replay gives `Blocked`.
+   A row flagged unresolved gets `Skipped(Unresolved)` even if lookup
+   finds a nonempty set. A row selected by argument-dependent lookup alone
+   gets `Skipped(FoundByAdl)`. Neither skip nor a block discards candidates.
+4. Keep each `Binds` result and each `Undecided(LocalScope | View)` in
+   order. Drop misses, other entities and ambiguities. The query records
+   direct lookup, a using-declaration or a using-directive in `via`.
+   An undecided entry uses `Direct` as a placeholder. Functions and calls
+   give `LookupSetOnly`, leaving overload selection to a confirming parse.
+   Other names give `Entity`. A call changing from bare to qualified gets
+   `adl: Ends`, the converse gets `Starts`, and all others get `Same`.
+   This flag describes syntax. `several_scopes` is `NotComputed`.
+5. When rootedness changes, check the preceding token. A leading `::`
+   after a type identifier can join it into the qualifier. Such a candidate
+   remains listed with `glues: Yes`. Missing boundary evidence gives
+   `NotChecked`. A macro argument uses its expansion position, sets
+   `in_macro_argument` and always reports `NotChecked`. Only this landing
+   is queried. A replacement-list name gives `MacroBody`.
+
+Member access, special names such as constructors, operator expressions
+without a written function name and dependent lookups have specific
+refusals. `Later` names a deferred case such as a class member, a
+using-declaration, a declarator, a friend, a base initializer or a closed
+qualified dependent call. None of the supported sites defers selection
+to instantiation. If lookup disproves every spelling, the query reports
+a specific cause where known, such as `DeclaredLater`, `HiddenInOwnScope`
+or `Ambiguous`. Otherwise `NoCandidate` carries the disproofs.
+`crates/kiln_driver/tests/spelling_query.rs` pins the report words and
+checks spellings by writing them back and parsing the result.
+
 ### Outcome entry (WP-6895)
 
 `kiln_driver::outcome` (`crates/kiln_driver/src/outcome.rs`) gives the
