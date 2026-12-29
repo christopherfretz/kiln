@@ -180,6 +180,47 @@ fn spellings(form: &str) -> [String; 3] {
     ["in", "@::in", "::@::in"].map(|q| form.replace('%', q))
 }
 
+/// Every form and route, in the namespace that moves.
+pub(super) fn programs() -> Vec<String> {
+    let forms = FORMS.iter().chain(UNQUALIFIED).flat_map(|f| spellings(f.1));
+    let routes =
+        ROUTES.iter().map(|(_, route, form)| format!("{route} {}", form.replace('%', "@::")));
+    forms.chain(routes).map(|text| unit("legacy", &text)).collect()
+}
+
+/// `acme::in` has a `k` already, so a signature that names `in::k` would
+/// find two there. The other forms name one template: a second one of its
+/// name is an error, and the key is that of the entity.
+#[test]
+fn every_form_refuses_a_set_that_the_destination_adds_to() {
+    let dir = scratch("wp6908-forms-held");
+    let path = dir.join("unit.cpp");
+    for ((name, form), compat) in FORMS.iter().flat_map(|f| LEVELS.map(|c| (f, c))) {
+        let there = "namespace acme { namespace in { template <class T> int k(T *); } }\n";
+        let text = format!("{there}{}", unit("legacy", &form.replace('%', "in")));
+        let refused = form.contains("%::k");
+        let bare = parse(&path, &text, compat, |fe| {
+            let f = subject(fe.ast, lookup(fe.ast, fe.ast.tu, "legacy"));
+            decl_identity_key_or_reason(fe.ast, fe.sm, f, Some(RENAME))
+        });
+        if refused {
+            assert!(matches!(bare, Err(UnkeyableReason::UndecidedQualifier { .. })), "{name}");
+        }
+        // Merging does not take the body of a requires-expression that
+        // belongs to the namespace, whatever it names: there is no plan.
+        if form.contains(") requires requires") {
+            continue;
+        }
+        let key = moved_key(&path, &text, compat, RENAME, everything(Plan::Namespace));
+        if refused {
+            let undecided = matches!(key, Err(DeclIdentityMoveError::UndecidedQualifier { .. }));
+            assert!(undecided, "{name} {key:?}");
+        } else {
+            assert_eq!(key.ok(), bare.ok(), "{name}");
+        }
+    }
+}
+
 #[test]
 fn a_qualified_name_moves_with_what_it_finds() {
     let dir = scratch("wp6908-forms");
@@ -201,8 +242,8 @@ fn a_qualified_name_moves_with_what_it_finds() {
     }
 }
 
-/// A plan that lists declarations does not say what becomes of the inline
-/// namespace or of the using-declaration on the way.
+/// A plan that lists declarations takes the using-declaration on the way
+/// along, but does not say what becomes of the inline namespace.
 #[test]
 fn a_route_moves_with_the_namespace_that_holds_it() {
     let dir = scratch("wp6908-routes");
@@ -217,12 +258,12 @@ fn a_route_moves_with_the_namespace_that_holds_it() {
             let whole = moved_key(&path, &before, compat, rename, everything(Plan::Namespace));
             assert_eq!(whole, new, "{name} {compat} {from}");
             let listed = moved_key(&path, &before, compat, rename, everything(Plan::Listed));
-            if *name == "alias" {
-                assert_eq!(listed, new, "{compat} {from}");
-            } else {
+            if *name == "inline namespace" {
                 let undecided =
                     matches!(listed, Err(DeclIdentityMoveError::UndecidedQualifier { .. }));
                 assert!(undecided, "{name} {compat} {from}: {listed:?}");
+            } else {
+                assert_eq!(listed, new, "{compat} {from}");
             }
         }
     }

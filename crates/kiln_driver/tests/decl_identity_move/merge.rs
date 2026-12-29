@@ -9,6 +9,7 @@ use super::{
 };
 use kiln_ast::decl::DeclKind;
 use kiln_ast::dump::AstNames;
+use kiln_ast::names::DeclName;
 use kiln_driver::DestinationCollisionKind::{OneEntity, SpecializationMayRebind};
 use kiln_driver::MergedEntity;
 use kiln_driver::front_end::FrontEnd;
@@ -627,9 +628,9 @@ namespace acme { int f(long); int f(int); int f(unsigned char); }
     });
 }
 
-/// [temp.over.link] A signature holds the overloads that its qualified name
-/// finds. A merge can add one, and the key says so. A using-declaration's
-/// key is its route.
+/// [temp.over.link] A name that finds one function is keyed by it. A merge
+/// that adds an overload leaves the name unresolved, keyed by its qualifier
+/// alone: another key. A using-declaration's key is its route.
 #[test]
 fn a_signature_that_finds_the_merged_set_changes_its_key() {
     let before = "
@@ -652,6 +653,64 @@ template <class T> auto q(T t) -> decltype(acme::f(t));
         let q = "FunctionTemplate q";
         assert!(moved[q][0].is_some() && after[q][0].is_some());
         assert_ne!(moved[q], after[q]);
+    }
+}
+
+/// The same with two overloads there: the name is unresolved before and
+/// after, so the key would not tell the merged set. It has none.
+#[test]
+fn an_unresolved_name_that_finds_the_merged_set_has_no_key() {
+    let before = "
+namespace acme { int f(char); int f(long); }
+namespace legacy { int f(int); }
+template <class T> auto q(T t) -> decltype(acme::f(t));
+";
+    let dir = scratch("move-merge-unresolved");
+    let path = dir.join("test.cpp");
+    for compat in [22, 19] {
+        let old = parse(&path, before, compat, |fe| {
+            let acme = namespace(fe, "acme");
+            let q = named(fe, "q", |k| k == DeclKind::FunctionTemplate);
+            let ns = [namespace(fe, "legacy")];
+            let plan = DeclIdentityMove::new(fe.ast, fe.sm, RENAME, &ns, &[]).unwrap();
+            let name = DeclName::ident(fe.ast.symbols().get("f").unwrap());
+            assert_eq!(plan.declaration_key(q), Err(Error::UndecidedQualifier { ns: acme, name }));
+            keys(fe, None)
+        });
+        let after = before.replace("legacy", "acme");
+        let after = parse(&path, &after, compat, |fe| keys(fe, None));
+        assert_eq!(old["FunctionTemplate q"], after["FunctionTemplate q"]);
+    }
+}
+
+/// A using-declaration whose set the plan splits has no key. It repeats no
+/// other of its scope, and the plan stands.
+#[test]
+fn a_split_using_declaration_repeats_no_other() {
+    let text = "
+namespace o { int k(char); }
+namespace legacy { int k(int); int k(long); }
+namespace p { using legacy::k; using o::k; }
+";
+    let dir = scratch("move-merge-split-using");
+    let path = dir.join("test.cpp");
+    for compat in [22, 19] {
+        parse(&path, text, compat, |fe| {
+            let legacy = namespace(fe, "legacy");
+            let stay = named(fe, "legacy::k(long)", |k| k == DeclKind::Function);
+            assert_eq!(answer(fe, &[legacy], &[stay]), "accepted");
+            let plan = DeclIdentityMove::with_stays(fe.ast, fe.sm, RENAME, &[legacy], &[stay], &[])
+                .unwrap();
+            let mut usings =
+                fe.ast.decls.ids().filter(|&d| fe.ast.decls.get(d).kind() == DeclKind::Using);
+            let name = DeclName::ident(fe.ast.symbols().get("k").unwrap());
+            assert_eq!(
+                plan.declaration_key(usings.next().unwrap()),
+                Err(Error::UndecidedQualifier { ns: legacy, name })
+            );
+            let other = usings.next().unwrap();
+            assert_eq!(plan.declaration_key(other), Ok(plain(fe, other)));
+        });
     }
 }
 

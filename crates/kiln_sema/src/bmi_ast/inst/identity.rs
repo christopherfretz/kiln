@@ -130,9 +130,9 @@ pub enum UnkeyableReason {
     /// expression form the encoder does not key (spec/ast.md §18.12.9
     /// lists them), or a cyclic reference.
     Unsupported,
-    /// Under a namespace map only: `ns::name` finds declarations the map
-    /// does not place in one namespace, so it decides neither the mapped nor
-    /// the original path for the qualifier (spec/ast.md §18.12.9, WP-6908).
+    /// Under a namespace map only: the name reaches the same declarations
+    /// from neither path of the namespace its qualifier names, its own or the
+    /// mapped one (spec/ast.md §18.12.9, WP-6908).
     UndecidedQualifier {
         /// The namespace the qualifier names.
         ns: DeclId,
@@ -225,6 +225,10 @@ pub(super) struct IdentityCx<'a> {
     unit_scope: Option<&'a crate::outcome::Ordinals>,
     rename: Option<NamespaceRename<'a>>,
     movement: Option<&'a DeclIdentityMove<'a>>,
+    /// The selection of `rename`: the namespace at its source path.
+    renamed: Option<FxHashSet<DeclId>>,
+    /// Answers for qualifiers under `rename`; a plan keeps its own.
+    placed: FxHashMap<qualifier::PlacedKey, qualifier::Placed>,
     /// The entity whose placement prevents a signature comparison.
     unknown_placement: Option<DeclId>,
     /// Local requires-expression binders, from outermost to innermost.
@@ -392,6 +396,8 @@ impl<'a> IdentityCx<'a> {
             unit_scope: None,
             rename,
             movement,
+            renamed: None,
+            placed: FxHashMap::default(),
             unknown_placement: None,
             requirements: Vec::new(),
             out: Vec::new(),
@@ -1120,13 +1126,12 @@ impl<'a> IdentityCx<'a> {
                 },
             );
         };
-        let (prefix, suffix) = match (self.rename, self.movement, moved) {
-            (_, Some(movement), Some(true)) => {
-                let rename = movement.rename;
-                (rename.to, path.strip_prefix(rename.from)?)
-            }
-            (Some(r), _, _) if path.starts_with(r.from) => (r.to, &path[r.from.len()..]),
-            (Some(r), _, _) if path.starts_with(r.to) => {
+        let map = self.movement.map(|m| m.rename).or(self.rename);
+        let (prefix, suffix) = match (self.rename, map, moved) {
+            (_, Some(r), Some(true)) => (r.to, path.strip_prefix(r.from)?),
+            // Under a rename only a qualifier comes with its placement.
+            (Some(r), _, None) if path.starts_with(r.from) => (r.to, &path[r.from.len()..]),
+            (Some(r), _, None) if path.starts_with(r.to) => {
                 return self.fail(UnkeyableReason::RenameCollision);
             }
             _ => (&[][..], path.as_slice()),

@@ -1,6 +1,7 @@
 //! Selective namespace placement for cross-parse declaration identities.
 
 use std::fmt;
+use std::sync::Mutex;
 
 use kiln_ast::decl::{DeclFlags, DeclKind, Defaulted, FriendKind, PayloadClass, TagKind};
 use kiln_ast::linkage::{LanguageLinkage, Linkage};
@@ -12,9 +13,11 @@ use kiln_source::SourceManager;
 use kiln_source::fx::{FxHashMap, FxHashSet};
 
 use super::super::MAX_DEPTH;
+use super::qualifier::{Placed, PlacedKey};
 use super::{
     IdentityTarget, NamespaceRename, UnkeyableReason, decl_identity_target, encode,
-    encode_overload_signature, identity_parent, namespace_path, template_friend_owner, valid_rename,
+    encode_overload_signature, identity_parent, namespace_path, template_friend_owner,
+    valid_rename,
 };
 
 /// A block declaration can occupy an identity without introducing a
@@ -151,6 +154,8 @@ pub struct DeclIdentityMove<'a> {
     moved: FxHashSet<DeclId>,
     retained: FxHashSet<DeclId>,
     block_stays: FxHashSet<DeclId>,
+    /// Answers for the qualifiers of unresolved names. Only looked up.
+    pub(super) placed: Mutex<FxHashMap<PlacedKey, Placed>>,
 }
 
 impl fmt::Debug for DeclIdentityMove<'_> {
@@ -328,6 +333,7 @@ impl<'a> DeclIdentityMove<'a> {
             moved: sel.moved,
             retained: sel.retained,
             block_stays: FxHashSet::default(),
+            placed: Mutex::default(),
         };
         plan.place_block_externs()?;
         plan.validate_destinations()?;
@@ -1401,7 +1407,7 @@ fn canonical_selection(ast: &Ast, d: DeclId) -> DeclId {
     ast.decls.typedef_for_anon(key).map_or(key, |alias| ast.entity_key(alias))
 }
 
-fn is_moved_in(
+pub(super) fn is_moved_in(
     ast: &Ast,
     moved: &FxHashSet<DeclId>,
     retained: &FxHashSet<DeclId>,
