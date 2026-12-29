@@ -117,7 +117,7 @@ impl IdentityCx<'_> {
         let qualifier = ast.templates.expr_nns.get(expr).copied();
         self.work.push(Work::Byte(u8::from(qualifier.is_some())));
         if let Some(nns) = qualifier {
-            self.work.push(Work::Nns(ast.types.canonical_nns(nns)));
+            self.push_lookup_qualifier(expr, ast.types.canonical_nns(nns))?;
         }
         self.push_written_template_arguments(ast.templates.expr_targs.get(expr).copied());
         Some(())

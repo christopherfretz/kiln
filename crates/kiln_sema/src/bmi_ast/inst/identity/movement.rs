@@ -12,8 +12,8 @@ use kiln_source::fx::{FxHashMap, FxHashSet};
 
 use super::super::MAX_DEPTH;
 use super::{
-    IdentityTarget, NamespaceRename, decl_identity_target, encode, encode_overload_signature,
-    identity_parent, namespace_path, valid_rename,
+    IdentityTarget, NamespaceRename, UnkeyableReason, decl_identity_target, encode,
+    encode_overload_signature, identity_parent, namespace_path, valid_rename,
 };
 
 /// A block declaration can occupy an identity without introducing a
@@ -55,6 +55,26 @@ pub enum DeclIdentityMoveError {
     },
     /// The identity, or a competing destination declaration, cannot be encoded.
     Unkeyable(DeclId),
+    /// [`UnkeyableReason::UndecidedQualifier`]: the declarations a qualified
+    /// name finds do not all go where one edited qualifier would name them.
+    UndecidedQualifier {
+        /// The namespace the qualifier names.
+        ns: DeclId,
+        /// The name looked up in it.
+        name: DeclName,
+    },
+}
+
+impl DeclIdentityMoveError {
+    /// The error for declaration `d` without a key.
+    const fn unkeyable(d: DeclId, why: UnkeyableReason) -> Self {
+        match why {
+            UnkeyableReason::UndecidedQualifier { ns, name } => {
+                Self::UndecidedQualifier { ns, name }
+            }
+            _ => Self::Unkeyable(d),
+        }
+    }
 }
 
 /// A partial namespace correspondence prepared against a pre-edit parse.
@@ -367,7 +387,8 @@ impl<'a> DeclIdentityMove<'a> {
     ///
     /// # Errors
     ///
-    /// Returns `Unkeyable` when the target has insufficient identity evidence.
+    /// Returns `Unkeyable` when the target has insufficient identity evidence,
+    /// and `UndecidedQualifier` as [`Self::declaration_key`] does.
     pub fn entity_key(&self, d: DeclId) -> Result<Box<[u8]>, DeclIdentityMoveError> {
         let ast = self.ast;
         if d.index() as usize > ast.decls.len() {
@@ -389,9 +410,11 @@ impl<'a> DeclIdentityMove<'a> {
     ///
     /// # Errors
     ///
-    /// Returns `Unkeyable` when the declaration lacks identity evidence.
+    /// Returns `Unkeyable` when the declaration lacks identity evidence, and
+    /// `UndecidedQualifier` when the plan does not place a qualifier in it.
     pub fn declaration_key(&self, d: DeclId) -> Result<Box<[u8]>, DeclIdentityMoveError> {
-        encode(self.ast, d, None, Some(self)).map_err(|_| DeclIdentityMoveError::Unkeyable(d))
+        encode(self.ast, d, None, Some(self))
+            .map_err(|why| DeclIdentityMoveError::unkeyable(d, why))
     }
 
     /// Returns `None` if the placement walk cannot reach a decision.

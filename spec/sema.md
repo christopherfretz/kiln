@@ -16651,7 +16651,7 @@ header word that must hold an id and holds none is an `ErrorNode`.
 | `MapRejected(r)` | the key encoder refuses the map: it is malformed, or an entity with a row or named by one is in the rename's target already. Such an edit is a move that lists the declarations |
 | `NodePlaces` | the caller says that the output has the places of nodes (section 8d) |
 | `UnitHasErrors`, `UnitCutShort` | for the caller, which knows how the run ended |
-| `Unkeyable(r)` | the entity has no identity key |
+| `Unkeyable(r)` | the entity has no identity key; under a map also when the map does not place a qualifier in it (`UndecidedQualifier`, spec/ast.md §18.12.9) |
 | `RefersToUnkeyable(d, r)` | the row names `d`, which has none |
 | `DuplicateKey` | two entities of the unit have one row key |
 | `Reflection` | a reflection expression or value |

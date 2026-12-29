@@ -262,8 +262,9 @@ impl UnknownReason {
 }
 
 impl fmt::Display for UnknownReason {
-    /// Without the declaration of [`Self::RefersToUnkeyable`], which has
-    /// no meaning outside its parse.
+    /// Without the declarations and names of [`Self::RefersToUnkeyable`] and
+    /// [`UnkeyableReason::UndecidedQualifier`], which have no meaning outside
+    /// their parse.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::UnitHasErrors => f.write_str("UnitHasErrors"),
@@ -272,15 +273,33 @@ impl fmt::Display for UnknownReason {
             Self::CMode => f.write_str("CMode"),
             Self::ReservedNamespace => f.write_str("ReservedNamespace"),
             Self::NodePlaces => f.write_str("NodePlaces"),
-            Self::MapRejected(r) => write!(f, "MapRejected({r:?})"),
-            Self::Unkeyable(r) => write!(f, "Unkeyable({r:?})"),
-            Self::RefersToUnkeyable(_, r) => write!(f, "RefersToUnkeyable({r:?})"),
+            Self::MapRejected(r) => write!(f, "MapRejected({})", key_reason(r)),
+            Self::Unkeyable(r) => write!(f, "Unkeyable({})", key_reason(r)),
+            Self::RefersToUnkeyable(_, r) => write!(f, "RefersToUnkeyable({})", key_reason(r)),
             Self::DuplicateKey => f.write_str("DuplicateKey"),
             Self::Reflection => f.write_str("Reflection"),
             Self::ErrorNode => f.write_str("ErrorNode"),
             Self::SymbolNameString => f.write_str("SymbolNameString"),
             Self::NotCovered(k) => write!(f, "NotCovered({k})"),
         }
+    }
+}
+
+/// The name of `r`, without what it holds.
+const fn key_reason(r: &UnkeyableReason) -> &'static str {
+    match r {
+        UnkeyableReason::Local => "Local",
+        UnkeyableReason::InternalLinkage => "InternalLinkage",
+        UnkeyableReason::UnnamedNamespace => "UnnamedNamespace",
+        UnkeyableReason::UnnumberedLambda => "UnnumberedLambda",
+        UnkeyableReason::UnnamedClass => "UnnamedClass",
+        UnkeyableReason::TemplateParameter => "TemplateParameter",
+        UnkeyableReason::Splice => "Splice",
+        UnkeyableReason::OverBudget => "OverBudget",
+        UnkeyableReason::RenameCollision => "RenameCollision",
+        UnkeyableReason::InvalidRename => "InvalidRename",
+        UnkeyableReason::Unsupported => "Unsupported",
+        UnkeyableReason::UndecidedQualifier { ns: _, name: _ } => "UndecidedQualifier",
     }
 }
 

@@ -19089,6 +19089,38 @@ a key. Exhausting the placement walk's depth limit gives `Unkeyable`
 when encoding an entity or when preparation needs its placement.
 `entity_key` follows the introductions described below.
 
+**Namespace qualifiers under a map (WP-6908).** The key of an unresolved
+name (`in::k` in `decltype(in::k(t))`) holds the name and its qualifier,
+not the declarations found. Under a `DeclIdentityMove` or a
+`NamespaceRename` a qualifier that names namespace `N` is written where
+the declarations found in it go, wherever `N` itself goes:
+
+- Members of `N` and of its inline namespaces decide, a using-declaration
+  in `N` for what it introduces. [namespace.qual] searches the
+  using-directives of `N` only when it has no such member. All move: the
+  mapped path. All stay: the original path.
+- Declarations reached only by a using-directive leave `N` at its own
+  placement: the map moves `N`, or nothing found moves. A using-directive
+  is no entity of a map.
+- Otherwise the map does not decide, and the key is refused with
+  `UndecidedQualifier { ns, name }`, the namespace the qualifier names and
+  the name looked up: a set of which a part moves, a moving declaration
+  found by a using-directive of a staying `N`, a moving member of an
+  inline namespace when `N` lies above the source path, and a qualifier
+  without a recorded lookup (then `name` can be empty) when `N` stays below
+  the source path. `UnkeyableReason`,
+  `NoKeyReason` and `DeclIdentityMoveError` have this variant.
+  `DeclIdentityMove::new` reports it when the destination check needs the
+  signature.
+
+The qualifier of a using-declaration follows the same rule. The key of a
+using-shadow places it by what that shadow names, the key of the
+declaration by all it introduces. An outer component goes where the next
+component found in it goes. Without a map no byte differs. Two keys are
+equal when the names and mapped qualifiers are: a change of the
+using-directives of `N` does not show in them
+(`crates/kiln_driver/tests/decl_identity_move/qualified.rs`).
+
 `entity_key(d)` follows using-shadows, a using-declaration with one target,
 and namespace aliases to their targets. A typedef or type alias denoting
 a named class or enumeration also keys that target. An alias template
@@ -19228,6 +19260,7 @@ class of an unnamed namespace is `UnnamedNamespace`):
 | `RenameCollision` | under `rename`, the declaration's namespace is under the destination prefix in this parse |
 | `InvalidRename` | the rule has an empty path or component, or a component holding `::` |
 | `Unsupported` | another declaration kind, type, template argument, value or expression form §18.12.9 lists as unkeyable, or a cyclic reference |
+| `UndecidedQualifier { ns, name }` | under `rename`, the rule does not place the qualifier `ns::` of a name the key needs (§18.12.9, WP-6908) |
 
 A `REF_INEXACT` row keeps its key: only its range is inexact (§18.2.1). A
 `REF_WOULD_BE_DEPENDENT` row has the key of the definition-time binding; a

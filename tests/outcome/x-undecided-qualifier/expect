@@ -1,0 +1,10 @@
+# `in::k` names a function that moves and one that stays, so the map does not
+# say which path the qualifier has in the key of `legacy::f`. The entity has no
+# key before the edit and one after it: its row there has no partner.
+move legacy -> acme
+stay in::k(const char *)
+unit different
+unknown RefersToUnkeyable(UndecidedQualifier) g
+unknown Unkeyable(UndecidedQualifier) legacy::f<int>
+added acme::f<int>
+equal h
