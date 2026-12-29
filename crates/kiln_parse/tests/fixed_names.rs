@@ -97,7 +97,7 @@ fn every_role_has_the_expected_kind_of_target() {
             }
             ConversionFunction => assert_eq!(names, [RoleName::Conversion]),
             ConvertingCtor | ConditionalArm | SelectedCtor => {
-                assert_eq!(names, [RoleName::Constructor])
+                assert_eq!(names, [RoleName::Constructor]);
             }
             Destructor => assert_eq!(names, [RoleName::Destructor]),
             BuiltinConversion | DeclInit | LambdaCapture | DecltypeScope | ReturnInit
