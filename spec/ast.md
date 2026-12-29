@@ -28035,6 +28035,8 @@ does no lookup, and `DeclInit`, `LambdaCapture`, `DecltypeScope`,
 a direct target. A built-in fallback can select no declaration even
 when the table lists a name. The exhaustive match in
 `every_role_has_the_expected_kind_of_target` guards these categories.
+`exact_operator_set_of_each_role` checks each role's full operator set.
+For synthesized operators with no selection row see §18.15.7.
 `every_identifier_has_a_selected_declaration` checks the names against
 the selections in `token-less-range-for`, `token-less-struct-bind` and
 `token-less-coroutines` under `tests/conformance/written_refs`.
@@ -28293,14 +28295,66 @@ Besides `roles()` (§18.15.2), the query reads two tables.
   defined for this target. `kiln_ast::sve::builtin_names()` supplies
   the SVE and SME alias targets for both compatibility levels.
 
+**Lookups without a selection row.** A fixed lookup can occur without
+a token-less written-reference row. An iterating expansion statement
+([stmt.expand]) forms `begin + i` and `begin - begin` and can form
+`end - begin`. These operators can use member or non-member lookup,
+including ADL. Assignment traits and implicit special-member checks
+can look up a member `operator=`. These lookups have no selection row
+of their own. The query reports their spellings through `lookups()`.
+For example, in C++26 kiln accepts this unit.
+
+```cpp
+namespace n {
+  struct It { const int* p; };
+  constexpr It& operator++(It& i) { ++i.p; return i; }
+  constexpr bool operator!=(It a, It b) { return a.p != b.p; }
+  constexpr const int& operator*(It i) { return *i.p; }
+  constexpr It operator+(It i, long d) { return {i.p + d}; }
+  constexpr long operator-(It a, It b) { return a.p - b.p; }
+  inline constexpr int d[3] = {1, 2, 3};
+  struct R {};
+  constexpr It begin(R) { return {d}; }
+  constexpr It end(R) { return {d + 3}; }
+}
+constexpr int f() {
+  int s = 0;
+  template for (constexpr int x : n::R{}) s += x;
+  return s;
+}
+static_assert(f() == 6);
+struct A { A& operator=(int); };
+static_assert(__is_assignable(A&, int));
+```
+
+Removing either iterator arithmetic overload gives invalid operands
+at the expansion. Removing the assignment overload makes the last
+assertion fail. The written-reference dump of the accepted unit gives
+no token-less row for any of these three overloads.
+
+**Declaration names.** For example, code generation recognizes the
+replacement `handle_contract_violation` by its mangled name. The
+inventory includes `std`, `contracts` and `contract_violation` in its
+signature and the separate `invoke_default_contract_violation_handler`.
+Defining the virtual destructor of
+`::__cxxabiv1::__fundamental_type_info` out of line can cause emission
+of fundamental-type RTTI descriptors. Both name components have
+`SpecialDeclaration` entries. This class also covers fixed runtime
+symbols for which code generation checks for an existing declaration.
+
 The tests in `kiln_parse/tests/fixed_names.rs` check mode changes,
 overlapping classes and the names in `resource/predefines`.
-`literal_name_sites_are_accounted_for` scans direct literal interning
-and selected lookup helpers in sema, the Oven and code generation.
-Indirect arguments, declaration-name comparisons, contextual grammar
-and driver macro deltas require review by reading (audited at
-`48b428408f81`). When adding one, update the corresponding group in
-`fixed_names/lookups.rs`, `meanings.rs` or `predefines.txt` and add
+`literal_name_sites_are_accounted_for` scans direct literal interning,
+lookup and declaration-name helpers and selected spelling comparisons in
+sema, the Oven, code generation and the ABI crate. It checks the **source
+file and spelling** against `lookups()`, including calls split over lines.
+The test lists exceptions with their reasons. A spelling known only as a
+builtin or a role name does not account for a new site.
+Indirect arguments, mangled constants and comparisons beyond these
+patterns require review by reading (audited at `114f54b2201c`).
+Contextual grammar and driver macro deltas also require review
+(audited at `48b428408f81`). When adding a site, update the corresponding
+group in `fixed_names/lookups.rs`, `meanings.rs` or `predefines.txt` and add
 a query example. This is a spelling inventory. It does not decide
 whether a rename is safe, check reserved-identifier patterns, account
 for command-line or source macros, or infer meanings given solely by

@@ -155,7 +155,21 @@ fn classify_includes_all_reasons() {
         ("unordered", LookedUp(Lookup::Member)),
         ("promise_type", LookedUp(Lookup::Member)),
         ("__builtin_coro_frame", LookedUp(Lookup::Unqualified)),
+        ("+", LookedUp(Lookup::Unqualified)),
+        ("-", LookedUp(Lookup::Unqualified)),
+        ("+", LookedUp(Lookup::Member)),
+        ("-", LookedUp(Lookup::Member)),
+        ("=", LookedUp(Lookup::Member)),
         ("main", SpecialDeclaration),
+        ("handle_contract_violation", SpecialDeclaration),
+        ("contracts", SpecialDeclaration),
+        ("contract_violation", SpecialDeclaration),
+        ("invoke_default_contract_violation_handler", SpecialDeclaration),
+        ("__cxxabiv1", SpecialDeclaration),
+        ("__fundamental_type_info", SpecialDeclaration),
+        ("basic_istream", SpecialDeclaration),
+        ("basic_ostream", SpecialDeclaration),
+        ("basic_iostream", SpecialDeclaration),
         ("is_trivially_copyable_v", SpecialDeclaration),
         ("__ARM_FEATURE_SME2p1", PredefinedMacro),
         ("__ARM_ACLE_VERSION", PredefinedMacro),
@@ -247,60 +261,204 @@ fn resource_macros_are_covered() {
 }
 
 #[test]
+fn exact_operator_set_of_each_role() {
+    use std::collections::BTreeSet;
+    for (role, names) in roles() {
+        let expected: &[&str] = match role {
+            Role::RangeNe => &["!=", "=="],
+            Role::RangeInc => &["++"],
+            Role::RangeDeref => &["*"],
+            Role::OperatorNew => &["new", "new[]"],
+            Role::OperatorDelete => &["delete", "delete[]"],
+            Role::OperatorCoAwait => &["co_await"],
+            Role::DefaultedCmpMember => &["==", "!=", "<=>", "<", "<=", ">", ">="],
+            Role::TypeQuery => &["*", "==", "<", "<=", ">", ">=", "<=>"],
+            _ => &[],
+        };
+        let actual: BTreeSet<_> = names
+            .iter()
+            .filter_map(|n| if let RoleName::Operator(op) = n { Some(op.spelling()) } else { None })
+            .collect();
+        assert_eq!(actual, expected.iter().copied().collect(), "{role:?}");
+    }
+}
+
+/// Direct literal arguments of a name helper. Use the innermost open
+/// parenthesis so a nested AST accessor in an earlier argument is harmless.
+fn name_call(prefix: &str) -> bool {
+    let mut depth = 0;
+    for (i, b) in prefix.bytes().enumerate().rev() {
+        match b {
+            b')' => depth += 1,
+            b'(' if depth == 0 => {
+                let callee = prefix[..i]
+                    .rsplit(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+                    .next()
+                    .unwrap();
+                return matches!(
+                    callee,
+                    "intern"
+                        | "get"
+                        | "std_lookup"
+                        | "std_class_template"
+                        | "std_ranges_alias"
+                        | "std_trait"
+                        | "std_trait_ty"
+                        | "std_coro_template"
+                        | "coro_builtin_call"
+                        | "library_trait_type"
+                        | "library_trait_value"
+                        | "LibBool"
+                        | "LibType"
+                        | "LibSize"
+                        | "LibIndexed"
+                        | "is_named"
+                        | "decl_named"
+                        | "in_std"
+                        | "is_std_named"
+                        | "is_std_function"
+                        | "is_std_enum"
+                        | "is_std_record"
+                        | "is_std_char_spec"
+                        | "get_function"
+                        | "get_global"
+                        | "rt_fn"
+                );
+            }
+            b'(' => depth -= 1,
+            b';' | b'{' | b'}' => break,
+            _ => {}
+        }
+    }
+    false
+}
+
+/// Comparisons of the spelling of a declaration or symbol, including
+/// alternatives in a matches! pattern. Other comparisons (attributes,
+/// target switches, diagnostics) are outside this table.
+fn name_comparison(prefix: &str) -> bool {
+    let expr = prefix.rsplit([';', '{', '}']).next().unwrap();
+    let compared = expr.strip_suffix("Some(").unwrap_or(expr);
+    let comparison = compared.ends_with("==")
+        || compared.ends_with("!=")
+        || (expr.contains("matches!(") && (expr.ends_with(',') || expr.ends_with('|')));
+    comparison
+        && [
+            "decl_name(",
+            "sym_str(",
+            ".as_str(",
+            ".as_ident(",
+            ".name()",
+            ".name,",
+            "matches!(name,",
+            "spelled==",
+            "name==",
+            "name!=",
+        ]
+        .iter()
+        .any(|form| expr.contains(form))
+}
+
+/// Each exemption pins both the site and spelling. None looks up a
+/// declaration of the supplied name.
+fn non_lookup(site: &str, name: &str) -> bool {
+    matches!(
+        (site, name),
+        // Names assigned to a compiler-created thunk and temporaries.
+        ("kiln_sema/src/lambda/mod.rs", "__invoke")
+        | ("kiln_sema/src/class/compare/synth.rs", "cmp")
+        // The second spelling is a verifier-only fault injection.
+        | ("kiln_sema/src/expansion.rs", "__u" | "held_verify_kept")
+        | ("kiln_sema/src/range_for.rs", "__range")
+        // Synthetic declarator token and compiler-provided typedef.
+        // The second spelling is an attribute vendor.
+        | ("kiln_sema/src/decl.rs", "operator" | "gnu")
+        | ("kiln_sema/src/builtins.rs", "__builtin_va_list")
+        // Reconstructs the recorded candidate route for a role.
+        | ("kiln_sema/src/written_refs_tokenless.rs", "begin" | "end" | "get" | "address")
+        // Target feature map, not a symbol interner.
+        | ("kiln_codegen/src/module.rs", "sve")
+        // The fmv switch and dispatch on already identified x86 builtins.
+        | ("kiln_codegen/src/target_features.rs",
+            "fmv" | "__builtin_ia32_cmpps" | "__builtin_ia32_cmppd" |
+            "__builtin_ia32_cmpss" | "__builtin_ia32_cmpsd")
+        // Preprocessor directive names used to delimit skipped regions.
+        | ("kiln_codegen/src/coverage/skipped.rs", "import" | "include" | "include_next")
+        // The ARM builtin has already been selected. These are suffixes.
+        | ("kiln_sema/src/arm_builtins.rs",
+            "rsr" | "rsr128" | "rsr64" | "rsrp" | "wsr" | "wsr128" | "wsr64" | "wsrp")
+        // Answers __has_builtin, without looking up a declaration.
+        | ("kiln_sema/src/templ/builtins/table.rs",
+            "__builtin_clear_padding" | "__builtin_is_corresponding_member" |
+            "__builtin_is_pointer_interconvertible_with_class" | "__builtin_is_string_literal" |
+            "__builtin_is_structural" | "__builtin_observable_checkpoint" | "__builtin_start_lifetime")
+        // Register constraints and clobbers.
+        | ("kiln_abi/src/asm.rs", "sp" | "rsp" | "rbp" | "esp" | "ebp" | "x0" | "w0" | "cc" | "memory" | "unwind")
+        // Attribute spellings, vendors and sanitizer arguments.
+        | ("kiln_sema/src/attr_index.rs", "format_arg" | "format_matches" | "ownership_returns" | "pointer_with_type_tag" | "swift_async")
+        | ("kiln_sema/src/attr_triage.rs", "interrupt")
+        | ("kiln_sema/src/class_b_attrs.rs", "address" | "clang" | "hwaddress" | "memtag")
+        // Fault injection in verifier tests only.
+        | ("kiln_sema/src/odr_uses.rs", "odr_verify_dropped_mark")
+    )
+}
+
+#[test]
 fn literal_name_sites_are_accounted_for() {
-    let opts = ParseOptions::default();
-    let mut dirs = ["../kiln_sema/src", "../kiln_oven/src", "../kiln_codegen/src"]
-        .map(std::path::PathBuf::from)
+    use std::collections::BTreeSet;
+    use std::path::PathBuf;
+    let sites: BTreeSet<_> =
+        kiln_parse::fixed_names::lookups().map(|row| (row.site, row.spelling)).collect();
+    let mut dirs = ["kiln_sema/src", "kiln_oven/src", "kiln_codegen/src", "kiln_abi/src"]
+        .map(PathBuf::from)
         .to_vec();
     let mut checked = 0;
+    let mut missing = BTreeSet::new();
     while let Some(dir) = dirs.pop() {
-        for entry in std::fs::read_dir(dir).unwrap() {
-            let path = entry.unwrap().path();
-            if path.is_dir() {
+        for entry in std::fs::read_dir(PathBuf::from("..").join(&dir)).unwrap() {
+            let path = dir.join(entry.unwrap().file_name());
+            let disk = PathBuf::from("..").join(&path);
+            if disk.is_dir() {
                 dirs.push(path);
                 continue;
             }
-            if path.extension().is_none_or(|ext| ext != "rs")
-                || path.to_string_lossy().ends_with("_tests.rs")
-            {
+            let site = path.to_str().unwrap();
+            if path.extension().is_none_or(|ext| ext != "rs") || site.ends_with("_tests.rs") {
                 continue;
             }
-            let source = std::fs::read_to_string(&path).unwrap();
-            for line in source.lines().map(str::trim) {
-                if line == "mod tests {" || line == "pub(crate) mod tests {" {
-                    break;
-                }
-                if line.starts_with("//") {
+            let source = std::fs::read_to_string(&disk).unwrap();
+            // Keep string contents intact. A line break or spaces between
+            // a callee, its parentheses and an argument are immaterial.
+            let code = source
+                .lines()
+                .map(str::trim)
+                .take_while(|l| !matches!(*l, "mod tests {" | "pub(crate) mod tests {"))
+                .filter(|l| !l.starts_with("//"))
+                .collect::<Vec<_>>()
+                .join("\n");
+            for (pos, _) in code.match_indices('"') {
+                let Some((name, _)) = code[pos + 1..].split_once('"') else { continue };
+                if name.is_empty() || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+                {
                     continue;
                 }
-                for prefix in [
-                    ".intern(\"",
-                    ".std_lookup(\"",
-                    ".std_class_template(\"",
-                    ".std_ranges_alias(\"",
-                    "S::LibBool(\"",
-                    "S::LibType(\"",
-                    "S::LibSize(\"",
-                    "S::LibIndexed(\"",
-                ] {
-                    for rest in line.split(prefix).skip(1) {
-                        let name = rest.split('"').next().unwrap();
-                        if name.is_empty()
-                            || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
-                        {
-                            continue;
-                        }
-                        // Compiler-created locals and a closure thunk. None
-                        // searches for a declaration of the same name.
-                        if matches!(name, "cmp" | "__u" | "__range" | "__invoke") {
-                            continue;
-                        }
-                        assert!(!classify(name, &opts).is_empty(), "{}: {line}", path.display());
-                        checked += 1;
-                    }
+                let prefix = code[..pos].rsplit([';', '{', '}']).next().unwrap();
+                let compact: String = prefix.split_ascii_whitespace().collect();
+                if !name_call(&compact) && !name_comparison(&compact) {
+                    continue;
+                }
+                // Match the spelling of the source declaration.
+                let name = if name == "_ZSt9terminatev" { "terminate" } else { name };
+                if non_lookup(site, name) {
+                    continue;
+                }
+                checked += 1;
+                if !sites.contains(&(site, name)) {
+                    missing.insert(format!("{site}: {name}"));
                 }
             }
         }
     }
-    assert!(checked > 40);
+    assert!(missing.is_empty(), "missing fixed lookup sites: {missing:#?}");
+    assert!(checked > 80);
 }
