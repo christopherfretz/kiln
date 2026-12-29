@@ -1,6 +1,12 @@
 //! Spellings the front end supplies or interprets specially (spec/ast.md §18.15.2).
 //! The tables describe possible lookups, independent of any recorded unit.
 
+mod lookups;
+mod meanings;
+
+pub use lookups::{FixedLookup, lookups};
+pub use meanings::meanings;
+
 use std::collections::BTreeSet;
 
 use kiln_ast::names::OverloadedOperator as Op;
@@ -99,6 +105,10 @@ pub enum Lookup {
     Global,
     /// Within namespace `std`.
     Std,
+    /// Within `std::meta`.
+    StdMeta,
+    /// Within `std::ranges`.
+    StdRanges,
     /// Within a class.
     Member,
     /// By unqualified lookup.
@@ -131,8 +141,8 @@ pub enum NameClass {
 
 /// Classify one exact, case-sensitive spelling. For operators use the part
 /// after `operator`, e.g. `new[]`. Pass the unit's parser options.
-pub fn classify(spelling: &str, _options: &ParseOptions) -> BTreeSet<NameClass> {
-    let mut classes = BTreeSet::new();
+pub fn classify(spelling: &str, options: &ParseOptions) -> BTreeSet<NameClass> {
+    let mut classes = meanings::classes(spelling, options);
     for (role, names) in roles() {
         if names.iter().any(|name| match name {
             RoleName::Identifier(id) => *id == spelling,
