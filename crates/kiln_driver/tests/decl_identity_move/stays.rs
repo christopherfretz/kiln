@@ -10,7 +10,7 @@ use kiln_ast::dump::AstNames;
 
 /// Apply the property to every successful selection in this file. The
 /// first owner is the placement parent. A namespace permits exceptions,
-/// and a retained specialization is itself an explicit exception.
+/// and an explicitly listed friend can be placed independently.
 fn checked<'a>(
     fe: &'a FrontEnd<'_, '_>,
     moved: &[DeclId],
@@ -33,11 +33,12 @@ fn checked<'a>(
             Some(true)
         }
     };
+    let canonical = |id| ast.entity_key(ast.described_template(id).unwrap_or(id));
     for d in ast.decls.ids() {
         let Some(owners) = DeclIdentityMove::owners_of(ast, d) else { continue };
         let owner = owners[0];
         if matches!(ast.decls.get(owner).kind(), DeclKind::Namespace | DeclKind::TranslationUnit)
-            || retained.iter().any(|&r| ast.first(d) == ast.first(r))
+            || retained.iter().chain(moved).chain(stays).any(|&r| canonical(d) == canonical(r))
         {
             continue;
         }
@@ -215,7 +216,7 @@ fn block_externs_follow_the_host_unless_a_stay_would_split_the_chain() {
 }
 
 #[test]
-fn a_friend_defined_in_a_class_cannot_stay_without_its_class() {
+fn a_friend_has_separate_placement_only_outside_templated_classes() {
     let dir = scratch("move-stay-friends");
     let text = "
 namespace legacy::pkg {
@@ -254,14 +255,19 @@ int use(legacy::pkg::C<int> c) { return inside(c) + both(c, 0); }
                 let friends = named(name).collect::<Vec<_>>();
                 assert!(!friends.is_empty(), "{name}");
                 for friend in friends {
-                    assert_eq!(plan(&[friend]).unwrap_err(), Error::InvalidStay(friend), "{name}");
-                    if name == "hid" {
-                        split_move(fe, pkg, friend, owner);
+                    if class == "C" {
+                        bound(fe, pkg, owner, friend);
+                    } else {
+                        let separate = plan(&[friend]).unwrap();
+                        assert_eq!(separate.declaration_key(owner).unwrap(), renamed(fe, owner));
+                        assert_ne!(separate.declaration_key(friend).unwrap(), renamed(fe, friend));
                     }
                     plan(&[friend, owner]).unwrap();
                     plan(&[owner, friend]).unwrap();
                 }
             }
+            let inner = lookup(ast, lookup(ast, pkg, "S"), "Inner");
+            assert_eq!(plan(&[inner]).unwrap_err(), Error::InvalidStay(inner));
             // A declaration in the class and a definition in the
             // namespace do not bind this function to the class.
             let outside = named("outside").collect::<Vec<_>>();
@@ -311,8 +317,9 @@ fn defaulted_and_deleted_friends_follow_the_class_before_any_use() {
                 let kept = stay(&[class]).unwrap();
                 let moved = DeclIdentityMove::new(ast, fe.sm, RENAME, &[class], &[]).unwrap();
                 for &d in &friends {
-                    assert_eq!(stay(&[d]).unwrap_err(), Error::InvalidStay(d));
-                    split_move(fe, pkg, d, class);
+                    let separate = stay(&[d]).unwrap();
+                    assert_eq!(separate.declaration_key(class).unwrap(), renamed(fe, class));
+                    assert_ne!(separate.declaration_key(d).unwrap(), renamed(fe, d));
                     for plan in [&kept, &stay(&[class, d]).unwrap(), &stay(&[d, class]).unwrap()] {
                         assert_eq!(plan.declaration_key(d).unwrap(), plain(fe, d));
                     }
@@ -357,8 +364,7 @@ fn guides_follow_the_class_template() {
                     }
                     _ => continue,
                 };
-                assert_eq!(stay(&[d]).unwrap_err(), Error::InvalidStay(d));
-                split_move(fe, pkg, d, owner);
+                bound(fe, pkg, owner, d);
                 for kept in [stay(&[owner]), stay(&[owner, d]), stay(&[d, owner])] {
                     assert_eq!(kept.unwrap().declaration_key(d).unwrap(), plain(fe, d));
                 }
@@ -369,19 +375,22 @@ fn guides_follow_the_class_template() {
     }
 }
 
-// Both plain selection and overriding the stay of an owner must report
-// the declaration in the list and what the client must move with it.
-fn split_move(fe: &FrontEnd<'_, '_>, pkg: DeclId, follower: DeclId, owner: DeclId) {
-    let error = Error::FollowerWithoutOwner { follower, owner };
-    assert_eq!(DeclIdentityMove::new(fe.ast, fe.sm, RENAME, &[follower], &[]).unwrap_err(), error);
-    assert_eq!(checked(fe, &[pkg, follower], &[owner], &[]).unwrap_err(), error);
-    for selected in [[follower, owner], [owner, follower]] {
-        let plan = checked(fe, &selected, &[], &[]).unwrap();
-        assert_eq!(
-            plan.declaration_key(follower).unwrap(),
-            decl_identity_key(fe.ast, fe.sm, follower, Some(RENAME)).unwrap()
-        );
+fn renamed(fe: &FrontEnd<'_, '_>, d: DeclId) -> Box<[u8]> {
+    decl_identity_key(fe.ast, fe.sm, d, Some(RENAME)).unwrap()
+}
+
+fn bound(fe: &FrontEnd<'_, '_>, ns: DeclId, owner: DeclId, d: DeclId) {
+    let moved = checked(fe, &[ns], &[d], &[]).unwrap();
+    assert_eq!(moved.declaration_key(d).unwrap(), renamed(fe, d));
+    let alone = checked(fe, &[d], &[], &[]).unwrap();
+    let empty = checked(fe, &[], &[], &[]).unwrap();
+    for id in fe.ast.decls.ids() {
+        assert_eq!(alone.declaration_key(id), empty.declaration_key(id));
     }
+    let kept = checked(fe, &[ns, d], &[owner], &[]).unwrap();
+    assert_eq!(kept.declaration_key(d).unwrap(), plain(fe, d));
+    let together = checked(fe, &[owner], &[], &[]).unwrap();
+    assert_eq!(together.declaration_key(d).unwrap(), renamed(fe, d));
 }
 
 #[test]
@@ -410,7 +419,7 @@ fn a_friend_declaration_only_is_independent_of_its_host() {
                     && ast.decls.lexical_ctx(d).is_some_and(|p| ast.spec_info(p).is_some())
             }) {
                 count += 1;
-                assert_eq!(stay(&[d]).unwrap_err(), Error::InvalidStay(d));
+                bound(fe, pkg, c, d);
                 assert_eq!(kept.declaration_key(d).unwrap(), plain(fe, d));
             }
             assert_eq!(count, 2);
@@ -422,4 +431,366 @@ fn a_friend_declaration_only_is_independent_of_its_host() {
             }
         });
     }
+}
+
+fn named_decl(fe: &FrontEnd<'_, '_>, kind: DeclKind, name: &str) -> DeclId {
+    let ast = fe.ast;
+    let id = DeclName::ident(ast.symbols().get(name).unwrap());
+    ast.decls
+        .ids()
+        .find(|&d| {
+            let n = ast.decls.get(d);
+            n.kind() == kind && n.name() == id
+        })
+        .unwrap_or_else(|| panic!("missing {kind:?} {name}"))
+}
+
+#[test]
+fn a_listed_friend_and_its_block_name_match_a_separate_definition() {
+    let dir = scratch("move-lift-friend");
+    let path = dir.join("test.cpp");
+    let before = "namespace legacy { struct S {
+        friend int get(S) { extern int counter; return counter; }
+        template<class T> friend int gen(S, T) { return 2; }
+        friend int del(S) = delete;
+        friend bool operator==(const S&, const S&) = default;
+    }; }";
+    let lifted = "namespace cls { struct S; }
+        namespace fnspace { bool operator==(const cls::S&, const cls::S&); }
+        namespace cls { struct S { friend bool fnspace::operator==(const S&, const S&); }; }
+        namespace fnspace {
+            int get(cls::S) { extern int counter; return counter; }
+            template<class T> int gen(cls::S, T) { return 2; }
+            int del(cls::S) = delete;
+            bool operator==(const cls::S&, const cls::S&) = default;
+        }";
+    let ids = |fe: &FrontEnd<'_, '_>| {
+        let ast = fe.ast;
+        let op = ast
+            .decls
+            .ids()
+            .find(|&d| {
+                ast.decls.get(d).kind() == DeclKind::Function
+                    && AstNames::for_keys(ast, fe.sm).decl_key(d).contains("operator==")
+            })
+            .unwrap();
+        [
+            named_decl(fe, DeclKind::Function, "get"),
+            named_decl(fe, DeclKind::FunctionTemplate, "gen"),
+            named_decl(fe, DeclKind::Function, "del"),
+            op,
+            named_decl(fe, DeclKind::Var, "counter"),
+            named_decl(fe, DeclKind::CXXRecord, "S"),
+        ]
+    };
+    for compat in [22, 19] {
+        for stay in [false, true] {
+            let (class_ns, function_ns) =
+                if stay { ("acme", "legacy") } else { ("legacy", "acme") };
+            let after = lifted.replace("cls", class_ns).replace("fnspace", function_ns);
+            let expected = parse(&path, &after, compat, |fe| ids(fe).map(|d| plain(fe, d)));
+            parse(&path, before, compat, |fe| {
+                let ns = lookup(fe.ast, fe.ast.tu, "legacy");
+                let all = ids(fe);
+                let [get, _, _, _, counter, class] = all;
+                for i in 0..4 {
+                    let d = all[i];
+                    let plan = if stay {
+                        checked(fe, &[ns], &[d], &[])
+                    } else {
+                        checked(fe, &[d], &[], &[])
+                    };
+                    let plan = plan.unwrap();
+                    assert_eq!(plan.declaration_key(d).unwrap(), expected[i], "{d:?}");
+                    assert_eq!(plan.declaration_key(class).unwrap(), expected[5]);
+                    if d == get {
+                        assert_eq!(plan.declaration_key(counter).unwrap(), expected[4]);
+                        if !stay {
+                            let both = checked(fe, &[ns, get], &[class], &[]).unwrap();
+                            assert_eq!(both.declaration_key(get).unwrap(), expected[0]);
+                            assert_eq!(both.declaration_key(counter).unwrap(), expected[4]);
+                        }
+                    }
+                }
+                for stays in [&[class][..], &[get, class], &[class, get]] {
+                    let plan = checked(fe, &[ns], stays, &[]).unwrap();
+                    for id in all {
+                        assert_eq!(plan.declaration_key(id).unwrap(), plain(fe, id));
+                    }
+                }
+                assert_eq!(
+                    checked(fe, &[ns, get], &[get], &[]).unwrap_err(),
+                    Error::ConflictingSelection(get)
+                );
+            });
+        }
+    }
+}
+
+#[test]
+fn an_uncalled_friend_still_belongs_to_the_instantiated_class() {
+    let dir = scratch("move-uncalled");
+    let text = "namespace legacy { template<class T> struct C {
+        friend int inside(C) { return 5; }
+        template<class U> friend int both(C, U) { return 6; }
+    }; C<int> object; }";
+    parse(&dir.join("test.cpp"), text, 22, |fe| {
+        let ast = fe.ast;
+        let ns = lookup(ast, ast.tu, "legacy");
+        let c = lookup(ast, ns, "C");
+        let mut n = 0;
+        for d in ast.decls.ids().filter(|&d| {
+            matches!(ast.decls.get(d).kind(), DeclKind::Function | DeclKind::FunctionTemplate)
+        }) {
+            bound(fe, ns, c, d);
+            if ast.instantiated_from(d).is_some() {
+                n += 1;
+            }
+        }
+        assert_eq!(n, 3);
+    });
+}
+
+// These entities can lack cross-unit keys. Conflicts expose membership
+// of the two selection sets even when there is no key to compare.
+fn same_declaration(fe: &FrontEnd<'_, '_>, parts: &[DeclId]) {
+    let ns = lookup(fe.ast, fe.ast.tu, "legacy");
+    for &a in parts {
+        DeclIdentityMove::new(fe.ast, fe.sm, RENAME, &[a], &[]).unwrap();
+        checked(fe, &[ns], &[a], &[]).unwrap();
+        for &b in parts {
+            assert_eq!(
+                checked(fe, &[ns, b], &[a], &[]).unwrap_err(),
+                Error::ConflictingSelection(a)
+            );
+        }
+    }
+}
+
+#[test]
+fn each_binding_names_the_declaration_and_checks_every_destination_name() {
+    let dir = scratch("move-binding");
+    let text =
+        "namespace legacy::pkg { struct P { int x; int y; }; P source{1,2}; auto [a,b]=source; }";
+    for prefix in ["", "namespace acme::pkg { int a; }"] {
+        parse(&dir.join("test.cpp"), &format!("{prefix}{text}"), 22, |fe| {
+            let ast = fe.ast;
+            let a = named_decl(fe, DeclKind::Binding, "a");
+            let b = named_decl(fe, DeclKind::Binding, "b");
+            let parts = [a, b, ast.decls.binding_decomp(a).unwrap()];
+            if prefix.is_empty() {
+                same_declaration(fe, &parts);
+            } else {
+                let existing = named_decl(fe, DeclKind::Var, "a");
+                for d in parts {
+                    assert_eq!(
+                        checked(fe, &[d], &[], &[]).unwrap_err(),
+                        Error::DestinationCollision { incoming: a, existing }
+                    );
+                }
+            }
+        });
+    }
+}
+
+#[test]
+fn tuple_holding_variables_are_part_of_the_decomposition() {
+    let dir = scratch("move-tuple");
+    for get in [
+        "struct T { int v; template<unsigned long> int get() const { return v; } };",
+        "struct T { int v; }; template<unsigned long> int get(T t) { return t.v; }",
+    ] {
+        let text="namespace std { template<class> struct tuple_size;
+                template<unsigned long,class> struct tuple_element; }
+            namespace legacy { GET }
+            namespace std { template<> struct tuple_size<legacy::T> { static constexpr int value=1; };
+                template<> struct tuple_element<0,legacy::T> { using type=int; }; }
+            namespace legacy { inline T t{1}; auto [m]=t; }".replace("GET",get);
+        parse(&dir.join("test.cpp"), &text, 22, |fe| {
+            let ast = fe.ast;
+            let m = named_decl(fe, DeclKind::Binding, "m");
+            let var = ast.decls.binding_var(m).unwrap();
+            let decomp = ast.decls.binding_decomp(m).unwrap();
+            assert_eq!(DeclIdentityMove::owners_of(ast, var).unwrap()[0], decomp);
+            same_declaration(fe, &[m, var, decomp]);
+            let mut list = vec![
+                m,
+                named_decl(fe, DeclKind::CXXRecord, "T"),
+                named_decl(fe, DeclKind::Var, "t"),
+            ];
+            if get.contains("get(T") {
+                list.push(named_decl(fe, DeclKind::FunctionTemplate, "get"));
+            }
+            checked(fe, &list, &[], &[]).unwrap();
+        });
+    }
+}
+
+#[test]
+fn an_injected_name_selects_the_namespace_union_through_its_object() {
+    let dir = scratch("move-injected");
+    for (data, a, b) in
+        [("int i; float g;", "i", "g"), ("struct {int x; int y;}; long all;", "x", "all")]
+    {
+        let text = format!("namespace legacy {{ static union {{ {data} }}; }}");
+        parse(&dir.join("test.cpp"), &text, 22, |fe| {
+            let ast = fe.ast;
+            let ns = lookup(ast, ast.tu, "legacy");
+            let first = lookup(ast, ns, a);
+            let last = lookup(ast, ns, b);
+            let object = ast.lists.at::<DeclId>(ast.indirect_field_chain(first), 0).unwrap();
+            let tag = ast.types.as_record(ast.decls.get(object).ty().unwrap()).unwrap();
+            assert_eq!(DeclIdentityMove::owners_of(ast, first).unwrap()[0], object);
+            assert_eq!(DeclIdentityMove::owners_of(ast, object).unwrap()[0], tag);
+            same_declaration(fe, &[first, last, object, tag]);
+            let leaf = ast.indirect_field_leaf(first).unwrap();
+            assert_eq!(
+                checked(fe, &[first, leaf], &[], &[]).unwrap_err(),
+                Error::InvalidSelection(leaf)
+            );
+        });
+    }
+    let text = "namespace acme { int g; } namespace legacy { static union { int i; float g; }; }";
+    parse(&dir.join("test.cpp"), text, 22, |fe| {
+        let ast = fe.ast;
+        let ns = lookup(ast, ast.tu, "legacy");
+        let existing = lookup(ast, lookup(ast, ast.tu, "acme"), "g");
+        let incoming = lookup(ast, ns, "g");
+        let i = lookup(ast, ns, "i");
+        assert_eq!(
+            checked(fe, &[i], &[], &[]).unwrap_err(),
+            Error::DestinationCollision { incoming, existing }
+        );
+    });
+}
+
+#[test]
+fn guides_and_friends_in_an_inline_namespace_keep_their_placement_rules() {
+    let dir = scratch("move-inline");
+    let text = "namespace legacy { inline namespace v1 {
+        template<class T> struct W { W(T); }; W(int) -> W<long>;
+        struct S { friend int hid(S) { return 1; } }; W w(1); int f(){return 1;}
+    } }";
+    parse(&dir.join("test.cpp"), text, 22, |fe| {
+        let ast = fe.ast;
+        let ns = lookup(ast, ast.tu, "legacy");
+        let inner = lookup(ast, ns, "v1");
+        let class = lookup(ast, inner, "S");
+        let hid = named_decl(fe, DeclKind::Function, "hid");
+        let w = lookup(ast, inner, "W");
+        let f = lookup(ast, inner, "f");
+        let kept = checked(fe, &[ns], &[class], &[]).unwrap();
+        assert_eq!(kept.declaration_key(hid).unwrap(), plain(fe, hid));
+        let separate = checked(fe, &[ns], &[hid], &[]).unwrap();
+        assert_eq!(separate.declaration_key(class).unwrap(), renamed(fe, class));
+        assert_ne!(separate.declaration_key(hid).unwrap(), renamed(fe, hid));
+        let mut implicit = 0;
+        for d in ast.decls.ids().filter(|&d| {
+            matches!(
+                ast.names.view(ast.decls.get(d).name()),
+                kiln_ast::names::DeclNameView::DeductionGuide(_)
+            ) && ast.spec_info(d).is_none()
+        }) {
+            bound(fe, ns, w, d);
+            if ast.decls.get(d).kind() == DeclKind::FunctionTemplate {
+                let with = checked(fe, &[f, d], &[], &[]).unwrap();
+                let without = checked(fe, &[f], &[], &[]).unwrap();
+                for id in ast.decls.ids() {
+                    assert_eq!(with.declaration_key(id), without.declaration_key(id));
+                }
+                implicit += 1;
+            }
+        }
+        assert!(implicit > 0);
+    });
+}
+
+#[test]
+fn an_explicit_specialization_still_requires_its_template() {
+    let dir = scratch("move-explicit");
+    let text = "namespace legacy { template<class T> struct W {}; }
+        template<> struct legacy::W<int> { int k; };";
+    parse(&dir.join("test.cpp"), text, 22, |fe| {
+        let ast = fe.ast;
+        let ns = lookup(ast, ast.tu, "legacy");
+        let w = lookup(ast, ns, "W");
+        let k = named_decl(fe, DeclKind::Field, "k");
+        let instance = ast.semantic_parent(k).unwrap();
+        let moved = checked(fe, &[w], &[], &[]).unwrap();
+        for id in [instance, k] {
+            assert_eq!(moved.declaration_key(id).unwrap(), renamed(fe, id));
+        }
+        assert_eq!(
+            checked(fe, &[instance], &[], &[]).unwrap_err(),
+            Error::SpecializationWithoutTemplate(instance)
+        );
+        assert_eq!(
+            checked(fe, &[ns], &[instance], &[]).unwrap_err(),
+            Error::StayIsSpecialization(instance)
+        );
+    });
+}
+
+fn whole_namespace(friend: &str, caller: &str) {
+    use kiln_driver::outcome::{OutcomeMap, RowVerdict, compare, unit_outcome};
+    let dir = scratch("move-whole-friends");
+    let path = dir.join("test.cpp");
+    let before = format!("namespace legacy {{ {friend} }}");
+    let after = before.replace("legacy", "acme");
+    for compat in [22, 19] {
+        let read = |fe: &FrontEnd<'_, '_>, old: bool| {
+            let ns = lookup(fe.ast, fe.ast.tu, if old { "legacy" } else { "acme" });
+            let out = if old {
+                let plan =
+                    DeclIdentityMove::with_stays(fe.ast, fe.sm, RENAME, &[ns], &[], &[]).unwrap();
+                unit_outcome(fe, OutcomeMap::Move(&plan))
+            } else {
+                unit_outcome(fe, OutcomeMap::Identity)
+            };
+            let names = AstNames::for_keys(fe.ast, fe.sm);
+            let friend_name = if caller == "use" { "::only(" } else { "::operator==(" };
+            let keys = out
+                .rows
+                .iter()
+                .filter_map(|(&key, row)| {
+                    let name = names.decl_key(row.decl);
+                    name.contains(friend_name).then_some(key)
+                })
+                .collect::<Vec<_>>();
+            assert!(!keys.is_empty());
+            (out, lookup(fe.ast, ns, caller), keys)
+        };
+        let (left, call, keys) = parse(&path, &before, compat, |fe| read(fe, true));
+        let (right, after_call, after_keys) = parse(&path, &after, compat, |fe| read(fe, false));
+        assert_eq!(keys, after_keys);
+        let c = compare(&left, &right);
+        assert!(
+            c.rows.iter().all(|r| r.before.is_some()
+                && r.after.is_some()
+                && !matches!(
+                    r.verdict,
+                    RowVerdict::Different | RowVerdict::Added | RowVerdict::Removed
+                )),
+            "{:?}",
+            c.rows
+        );
+        let row = c.rows.iter().find(|r| r.before == Some(call)).unwrap();
+        assert_eq!(row.after, Some(after_call));
+        assert_eq!(row.verdict, RowVerdict::Equal);
+    }
+}
+
+#[test]
+fn whole_namespace_move_pairs_defined_friends_and_their_callers() {
+    let s = "struct S { int v; friend bool operator==(const S& a, const S& b) { return a.v == b.v; } };";
+    whole_namespace(&format!("{s} inline bool same(S a, S b) {{ return a == b; }}"), "same");
+    whole_namespace(
+        &format!("template<class T> {s} inline bool same(S<int> a, S<int> b) {{ return a == b; }}"),
+        "same",
+    );
+}
+
+#[test]
+fn whole_namespace_move_pairs_a_declared_friend_and_its_caller() {
+    whole_namespace("struct S { friend int only(S); }; int use(S s) { return only(s); }", "use");
 }
