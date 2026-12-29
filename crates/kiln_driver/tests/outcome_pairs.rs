@@ -1,13 +1,12 @@
 //! WP-6892: the outcome digest over pairs of programs (spec/sema.md
 //! "Outcome digest"). Each directory of `tests/outcome/`, at the root of
-//! the repository, holds a unit
-//! before and after an edit: the files `before.cpp` and `after.cpp`, or
-//! the directories `before/` and `after/` with the same layout, where the
-//! file `main` beside them names the main file in each (`src/a.cpp`) and an
-//! optional file `args` holds the command line (`-std=c++23` without it;
-//! relative paths are those of the side's directory). A pair of
-//! directories may include system headers. It is skipped, with a line
-//! printed, on a host that lacks one.
+//! the repository, holds a unit before and after an edit: the files
+//! `before.cpp` and `after.cpp`, or the directories `before/` and `after/`
+//! with the same layout, where the file `main` beside them names the main
+//! file in each (`src/a.cpp`) and an optional file `args` holds the command
+//! line (`-std=c++23` without it; relative paths are those of the side's
+//! directory). A pair of directories may include system headers. It is
+//! skipped, with a line printed, on a host that lacks one.
 //!
 //! The file `expect` says what the comparison must find:
 //!
@@ -37,8 +36,9 @@
 //! all, and one that leaves a specialization behind.
 //!
 //! A row that no line names must be equal. In a pair of directories a row
-//! of an entity written outside them, in a system header, may be unknown. A name is the one before the
-//! edit; an added row has only the one after it.
+//! of an entity written outside them, in a system header, may be unknown.
+//! A name is the one before the edit; an added row has only the one after
+//! it.
 #![forbid(unsafe_code)]
 
 mod scratch;
@@ -274,21 +274,21 @@ impl Members<'_> {
         self.firsts()
             .filter(|&d| {
                 let n = self.ast.decls.get(d);
-                let entity = match n.kind() {
+                let entity = matches!(
+                    n.kind(),
                     DeclKind::Namespace
-                    | DeclKind::CXXRecord
-                    | DeclKind::Enum
-                    | DeclKind::Function
-                    | DeclKind::Var
-                    | DeclKind::Typedef
-                    | DeclKind::TypeAlias
-                    | DeclKind::ClassTemplate
-                    | DeclKind::FunctionTemplate
-                    | DeclKind::VarTemplate
-                    | DeclKind::TypeAliasTemplate
-                    | DeclKind::Concept => true,
-                    _ => false,
-                };
+                        | DeclKind::CXXRecord
+                        | DeclKind::Enum
+                        | DeclKind::Function
+                        | DeclKind::Var
+                        | DeclKind::Typedef
+                        | DeclKind::TypeAlias
+                        | DeclKind::ClassTemplate
+                        | DeclKind::FunctionTemplate
+                        | DeclKind::VarTemplate
+                        | DeclKind::TypeAliasTemplate
+                        | DeclKind::Concept
+                );
                 entity
                     && self.ast.spec_info(d).is_none()
                     && self.scope(d).is_some_and(|s| s == scope)
