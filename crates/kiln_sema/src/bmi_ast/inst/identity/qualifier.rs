@@ -206,52 +206,64 @@ impl IdentityCx<'_> {
         Some(placed)
     }
 
-    /// What `name` reaches from `start` in the unit with the map applied.
-    /// `None` when a placement walk reaches no decision.
     fn reach(&mut self, ends: &Ends, start: Side, name: DeclName) -> Option<Reached> {
         let ast = self.ast;
         let mut found = Vec::new();
         let mut seen = FxHashSet::default();
-        // The last flag: the map leaves open whether the name gets there.
-        let mut work = vec![(start, Kind::Member, false)];
-        while let Some(at) = work.pop() {
+        let mut groups = vec![(start, Kind::Member, false)];
+        while let Some(at) = groups.pop() {
             if !seen.insert(at) {
                 continue;
             }
-            let (side, kind, unsure) = at;
-            for (ns, arriving) in [(side.stay, false), (side.arrive, true)] {
-                for d in ns.into_iter().flat_map(|n| members_named(ast, n, name)) {
-                    if self.moves(d)? == arriving {
-                        if unsure {
-                            return Some(Reached::Unsure);
+            let kind = at.1;
+            let mut inner = vec![(at.0, at.2)];
+            let mut visited = FxHashSet::default();
+            let mut via = Vec::new();
+            let before = found.len();
+            while let Some((side, unsure)) = inner.pop() {
+                if !visited.insert((side, unsure)) {
+                    continue;
+                }
+                for (ns, arriving) in [(side.stay, false), (side.arrive, true)] {
+                    for d in ns.into_iter().flat_map(|n| members_named(ast, n, name)) {
+                        if self.moves(d)? == arriving {
+                            if unsure {
+                                return Some(Reached::Unsure);
+                            }
+                            found.push((d, kind));
                         }
-                        found.push((d, kind));
+                    }
+                }
+                for (child, below, open) in self.children(ends, side)? {
+                    if below == Kind::Member {
+                        inner.push((child, unsure || open));
+                    } else {
+                        via.push((child, Kind::Via, unsure || open));
+                    }
+                }
+                if let Some(s) = side.stay
+                    && !self.moves(s)?
+                {
+                    for x in own_directives(ast, s) {
+                        let open = self.moves(x)?;
+                        via.push((at_own(ast, ends, x), Kind::Via, unsure || open));
+                        if open && let Some(side) = at_mapped(ast, ends, x) {
+                            via.push((side, Kind::Via, true));
+                        }
+                    }
+                }
+                if let Some(a) = side.arrive
+                    && self.moves(a)?
+                {
+                    for x in own_directives(ast, a) {
+                        let to = if self.moves(x)? { at_mapped(ast, ends, x) } else { None };
+                        let to = to.unwrap_or_else(|| at_own(ast, ends, x));
+                        via.push((to, Kind::Via, unsure));
                     }
                 }
             }
-            for (child, below, open) in self.children(ends, side)? {
-                work.push((child, kind.max(below), unsure || open));
-            }
-            // A using-directive goes with the namespace that holds it.
-            if let Some(s) = side.stay
-                && !self.moves(s)?
-            {
-                for x in own_directives(ast, s) {
-                    let open = self.moves(x)?;
-                    work.push((at_own(ast, ends, x), Kind::Via, unsure || open));
-                    if open && let Some(side) = at_mapped(ast, ends, x) {
-                        work.push((side, Kind::Via, true));
-                    }
-                }
-            }
-            if let Some(a) = side.arrive
-                && self.moves(a)?
-            {
-                for x in own_directives(ast, a) {
-                    let to = if self.moves(x)? { at_mapped(ast, ends, x) } else { None };
-                    let to = to.unwrap_or_else(|| at_own(ast, ends, x));
-                    work.push((to, Kind::Via, unsure));
-                }
+            if found.len() == before {
+                groups.extend(via);
             }
         }
         Some(Reached::Set(sorted(found)))
@@ -516,14 +528,22 @@ fn sorted(mut found: Vec<(DeclId, Kind)>) -> Vec<(DeclId, Kind)> {
 /// What `name` reaches from `ns` in the unit as parsed.
 fn reach_as_parsed(ast: &Ast, ns: DeclId, name: DeclName) -> Vec<(DeclId, Kind)> {
     let (mut found, mut seen) = (Vec::new(), FxHashSet::default());
-    let mut work = vec![(ns, Kind::Member)];
-    while let Some((n, kind)) = work.pop() {
+    let mut groups = vec![(ns, Kind::Member)];
+    while let Some((n, kind)) = groups.pop() {
         if !seen.insert((n, kind)) {
             continue;
         }
-        found.extend(members_named(ast, n, name).map(|d| (d, kind)));
-        work.extend(transparent_children(ast, n).into_iter().map(|(c, k)| (c, kind.max(k))));
-        work.extend(own_directives(ast, n).into_iter().map(|x| (x, Kind::Via)));
+        let (mut inner, mut via, before) = (vec![n], Vec::new(), found.len());
+        while let Some(n) = inner.pop() {
+            found.extend(members_named(ast, n, name).map(|d| (d, kind)));
+            for (c, k) in transparent_children(ast, n) {
+                if k == Kind::Member { inner.push(c) } else { via.push((c, k)) }
+            }
+            via.extend(own_directives(ast, n).into_iter().map(|x| (x, Kind::Via)));
+        }
+        if found.len() == before {
+            groups.extend(via);
+        }
     }
     sorted(found)
 }
