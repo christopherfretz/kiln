@@ -1,4 +1,5 @@
 # A block is emitted when it ends. C is complete there only without the
 # split, and the declaration of d is written with its type or without.
+# The order of the declarations differs, so the unit is unknown.
 identity
-unit different
+unit unknown

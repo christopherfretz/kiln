@@ -20,6 +20,7 @@
 //!   (`class_incomplete_now`): the uses that can tell.
 
 use kiln_abi::emission::{EmissionOpts, Emit};
+use kiln_ast::attr::AttrKind;
 use kiln_ast::decl::{ConstexprKind, DeclFlags, DeclKind as K};
 use kiln_ast::templates::SpecKind;
 use kiln_ast::{Ast, DeclId};
@@ -88,15 +89,44 @@ pub(super) fn sequence<'a>(
             }
             (RowState::Digest(core_only(&s)), Ok(p))
         }
-        Ok(p) => (RowState::Unknown(unplaced()), Ok(p)),
+        Ok(p) => (RowState::Unknown(OrderReason::MapRejected.reason()), Ok(p)),
         Err(r) => (RowState::Unknown(r), Err(r)),
     }
 }
 
-/// The one reason for an order that is not known: it is read only where the
-/// sequences of two units differ.
-pub(super) const fn unplaced() -> UnknownReason {
-    fact("order of declarations changed")
+/// Why the order of a unit, or of two, is not known. All the texts are here.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum OrderReason {
+    /// Of two units: their sequences differ.
+    Changed,
+    /// Of the sequence of one unit.
+    MapRejected,
+    NoPlace,
+    NamesWithoutKey,
+    LocalClasses,
+    /// Of the model of one unit (`order.rs`).
+    ModelNames,
+    ModelNotFollowed,
+    ModelPlace,
+    ModelUsedList,
+}
+
+impl OrderReason {
+    pub(super) const fn reason(self) -> UnknownReason {
+        fact(match self {
+            Self::Changed => "order of declarations changed",
+            Self::MapRejected => "order of a declaration whose name the map rejects",
+            Self::NoPlace => "order of an instantiation without a known place",
+            Self::NamesWithoutKey => "order of early names without a key",
+            Self::LocalClasses => "order of retained members of instantiated local classes",
+            Self::ModelNames => "the order model is not sure of this unit: early name",
+            Self::ModelNotFollowed => {
+                "the order model is not sure of this unit: use outside a function"
+            }
+            Self::ModelPlace => "the order model is not sure of this unit: place of a function",
+            Self::ModelUsedList => "the order model is not sure of this unit: used list",
+        })
+    }
 }
 
 struct Walk<'w, 'a> {
@@ -119,8 +149,8 @@ struct Walk<'w, 'a> {
     at_reference: FxHashMap<(DeclId, bool), Vec<DeclId>>,
     /// How many explicit instantiations by their place are not met yet.
     directives: usize,
-    /// Something has no place.
-    lost: bool,
+    /// The first reason why the sequence is not known.
+    lost: Option<OrderReason>,
 }
 
 impl<'w, 'a> Walk<'w, 'a> {
@@ -141,7 +171,13 @@ impl<'w, 'a> Walk<'w, 'a> {
             handed: FxHashMap::default(),
             at_reference,
             directives: ast.templates.explicit_member_insts_all().count(),
-            lost: false,
+            lost: None,
+        }
+    }
+
+    fn lose(&mut self, reason: OrderReason, when: bool) {
+        if when {
+            self.lost.get_or_insert(reason);
         }
     }
 
@@ -176,7 +212,7 @@ impl<'w, 'a> Walk<'w, 'a> {
         for &d in ast.templates.late_explicit_insts() {
             self.hand_over(Entry::Late, ast.first(d));
         }
-        self.lost |= self.directives != 0;
+        self.lose(OrderReason::NoPlace, self.directives != 0);
         self.taken_names(&starts);
     }
 
@@ -284,7 +320,7 @@ impl<'w, 'a> Walk<'w, 'a> {
             // from each other.
             if self.names.decl_key(f).is_err() && !self.live.contains(&ast.first(f)) {
                 unkeyed += 1;
-                self.lost |= unkeyed > 1;
+                self.lose(OrderReason::NamesWithoutKey, unkeyed > 1);
             }
             self.entry(Entry::Name, 0, f);
             let at = starts.partition_point(|s| s.0 < end as usize);
@@ -311,15 +347,16 @@ impl<'w, 'a> Walk<'w, 'a> {
                 // What is in a function is instantiated in the order of its row.
                 (Err(_), Some(h)) => match self.names.decl_key(h) {
                     Ok(key) => at_end.u128(key),
-                    Err(_) => self.lost = true,
+                    Err(_) => self.lose(OrderReason::NoPlace, true),
                 },
                 // A live row without a key makes the unit unknown.
-                (Err(_), None) => self.lost |= held,
+                (Err(_), None) => self.lose(OrderReason::NoPlace, held),
             }
         }
         let incomplete = self.incomplete(rows, emitted);
-        if self.lost {
-            return Err(unplaced());
+        self.lose(OrderReason::LocalClasses, retained_in_instances(ast) > 1);
+        if let Some(r) = self.lost {
+            return Err(r.reason());
         }
         let names = ast.decls.fn_def_insts().iter().any(|&(f, _)| takes_a_name(ast, f));
         Ok(Positions { at_end, incomplete, names })
@@ -347,7 +384,7 @@ impl<'w, 'a> Walk<'w, 'a> {
         let mut uses = Vec::new();
         for user in rows {
             let Some(epoch) = self.epoch_of(user, &places) else {
-                self.lost = true;
+                self.lose(OrderReason::NoPlace, true);
                 continue;
             };
             if last.is_none_or(|l| l < epoch) {
@@ -433,6 +470,45 @@ fn spec_kind(ast: &Ast, d: DeclId) -> Option<SpecKind> {
     let first = ast.first(d);
     let of_template = ast.spec_info(first).map(|(_, s)| s.kind);
     of_template.or_else(|| ast.member_spec_info(first).map(|(_, m)| m.kind))
+}
+
+/// How many entities, at most two, have a local class made by instantiation
+/// with a member that is emitted though nothing uses it. Code generation
+/// emits those at the end of the unit in the order in which the classes were
+/// made (`Cg::emit_remaining_local_inline_defs`), which no declaration shows:
+/// a `static_assert` can have made one.
+fn retained_in_instances(ast: &Ast) -> usize {
+    let kinds = [AttrKind::USED, AttrKind::CONSTRUCTOR, AttrKind::DESTRUCTOR];
+    if !kinds.iter().any(|&k| ast.attrs.has_kind(k)) {
+        return 0;
+    }
+    let emission = Emit::new(ast, EmissionOpts::default());
+    let mut found: Option<Option<DeclId>> = None;
+    for d in ast.decls.ids() {
+        let node = ast.decls.get(d);
+        if !node.kind().is_function()
+            || node.has(DeclFlags::INVALID)
+            || node.has(DeclFlags::DEPENDENT_CTX)
+            || ast.decls.function(d).is_none_or(|f| f.body.is_none())
+            || !embedded(ast, d)
+            || !emission.retained(d)
+            || !in_made_class(ast, d)
+        {
+            continue;
+        }
+        let of = holder(ast, d);
+        if found.is_some_and(|f| f != of || f.is_none()) {
+            return 2;
+        }
+        found = Some(of);
+    }
+    usize::from(found.is_some())
+}
+
+/// Whether a class around `d` was made by instantiation.
+fn in_made_class(ast: &Ast, d: DeclId) -> bool {
+    std::iter::successors(ast.semantic_parent(d), |&p| ast.semantic_parent(p))
+        .any(|p| is_class(ast.decls.get(p).kind()) && ast.instantiated_from(p).is_some())
 }
 
 /// `Cg::reserve_eager_function_name`.

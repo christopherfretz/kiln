@@ -123,16 +123,17 @@ pub struct UnitOutcome {
 }
 
 /// What code generation can take from the order in which it emits a unit,
-/// and no row holds. [`compare`] adds it to the unit's items: two units with
-/// equal rows and equal sequences are emitted in the same order, and only for
-/// the others is it asked whether the difference changes something.
+/// and no row holds. [`compare`] adds the sequence to the unit's items: two
+/// units with equal rows and equal sequences are emitted in the same order. Of
+/// two with other sequences nothing is known.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, kiln_snap::Snap)]
 pub struct Order {
     /// Every declaration of the unit where it stands, and the answers to the
     /// questions about a place.
     pub sequence: RowState,
-    /// What the order changes in the code; unknown when the unit has
-    /// something whose place, or whose uses, are not followed.
+    /// A model of what the order changes in the code; unknown when the unit
+    /// has something whose place, or whose uses, are not followed. No verdict
+    /// depends on it: the tests hold it against the sequence.
     pub effects: RowState,
 }
 

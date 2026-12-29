@@ -12,7 +12,7 @@ use kiln_source::fx::FxHashMap;
 
 use super::cover::Written;
 use super::rows::{has_attr, is_alias};
-use super::sequence::{Positions, unplaced};
+use super::sequence::{OrderReason, Positions};
 use super::stream::Stream;
 use super::{RowKind, UnknownReason};
 
@@ -145,10 +145,12 @@ pub(super) fn order(
     rows: &[Written],
     positions: &Positions,
 ) -> Result<Stream, UnknownReason> {
-    let unsure = || Err(unplaced());
     let Positions { at_end, incomplete, names } = positions;
-    if *names || !is_followed(ast, all, rows) {
-        return unsure();
+    if *names {
+        return Err(OrderReason::ModelNames.reason());
+    }
+    if !is_followed(ast, all, rows) {
+        return Err(OrderReason::ModelNotFollowed.reason());
     }
     let mut out = Stream::new();
     out.u128(at_end.finish());
@@ -196,7 +198,9 @@ pub(super) fn order(
                 | (Place::Used, Place::Defined) => {}
                 (Place::Defined, Place::Defined) if all[callee].nothrow => {}
                 (Place::Unsure, Place::Unsure | Place::Used | Place::Defined)
-                | (Place::Used | Place::Defined, Place::Unsure) => return unsure(),
+                | (Place::Used | Place::Defined, Place::Unsure) => {
+                    return Err(OrderReason::ModelPlace.reason());
+                }
                 (Place::Defined, Place::Defined) => {
                     pairs.push((f.key, all[callee].key, rank(callee) < rank(caller)));
                 }
@@ -244,7 +248,7 @@ pub(super) fn order(
         .collect();
     if list.len() >= 2 {
         if list.iter().any(|&i| all[i].place != Place::Defined) {
-            return unsure();
+            return Err(OrderReason::ModelUsedList.reason());
         }
         out.byte(3);
         out.u128(sequence(list));

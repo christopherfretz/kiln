@@ -87,7 +87,7 @@ use kiln_driver::templ_opts::stack_size_of;
 use kiln_driver::{
     DeclIdentityMove, DeclIdentityMoveError, Io, NamespaceRename, SharedWriter, run_as,
 };
-use kiln_sema::outcome::{OutcomeConfig, RowReferences, row_references};
+use kiln_sema::outcome::{OutcomeConfig, RowReferences, Uncovered, row_references};
 use kiln_sema::target::target_of;
 
 /// The name map of an `expect` file.
@@ -917,18 +917,9 @@ fn ir_agrees(dir: &Path, e: &Expect) -> Result<String, Lacks> {
     let (p, q) = inputs(dir, e);
     let (before, after) = (ir_of(&p)?, ir_of(&q)?);
     let mut out = ir_difference(&before, &after, &e.map);
-    // Equal sequences claim the order of the definitions too. A unit whose
-    // sequences differ does not.
-    let order = order_difference(&before, &after, &e.map);
-    if !order.is_empty() {
-        let [one, two] = [side(&p, &e.map)?, side(&q, &Map::Identity)?].map(|s| s.outcome.order);
-        if one.sequence == two.sequence {
-            out.push_str(&order);
-        } else {
-            let name = dir.file_name().unwrap().display();
-            let _ = write!(std::io::stderr(), "{name}: the sequences differ. {order}");
-        }
-    }
+    // Only equal sequences make a unit equal, and they claim the order of
+    // the definitions too.
+    out.push_str(&order_difference(&before, &after, &e.map));
     Ok(out)
 }
 
@@ -1007,6 +998,42 @@ fn the_order_of_the_definitions_in_ir_is_seen() {
         let found = order_difference(&one, &two, &Map::Identity);
         assert!(found.contains(what) && found.lines().count() == 1, "{found}");
     }
+}
+
+/// The number in the name of an internal symbol does not count, and what the
+/// symbol is does. The number in an external one counts.
+#[test]
+fn a_number_in_an_internal_name_alone_does_not_count_in_ir() {
+    let dir = scratch::scratch("outcome-numbers");
+    let p = dir.join("unit.cpp");
+    let ir = |text: &str| {
+        std::fs::write(&p, text).unwrap();
+        ir_of(&alone(&p, &[])).unwrap()
+    };
+    let differs = |one: &str, two: &str| {
+        assert_ne!(one, two);
+        !ir_difference(one, two, &Map::Identity).is_empty()
+    };
+    let swap = |text: &str, x: &str, y: &str| {
+        text.replace(x, "@swapped").replace(y, x).replace("@swapped", y)
+    };
+    // The names of two strings change places, and then only the uses do.
+    let strings = ir("const char *a() { return \"0\"; } const char *b() { return \"1\"; }
+                      const char *c() { return \"2\"; }");
+    let (one, two) = ("@.str.1", "@.str.2");
+    assert!(strings.contains(one) && strings.contains(two), "{strings}");
+    assert!(!differs(&strings, &swap(&strings, one, two)));
+    let (globals, bodies) = strings.split_at(strings.find("\ndefine").unwrap());
+    assert!(differs(&strings, &format!("{globals}{}", swap(bodies, one, two))));
+    // The ABI counts the two variables of one name.
+    let statics = ir("inline int *f(bool b) {
+                          if (b) { static int x = 1; return &x; }
+                          static int x = 1; return &x;
+                      }
+                      int *g() { return f(true); }");
+    let second = "@_ZZ1fbE1x_0";
+    assert!(statics.contains(second), "{statics}");
+    assert!(differs(&statics, &statics.replace(second, "@_ZZ1fbE1x_1")));
 }
 
 /// What the map of an `expect` file makes of a full path in the IR of the
@@ -1510,7 +1537,7 @@ fn a_move_can_leave_plain_declarations_behind() {
                  int use(old::Stays s, app::Moves m) \
                  { return app::f(s) + app::f(m) + old::detail::g() + app::detail::h(); }\n";
     write_pair(&s, &[("main", "a.cpp"), ("before/a.cpp", text), ("after/a.cpp", after)]);
-    let rows = "unit equal\nequal old::Stays\nequal old::Moves\n";
+    let rows = "unit unknown\nequal old::Stays\nequal old::Moves\n";
     for (map, rows) in [
         ("move old -> app\nstay Stays, detail::g", rows),
         ("move old -> app: Moves, f, detail::h\nstay Stays", rows),
@@ -2202,7 +2229,7 @@ fn a_member_function_needs_its_class() {
 
 /// What of a unit's order of declarations is in no row.
 #[test]
-fn the_order_of_declarations_does_not_change_the_unit() {
+fn the_order_of_declarations_does_not_change_the_rows() {
     let swap = |pre: &str, x: &str, y: &str, post: &str| {
         (format!("{pre} {x} {y} {post}"), format!("{pre} {y} {x} {post}"))
     };
@@ -2222,19 +2249,21 @@ fn the_order_of_declarations_does_not_change_the_unit() {
         swap("", "int a() { return 1; }", "int b() { return 2; }", ""),
         swap("", "void g() { extern int v; v = 1; }", "int v;", ""),
         swap("", "extern int v;", "int v = 1;", ""),
-        swap(
-            "template<class T> int t(T);",
-            "int f() { return t(1); }",
-            "template<class T> int t(T x) { return x; }",
-            "",
-        ),
         swap("", "enum F { x };", "struct D { int i; };", "int f(D d) { return d.i + x; }"),
     ];
     let cases: Vec<_> = cases.iter().map(|(b, a)| (b.as_str(), a.as_str())).collect();
-    units_are(&cases, UnitVerdict::Equal);
+    equal_but_for_order(&cases);
+    // A template is no event: its instantiation is made at the end.
+    let template = swap(
+        "template<class T> int t(T);",
+        "int f() { return t(1); }",
+        "template<class T> int t(T x) { return x; }",
+        "",
+    );
+    units_equal(&[], &[(&template.0, &template.1)]);
     // The definition before the call gives g inferred nounwind.
     let block = swap("", "void g() { int k(); k(); }", "int k() { return 1; }", "");
-    units_are(&[(&block.0, &block.1)], UnitVerdict::Different);
+    never_equal(&[], &[(&block.0, &block.1)]);
     // Here the order decides the linkage.
     let linkage =
         swap("", "extern const int v;", "const int v = 1;", "const int *f() { return &v; }");
@@ -2309,7 +2338,7 @@ fn constructor_functions_are_in_the_order_of_initialization() {
             // What is written inside a function is not followed.
             assert!(matches!(c.unit, UnitVerdict::Unknown(_)), "{f}\n{c:?}");
         } else {
-            assert_eq!(c.unit, UnitVerdict::EqualInCore, "{f}\n{c:?}");
+            assert!(only_order_differs(&c), "{f}\n{c:?}");
         }
         assert_eq!(compare(&one, &one).unit, UnitVerdict::Equal, "{f}");
     }
@@ -2318,7 +2347,7 @@ fn constructor_functions_are_in_the_order_of_initialization() {
     let (one, in_one) = run("before.cpp", &format!("{first} {d} void b() {{}}"));
     let (two, in_two) = run("after.cpp", &format!("{d} void b() {{}} {first}"));
     assert_eq!(in_one, in_two);
-    assert_eq!(compare(&one, &two).unit, UnitVerdict::EqualInCore);
+    assert!(only_order_differs(&compare(&one, &two)));
     // Another priority, and an unordered variable whose place is fixed.
     let (one, in_one) = run("before.cpp", &first);
     let (two, in_two) = run("after.cpp", "__attribute__((constructor(200))) void a() {}");
@@ -2379,7 +2408,7 @@ fn an_order_that_follows_the_uses_is_unknown() {
                 (run("before.cpp", before), run("after.cpp", after));
             assert_eq!(in_one.len(), 1, "{before}");
             assert_eq!(in_one, in_two, "{before}");
-            assert_eq!(compare(&one, &two).unit, UnitVerdict::Equal, "{before}");
+            assert!(only_order_differs(&compare(&one, &two)), "{before}");
         }
         let by_use = [
             uses(
@@ -3338,7 +3367,7 @@ fn a_base_path_does_not_hold_the_place_of_its_bases() {
             let (last, first) =
                 (format!("{a}\n{text}\n{others}"), format!("{others}\n{a}\n{text}"));
             let equal = equal_rows(rows, str::to_owned);
-            wrong += &cast_pair(&last, &first, &format!("unit equal{equal}"));
+            wrong += &cast_pair(&last, &first, &format!("unit unknown{equal}"));
             // The same edit, and the namespace has another name or its
             // declarations move to another one.
             let moved = |ns: &str, text: &str| format!("namespace {ns} {{\n{a}\n{text}\n}}");
@@ -3348,7 +3377,7 @@ fn a_base_path_does_not_hold_the_place_of_its_bases() {
             );
             let equal = equal_rows(rows, |r| format!("legacy::{r}"));
             for map in ["rename legacy -> acme", "move legacy -> acme"] {
-                let expect = format!("{map}\nunit equal{equal}");
+                let expect = format!("{map}\nunit unknown{equal}");
                 wrong += &cast_pair(&before, &after, &expect);
             }
         }
@@ -3444,7 +3473,7 @@ fn an_availability_attribute_is_written_by_its_text() {
         // Other names come first in one of the units.
         let before = format!("{}\nextern int other, names, of, the_unit;", f(args));
         let after = format!("extern int other, names, of, the_unit;\n{}", f(args));
-        wrong += &cast_pair(&before, &after, "unit equal\nequal f");
+        wrong += &cast_pair(&before, &after, "unit unknown\nequal f");
     }
     for (from, to) in [
         ("macos", "ios"),
@@ -3836,9 +3865,7 @@ fn an_unwritten_local_definition_prevents_equality() {
     ];
     let missing = RowVerdict::Unknown(
         EditSide::Before,
-        UnknownReason::NotCovered(kiln_sema::outcome::Uncovered::Fact(
-            "unwritten block-scope definition",
-        )),
+        UnknownReason::NotCovered(Uncovered::Fact("unwritten block-scope definition")),
     );
     all_are(&cases, missing);
     all_are(&cases.map(|(a, b)| (b, a)), missing);
@@ -3850,9 +3877,7 @@ fn an_unwritten_local_definition_prevents_equality() {
 fn an_unwritten_local_definition_prevents_equality_in_every_stream() {
     let missing = RowVerdict::Unknown(
         EditSide::Before,
-        UnknownReason::NotCovered(kiln_sema::outcome::Uncovered::Fact(
-            "unwritten block-scope definition",
-        )),
+        UnknownReason::NotCovered(Uncovered::Fact("unwritten block-scope definition")),
     );
     let uses = [
         ("var", "extern const unsigned long var = LAMBDA;"),
@@ -4647,6 +4672,7 @@ fn units_beside(allowed: &[&str], args: &[&str], cases: &[(&str, &str)]) -> Stri
             let unit = match c.unit {
                 UnitVerdict::Equal => "equal",
                 UnitVerdict::EqualInCore => "equal-in-core",
+                UnitVerdict::Unknown(_) if only_order_differs(&c) => "order",
                 UnitVerdict::Unknown(_) => "unknown",
                 UnitVerdict::Different => "different",
             };
@@ -4658,9 +4684,23 @@ fn units_beside(allowed: &[&str], args: &[&str], cases: &[(&str, &str)]) -> Stri
     wrong
 }
 
+/// Whether the sequences of the declarations are all that differs: the items
+/// of the unit are equal, and so is every live row.
+fn only_order_differs(c: &Comparison) -> bool {
+    let changed = UnknownReason::NotCovered(Uncovered::Fact("order of declarations changed"));
+    matches!(c.unit, UnitVerdict::Unknown(Some((_, r))) if r == changed)
+        && c.rows.iter().all(|r| !r.live || r.verdict == RowVerdict::Equal)
+}
+
+/// The units are unknown for the order of their declarations alone.
+fn equal_but_for_order(cases: &[(&str, &str)]) {
+    let wrong = units_beside(&["order"], &[], cases);
+    assert!(wrong.is_empty(), "\n{wrong}");
+}
+
 /// Code generation emits something else for the two units.
 fn never_equal(args: &[&str], cases: &[(&str, &str)]) {
-    let wrong = units_beside(&["unknown", "different"], args, cases);
+    let wrong = units_beside(&["unknown", "order", "different"], args, cases);
     assert!(wrong.is_empty(), "\n{wrong}");
 }
 
@@ -4719,13 +4759,36 @@ fn a_variable_without_an_initializer_has_a_row() {
         ],
     );
     // These define nothing.
-    units_equal(
-        &[],
-        &[
-            ("int f() { return 1; }", "extern int v; int f() { return 1; }"),
-            ("int f() { return 1; }", "template<class T> T v; int f() { return 1; }"),
-        ],
-    );
+    equal_but_for_order(&[("int f() { return 1; }", "extern int v; int f() { return 1; }")]);
+    units_equal(&[], &[("int f() { return 1; }", "template<class T> T v; int f() { return 1; }")]);
+}
+
+/// A use has the code model of the declaration that it names, so one that
+/// only a later declaration has is not in the row. The IR says that it counts.
+#[test]
+fn a_code_model_of_a_later_declaration_is_unknown() {
+    const LARGE: &str = "__attribute__((model(\"large\")))";
+    let dir = scratch::scratch("outcome-code-model");
+    let run = |name: &str, text: &str| {
+        let p = dir.join(name);
+        std::fs::write(&p, text).unwrap();
+        let input = alone(&p, &[X86]);
+        (side(&input, &Map::Identity).unwrap().outcome, ir_of(&input).unwrap())
+    };
+    for last in ["extern MODEL int x;", "MODEL int x = 1;"] {
+        let unit = |first: &str, later: &str| {
+            let last = last.replace("MODEL", later);
+            format!("extern {first} int x; int g() {{ return x; }} {last}")
+        };
+        let (one, in_one) = run("before.cpp", &unit(LARGE, ""));
+        let (two, in_two) = run("after.cpp", &unit("", LARGE));
+        assert_ne!(ir_difference(&in_one, &in_two, &Map::Identity), "", "{last}");
+        assert_eq!(one.order.sequence, two.order.sequence, "{last}");
+        assert_eq!(compare(&one, &one).unit, UnitVerdict::Equal, "{last}");
+        for c in [compare(&one, &two), compare(&two, &one), compare(&two, &two)] {
+            assert!(matches!(c.unit, UnitVerdict::Unknown(_)), "{last}: {c:?}");
+        }
+    }
 }
 
 /// What code generation emits without a body or a `}`.
@@ -4871,31 +4934,28 @@ fn a_fact_of_another_declaration_changes_the_row() {
 }
 
 #[test]
-fn a_declaration_that_adds_no_fact_changes_nothing() {
-    units_equal(
-        &[],
-        &[
-            ("int f(int x) { return x; }", "int f(int); int f(int x) { return x; }"),
-            ("int f(int x) { return x; }", "extern int f(int); int f(int x) { return x; }"),
-            (
-                "inline int f(int x) { return x; }",
-                "inline int f(int); inline int f(int x) { return x; }",
-            ),
-            ("inline int f(int x) { return x; }", "inline int f(int); int f(int x) { return x; }"),
-            (
-                "constexpr int f(int x) { return x; }",
-                "constexpr int f(int); constexpr int f(int x) { return x; }",
-            ),
-            (
-                "__attribute__((cold)) int f(int x) { return x; }",
-                "__attribute__((cold)) int f(int); int f(int x) { return x; }",
-            ),
-            (
-                "namespace n { int f(int x) { return x; } }",
-                "namespace n { int f(int); } int n::f(int x) { return x; }",
-            ),
-        ],
-    );
+fn a_declaration_that_adds_no_fact_changes_no_row() {
+    equal_but_for_order(&[
+        ("int f(int x) { return x; }", "int f(int); int f(int x) { return x; }"),
+        ("int f(int x) { return x; }", "extern int f(int); int f(int x) { return x; }"),
+        (
+            "inline int f(int x) { return x; }",
+            "inline int f(int); inline int f(int x) { return x; }",
+        ),
+        ("inline int f(int x) { return x; }", "inline int f(int); int f(int x) { return x; }"),
+        (
+            "constexpr int f(int x) { return x; }",
+            "constexpr int f(int); constexpr int f(int x) { return x; }",
+        ),
+        (
+            "__attribute__((cold)) int f(int x) { return x; }",
+            "__attribute__((cold)) int f(int); int f(int x) { return x; }",
+        ),
+        (
+            "namespace n { int f(int x) { return x; } }",
+            "namespace n { int f(int); } int n::f(int x) { return x; }",
+        ),
+    ]);
 }
 
 /// The symbol of a function holds facts that its key does not.
@@ -4979,11 +5039,8 @@ fn the_order_of_emission_changes_the_unit() {
     );
     for a in ["constructor", "destructor", "constructor(200)"] {
         let (before, after) = listed(a);
-        let wrong = inline_pair(
-            &before,
-            &after,
-            "unit equal-in-core\ninit-order different\nequal a\nequal b",
-        );
+        let wrong =
+            inline_pair(&before, &after, "unit unknown\ninit-order different\nequal a\nequal b");
         assert!(wrong.is_empty(), "{wrong}");
         units_equal(&[], &[(&before, &before), (&after, &after)]);
     }
@@ -4992,28 +5049,25 @@ fn the_order_of_emission_changes_the_unit() {
         never_equal(&[], &[(&before, &after)]);
         units_equal(&[], &[(&before, &before), (&after, &after)]);
     }
-    // Nothing depends on the order of these.
-    units_equal(
-        &[],
-        &[
-            (
-                "int a() { return 1; } int b() { return 2; }",
-                "int b() { return 2; } int a() { return 1; }",
-            ),
-            (
-                "int g() { return 1; } int a() { return g(); } int b() { return g(); }",
-                "int g() { return 1; } int b() { return g(); } int a() { return g(); }",
-            ),
-            (
-                "int f() noexcept { return 1; } int u() { return f(); }",
-                "int f() noexcept; int u() { return f(); } int f() noexcept { return 1; }",
-            ),
-            (
-                &with(t, "int a() { return t(1); } int b() { return t(1); }"),
-                &with(t, "int b() { return t(1); } int a() { return t(1); }"),
-            ),
-        ],
-    );
+    // Nothing depends on the order of these, and that is not known.
+    equal_but_for_order(&[
+        (
+            "int a() { return 1; } int b() { return 2; }",
+            "int b() { return 2; } int a() { return 1; }",
+        ),
+        (
+            "int g() { return 1; } int a() { return g(); } int b() { return g(); }",
+            "int g() { return 1; } int b() { return g(); } int a() { return g(); }",
+        ),
+        (
+            "int f() noexcept { return 1; } int u() { return f(); }",
+            "int f() noexcept; int u() { return f(); } int f() noexcept { return 1; }",
+        ),
+        (
+            &with(t, "int a() { return t(1); } int b() { return t(1); }"),
+            &with(t, "int b() { return t(1); } int a() { return t(1); }"),
+        ),
+    ]);
 }
 
 /// A specialization that is written with a pack names another spelling of

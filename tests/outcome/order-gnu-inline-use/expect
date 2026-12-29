@@ -1,4 +1,5 @@
 # The same with a GNU inline function: m is nounwind when f is used first.
+# The order of the declarations differs, so the unit is unknown.
 identity
-unit different
+unit unknown
 equal m

@@ -1,0 +1,4 @@
+# The two functions `m` are defined in the order in which the classes around
+# them were made, and a `static_assert` makes them.
+identity
+unit unknown
