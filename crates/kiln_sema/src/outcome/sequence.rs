@@ -393,14 +393,17 @@ impl<'w, 'a> Walk<'w, 'a> {
             if last.is_none_or(|l| l < epoch) {
                 continue;
             }
-            let mut named: Vec<DeclId> = user.refs.clone();
+            let mut named = user.refs.clone();
+            // Preserve the direct references at the front. Shared member
+            // initializers need to be visited only once along all paths.
+            let mut seen: FxHashSet<_> = named.iter().copied().collect();
             let mut next = 0;
             // An initializer of a member is part of what uses it.
             while let Some(row) = named.get(next).map(|d| at.get(d).map(|&i| &rows[i])) {
                 if let Some(row) = row
                     && (next < user.refs.len() || row.kind == RowKind::MemberInit)
                 {
-                    named.extend(&row.refs);
+                    named.extend(row.refs.iter().copied().filter(|&d| seen.insert(d)));
                 }
                 next += 1;
             }

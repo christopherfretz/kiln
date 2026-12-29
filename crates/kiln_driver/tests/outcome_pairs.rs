@@ -6851,3 +6851,25 @@ fn an_arriving_candidate_that_instantiates_is_equal_only_with_equal_ir() {
     }
     assert!(wrong.is_empty(), "{wrong}");
 }
+
+/// Keep a class completion after f so the sequence walk follows the
+/// initializers. The number of paths doubles at each step.
+#[test]
+fn shared_member_initializers_do_not_expand_once_per_path() {
+    let mut cross = String::from("struct S { int a0 = 1; int b0 = 1;");
+    let mut braced = String::from("struct S { int m0{1};");
+    for i in 1..=24 {
+        let prev = i - 1;
+        for member in ['a', 'b'] {
+            write!(cross, " int {member}{i} = a{prev} + b{prev};").unwrap();
+        }
+        write!(braced, " int m{i}{{m{prev} + m{prev}}};").unwrap();
+    }
+    for (mut text, last) in [(cross, "a24"), (braced, "m24")] {
+        write!(text, " }}; int f() {{ S s; return s.{last}; }}").unwrap();
+        text.push_str(" struct Late {}; int g() { Late l; (void)l; return 0; }");
+        let start = std::time::Instant::now();
+        units_are(&[(&text, &text)], UnitVerdict::Equal);
+        assert!(start.elapsed() < std::time::Duration::from_secs(30), "{last}");
+    }
+}
