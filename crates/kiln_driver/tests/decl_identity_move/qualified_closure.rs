@@ -438,6 +438,15 @@ namespace legacy {{ namespace in {{\n{k} // moves\n}}
 namespace u {{\nusing in::k; // moves\n}}\n{fu} // moves\n}}\n"
     );
     undecided(&path, &beside, "u", "k");
+    // What it names is split, whether it is listed or stays.
+    for mark in [" // moves", ""] {
+        let split = format!(
+            "namespace legacy {{ namespace in {{\n{k} // moves
+template <class T> int k(T *);\n}}
+namespace u {{\nusing in::k;{mark}\n}}\n{fu} // moves\n}}\n"
+        );
+        undecided(&path, &split, "u", "k");
+    }
 }
 
 /// A namespace that stays reaches a moving `k`: the edited name can find a

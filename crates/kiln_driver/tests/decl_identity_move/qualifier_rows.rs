@@ -313,6 +313,24 @@ namespace u {{ using namespace {ns}::in; {POINTER} }}\n{}\n",
     }
 }
 
+/// The namespace nominated has no `k`, but the one it merges into does. The
+/// edited directive can only name that one.
+#[test]
+fn a_staying_directive_reaches_what_the_destination_holds() {
+    let there =
+        format!("namespace acme {{ namespace in {{ {K} }} }}\nnamespace lib {{ {POINTER} }}\n");
+    let unit = |ns: &str, mark: &str| {
+        format!(
+            "{there}namespace {ns} {{{mark}\nnamespace in {{ int other(int); }} }}
+namespace u {{ using namespace lib; using namespace {ns}::in; }}\n{}\n",
+            reader("u")
+        )
+    };
+    let (before, after) = (unit("legacy", " // moves"), unit("acme", ""));
+    whole(&before, &after).check(false, (1, 2));
+    same_bytes(&before, &after);
+}
+
 /// A using-directive of a namespace that is not selected does not go along
 /// with the members listed out of it, nor does that of a selected one stay.
 #[test]
