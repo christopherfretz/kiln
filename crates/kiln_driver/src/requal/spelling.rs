@@ -4,6 +4,7 @@
 //! Each candidate is independent, including when replay of the original
 //! spelling was blocked. See the spelling query in spec/driver.md.
 
+use super::object_lookup::token_before;
 use super::{
     Ast, DeclId, DeclKind, DeclName, DeclNameKind, HashMap, Loc, LookupKind, NsCounterfactual,
     NsRef, NsViewError, Place, PositionedLookup, Punct, QualLink, REF_DEPENDENT, REF_UNRESOLVED,
@@ -151,6 +152,7 @@ pub enum Undecided {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Later {
     ClassMember,
+    ScopedEnumerator,
     UsingDecl,
     Declarator,
     Friend,
@@ -160,6 +162,7 @@ pub enum Later {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Disproof {
     FoundAnotherEntity,
+    WrongKind,
     FoundNothing,
     Ambiguous,
 }
@@ -211,6 +214,7 @@ impl SpellingRefusal {
             Self::NoCandidate { .. } => "NoCandidate",
             Self::Undecided(Undecided::ReplayDisagrees) => "Undecided/ReplayDisagrees",
             Self::Undecided(Undecided::View) => "Undecided/View",
+            Self::Later(Later::ScopedEnumerator) => "Later/ScopedEnumerator",
             Self::Later(Later::ClassMember) => "Later/ClassMember",
             Self::Later(Later::UsingDecl) => "Later/UsingDecl",
             Self::Later(Later::Declarator) => "Later/Declarator",
@@ -275,8 +279,8 @@ impl<'a> SpellingSession<'a> {
             || !matches!(fe.unit_end, UnitEnd::Complete)
             || !opts.written_refs
             || !opts.written_ref_marks
-            || !opts.ns_layout
             || !opts.decl_extents
+            // Both parser entry points mark this when ns_layout is off.
             || ast.written_refs.ns_layout_declined()
             || ast.modules.units.len() > 1
             || ast.modules.units.iter().any(|u| !u.imports.is_empty())
@@ -384,7 +388,7 @@ impl<'a> SpellingSession<'a> {
             return Err(R::SpecialName);
         }
         let (start, written, argument) = self.prefix(id)?;
-        let kind = lookup_role(ast, id, row)?;
+        let kind = lookup_role(s, id, row, start)?;
         let lead = identifier(s, row)?;
         let name = if lead.as_str(ast.symbols()) == "operator" {
             // The operand of a written operator-function-id is part of its
@@ -465,8 +469,72 @@ fn identifier(s: &RequalSession<'_, '_>, row: &WrittenRef) -> Result<Symbol, R> 
     }
 }
 
-fn lookup_role(ast: &Ast, id: WrittenRefId, row: &WrittenRef) -> Result<LookupKind, R> {
+// The qualifier leader need not carry either member marker. Look before
+// the whole prefix, including :: and an optional template keyword.
+fn follows_member_access(s: &RequalSession<'_, '_>, start: Loc) -> bool {
+    let mut prev = token_before(s, start);
+    if let Some((at, TokKind::Identifier(word))) = prev
+        && word.as_str(s.ast.symbols()) == "template"
+    {
+        prev = token_before(s, at);
+    }
+    matches!(prev, Some((_, TokKind::Punct(Punct::Period | Punct::Arrow))))
+}
+
+// A qualified use can lack the parser's elaborated-tag mark. Step over
+// attribute groups and alignment specifiers before checking the class-key.
+fn after_tag_key(s: &RequalSession<'_, '_>, mut start: Loc) -> Option<bool> {
+    loop {
+        let (at, kind) = token_before(s, start)?;
+        let (open, close) = match kind {
+            TokKind::Identifier(word) => {
+                return Some(matches!(
+                    word.as_str(s.ast.symbols()),
+                    "struct" | "class" | "union" | "enum"
+                ));
+            }
+            TokKind::Punct(Punct::RSquare) => (Punct::LSquare, Punct::RSquare),
+            TokKind::Punct(Punct::RParen) => (Punct::LParen, Punct::RParen),
+            _ => return Some(false),
+        };
+        start = at;
+        let mut depth = 1usize;
+        while depth > 0 {
+            let (at, kind) = token_before(s, start)?;
+            start = at;
+            if kind == TokKind::Punct(close) {
+                depth += 1;
+            }
+            if kind == TokKind::Punct(open) {
+                depth -= 1;
+            }
+        }
+        if open == Punct::LParen {
+            let (at, TokKind::Identifier(word)) = token_before(s, start)? else {
+                return Some(false);
+            };
+            if !matches!(word.as_str(s.ast.symbols()), "alignas" | "__attribute__" | "__attribute")
+            {
+                return Some(false);
+            }
+            start = at;
+        }
+    }
+}
+
+fn lookup_role(
+    s: &RequalSession<'_, '_>,
+    id: WrittenRefId,
+    row: &WrittenRef,
+    start: Loc,
+) -> Result<LookupKind, R> {
     use RefRole as Role;
+    let ast = s.ast;
+    if row.role == Role::Nns && follows_member_access(s, start) {
+        return Err(R::MemberAccess);
+    }
+    // Accept either marker as evidence. A dependent member can have
+    // the flag alone, and the lookup route suffices even without flags.
     if row.flags & REF_MEMBER != 0
         || row.how == RefLookup::Member
         || row.role == Role::Expr
@@ -489,6 +557,11 @@ fn lookup_role(ast: &Ast, id: WrittenRefId, row: &WrittenRef) -> Result<LookupKi
         });
     }
     match row.role {
+        Role::Type
+            if ast.written_refs.is_elaborated_tag(id) || after_tag_key(s, start) == Some(true) =>
+        {
+            Ok(LookupKind::Tag)
+        }
         Role::Expr | Role::Type | Role::Template | Role::Concept => Ok(LookupKind::Ordinary),
         Role::Base => Ok(LookupKind::Type),
         Role::Nns => Ok(LookupKind::Nested),
@@ -585,7 +658,31 @@ impl SpellingSession<'_> {
         let mut candidates = Vec::new();
         let mut hidden = false;
         let mut ambiguous = false;
+        // Qualifying the injected name would name the template without
+        // its arguments. The canonical entity also covers specializations.
+        let injected_template = p.row.how == RefLookup::Injected
+            && p.row.entity.is_some_and(|d| {
+                ast.decls.get(canonical_shadow_target(ast, d)).kind() == DeclKind::ClassTemplate
+            });
+        let needs_type = p.row.role == RefRole::Template
+            && p.row.entity.is_some_and(|d| {
+                matches!(
+                    ast.decls.get(canonical_shadow_target(ast, d)).kind(),
+                    DeclKind::ClassTemplate
+                        | DeclKind::TypeAliasTemplate
+                        | DeclKind::BuiltinTemplate
+                )
+            });
         for text in texts {
+            if injected_template && text != p.written {
+                continue;
+            }
+            if needs_type
+                && matches!(decl.kind(), DeclKind::VarTemplate | DeclKind::FunctionTemplate)
+            {
+                disproofs.push((text, Disproof::WrongKind));
+                continue;
+            }
             let (decided, via) = match self.replay(&p, &text, wanted) {
                 Replay::Binds(via) => (Decided::Binds, via),
                 Replay::Blocked(why) => (Decided::Undecided(why), Via::Direct),
@@ -676,13 +773,24 @@ impl SpellingSession<'_> {
             entries.iter().filter(|e| canonical_shadow_target(ast, e.entity) == wanted);
         let Some(first) = matches.next() else {
             return Err(
-                if ast.decls.get(wanted).name() == p.name && is_local_var_or_param(ast, wanted) {
+                if decl.name() == p.name
+                    && (is_local_var_or_param(ast, wanted)
+                        || std::iter::successors(decl.ctx(), |&d| ast.decls.get(d).ctx())
+                            .any(|d| ast.decls.get(d).kind().is_function()))
+                {
                     R::Unnameable(Unnameable::Local)
                 } else {
                     R::NotDenoted
                 },
             );
         };
+        if decl.kind() == DeclKind::EnumConstant
+            && decl.ctx().is_some_and(|e| {
+                !ast.is_transparent(e) && in_place::namespace_parent(ast, e, false).is_some()
+            })
+        {
+            return Err(R::Later(Later::ScopedEnumerator));
+        }
         if decl.ctx().is_some_and(|c| ast.decls.get(c).kind().payload() == PayloadClass::Record)
             || self.session.is_non_namespace_enum_constant(wanted)
         {
@@ -757,7 +865,7 @@ impl SpellingSession<'_> {
         let Some((span, ())) = self
             .members
             .at(sm, at)
-            .max_by(|(a, _), (b, _)| tu_cmp(sm, a.lo, b.lo).then_with(|| tu_cmp(sm, b.hi, a.hi)))
+            .max_by(|(a, ()), (b, ())| tu_cmp(sm, a.lo, b.lo).then_with(|| tu_cmp(sm, b.hi, a.hi)))
         else {
             return true;
         };
@@ -799,13 +907,13 @@ impl SpellingSession<'_> {
         let at = s.sm.expansion_loc(p.start);
         let mut answer = None;
         for scope in scopes.iter() {
-            let result = match view.lookup_with_block_directives(
+            let lookup = |kind| match view.lookup_with_block_directives(
                 at,
                 scope,
                 &text.components,
                 text.rooted,
                 p.name,
-                p.kind,
+                kind,
             ) {
                 Ok(Some(hit)) => classify(s.ast, &hit, wanted, scope),
                 Ok(None) => Replay::Miss(Disproof::FoundNothing),
@@ -814,6 +922,12 @@ impl SpellingSession<'_> {
                 }
                 Err(_) => Replay::Blocked(BlockedBy::View),
             };
+            let mut result = lookup(p.kind);
+            // Tag lookup ignores a closer typedef. The elaborated use
+            // must also find this tag under [basic.lookup.elab].
+            if p.kind == LookupKind::Tag && matches!(result, Replay::Binds(_)) {
+                result = lookup(LookupKind::Elaborated);
+            }
             if answer.is_some_and(|other| other != result) {
                 return Replay::Blocked(BlockedBy::View);
             }
@@ -846,6 +960,8 @@ fn classify(ast: &Ast, hit: &PositionedLookup, wanted: DeclId, scope: DeclId) ->
         }
         return Replay::Miss(Disproof::FoundAnotherEntity);
     };
+    // Distinct aliases can designate the same type without making
+    // ordinary lookup ambiguous. Here we promise the declaration itself.
     if hit.found.is_ambiguous() || !is_function_name(kind) && entries.iter().any(|e| !same(e.decl))
     {
         return Replay::Ambiguous;

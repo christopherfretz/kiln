@@ -354,7 +354,7 @@ fn follows_no_access(session: &RequalSession<'_, '_>, terminal: WrittenRefId) ->
     let (chain, rooted) = components(session, terminal);
     let first =
         if rooted { refs.global_colon(chain[0]) } else { Some(refs.get(chain[0]).range.lo) };
-    match first.and_then(|at| token_before(session, at)) {
+    match first.and_then(|at| token_before(session, at)).map(|(_, kind)| kind) {
         // Keep the `::` check defensively. A component without a row
         // currently has a Specifier link, rejected before this point.
         Some(TokKind::Punct(punct)) => {
@@ -368,10 +368,12 @@ fn follows_no_access(session: &RequalSession<'_, '_>, terminal: WrittenRefId) ->
 
 /// The token delivered just before the one at `at`, `None` where the record
 /// or the text does not say it.
-fn token_before(session: &RequalSession<'_, '_>, mut at: Loc) -> Option<TokKind> {
+pub(super) fn token_before(session: &RequalSession<'_, '_>, mut at: Loc) -> Option<(Loc, TokKind)> {
     let (pp, sm) = (session.pp, session.sm);
     match pp.delivered_before(sm, at)? {
-        DeliveredBefore::Token(before) => return Some(landing::lex_at(session, before)?.kind),
+        DeliveredBefore::Token(before) => {
+            return Some((before, landing::lex_at(session, before)?.kind));
+        }
         DeliveredBefore::Start => return None,
         DeliveredBefore::Run => {}
     }
@@ -379,7 +381,8 @@ fn token_before(session: &RequalSession<'_, '_>, mut at: Loc) -> Option<TokKind>
     loop {
         match pp.origin(sm, at) {
             Origin::File(at) => {
-                return Some(written_token_neighbors(session, at).ok()?.1?.kind);
+                let token = written_token_neighbors(session, at).ok()?.1?;
+                return Some((token.span.lo, token.kind));
             }
             Origin::Arg { from, .. } => at = from,
             Origin::Body { exp, tok } => {
@@ -388,7 +391,8 @@ fn token_before(session: &RequalSession<'_, '_>, mut at: Loc) -> Option<TokKind>
                 let at = sm.spelling_loc(at);
                 let (_, offset) = sm.offset_of(at).filter(|&(file, _)| file == before.file)?;
                 let base = Loc::from_raw(at.to_raw() - offset);
-                return Some(landing::lex_at(session, base.with_offset(before.lo))?.kind);
+                let loc = base.with_offset(before.lo);
+                return Some((loc, landing::lex_at(session, loc)?.kind));
             }
             Origin::Made { .. } | Origin::Imported { .. } | Origin::Unknown => return None,
         }

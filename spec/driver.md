@@ -3490,13 +3490,23 @@ components and any leading `::` with the indicated `rooted` flag and
    counting the root as one, preferring omission on ties. Remove duplicates.
    If the written spelling is absent, try it first. This retains a written
    alias without introducing one. Mark the original with `as_written`.
+   For an injected name of a class template or its specialization,
+   keep only the original. In `template<class T> struct Box { Box *p; };`
+   qualifying the second `Box` would lose the current specialization.
 2. Replay lookup at the written position in the unmodified unit.
    Expressions, types, templates and concepts use ordinary lookup, bases
    use type lookup, qualifier leaders use nested lookup, and namespace
-   nominations use namespace lookup. Unscoped enumerators can be found
+   nominations use namespace lookup. An elaborated tag use is an exception.
+   The parser's tag mark or the class-key or `enum` before the prefix
+   selects tag lookup, including during calibration. Check a hit with
+   elaborated lookup too. In `struct S {}; int S; struct S s;` the variable
+   does not hide the tag. In `namespace n { using S=int; struct ::S s; }`
+   the typedef blocks the shorter spelling. Unscoped enumerators can be found
    where their enum is declared. A function or function template needs
    membership in the set, including the primary for a specialization.
-   Other names need the one entity of the appropriate kind.
+   Other names need the one entity of the appropriate kind. At a template
+   name that supplies a type, a variable or function template gives
+   `NoCandidate` with `WrongKind` disproofs.
 3. Calibrate against the row's own entity, independently of the wanted
    declaration. Agreement gives `Agrees`. A mismatch gives
    `Undecided/ReplayDisagrees`. An unanswerable replay gives `Blocked`.
@@ -3517,6 +3527,29 @@ components and any leading `::` with the indicated `rooted` flag and
    `NotChecked`. A macro argument uses its expansion position, sets
    `in_macro_argument` and always reports `NotChecked`. Only this landing
    is queried. A replacement-list name gives `MacroBody`.
+
+Before replaying a changed spelling without a leading `::`, check the
+first component, or the terminal for a bare name. The query indexes
+every named declaration with a position. It searches the full declaration
+around the site, including the template head, up to the site. It takes
+the innermost namespace or class member, looking out through local
+classes to the enclosing function. A matching declaration in that range
+gives `Undecided(LocalScope)` regardless of its recorded owner. The same
+answer applies when there is no such extent, when a macro declaration
+in it cannot be ordered after the site, or when the site is a macro
+argument. A replacement list can open a scope around the argument.
+Rooted spellings and the written spelling still use the usual replay.
+
+For example, in `long v; using F = void(int v, decltype(::v));` the
+first parameter blocks a proof for bare `v`. An earlier enumerator in
+`enum class E { v = 1, w = ::v };` does too. This check can also block
+a name in a sibling scope. A confirming parse can settle such a spelling.
+
+A qualifier after `.` or `->`, including after an intervening `template`,
+gives `MemberAccess` at its leader. Block-scope declarations such as a
+local class, typedef, enumerator or function give `Unnameable/Local`
+at their own use. A namespace-scope scoped enumerator reached through
+`using enum` gives `Later/ScopedEnumerator`.
 
 Member access, special names such as constructors, operator expressions
 without a written function name and dependent lookups have specific

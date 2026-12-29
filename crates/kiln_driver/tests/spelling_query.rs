@@ -7,16 +7,21 @@ use kiln_ast::{DeclId, names::DeclName, written_refs::WrittenRefId};
 use kiln_driver::front_end::{FrontEnd, FrontEndOptions, run_front_end};
 use kiln_driver::spelling::*;
 
-fn parse<T: Send>(text: &str, visit: impl FnOnce(&FrontEnd<'_, '_>) -> T + Send) -> T {
-    let dir = scratch::scratch("spell");
-    let file = dir.join("unit.cpp");
-    std::fs::write(&file, text).unwrap();
+fn spelling_options() -> FrontEndOptions {
     let mut opts = FrontEndOptions::default();
     opts.written_refs = true;
     opts.written_ref_marks = true;
     opts.ns_layout = true;
     opts.decl_extents = true;
     opts.pp_record = true;
+    opts
+}
+
+fn parse<T: Send>(text: &str, visit: impl FnOnce(&FrontEnd<'_, '_>) -> T + Send) -> T {
+    let dir = scratch::scratch("spell");
+    let file = dir.join("unit.cpp");
+    std::fs::write(&file, text).unwrap();
+    let opts = spelling_options();
     let line = ["-std=c++20", "-fsyntax-only", file.to_str().unwrap()].map(str::to_owned);
     run_front_end("kiln++", &line, opts, visit).unwrap().value.unwrap()
 }
@@ -85,7 +90,8 @@ fn report(list: &SpellingList, fe: &FrontEnd<'_, '_>) -> String {
 fn check(program: &str, expected: &str) {
     let offset = program.find('@').unwrap();
     let source = program.replace('@', "");
-    let name = source[offset..].split(|c: char| !c.is_ascii_alphanumeric()).next().unwrap();
+    let name =
+        source[offset..].split(|c: char| !c.is_ascii_alphanumeric() && c != '_').next().unwrap();
     parse(&source, |fe| {
         let query = SpellingSession::new(fe).unwrap();
         let (id, site) = at(fe, offset);
@@ -350,6 +356,7 @@ fn refusal_words() {
         (R::NoCandidate { disproofs: vec![] }, "NoCandidate"),
         (R::Undecided(Undecided::ReplayDisagrees), "Undecided/ReplayDisagrees"),
         (R::Undecided(Undecided::View), "Undecided/View"),
+        (R::Later(Later::ScopedEnumerator), "Later/ScopedEnumerator"),
         (R::Later(Later::ClassMember), "Later/ClassMember"),
         (R::Later(Later::UsingDecl), "Later/UsingDecl"),
         (R::Later(Later::Declarator), "Later/Declarator"),
@@ -366,7 +373,7 @@ fn refusal_words() {
 fn confirm(program: &str) {
     let (before, rest) = program.split_once('[').unwrap();
     let (written, after) = rest.split_once(']').unwrap();
-    let name = after.split(|c: char| !c.is_ascii_alphanumeric()).next().unwrap();
+    let name = after.split(|c: char| !c.is_ascii_alphanumeric() && c != '_').next().unwrap();
     let source = format!("{before}{written}{after}");
     let (wanted_at, forms) = parse(&source, |fe| {
         let q = SpellingSession::new(fe).unwrap();
@@ -607,4 +614,329 @@ fn a_replacement_list_can_open_a_scope_around_an_argument() {
         "namespace a {void run(int);} using namespace a;\n#define IN(x) namespace z { void run(char*); void g(){ x(1); } }\nIN(a::@run)",
         "Expr Call Agrees 1 arg | _ Undecided(LocalScope) LookupSetOnly Direct Starts NotChecked | a::_* Binds LookupSetOnly Direct Same NotChecked | ::a::_ Binds LookupSetOnly Direct Same NotChecked",
     );
+}
+
+#[test]
+fn an_injected_template_name_is_kept_as_written() {
+    use kiln_ast::written_refs::RefLookup;
+    for (program, role) in [
+        ("namespace n { template<class T> struct Box { @Box *next; }; }", "Type"),
+        ("namespace n { template<class T> struct Box { Box(const @Box&); }; }", "Type"),
+        ("namespace n { template<class T> struct Box { Box &operator=(@Box const&); }; }", "Type"),
+        ("namespace n { template<class T> struct Box { @Box *next(); }; }", "Type"),
+        ("namespace n { template<class T> struct Box { friend void f(@Box); }; }", "Type"),
+        (
+            "namespace n { template<class> struct B {}; template<class T> struct Box : B<@Box> {}; }",
+            "Type",
+        ),
+        (
+            "namespace n { template<class T> struct Box { static int k; int g(){return @Box::k;} }; }",
+            "Nns",
+        ),
+        (
+            "namespace n { template<class T> struct Box { using V=int; typename @Box::V v; }; }",
+            "Nns",
+        ),
+        ("template<class T> struct Box { @Box *p; };", "Type"),
+        (
+            "namespace n { template<class> struct Box; template<class T> struct Box<T*> { @Box *p; }; }",
+            "Type",
+        ),
+        (
+            "namespace n { template<class> struct Box; template<> struct Box<int> { @Box *p; }; }",
+            "Type",
+        ),
+    ] {
+        let source = program.replace('@', "");
+        parse(&source, |fe| {
+            let q = SpellingSession::new(fe).unwrap();
+            let (id, site) = at(fe, program.find('@').unwrap());
+            let row = fe.ast.written_refs.get(id);
+            assert_eq!(row.how, RefLookup::Injected);
+            // Ask separately for the injected record (which can be a
+            // specialization), the primary record, and the template itself.
+            let primary = named(fe, "Box");
+            for wanted in
+                [row.entity.unwrap(), primary, fe.ast.described_template(primary).unwrap()]
+            {
+                let list = q.spellings_at(&site, wanted).unwrap();
+                assert_eq!(list.site.row, Some(id));
+                assert_eq!(
+                    report(&list, fe),
+                    format!(
+                        "{role} Plain Blocked 0 | _* Undecided(LocalScope) Entity Direct Same No"
+                    ),
+                    "{program}"
+                );
+            }
+        });
+    }
+    check(
+        "namespace n { struct Box { @Box *p; }; }",
+        "Type Plain Agrees 0 | _* Binds Entity Direct Same No | n::_ Binds Entity Direct Same No | ::n::_ Binds Entity Direct Same No",
+    );
+}
+
+#[test]
+fn the_leader_after_a_member_operator_uses_the_objects_class() {
+    for program in [
+        "struct B { int k; }; namespace n { struct B { int k; }; } struct D : n::B { }; int g(D d) { return d.n::@B::k; }",
+        "namespace n { struct I { int k; }; } struct J : n::I { struct n { struct I { int k; }; }; }; int f(J j) { return j.::n::@I::k; }",
+        "namespace n { struct I { int k; }; } struct J : n::I { using n = int; }; int f(J *p) { return p->::n::@I::k; }",
+        "namespace n { struct I { int k; }; } struct J : n::I {};\n#define AR ->\nint f(J *p) { return p AR n::@I::k; }",
+        "namespace n {template<class> struct B{int k;};} struct D : n::B<int>{}; int f(D d){return d.template @B<int>::k;}",
+        "namespace n {template<class> struct B{int k;};} struct D : n::B<int>{}; int f(D *d){return d->template @B<int>::k;}",
+    ] {
+        check(program, "MemberAccess");
+    }
+    // No leader row survives at B with a namespace after template.
+    for program in [
+        "namespace n {template<class> struct B{int k;};} struct D : n::B<int>{}; int f(D d){return d.template n::@B<int>::k;}",
+        "namespace n {template<class> struct B{int k;};} struct D : n::B<int>{}; int f(D *p){return p->template n::@B<int>::k;}",
+    ] {
+        let offset = program.find('@').unwrap();
+        parse(&program.replace('@', ""), |fe| {
+            assert!(!fe.ast.written_refs.iter().any(|(_, r)| {
+                fe.sm.offset_of(r.range.lo).is_some_and(|(_, i)| i as usize == offset)
+            }));
+        });
+    }
+}
+
+#[test]
+fn elaborated_tags_ignore_values_but_not_a_nearer_typedef() {
+    check(
+        "struct stat { int m; }; int stat(const char*); void g() { struct @stat st; }",
+        "Type Plain Agrees 0 | _* Binds Entity Direct Same No | ::_ Binds Entity Direct Same No",
+    );
+    check(
+        "namespace n { struct stat { int m; }; int stat(const char*); } struct n::@stat st;",
+        "Type Plain Agrees 1 | n::_* Binds Entity Direct Same No | ::n::_ Binds Entity Direct Same No",
+    );
+    check(
+        "namespace a { union U { int m; }; int U; } union a::@U u;",
+        "Type Plain Agrees 1 | a::_* Binds Entity Direct Same No | ::a::_ Binds Entity Direct Same No",
+    );
+    check(
+        "namespace n { enum E{a}; int E; } enum n::@E e;",
+        "Type Plain Agrees 1 | n::_* Binds Entity Direct Same No | ::n::_ Binds Entity Direct Same No",
+    );
+    check(
+        "namespace n {class S{};} int S; class n::@S x;",
+        "Type Plain Agrees 1 | n::_* Binds Entity Direct Same No | ::n::_ Binds Entity Direct Same No",
+    );
+    check(
+        "struct S{}; namespace a {using S=int; struct ::@S x; }",
+        "Type Plain Agrees ::0 | ::_* Binds Entity Direct Same No",
+    );
+    check(
+        "struct S{}; int S; struct [[maybe_unused]] @S x;",
+        "Type Plain Agrees 0 | _* Binds Entity Direct Same No | ::_ Binds Entity Direct Same Yes",
+    );
+    check(
+        "struct S{}; int S; struct alignas(16) @S x;",
+        "Type Plain Agrees 0 | _* Binds Entity Direct Same No | ::_ Binds Entity Direct Same Yes",
+    );
+    check(
+        "namespace a {struct S{};int S;} struct [[maybe_unused]] a::@S x;",
+        "Type Plain Agrees 1 | a::_* Binds Entity Direct Same No | ::a::_ Binds Entity Direct Same Yes",
+    );
+    check(
+        "namespace a {struct S{};} struct alignas(16) a::@S x;",
+        "Type Plain Agrees 1 | a::_* Binds Entity Direct Same No | ::a::_ Binds Entity Direct Same Yes",
+    );
+}
+
+#[test]
+fn the_refusal_names_the_scope() {
+    check("void g(){struct L{}; @L x;}", "Unnameable/Local");
+    check("void g(){typedef int I; @I x=1;}", "Unnameable/Local");
+    check("void g(){enum {kk}; int q=@kk;}", "Unnameable/Local");
+    check("void g(){void run(); @run();}", "Unnameable/Local");
+    check(
+        "namespace m { enum class E { a }; } namespace n { using enum m::E; } int q = (int)n::@a;",
+        "Later/ScopedEnumerator",
+    );
+    check("template<class T> struct S{ @T v; };", "Unnameable/TemplateParameter");
+    check("template<int N> int q=@N;", "Unnameable/TemplateParameter");
+}
+
+#[test]
+fn the_expression_excludes_a_namespace_and_recovery_keeps_the_call() {
+    check("namespace a { namespace v {} } namespace b { int v; int q = @v; }", "NotDenoted");
+    check(
+        "namespace a{int v;} void g(){@v(1);}",
+        "Expr Call Skipped(Unresolved) 0 errors | a::_ Binds LookupSetOnly Direct Ends No | ::a::_ Binds LookupSetOnly Direct Ends No",
+    );
+}
+
+#[test]
+fn a_written_root_needs_no_glue_check_and_a_qualified_directive_is_indirect() {
+    check(
+        "namespace a { struct I{}; } template<class T> ::a::@I f();",
+        "Type Plain Agrees ::1 | a::_ Binds Entity Direct Same No | ::a::_* Binds Entity Direct Same No",
+    );
+    check(
+        "namespace a { int v; namespace b { using namespace a; } } int q = a::b::@v;",
+        "Expr Plain Agrees 2 | a::b::_* Binds Entity UsingDirective Same No | a::_ Binds Entity Direct Same No | ::a::_ Binds Entity Direct Same No",
+    );
+}
+
+#[test]
+fn lookup_in_two_scopes_and_in_a_set_of_aliases() {
+    check(
+        "namespace a {struct X{};void f(X);} struct X{}; struct S{friend void a::f(@X);};",
+        "Type Plain Blocked 0 | _* Undecided(View) Entity Direct Same No | a::_ Binds Entity Direct Same No | ::a::_ Binds Entity Direct Same No",
+    );
+    check(
+        "namespace a{using I=int;} namespace b{using I=int;} using namespace a; using namespace b; a::@I v;",
+        "Type Plain Agrees 1 | a::_* Binds Entity Direct Same No | ::a::_ Binds Entity Direct Same No",
+    );
+    check(
+        "namespace a{struct I{};} namespace b{using I=a::I;} using namespace a; using namespace b; a::@I v;",
+        "Type Plain Agrees 1 | a::_* Binds Entity Direct Same No | ::a::_ Binds Entity Direct Same No",
+    );
+}
+
+#[test]
+fn the_row_can_mark_a_dependent_member_or_a_would_be_dependent_name() {
+    check("struct A{ int k; }; template<class T> int f(T a){return a.@k;}", "MemberAccess");
+    check(
+        "template<class T> struct X{static int v; int g(){return @v;}}; int f(){return X<int>().g();}",
+        "Dependent",
+    );
+}
+
+#[test]
+fn a_later_declaration_makes_the_friend_visible_only_later() {
+    check(
+        "namespace n{ struct X{friend void f(X);}; } void g(n::X x){@f(x);} namespace n{ void f(X); }",
+        "NoCandidate",
+    );
+}
+
+#[test]
+fn builtin_templates_and_variable_template_expressions() {
+    check(
+        "template<class T,T...> struct pack{}; using A=@__make_integer_seq<pack,int,4>;",
+        "Template Plain Blocked 0 | _* Undecided(LocalScope) Entity Direct Same No | ::_ Undecided(View) Entity Direct Same No",
+    );
+    check(
+        "namespace n {template<class T> int v=1;} int w=n::@v<int>;",
+        "Expr Plain Agrees 1 | n::_* Binds Entity Direct Same No | ::n::_ Binds Entity Direct Same No",
+    );
+}
+
+#[test]
+fn a_value_template_does_not_supply_a_type() {
+    for program in [
+        "namespace a{template<class T>int v=0;} namespace b{template<class>struct v{}; @v<int> x;}",
+        "namespace n {template<class> void v();} namespace b{template<class>struct v{}; @v<int> x;}",
+    ] {
+        parse(&program.replace('@', ""), |fe| {
+            let q = SpellingSession::new(fe).unwrap();
+            let (_, site) = at(fe, program.find('@').unwrap());
+            let refusal = q.spellings_at(&site, named(fe, "v")).unwrap_err();
+            assert_eq!(refusal.word(), "NoCandidate");
+            let SpellingRefusal::NoCandidate { disproofs } = refusal else { unreachable!() };
+            assert_eq!(disproofs.len(), 3);
+            assert!(disproofs.iter().all(|(_, d)| *d == Disproof::WrongKind));
+        });
+    }
+}
+
+#[test]
+fn an_unnamed_declaration_and_a_conversion_function() {
+    let src = "struct {int x;} obj; int v; int q=v;";
+    parse(src, |fe| {
+        let q = SpellingSession::new(fe).unwrap();
+        let (_, site) = at(fe, src.rfind('v').unwrap());
+        let d = fe.ast.decls.get(named(fe, "x")).ctx().unwrap();
+        assert_eq!(q.spellings_at(&site, d).unwrap_err().word(), "Unnameable/Unnamed");
+    });
+    let src = "struct A {operator int();}; A::operator int(){return 0;}";
+    parse(src, |fe| {
+        let q = SpellingSession::new(fe).unwrap();
+        let (_, site) = at(fe, src.rfind("operator").unwrap());
+        assert_eq!(q.spellings_at(&site, named(fe, "A")).unwrap_err().word(), "SpecialName");
+    });
+}
+
+#[test]
+fn a_destructor_and_its_type_share_a_range() {
+    use kiln_ast::written_refs::RefRole;
+    let src = "struct I{}; void f(I* p){p->~I();}";
+    parse(src, |fe| {
+        let q = SpellingSession::new(fe).unwrap();
+        let (_, site) = at(fe, src.rfind('I').unwrap());
+        for (role, word) in [
+            (None, "NoSuchSite"),
+            (Some(RefRole::Type), "SpecialName"),
+            (Some(RefRole::Member), "SpecialName"),
+        ] {
+            assert_eq!(
+                q.spellings_at(&Site { role, ..site }, named(fe, "I")).unwrap_err().word(),
+                word
+            );
+        }
+    });
+}
+
+#[test]
+fn a_declined_layout_is_unusable_with_the_other_tables_on() {
+    let dir = scratch::scratch("spell-layout");
+    let file = dir.join("unit.cpp");
+    std::fs::write(&file, "int v; int x=v;").unwrap();
+    let mut opts = spelling_options();
+    opts.ns_layout = false;
+    let args = ["-std=c++20", "-fsyntax-only", file.to_str().unwrap()].map(str::to_owned);
+    run_front_end("kiln++", &args, opts, |fe| {
+        assert!(fe.ast.written_refs.ns_layout_declined());
+        assert_eq!(SpellingSession::new(fe).unwrap_err().word(), "UnitNotUsable");
+    })
+    .unwrap()
+    .value
+    .unwrap();
+}
+
+#[test]
+fn importing_a_module_makes_the_session_unusable() {
+    let dir = scratch::scratch("spell-import");
+    let file = dir.join("unit.cpp");
+    std::fs::write(dir.join("m.cppm"), "export module m;\nexport int one(){return 1;}\n").unwrap();
+    std::fs::write(&file, "import m;\nint f(){return one();}\n").unwrap();
+    let path = format!("-fprebuilt-module-path={}", dir.display());
+    let args = ["-std=c++20", "-fsyntax-only", &path, file.to_str().unwrap()].map(str::to_owned);
+    run_front_end("kiln++", &args, spelling_options(), |fe| {
+        assert!(fe.ast.modules.units.iter().any(|u| !u.imports.is_empty()));
+        assert!(!fe.ast.written_refs.ns_layout_declined());
+        assert_eq!(SpellingSession::new(fe).unwrap_err().word(), "UnitNotUsable");
+    })
+    .unwrap()
+    .value
+    .unwrap();
+}
+
+#[test]
+fn a_cut_short_unit_cannot_answer() {
+    use kiln_driver::front_end::UnitEnd;
+    use kiln_source::Overlay;
+    let dir = scratch::scratch("spell-cut");
+    let file = dir.join("unit.cpp");
+    let header = dir.join("gone.h");
+    std::fs::write(&header, "").unwrap();
+    std::fs::write(&file, "#if __has_include(\"gone.h\")\n#endif\nint f(){return 1;}\n").unwrap();
+    let mut overlay = Overlay::new();
+    overlay.replace_with(&header, Box::new(|| Err(std::io::Error::other("gone")))).unwrap();
+    let mut opts = spelling_options();
+    opts.call_on_cut_short = true;
+    opts.overlay = Some(std::sync::Arc::new(overlay));
+    let args = ["-std=c++20", "-fsyntax-only", file.to_str().unwrap()].map(str::to_owned);
+    run_front_end("kiln++", &args, opts, |fe| {
+        assert!(matches!(fe.unit_end, UnitEnd::CutShort(_)));
+        assert_eq!(SpellingSession::new(fe).unwrap_err().word(), "UnitNotUsable");
+    })
+    .unwrap()
+    .value
+    .unwrap();
 }
