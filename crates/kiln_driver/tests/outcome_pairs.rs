@@ -1063,6 +1063,11 @@ fn cast_pair(before: &str, after: &str, expect: &str, classes: &[&str]) -> Strin
     wrong
 }
 
+/// One line of `expect` for each of `rows`, under the name `name` gives it.
+fn equal_rows(rows: &[&str], name: impl Fn(&str) -> String) -> String {
+    rows.iter().fold(String::new(), |lines, r| lines + "\nequal " + &name(r))
+}
+
 /// Classes with bases, which come first in the unit or last: the place of
 /// every other base among the bases of the unit changes, and nothing else.
 const OTHER_BASES: [&str; 2] = [
@@ -1124,7 +1129,7 @@ fn a_base_path_does_not_hold_the_place_of_its_bases() {
         for (others, y) in OTHER_BASES.into_iter().zip(["Y", "Y<int>"]) {
             let (last, first) =
                 (format!("{a}\n{text}\n{others}"), format!("{others}\n{a}\n{text}"));
-            let equal: String = rows.iter().map(|r| format!("\nequal {r}")).collect();
+            let equal = equal_rows(rows, str::to_owned);
             let classes: Vec<&str> = classes.iter().copied().chain(["A", "X", y]).collect();
             wrong += &cast_pair(&last, &first, &format!("unit unknown{equal}"), &classes);
             // The same edit, and the classes move to another namespace.
@@ -1137,8 +1142,7 @@ fn a_base_path_does_not_hold_the_place_of_its_bases() {
                 "X" | "Y" | "Y<int>" => (*n).to_owned(),
                 n => format!("legacy::{n}"),
             };
-            let equal: String =
-                rows.iter().map(|r| format!("\nequal {}", name(r))).collect();
+            let equal = equal_rows(rows, |r| name(&r));
             let classes: Vec<String> = classes.iter().map(name).collect();
             let classes: Vec<&str> = classes.iter().map(String::as_str).collect();
             let expect = format!("rename legacy -> acme\nunit unknown{equal}");
