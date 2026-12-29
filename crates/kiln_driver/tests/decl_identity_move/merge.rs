@@ -635,3 +635,93 @@ int g(int v);
 ";
     moves_to("move-merge-parameters", before, &[], &before.replace("legacy", "acme"));
 }
+
+// WP-6926, reduced from real code. Run with
+// cargo test -p kiln_driver --test decl_identity_move qualified_using_origin -- --nocapture
+#[test]
+fn qualified_using_origin() {
+    use super::{
+        DefinitionCandidates, RefLookup, definition_candidates, definition_candidates_after_move,
+    };
+    let dir = scratch("qualified-using-origin");
+    std::fs::create_dir_all(dir.join("dep")).unwrap();
+    std::fs::write(
+        dir.join("dep/d.h"),
+        r"
+namespace third {
+  template <class To, class From> bool isa(const From &f) { return f.kind == To::K; }
+}
+namespace acme { using namespace third; }
+namespace acme { struct Opt { int d; }; }
+",
+    )
+    .unwrap();
+    for late in [false, true] {
+        let using = "using acme::isa;";
+        let [before, after] = ["legacy", "acme"].map(|ns| {
+            let (first, last) = if late { ("", using) } else { (using, "") };
+            std::fs::write(
+                dir.join("t.h"),
+                format!(
+                    r#"#include "dep/d.h"
+namespace {ns} {{
+  {first}
+  struct Token {{ int kind; static constexpr int K = 3; }};
+}}
+"#
+                ),
+            )
+            .unwrap();
+            std::fs::write(
+                dir.join("a.h"),
+                format!(
+                    r#"#include "t.h"
+namespace {ns} {{
+  template <class T> int go(const T &v) {{ return acme::isa<Token>(v) + 1; }}
+  {last}
+}}
+"#
+                ),
+            )
+            .unwrap();
+            let text = r#"#include "a.h"
+namespace legacy { struct Opt { int x; }; }
+int two() { legacy::Opt o{5}; return o.x; }
+"#;
+            parse(&dir.join("test.cpp"), text, 22, |fe| {
+                let ast = fe.ast;
+                let plan = (ns == "legacy").then(|| {
+                    let moved = [
+                        named(fe, "legacy::isa", |k| k == DeclKind::Using),
+                        named(fe, "legacy::Token", |k| k == DeclKind::CXXRecord),
+                        named(fe, "legacy::go", |k| k == DeclKind::FunctionTemplate),
+                        named(fe, "legacy::T", |k| k == DeclKind::TemplateTypeParm),
+                    ];
+                    DeclIdentityMove::new(ast, fe.sm, RENAME, &moved, &[]).unwrap()
+                });
+                let mut closed = ast.written_refs.iter().filter_map(|(id, _)| {
+                    let result = if let Some(plan) = &plan {
+                        definition_candidates_after_move(plan, id).unwrap()
+                    } else {
+                        definition_candidates(ast, fe.sm, id, None).unwrap()
+                    };
+                    let DefinitionCandidates::Closed(set) = result else { return None };
+                    let [c] = set.try_into().unwrap_or_else(|_| panic!("expected one candidate"));
+                    assert_eq!(c.how, RefLookup::Qualified);
+                    eprintln!(
+                        "{ns} late={late} found={:?} key={:02x?}",
+                        ast.decls.get(c.found).kind(),
+                        c.found_key
+                    );
+                    Some((c.decl_key, c.found_key))
+                });
+                let keys = closed.next().unwrap();
+                assert!(closed.next().is_none());
+                keys
+            })
+        });
+        assert_eq!(before.0, after.0);
+        // Reproduce the discrepancy only when the introduction precedes the call.
+        assert_eq!(before.1 == after.1, late);
+    }
+}
