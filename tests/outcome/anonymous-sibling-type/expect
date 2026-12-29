@@ -1,0 +1,7 @@
+identity
+args -std=gnu++23
+unit unknown
+unknown NotCovered(class) E
+unknown NotCovered(class) E::(anonymous union at before.cpp:2:3)
+unknown NotCovered(class) E::(anonymous union at before.cpp:2:3)::(anonymous struct at before.cpp:2:11)
+equal g
