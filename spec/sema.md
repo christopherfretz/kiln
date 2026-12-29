@@ -16373,6 +16373,13 @@ list with its length:
 | 19, 20 | an opaque value at its first use, and after it | its index; the expression at the first use |
 | 21 | a header word | an enumerator's number, a count, a boolean |
 | 22 | a variable's evaluation state | the state, the stored value |
+| 32, 33 | floating-point value, null pointer value | its kind, type and bits; its kind and type |
+| 34 | pointer value | past the end or not, type, offset, designated type, union members on the path, what it points into |
+| 35 | member pointer value | its kind, type, member and path |
+| 36 | aggregate value | type, bytes, padding, active union members, pointers |
+| 37, 38 | an unnamed object a value points into, at its first appearance and after it | its index and what it is; its index |
+| 39 | a default argument or default member initializer whose tree the uses share | the digest of the tree as a stream of its own |
+| 40 | one written at its use | whether sema rebuilt it, the tree |
 
 - Header words are written by their role in `kiln_ast::roles`: an operand is
   walked, an entity or type is its key, a string its bytes, a location is
@@ -16422,21 +16429,12 @@ header word that must hold an id and holds none is an `ErrorNode`.
 
 - Rows: every class, enumeration, variable, member initializer and declared
   row.
-- Expressions: `FloatingLiteral`, `StringLiteral`, `UserDefinedLiteral`,
-  `EmbedExpr`, `PredefinedExpr`, `SourceLocExpr`, `CompoundAssignOperator`,
-  `ConditionalOperator`, `CXXRewrittenBinaryOperator`, `InitListExpr`,
-  `CXXParenListInitExpr`, `CXXDefaultArgExpr`, `CXXDefaultInitExpr`,
-  `CompoundLiteralExpr`, `CXXNewExpr`, `OffsetOfExpr`, `SizeOfPackExpr`,
-  `PackIndexingExpr`, `CoawaitExpr`, `CoyieldExpr`, `StmtExpr`,
-  `AddrLabelExpr`, `ChooseExpr`, `PseudoObjectExpr`
-  and `GenericSelectionExpr`.
-- Values other than integers and booleans; a constant of an immediate call in
-  a default argument.
 - A typedef with a run-time array bound, a reference to a variable of an
   enclosing function.
 - `alignof` of an expression, a call of `__builtin_operator_new` or
-  `__builtin_operator_delete`, code under a floating-point pragma, function
-  contracts, annotations, a dynamic exception specification.
+  `__builtin_operator_delete`, code under a floating-point pragma, a default
+  initializer that contains itself, function contracts, annotations, a
+  dynamic exception specification.
 
 Measured: when the operators of an enumeration move into a namespace whose
 class template applies unary `&` to a dependent operand, every function row is

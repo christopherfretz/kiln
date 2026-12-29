@@ -1,0 +1,12 @@
+# Compound assignment, the arms of a conditional, a rewritten comparison.
+identity
+unit different
+different add
+different pick
+different unequal
+different marked
+different common
+unknown NotCovered(class) Key
+unknown NotCovered(class) Mark
+added Mark::operator!=(Mark) const
+removed Mark::operator==(Mark) const

@@ -612,6 +612,10 @@ fn a_changed_fact_changes_the_row() {
                 "__attribute__((aligned(32))) void f() {}",
             ),
             ("__attribute__((visibility(\"hidden\"))) void f() {}", "void f() {}"),
+            (
+                "__attribute__((annotate(\"a\"))) void f() {}",
+                "__attribute__((annotate(\"b\"))) void f() {}",
+            ),
             ("void f() {}", "void f() asm(\"other\"); void f() {}"),
             ("void f() { [[likely]] g(1); }", "void f() { [[unlikely]] g(1); }"),
             ("int f(int a) { return a ?: 1; }", "int f(int a) { return a ?: 2; }"),
@@ -650,9 +654,6 @@ fn what_is_not_covered_is_unknown() {
         same("unsigned long f(int a) { return sizeof(int[a]); }"),
         same("unsigned long f(int a) { alignas(16) int b; return __alignof__(b); }"),
         same("void *f() { return __builtin_operator_new(4); }"),
-        same("double f() { return 1.0; }"),
-        same("const char *f() { return \"a\"; }"),
-        same("__attribute__((annotate(\"a\"))) void f() { struct L {}; }"),
     ];
     for ((text, _), v) in cases.iter().zip(verdicts(&cases)) {
         assert!(

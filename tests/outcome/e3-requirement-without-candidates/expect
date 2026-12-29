@@ -7,4 +7,4 @@ unknown NotCovered(class) model::Point
 equal hashing::hashOf<model::Point>
 equal use
 equal probe
-unknown NotCovered(CXXDefaultInitExpr) hashing::Builder::Builder()
+equal hashing::Builder::Builder()

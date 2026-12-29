@@ -18,6 +18,7 @@ use kiln_ast::{Ast, AttrId, DeclId, ExprId, QualType, StmtId};
 use kiln_source::fx::{FxHashMap, FxHashSet};
 
 use super::stream::{Walker, Work, Written, fact, id, tag};
+use super::value::Objects;
 use super::{Uncovered, UnknownReason};
 use crate::UnkeyableReason;
 
@@ -28,6 +29,8 @@ pub(super) struct Locals {
     index: FxHashMap<DeclId, u32>,
     labels: FxHashMap<DeclId, u32>,
     opaque: FxHashMap<ExprId, u32>,
+    /// The objects without a name that stored values point into.
+    pub(super) objects: Objects,
 }
 
 impl Locals {
@@ -127,13 +130,12 @@ impl Walker<'_, '_> {
             | K::BuiltinTemplate
             | K::ImplicitConceptSpecialization
             | K::RequiresExprBody
-            | K::LifetimeExtendedTemporary
-            | K::TemplateParamObject
             | K::StaticAssert
             | K::ConstevalBlock => Err(UnknownReason::RefersToUnkeyable(
                 self.ast.first(d),
                 UnkeyableReason::Unsupported,
             )),
+            K::LifetimeExtendedTemporary | K::TemplateParamObject => self.unnamed_object(d),
         }
     }
 
@@ -160,7 +162,7 @@ impl Walker<'_, '_> {
     }
 
     /// The key of the entity `d` names, or the row's failure.
-    fn key(&mut self, d: DeclId) -> Result<u128, UnknownReason> {
+    pub(super) fn key(&mut self, d: DeclId) -> Result<u128, UnknownReason> {
         self.names.decl_key(d).map_err(|r| UnknownReason::RefersToUnkeyable(self.ast.first(d), r))
     }
 
@@ -840,7 +842,13 @@ fn type_declarations(ast: &Ast, owner: DeclId) -> FxHashMap<DeclId, u32> {
                     declaration_children(ast, s, &mut todo);
                 }
             }
-            Work::OptStmt(None) | Work::OptLocal(None) | Work::OptExpr(None) | Work::Ref(_) => {}
+            // The ends belong to the walk that writes a stream.
+            Work::OptStmt(None)
+            | Work::OptLocal(None)
+            | Work::OptExpr(None)
+            | Work::Ref(_)
+            | Work::EndUse(_)
+            | Work::EndShared => {}
         }
         todo[mark..].reverse();
     }
