@@ -19,6 +19,7 @@ mod designator;
 mod expr;
 mod expr_extents;
 mod extents;
+pub mod fixed_names;
 mod fp_pragma;
 pub mod keywords;
 mod lambda;
