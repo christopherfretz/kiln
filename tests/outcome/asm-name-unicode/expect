@@ -1,0 +1,4 @@
+# Any non-ASCII component leaves only the prefix check.
+rename café -> acme
+unit unknown
+unknown SymbolNameString ref()

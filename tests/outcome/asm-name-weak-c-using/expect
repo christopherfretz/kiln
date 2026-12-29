@@ -1,4 +1,4 @@
-# The alias has a row. Its target keeps its C symbol but starts with _Z.
+# The alias has its own row. Its target keeps C linkage but spells the source component.
 move legacy -> acme
 unit unknown
 unknown SymbolNameString a()

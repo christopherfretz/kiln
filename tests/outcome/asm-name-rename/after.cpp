@@ -1,3 +1,3 @@
 namespace acme { int g() { return 5; } }
-int r() asm("prefix_Zsuffix");
+int r() asm("prefix_ZN6legacysuffix");
 int main() { return r(); }

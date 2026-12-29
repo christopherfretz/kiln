@@ -574,12 +574,8 @@ impl Walker<'_, '_> {
             // Location: `b`. The kinds have no flags of their own.
             // A #pragma weak alias can have a row of its own, bypassing
             // the unit-item check for aliases without a row.
-            if syntax == AttrSyntax::Pragma
-                && kind == AttrKind::ALIAS
-                && self.names.moves()
-                && self.ast.strings.bytes(target).starts_with(b"_Z")
-            {
-                return Err(UnknownReason::SymbolNameString);
+            if syntax == AttrSyntax::Pragma && kind == AttrKind::ALIAS {
+                self.names.check_asm_text(self.ast.strings.bytes(target))?;
             }
             return self.symbol_name(target);
         }

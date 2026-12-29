@@ -1,0 +1,4 @@
+# A component without the mangling prefix is ordinary text.
+move legacy -> acme
+unit equal
+equal ref()

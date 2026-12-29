@@ -59,18 +59,31 @@ pub(super) struct Names<'a> {
 }
 
 impl<'a> Names<'a> {
-    pub(super) fn moves(&self) -> bool {
-        match self.map {
-            OutcomeMap::Identity => false,
-            OutcomeMap::Namespace(_) | OutcomeMap::Move(_) => true,
-        }
-    }
-
-    /// The same text can name a different symbol after the move, even
-    /// one defined in another unit. Do not try to resolve it here.
+    /// A move can lose the old symbol or supply a new one. In an Itanium
+    /// name the first spelling of each namespace component includes its
+    /// byte length. Check the whole text, without parsing assembly or
+    /// resolving names that could belong to another unit.
     pub(super) fn check_asm_text(&self, bytes: &[u8]) -> Result<(), UnknownReason> {
-        if self.moves() && bytes.windows(2).any(|part| part == b"_Z") {
-            return Err(UnknownReason::SymbolNameString);
+        let rename = match self.map {
+            OutcomeMap::Identity => return Ok(()),
+            OutcomeMap::Namespace(r) => r,
+            OutcomeMap::Move(m) => m.rename(),
+        };
+        if !bytes.windows(2).any(|part| part == b"_Z") {
+            return Ok(());
+        }
+        for path in [rename.from, rename.to] {
+            // `std` can be abbreviated as `St`. Assume no particular
+            // spelling for non-ASCII identifiers or the global namespace.
+            if path.is_empty()
+                || path.iter().any(|&name| name == "std" || !name.is_ascii())
+                || path.iter().all(|name| {
+                    let encoded = format!("{}{name}", name.len());
+                    bytes.windows(encoded.len()).any(|part| part == encoded.as_bytes())
+                })
+            {
+                return Err(UnknownReason::SymbolNameString);
+            }
         }
         Ok(())
     }

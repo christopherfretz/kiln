@@ -1,0 +1,4 @@
+# This alias resolves to a C symbol. The prefix alone is insufficient.
+move legacy -> acme
+unit equal
+equal a()

@@ -1,3 +1,3 @@
-namespace acme { extern "C" { int _Ztarget = 3; } }
-extern "C" int _Ztarget;
-#pragma weak a = _Ztarget
+namespace acme { extern "C" { int _Z6legacy = 3; } }
+extern "C" int _Z6legacy;
+#pragma weak a = _Z6legacy

@@ -17097,15 +17097,22 @@ core*, and the comparison names the components.
 - A default argument or member initializer that its uses share has a digest
   of four components, each written to its own stream at the use.
 
-**Strings that name symbols.** Under a namespace rename or a move, the
-bytes `_Z` anywhere in a declaration's `asm` label, a `#pragma redefine_extname`
-label, file-scope assembly or an assembly statement's template, clobbers or
-symbolic operand names make the row or unit item that writes the text
-unknown (`SymbolNameString`). This applies even if the move is unrelated.
-Constraints keep their text. With the identity map or without those bytes
-the assembly strings are written raw. Only live rows count towards the unit
-verdict. File-scope assembly and pragma labels are unit items even without
-a live row.
+**Strings that name symbols.** Under a namespace rename or move, kiln checks
+a declaration's `asm` label, a label given by `#pragma redefine_extname`,
+file-scope assembly and the template, clobbers and symbolic operand names
+of an assembly statement. Constraints keep their text. The row or unit
+item writing the string reads unknown (`SymbolNameString`) if the bytes
+contain `_Z` and every component of either the source path or the destination
+path. Each component is sought anywhere in the string as its decimal byte
+length followed by its name. For an empty path, a component `std` or a
+non-ASCII component on either side, `_Z` alone suffices. The map rejects
+empty paths today. With the identity map or when the check finds no match,
+the assembly strings are written raw. Only live rows count towards the
+unit verdict. File-scope assembly and pragma labels are unit items even
+without a live row. Measured in `asm-name-weak` and `asm-name-destination`,
+moving `legacy::g` to `acme` makes a weak reference labelled
+`_ZN6legacy1gEv` lose its definition and one labelled `_ZN4acme1gEv` gain
+one. Both read unknown.
 
 For `alias`, `ifunc` and `weakref`, `kiln_abi::unit_symbols` gives the
 function or variable of the unit that has the symbol. The row holds a
@@ -17114,9 +17121,10 @@ is. A string that is the symbol of none, or of more than one, makes the row
 `SymbolNameString`. A function that `alias` or `ifunc` defines has a
 function row without a body. One with `cpu_dispatch` has a declared row
 and is a root. `#pragma weak f` gives an attribute and `#pragma weak a = b`
-declares an alias. Under a move or rename, a target starting with `_Z`
-makes that pragma alias row or an alias or indirect function written as a
-unit item unknown with `SymbolNameString`.
+declares an alias. The assembly text check applies to the target of that
+pragma alias and to that of an `alias` or `ifunc` written as a unit item.
+A variable initializer alone can make a function's declared row live.
+In `asm-name-init`, `int (*p)() = &r;` makes the label of `r` count.
 
 Measured: a function with an assertion macro that moves into a namespace and
 down two lines is equal in core with `position` and `name_text` (with the

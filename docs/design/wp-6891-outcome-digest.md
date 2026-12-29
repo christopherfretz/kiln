@@ -661,20 +661,33 @@ typedef-name with written facts (section 2) keeps its type in `core`.
 
 ### 4.5 Strings that name symbols
 
-- A move or rename can change what an unchanged assembly string names.
-  When writing a declaration's `asm` label, a `#pragma redefine_extname`
-  label, file-scope assembly or an assembly statement's template, clobbers
-  or symbolic operand names, the walker checks for the bytes `_Z` anywhere
-  in the text. Under either map they make the row or unit item unknown
-  (`SymbolNameString`), even for a move of an unrelated namespace. The
-  walker does not try to resolve the spelling. Constraints keep their raw
-  text and goto labels their declaration references. Under the identity
-  map, or without those bytes, the text goes into `core` as before.
-  In `asm-name-weak`, moving `legacy::g` leaves the weak reference to
-  `_ZN6legacy1gEv` without its definition. The row of `ref` is unknown.
-  The check follows the live rule. An unused extern without a row or an
-  unused inline function with assembly in its body can still read equal.
-  A pragma label is a unit item even if the declaration is unused.
+- A namespace move or rename can take away a definition or supply one.
+  In `asm-name-weak`, moving `legacy::g` to `acme` leaves the weak reference
+  to `_ZN6legacy1gEv` without its definition. In `asm-name-destination`,
+  the reference to `_ZN4acme1gEv` gains one. Both give `SymbolNameString`
+  on the row of `ref` on the mapped side.
+- The walker checks a declaration's `asm` label, a `#pragma redefine_extname`
+  label, file-scope assembly and an assembly statement's template, clobbers
+  and symbolic operand names where it writes them. Constraints keep their
+  text and goto labels their declaration references.
+- Under a move or rename, the row or unit item is unknown if the text
+  contains `_Z` and spells every component of either the source path or
+  the destination path. Each component is its decimal byte length followed
+  by the identifier. An Itanium substitution refers back to an earlier
+  spelling, including when a parameter type brings in the namespace
+  (`asm-name-signature`). The walker searches the whole string for each
+  component independently. Even a comment can supply one. If either path
+  is empty, contains `std` (which can be abbreviated as `St`) or has a
+  non-ASCII component, `_Z` alone suffices. The map currently rejects empty
+  paths. The earlier refusal for a path starting in `std` still applies.
+  With the identity map or no match the text keeps its ordinary encoding.
+  In `order-iostream`, the file-scope assembly
+  `.globl _ZSt21ios_base_library_initv` spells neither `3old` nor `3app`.
+  Renaming `old` to `app` still reads equal.
+- The live rule still applies. An unused extern without a row and an
+  unused inline function with assembly in its body read equal in
+  `asm-name-unused-extern` and `asm-name-unused-inline`. A pragma label
+  is a unit item even if the declaration is unused.
 - `alias("name")`, `ifunc("name")` and `weakref("name")` name *another*
   entity by its symbol. Code generation finds the target by that string in
   the module (`crates/kiln_codegen/src/alias.rs`). If the edit moves the
@@ -686,10 +699,9 @@ typedef-name with written facts (section 2) keeps its type in `core`.
   entity that has no body and no initializer: it has a function or variable
   row all the same, and is a root.
   `cpu_dispatch` emits a resolver: the declared row is a root. `#pragma weak
-  a = b` declares an alias of a function or variable. Under a move or
-  rename, a target starting with `_Z` makes that alias row unknown, as
-  it does for an alias or indirect function written in `unit` when its
-  entity has no row.
+  a = b` declares an alias of a function or variable. The same assembly
+  text check applies to its target and to the target of an `alias` or
+  `ifunc` written in `unit` when its entity has no row.
 
 ## 5. The closed-set proof
 
@@ -1643,8 +1655,9 @@ that the new names are what the client intended, that a linker script
 was updated, or that the symbol's linkage or visibility suits its new
 namespace. The entity's own declaration facts (linkage, visibility
 attributes, `inline`) are in its row and are compared. For assembly text
-and labels, section 4.5 gives the byte check that makes a move or rename
-unknown. It does not parse the assembly.
+and labels, section 4.5 checks the mangling prefix and the components
+of either path. The walker does not parse assembly or follow references
+in it.
 
 **10.5 Other translation units.** The outcome is of one unit. A header edit
 is checked by computing the outcome of every unit that includes the header.

@@ -341,9 +341,7 @@ fn unit_item(queries: &Queries<'_>, names: &mut Names<'_>, d: DeclId, s: &mut St
     {
         // The mangled name of a moved entity is another one after the edit:
         // equal strings are then no equal targets.
-        if names.moves() && ast.strings.bytes(target).starts_with(b"_Z") {
-            return Err(UnknownReason::SymbolNameString);
-        }
+        names.check_asm_text(ast.strings.bytes(target))?;
         s.byte(tag::UNIT_ALIAS);
         s.u128(entity(names)?);
         s.byte(u8::from(is_ifunc));
