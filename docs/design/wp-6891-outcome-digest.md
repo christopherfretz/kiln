@@ -257,7 +257,8 @@ linkage, and a function without a body that emission answers so for (a
 `cpu_dispatch` declaration), as a declared row. And the row that `holder`
 gives for every block-scope entity that the unit emits, or whose symbol name
 it takes, before anything uses it: the emission query's answer for the
-function, or code generation's own early-emission filter for its class
+function or for the vtable of the class, or code generation's own
+early-emission filter for the attributes and symbol names of its members
 (`kiln_abi::emission::early_local_class`, the one function that both sides
 call). A block-scope entity is covered by a row only if that row's stream
 recorded its definition; which row was expected to write it is never

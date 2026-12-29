@@ -17216,12 +17216,23 @@ When all live rows are written the two are held against each other:
   that one is live and unknown; otherwise the row is
   `NotCovered(block-scope definition held by no row)`. The key of an
   instantiated member can name a type in the pattern: a pattern has no code
-  and is owed no row.
-- A member that is emitted when unused (`used`, `constructor`, `destructor`),
-  and a local class for which code generation does something before any use
+  and is owed no row. The closure of a lambda in the initializer of a variable
+  template or in a default argument of a function template is a pattern too,
+  with all that is in it, although its context is the namespace or class
+  around the template: it stands in a dependent context
+  (`DeclFlags::DEPENDENT_CTX`). The closure that the instantiation creates
+  does not, and is owed.
+- A member that is emitted when unused (`used`, `constructor`, `destructor`,
+  and one that is not inline in a class in a module purview), a local class
+  whose vtable is emitted when unused (one in a module purview), and a local
+  class for whose members' attributes or symbol names code generation does
+  something before any use
   (`kiln_abi::emission::early_local_class`: also an unnamed class with a
-  member body, whose symbol names are reserved, and a class in a module
-  purview), makes the row expected to hold it live. If no live row with a
+  member body, whose symbol names are reserved), makes the row expected to
+  hold it live. A class in a module purview that has neither such a member nor
+  a vtable has no code and is not owed. Neither is an invalid class: a
+  substitution that fails, or one that only looks for the packs of an
+  expansion, leaves an invalid closure behind. If no live row with a
   digest wrote it, the unit has one live row without a key for it,
   `NotCovered(emitted block-scope definition held by no row)`, and the row
   expected to hold it, if it has a digest, gets that reason instead. There is
@@ -17242,6 +17253,24 @@ Measured, for `used-k` = `struct L { __attribute__((used)) static int k()
 | `struct S { int m = [] { used-k return 0; }(); };` | different, by the member-initializer row |
 | `void g(int x = [] { used-k return L::k(); }()) {}` without a call | unknown: a row for `L::k()` and the row of `g` |
 | the closure in a `static_assert`, an alias, an enumerator, a bit-field width, a return type, a `noexcept`, a default template argument | unknown: a row for `L::k()` |
+
+And for a closure of a template, `L` = `struct L { int v = 1; }; return
+L{}.v;` against the same with `v = 2`:
+
+| program | unit |
+|---|---|
+| `template<class T> inline int x = [] { L }();`, used as `x<int>` | different, by the row of `x<int>`; equal to itself |
+| `template<class T> int g(int x = [] { L }()) { return x; }`, called as `g<int>()` in `f` | different, by the row of `f`; equal to itself |
+
+And after `export module m;`:
+
+| program | unit |
+|---|---|
+| `static_assert([] { struct P { int a; }; return P{1}.a == 1; }());` | equal to itself |
+| `inline void f() { struct L { int k() { return 1; } }; }`, `f` unused, against `return 2` | different, by the row of `f` |
+| the same with `constexpr virtual int k()`: the vtable uses it | different, by the row of `f` |
+| the same with `inline int k()` | equal: no code |
+| the class of the second or third line in a default argument of a member function that nothing calls | unknown: a row for the member or the class |
 
 And for `h([a = 1] { return a; })`, `h` a template, in a default argument of
 `g`, against `a = 1L`: the row of the specialization of `h` is equal and refers

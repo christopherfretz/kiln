@@ -4095,6 +4095,13 @@ fn a_row_that_names_a_local_type_refers_to_the_rows_that_define_it() {
     refer_to(&pair("block-returned-closure-size/before.cpp"), "f", &["mk"]);
     refer_to(&pair("block-generic-two-templates/before.cpp"), "one<", &["f"]);
     refer_to(&pair("block-generic-two-templates/before.cpp"), "two<", &["f"]);
+    // In a discarded statement `mk` is no reference. The key of its closure
+    // names it, and that key is made for `f1` and found for `f2`.
+    let discarded = "inline auto mk() { return [n = 1] { return n; }; }
+        int f1() { if constexpr (false) return (int)sizeof(mk()); else return 1; }
+        int f2() { if constexpr (false) return (int)sizeof(mk()); else return 1; }";
+    refer_to(discarded, "f1", &["mk"]);
+    refer_to(discarded, "f2", &["mk"]);
 }
 
 const DEFAULT_H: &str = "template<class T> auto h(T t) { return sizeof(t); }
@@ -4352,6 +4359,119 @@ fn a_member_no_code_is_emitted_for_needs_no_row() {
     ];
     let cases: Vec<(&str, &str)> = same.iter().map(|s| (&**s, &**s)).collect();
     units_are(&cases, UnitVerdict::Equal);
+}
+
+/// A closure in the initializer of a variable template or in a default
+/// argument of a function template is created twice: once for the template,
+/// for which no code is emitted, and once for the instantiation, whose row
+/// defines it. Only the second is owed.
+#[test]
+fn a_closure_of_a_template_is_owed_for_its_instantiations_alone() {
+    let uses = [
+        "template<class T> inline int x = [] { BODY }(); int f() { return x<int>; }",
+        "template<class T> inline int x = [] { BODY }(); int f() { return x<int> + x<long>; }",
+        "template<class T> auto x = [] { BODY }; int f() { return x<int>(); }",
+        "template<class T> int g(int x = [] { BODY }()) { return x; } int f() { return g<int>(); }",
+        "template<class T> int g(int x = [] { BODY }()) { return x; }
+         int f() { return g<int>() + g<long>(); }",
+        "template<class T> struct S { template<class U> static inline int x = [] { BODY }(); };
+         int f() { return S<int>::x<int> + S<int>::x<long>; }",
+        "template<class T> struct S { template<class U> static int g(int x = [] { BODY }())
+         { return x; } }; int f() { return S<int>::g<int>() + S<long>::g<int>(); }",
+        "template<class T> struct S { static int g(int x = [] { BODY }()) { return x; } };
+         int f() { return S<int>::g(); }",
+        "template<class T> inline int x = [] { return [] { BODY }(); }(); int f() { return x<int>; }",
+    ];
+    let bodies = [
+        ("struct L { int v = 1; }; return L{}.v;", "v = 1", "v = 2"),
+        (
+            "struct L { __attribute__((used)) static int k() { return 1; } }; return 0;",
+            "return 1",
+            "return 2",
+        ),
+        ("struct L { virtual int k() { return 1; } }; L l; return l.k();", "return 1", "return 2"),
+        (
+            "struct L { static int k() { int a[2] = {1}; return a[0]; } }; return L::k();",
+            "{1}",
+            "{2}",
+        ),
+    ];
+    let texts: Vec<(String, String)> = uses
+        .iter()
+        .flat_map(|u| {
+            bodies.iter().map(move |(body, from, to)| {
+                (u.replace("BODY", body), u.replace("BODY", &body.replace(from, to)))
+            })
+        })
+        .collect();
+    let same: Vec<(&str, &str)> = texts.iter().map(|(b, _)| (&**b, &**b)).collect();
+    let edited: Vec<(&str, &str)> = texts.iter().map(|(b, a)| (&**b, &**a)).collect();
+    let mut wrong = String::new();
+    for std in ["-std=c++20", "-std=c++23", "-std=c++26"] {
+        wrong += &unit_verdicts(&[std], &same, UnitVerdict::Equal);
+        wrong += &unit_verdicts(&[std], &edited, UnitVerdict::Different);
+    }
+    assert!(wrong.is_empty(), "\n{wrong}");
+}
+
+/// The unit emits a member of a local class in a module purview if it is not
+/// inline, and the vtable of the class. A class that has neither is not owed,
+/// and neither is one for which nothing at all is emitted.
+#[test]
+fn a_local_class_in_a_module_purview_is_owed_for_its_code_alone() {
+    let module = |text: &str| format!("export module m;\n{text}");
+    let same = [
+        "static_assert([] { struct P { int a; }; return P{1}.a == 1; }());
+         export int h() { return 1; }",
+        "export using T = decltype([] { struct L { int v; }; return 0; }());",
+        "export void g(int x = [] { struct L { int v = 1; }; return L{}.v; }()) {}",
+        "export struct S { void g(int x = [] { struct L { int v = 1; }; return L{}.v; }()) {} };",
+    ]
+    .map(module);
+    let mut wrong = String::new();
+    let same: Vec<(&str, &str)> = same.iter().map(|s| (&**s, &**s)).collect();
+    wrong += &unit_verdicts(&["-std=c++23"], &same, UnitVerdict::Equal);
+    // Nothing uses the function around these, and their code is emitted.
+    let emitted = [
+        "int k() { return 1; }",
+        "static int k() { return 1; }",
+        "__attribute__((used)) int k() { return 1; }",
+        "virtual int k() { return 1; }",
+        "constexpr virtual int k() { return 1; }",
+        "inline virtual int k() { return 1; }",
+        "struct M { constexpr virtual int k() { return 1; } };",
+        "operator int() { return 1; }",
+    ];
+    let edited: Vec<(String, String)> = emitted
+        .iter()
+        .flat_map(|m| {
+            [
+                "inline void f() { struct L { @ }; }",
+                "inline int v = [] { struct L { @ }; return 0; }();",
+            ]
+            .map(|around| module(&around.replace('@', m)))
+        })
+        .map(|b| (b.clone(), b.replace("return 1", "return 2")))
+        .collect();
+    let edited: Vec<(&str, &str)> = edited.iter().map(|(b, a)| (&**b, &**a)).collect();
+    wrong += &unit_verdicts(&["-std=c++23"], &edited, UnitVerdict::Different);
+    assert!(wrong.is_empty(), "\n{wrong}");
+}
+
+/// No row writes the default argument of a member function that nothing
+/// calls, but the unit emits the code of a local class in it.
+#[test]
+fn emitted_code_in_an_unused_default_argument_is_unknown() {
+    let cases = ["int k() { return 1; }", "constexpr virtual int k() { return 1; }"].map(|m| {
+        let b = format!(
+            "export module m; export struct S {{ void g(int x = [] {{ struct L {{ {m} }}; return 0; }}()) {{}} }};"
+        );
+        let a = b.replace("return 1", "return 2");
+        (b, a)
+    });
+    let cases: Vec<(&str, &str)> = cases.iter().map(|(b, a)| (&**b, &**a)).collect();
+    let wrong = unit_verdicts(&["-std=c++23"], &cases, UnitVerdict::Unknown(None));
+    assert!(wrong.is_empty(), "\n{wrong}");
 }
 
 /// Kiln accepts a non-static member without an object in an evaluated
