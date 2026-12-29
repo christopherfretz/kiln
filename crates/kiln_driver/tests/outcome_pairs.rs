@@ -1681,6 +1681,28 @@ fn the_place_of_an_annotated_field_is_in_its_class_row() {
     assert!(wrong.is_empty(), "{wrong}");
 }
 
+/// The body of an instantiated generic lambda keeps a mark on what refers to
+/// the function around it, which is no dependence.
+#[test]
+fn a_generic_lambda_that_uses_an_init_capture_has_a_row() {
+    let unit = |capture: &str, body: &str| {
+        format!("int g(int n) {{ return [{capture}](auto x) {{ return {body}; }}(1); }}")
+    };
+    for (capture, body) in [
+        ("m = n", "m + x"),
+        ("&m = n", "m + x"),
+        ("m = n", "[&] { return m; }() + x"),
+        ("n", "n + x"),
+    ] {
+        let before = unit(capture, body);
+        for (after, verdict) in [(before.clone(), "equal"), (unit(capture, "x"), "different")] {
+            let expect = format!("identity\nunit {verdict}\n{verdict} g");
+            let wrong = inline_pair(&before, &after, &expect);
+            assert!(wrong.is_empty(), "{wrong}");
+        }
+    }
+}
+
 /// A unit or a map that the comparison says nothing about, and why.
 #[test]
 fn unit_level_unknowns_have_their_reason() {
