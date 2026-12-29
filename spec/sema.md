@@ -16369,13 +16369,12 @@ pointers, references, arrays, function and member pointer types. The type of
 an unevaluated operand counts, its expression does not. A field refers to its
 class and to its own default member initializer, an enumerator to its
 enumeration. The function row of a member function that is not static refers
-to the class. The declared row of one does not: what names it writes the type
-of the object or of the pointer to member, and so refers to the class itself.
-A class row refers to its bases, the
-classes and enumerations its fields hold by value, its virtual member
-functions, the selected destructor and that destructor's deallocation
-function; to no other member. A declared row refers to the classes and
-enumerations in its type.
+to the class. The declared row of one does not: what refers to it writes the
+type of the object or of the pointer to member, and so refers to the class
+itself. A class row refers to its bases, the classes and enumerations its
+fields hold by value, its virtual member functions, the selected destructor
+and that destructor's deallocation function; to no other member. A declared
+row refers to the classes and enumerations in its type.
 
 What a row writes it also refers to. The places that write a key and make
 nothing live are in `KEY_ONLY` (`outcome/tables.rs`), each with what makes the

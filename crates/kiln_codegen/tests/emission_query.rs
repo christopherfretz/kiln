@@ -314,6 +314,21 @@ struct Tally {
 }
 
 impl Tally {
+    /// Adds the counts of another thread.
+    fn add(&mut self, tally: Tally) {
+        self.checked += tally.checked;
+        self.defined += tally.defined;
+        self.undefined += tally.undefined;
+        self.vtables += tally.vtables;
+        self.unknown += tally.unknown;
+        self.linkages += tally.linkages;
+        self.imported += tally.imported;
+        self.unknown_module += tally.unknown_module;
+        self.symbol_rows += tally.symbol_rows;
+        self.symbols_named += tally.symbols_named;
+        self.at_definition.extend(tally.at_definition);
+    }
+
     fn count_module(&mut self, a: Emission) {
         self.imported += usize::from(a == Emission::Elsewhere(Elsewhere::ImportedModuleUnit));
         self.unknown_module += usize::from(a == Emission::Unknown(Unknown::Module));
@@ -697,18 +712,7 @@ fn emission_query_matches_emitted_symbols_on_corpus() {
                             }
                         }
                     }
-                    let mut t = total.lock().expect("lock");
-                    t.checked += tally.checked;
-                    t.defined += tally.defined;
-                    t.undefined += tally.undefined;
-                    t.vtables += tally.vtables;
-                    t.unknown += tally.unknown;
-                    t.linkages += tally.linkages;
-                    t.imported += tally.imported;
-                    t.unknown_module += tally.unknown_module;
-                    t.symbol_rows += tally.symbol_rows;
-                    t.symbols_named += tally.symbols_named;
-                    t.at_definition.extend(tally.at_definition);
+                    total.lock().expect("lock").add(tally);
                 })
                 .expect("spawn");
         }

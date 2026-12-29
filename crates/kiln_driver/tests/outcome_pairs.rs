@@ -951,7 +951,7 @@ fn a_member_function_needs_its_class() {
         wider("struct S { int a; void f(); }; S *s(); void g() { s()->f(); }"),
         wider("struct S { int a; void f(); }; struct D : S {}; void g(D &d) { d.f(); }"),
         wider("struct S { int a; S(); S(int); }; void g() { S(1); }"),
-        wider("struct S { int a; void f(); }; template<auto> void t() {} void g() { t<&S::f>(); }"),
+        wider("struct S { int a; void f(); }; void h(void (S::*)()); void g() { h(&S::f); }"),
         wider(
             "struct S { int a; void f(); }; struct D : S {}; constexpr void (D::*p)() = &S::f;
              void g(D &d) { (d.*p)(); }",
@@ -1026,30 +1026,33 @@ fn the_order_of_declarations_does_not_change_the_unit() {
     all_of("f", &[(&to("G3"), &to("G4"))], RowVerdict::Different);
 }
 
+/// The outcome of `text`, and `llvm.global_ctors` and `llvm.global_dtors`
+/// of the module that code generation makes of it.
+fn start_up(dir: &Path, name: &str, text: &str) -> (UnitOutcome, Vec<String>) {
+    let kilnpp = Path::new(env!("CARGO_BIN_EXE_kiln")).with_file_name("kiln++");
+    let p = dir.join(name);
+    std::fs::write(&p, format!("{text}\n")).unwrap();
+    let ir = Command::new(&kilnpp)
+        .args(["-std=c++20", "-Wno-everything", "-S", "-emit-llvm", "-O0", "-o", "-"])
+        .arg(&p)
+        .output()
+        .unwrap();
+    assert!(ir.status.success(), "{text}");
+    let ir = String::from_utf8(ir.stdout).unwrap();
+    let lists = ir
+        .lines()
+        .filter(|l| l.starts_with("@llvm.global_ctors") || l.starts_with("@llvm.global_dtors"))
+        .map(|l| l.replace(name, ""))
+        .collect();
+    (side(&p, &["-Wno-everything".to_owned()], &Map::Identity).outcome, lists)
+}
+
 /// The functions that a `constructor` or `destructor` attribute runs are in
 /// `init_order`, in the order code generation lists them.
 #[test]
 fn constructor_functions_are_in_the_order_of_initialization() {
-    let kilnpp = Path::new(env!("CARGO_BIN_EXE_kiln")).with_file_name("kiln++");
     let dir = scratch::scratch("outcome-constructors");
-    let line = ["-Wno-everything".to_owned()];
-    let run = |name: &str, text: &str| {
-        let p = dir.join(name);
-        std::fs::write(&p, format!("{text}\n")).unwrap();
-        let ir = Command::new(&kilnpp)
-            .args(["-std=c++20", "-Wno-everything", "-S", "-emit-llvm", "-O0", "-o", "-"])
-            .arg(&p)
-            .output()
-            .unwrap();
-        assert!(ir.status.success(), "{text}");
-        let ir = String::from_utf8(ir.stdout).unwrap();
-        let lists: Vec<String> = ir
-            .lines()
-            .filter(|l| l.starts_with("@llvm.global_ctors") || l.starts_with("@llvm.global_dtors"))
-            .map(|l| l.replace(name, ""))
-            .collect();
-        (side(&p, &line, &Map::Identity).outcome, lists)
-    };
+    let run = |name: &str, text: &str| start_up(&dir, name, text);
     let c = "__attribute__((constructor))";
     let d = "__attribute__((destructor))";
     let first = format!("{c} void a() {{}}");
@@ -1095,10 +1098,33 @@ fn constructor_functions_are_in_the_order_of_initialization() {
     let (two, in_two) = run("after.cpp", &format!("{v} {first}"));
     assert_eq!(in_one, in_two);
     assert_eq!(compare(&one, &two).unit, UnitVerdict::Equal);
-    // The uses of two functions change places. Of functions that are listed
-    // where they are defined that changes nothing. A friend that a class
-    // defines and an instantiation are listed where they are first used,
-    // which no row says: unknown.
+    // One with internal linkage and a member of a local class have no key.
+    // The instantiations and the friend are listed where they are first used.
+    for text in [
+        format!("{c} static void b() {{}}"),
+        format!("inline void f() {{ struct L {{ {c} static void b() {{}} }}; }}"),
+        format!("template<class T> {c} void t(T) {{}} void f() {{ t(1); }}"),
+        format!(
+            "template<class T> struct S {{ {c} static void m() {{}} }};
+             void f() {{ S<int>::m(); }}"
+        ),
+        format!("struct S {{ {c} friend void m(S *) {{}} }}; void f(S *s) {{ m(s); }}"),
+    ] {
+        let (one, _) = run("before.cpp", &text);
+        let c = compare(&one, &one);
+        assert!(matches!(c.init_order, RowVerdict::Unknown(_)), "{text}\n{c:?}");
+        assert!(matches!(c.unit, UnitVerdict::Unknown(_)), "{text}\n{c:?}");
+    }
+}
+
+/// The uses of two functions with a `constructor` or `destructor` attribute
+/// change places. Of functions that are listed where they are defined that
+/// changes nothing. A friend that a class defines and an instantiation are
+/// listed where they are first used, which no row says: unknown.
+#[test]
+fn an_order_that_follows_the_uses_is_unknown() {
+    let dir = scratch::scratch("outcome-uses");
+    let run = |name: &str, text: &str| start_up(&dir, name, text);
     let uses = |unit: &str, one: &str, two: &str| {
         let text = |x: &str, y: &str| format!("{unit} {x} {y}");
         (text(one, two), text(two, one))
@@ -1166,23 +1192,6 @@ fn constructor_functions_are_in_the_order_of_initialization() {
             assert!(matches!(c.init_order, RowVerdict::Unknown(_)), "{before}\n{c:?}");
             assert!(matches!(c.unit, UnitVerdict::Unknown(_)), "{before}\n{c:?}");
         }
-    }
-    // One with internal linkage and a member of a local class have no key.
-    // The instantiations and the friend are listed where they are first used.
-    for text in [
-        format!("{c} static void b() {{}}"),
-        format!("inline void f() {{ struct L {{ {c} static void b() {{}} }}; }}"),
-        format!("template<class T> {c} void t(T) {{}} void f() {{ t(1); }}"),
-        format!(
-            "template<class T> struct S {{ {c} static void m() {{}} }};
-             void f() {{ S<int>::m(); }}"
-        ),
-        format!("struct S {{ {c} friend void m(S *) {{}} }}; void f(S *s) {{ m(s); }}"),
-    ] {
-        let (one, _) = run("before.cpp", &text);
-        let c = compare(&one, &one);
-        assert!(matches!(c.init_order, RowVerdict::Unknown(_)), "{text}\n{c:?}");
-        assert!(matches!(c.unit, UnitVerdict::Unknown(_)), "{text}\n{c:?}");
     }
 }
 

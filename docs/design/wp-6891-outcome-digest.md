@@ -252,8 +252,8 @@ linkage, and a function without a body that emission answers so for (a
 - from the row of a member function that is not static, with a body: its
   class. `this` points to an object of it, a constructor and a destructor
   store its vtables. The declared row of one without a body does not refer to
-  its class: what names it names the class too, by the type of the object or
-  of the pointer to member;
+  its class: what refers to it refers to the class too, by the type of the
+  object or of the pointer to member;
 - from a class row: its bases, the classes its fields hold by value, every
   virtual member function, its selected destructor and that destructor's
   deallocation function. Not its other member functions: what calls one
