@@ -794,6 +794,40 @@ fn check_closure_call(src: &str, check: impl Fn(&str) -> bool) {
     }
 }
 
+#[test]
+fn a_closure_in_a_lambda_type_parameter_default_uses_the_alias_site() {
+    let direct = "\
+namespace al { template<class T> using L = decltype([]<class U = decltype([]{})>() { return U{}; }()); }
+namespace user { using C = al::L<int>; }
+namespace al { char g(user::C) { return 0; } }
+int g(...) { return 1; }
+int main() { return g(user::C{}); }
+";
+    check_closure_call(direct, |row| {
+        row.contains(" adl-ns=user@2:11 ")
+            && !row.contains("incomplete:")
+            && !row.contains(" unsearched=")
+    });
+    let named = parameter_overload("", "[]<class U = decltype([]{})>() { return U{}; }()");
+    check_closure_call(&named, |row| {
+        row.ends_with("+incomplete:unsearched unsearched=lib@3:11,user@2:11,(anonymous)@1:75")
+    });
+}
+
+#[test]
+fn closures_nested_in_a_lambda_type_parameter_default() {
+    for (expr, places) in [
+        ("[]{ return []{}; }()", "(anonymous)@1:86,(anonymous)@1:75"),
+        ("[x = []{}]{ return x; }()", "(anonymous)@1:80"),
+        ("[](decltype([]{}) x) { return x; }({})", "al@1:11"),
+    ] {
+        let outer = format!("[]<class U = decltype({expr})>() {{ return U{{}}; }}()");
+        let named = parameter_overload("", &outer);
+        let suffix = format!("+incomplete:unsearched unsearched=lib@3:11,user@2:11,{places}");
+        check_closure_call(&named, |row| row.ends_with(&suffix));
+    }
+}
+
 /// A closure in a parameter type can be left out as a template's by
 /// the concrete walk. The named walk brings both namespaces, without
 /// adding the outer closure to the list (WP-6876).

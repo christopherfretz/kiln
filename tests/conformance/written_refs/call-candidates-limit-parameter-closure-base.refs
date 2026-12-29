@@ -1,0 +1,13 @@
+4:83-4:84  expr  'x' -> x@4:71 in=al::(lambda)::operator()@4:53
+4:87-4:88  operator  '(' -> (dependent) close=4:90 in=al::L@4:40 search=operator():per-instantiation(member,conversions)
+4:87-4:88  operator  '(' -> user::(lambda)::operator()@4:53 spec=al::L@4:40 how=member routes=none search=operator():member+conversions
+5:28-5:30  nns  'al' -> al@4:11 in=user::C@5:24 routes=ord(::->al@4:11)
+5:32-5:33  template  'L' -> al::L@4:40 q=5:28 in=user::C@5:24 routes=qual(al@4:11->al::L@4:40)
+6:41-6:42  type  'U' -> U@6:31 in=(anonymous)@6:42
+8:12-8:16  nns  'user' -> user@5:11 in=D@8:8 routes=ord(::->user@5:11)
+8:18-8:19  base  'C' -> user::C@5:24 q=8:12 in=D@8:8 routes=qual(user@5:11->user::C@5:24)
+9:21-9:22  expr  'g' -> g@7:5 in=main@9:5 how=both adl-ns=:: adl-cls=D@8:8 adl-bring=::<-D@8:8 routes=ord(::->g@7:5),adl-ns(::->g@7:5) cand=ord(g@7:5)+adl(g@7:5)+incomplete:unsearched
+9:23-9:24  type  'D' -> D@8:8 in=main@9:5 routes=ord(::->D@8:8)
+token-less  4:88  converting-ctor -> user::(lambda)::(lambda)@4:65 in=al::L@4:40 spec=al::L@4:40 how=member
+token-less  6:53  builtin-conversion -> (builtin) in=al::g@6:39 how=builtin
+token-less  9:25  converting-ctor -> user::(lambda)::(lambda)@4:65 in=main@9:5 how=member
