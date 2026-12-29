@@ -33060,30 +33060,40 @@ any piece is, with the first marked piece's builtin. `STR2(__LINE__)`
 without the indirection stringizes the name, `"__LINE__"`, and is not
 marked; nor is a pasted `CAT(4, 2)`.
 
-Each marked token is recorded for itself too, with every builtin whose
-result is in it, however deep, and with whether it is *whole*: one result
-and nothing else. A result is whole as it is, as the only operand of `#`
-(`STR(__LINE__)`), and pasted to an encoding prefix (`CAT(L, __FILE__)`) or
-to an empty operand. `CAT(1, __LINE__)`, `STR(at __LINE__)` and
-`STR(__LINE__ __DATE__)` are not; the last has two builtins.
+Each token that the preprocessor has a record of (spec/pp.md "Builtin-macro
+literal table") is entered for itself too: a marked token, and any token that
+`#` made. It has every builtin whose result is in it, however deep, and a
+*class*, which three functions of the preprocessor make:
+
+- `Place(macro, shape)`: every byte of the token is a function of one place,
+  the value of `__LINE__`, `__FILE__`, `__FILE_NAME__`, `__BASE_FILE__` or
+  `__INCLUDE_LEVEL__`. The shape says which function: `Raw`, the result
+  itself; `Str`, that result as the only operand of one `#`
+  (`STR(__LINE__)`); `PrefixRaw` and `PrefixStr`, one of these with an
+  encoding prefix pasted on (`CAT(L, __FILE__)`, `CAT(L, STR(__LINE__))`).
+- `Text`: any other token of `#` (`STR(at __LINE__)`, `STR(CAT(L,
+  __LINE__))`, `STR(STR(__LINE__))`), and one with an encoding prefix pasted
+  on, when no result of a builtin outside that list is in it.
+- `Core`: any other token: the result of another builtin, `STR(__LINE__
+  __DATE__)`, `CAT(1, __LINE__)`.
 
 ### 22.2 How it is kept
 
 Off by default. With `PpOptions::builtin_literals` (the driver's
 `-fkiln-builtin-literals`, `FrontEndOptions::builtin_literals`) the
 preprocessor keeps a map from the macro location of each token it made
-for a recorded builtin, a paste or a stringizing of a marked operand
+for a recorded builtin, a stringizing or a paste of a recorded operand
 (each such token has an expansion entry of its own) to its
-`BuiltinToken`: the first builtin, the set of all and the whole flag.
+`BuiltinToken`: the set of all builtins, the first one and the class.
 `Preprocessor::builtin_token_of(loc)` follows a token's
-immediate-spelling chain through argument relocations to it, and
+immediate-spelling chain through argument relocations alone to it, and
 `builtin_literal_of(loc)` gives the first builtin alone. The map is
 keyed by those locations, not by the scratch spelling, which is shared
 between equal texts. The parser asks it for the tokens of each integer,
 floating, character and string literal (and so of a user-defined
 literal's) and enters the literal in `Ast::builtin_literals`, keyed by
 the literal's own location (its first token), which an instantiated copy
-keeps, and each marked token in the same table, keyed by the token's
+keeps, and each recorded token in the same table, keyed by the token's
 location. Off, nothing is allocated and each literal costs one branch.
 
 ### 22.3 Reading it
@@ -33095,7 +33105,7 @@ literal, and every literal of a unit compiled without the option.
 `BuiltinMacro::name` spells the macro; `BuiltinLiterals::iter` lists the
 literals. `BuiltinLiterals::token(loc)` gives the `TokenBuiltins` of one
 token, whose location `Ast::string_token_locs` has for a string literal:
-`iter` lists its builtins, `is_whole` says whether it is one result alone.
+`iter` lists its builtins, `class` gives its class.
 The outcome digest reads it (spec/sema.md §8d).
 
 ### 22.4 Snapshots, modules
@@ -33115,7 +33125,9 @@ changes. Tests: `crates/kiln_parse/tests/builtin_literals.rs` (every
 builtin directly; `__LINE__`, `__FILE__` and `__COUNTER__` through a user
 macro and as arguments; pasted into an integer, a suffixed and a
 floating literal; stringized; a middle and a last string piece; written
-literals; the builtins of each token; off by default), and
+literals; the builtins and the class of each token; off by default),
+`crates/kiln_pp/src/builtin.rs` (the three functions, over tokens of every
+class), `crates/kiln_pp/tests/token_class.rs` (tokens as delivered), and
 `tests/conformance/cpp.predefined/builtin-literal-provenance.cpp`.
 
 ## 23. A friend's written form (WP-3164)

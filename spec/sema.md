@@ -16857,39 +16857,71 @@ core*, and the comparison names the components.
 | the line and column in the object of `__builtin_source_location()` | the object is the `location` of a recorded `SourceLocValues` | `position` |
 | a string made for a contract site | `StringMaker::ContractSite` | `name_text` |
 | `__func__`, `__FUNCTION__`, `__PRETTY_FUNCTION__` | `PredefinedExpr`, `PredefinedKind` | `name_text` |
-| a token that is the result of `__LINE__`, `__FILE__`, `__FILE_NAME__`, `__BASE_FILE__` or `__INCLUDE_LEVEL__` and nothing else | the literal table (spec/ast.md §22) | `position` |
-| another token spelled in the scratch space, with no result of the builtins that stay in the core | the source manager, the literal table | `spelled_text` |
+| with the literal table: a token of class `Place` | the literal table (spec/ast.md §22) | `position` |
+| with the literal table: a token of class `Text` | the literal table | `spelled_text` |
+| without the literal table: a token spelled in the scratch space | the source manager | `spelled_text` |
 | the file and line beside an `annotate` attribute of a function, a parameter or a variable | the attribute; the place is that of the entity's latest declaration | `position` |
 | the `!srcloc` of an `asm` statement | `AsmData::srclocs` | `position` |
 | the line and column of a contract assertion | `Ast::contract_sites` | `position` |
 | the `!srcloc` of a call of a function with `error` or `warning` | the attribute on the callee, or a callee that is not known in a unit with such an attribute | `position` |
 
 - The literal table is read only with `OutcomeConfig::literal_table`, and the
-  unit must then have been parsed with it. A token that holds a result of
-  `__COUNTER__`, `__DATE__`, `__TIME__`, `__TIMESTAMP__` or
-  `__FLT_EVAL_METHOD__` then stays in the core, whatever else `#` or `##` put
-  into it. Without the table every literal made by a builtin macro, `#`
-  or `##` is `spelled_text`, `__COUNTER__` too. The mode is in `config`.
+  unit must then have been parsed with it. Without the table every literal
+  made by a builtin macro, `#` or `##` is `spelled_text`, `__COUNTER__` too.
+  The mode is in `config`.
+- With the table a token is `position` when the table records it as a place:
+  the result of a place builtin itself, that result as the only operand of
+  one `#`, or either with an encoding prefix pasted on. Every byte of it is
+  then a function of that one place, and the core holds which builtin and
+  which of these forms. `#line` sets the place. A number is a place only as
+  the result of `__LINE__` or `__INCLUDE_LEVEL__` itself: the length that a
+  string literal operator gets with `__FILE__ ""_s` is in the core
+  (`x-table-suffix`).
+- With the table a token that `#` made otherwise is `spelled_text`, also with
+  an encoding prefix pasted on, unless it holds a result of a builtin that
+  stays in the core (`__COUNTER__`, `__DATE__`, `__TIME__`, `__TIMESTAMP__`,
+  `__FLT_EVAL_METHOD__`), however deep.
+- With the table every other token is in the core: one that `##` made, and
+  any token that the preprocessor made and the table has no record of (the
+  value of a feature query).
 - Of a string literal of several pieces ([lex.string]/7) only the pieces
-  spelled in the scratch space are masked. The core has the encoding, the
-  code units of the written pieces and the places of the masked ones; adjacent
-  pieces of one site count as one, so how the written text is split and
-  escaped is spelling. The `Ast` holds the joined string only: each piece is
-  lexed and decoded again where it is spelled, and when the pieces do not
-  give the stored string (one with a trigraph) the literal is in the core.
-- Each token has its own site, by the builtins the table has for that token.
-  In `__FILE__ ": " S(c)`, where `S` applies `#`, the file is `position` and
-  the operand `spelled_text`; in `__FILE__ S(__COUNTER__)` the counter is in
-  the core. A token that `#` or `##` made of a place and other text (`at 17`,
-  or `117` from `1` and `__LINE__`) is `spelled_text` as a whole, because its
-  parts are not recorded. An encoding prefix pasted to a string is no other
-  text.
+  with a site are masked. The core has the encoding, the code units of the
+  other pieces and the places of the masked ones. Each piece that is a place
+  is a site of its own, so the core holds how many there are. Adjacent pieces
+  of `spelled_text` count as one, and so do adjacent ones in the core: how
+  text is split and escaped is spelling. The `Ast` holds the joined string
+  only: each piece is lexed and decoded again where it is spelled, and when
+  the pieces do not give the stored string (one with a trigraph) the literal
+  is in the core.
+- Measured (`tests/outcome/x-table-shape`, `x-table-token`, `x-table-pieces`;
+  `S` applies `#` and `C` applies `##`, both to expanded arguments; every
+  other fact of the two functions is equal). Without the table each of these
+  pairs is equal in core with `spelled_text`:
+
+  | before | after | with the table |
+  |---|---|---|
+  | `S(__LINE__)` on line 9 | the same on line 100 | equal in core, `position` |
+  | `C(L, S(__LINE__))` on line 9 | the same on line 100 | equal in core, `position` |
+  | `S(C(L, __LINE__))` | `S(C(U, __LINE__))` | equal in core, `spelled_text` |
+  | `S(alpha __LINE__)` on line 9 | the same on line 100 | equal in core, `spelled_text` |
+  | `S(__LINE__)` | `S(S(__LINE__))` | different |
+  | `__FILE__` | `S(__FILE__)` | different |
+  | `__FILE__` | `__FILE__ __FILE__` | different |
+  | `C(1, __LINE__)` | `C(2, __LINE__)` | different |
+  | `C(4, 2)` | `C(4, 3)` | different |
+  | `S(alpha __TIMESTAMP__)` | `S(beta __TIMESTAMP__)` | different |
 - A string is classified by the literal that made it, so a pointer to it in a
   stored constant is masked as the literal is. `__func__` in a stored
   constant is not: no record leads from its literal to the `PredefinedExpr`.
 - Of a masked string's array type the core has the element type. The bound is
-  not written when it is the string's own length, which follows from the
-  parts; the bound of an array that the string initializes is in the core.
+  left out only where the string becomes a pointer (the operand of an
+  array-to-pointer conversion, through parentheses, `__extension__` and casts
+  to that same type, or the pointee of a pointer in a stored constant):
+  nothing there takes the array's size, and the parts give the string's
+  length. Everywhere else it is in the core, so a member `char a[9]` that
+  `__FILE__` initializes differs from a member `char a[10]` whatever the
+  length of the name. A stored pointer into a string whose array is longer
+  than the string has the bound too.
   `__extension__` and a cast that pass the string
   on with that same type, through parentheses and each other, have the marker
   of the string's site in the core in place of their type. A
@@ -16952,7 +16984,9 @@ __PRETTY_FUNCTION__`, is equal in core with `name_text` when its namespace is
 renamed to a longer name. A function whose string is `"error 17 at "` before
 a `#` of `__LINE__` is different when the written number changes.
 Tests: the pairs of `tests/outcome/`, each without the table and with
-it (a line of `expect` after `plain` or `table` holds in one mode).
+it (a line of `expect` after `plain` or `table` holds in one mode), and in
+`outcome_pairs.rs` generated expressions of `#`, `##`, builtin macros and
+written tokens: at one place on both sides no difference is one of position.
 
 ## 9. Target (`target.rs`)
 - `pub use kiln_abi::{Arch, Target}`.
