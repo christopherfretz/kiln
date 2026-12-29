@@ -266,6 +266,7 @@ Unit level:
 | `UnitImportsModule` | the unit imports a module or a header unit (section 6.3) |
 | `CMode` | the unit is C (section 6.6) |
 | `ReservedNamespace` | the map's source or target is `std` or inside it (section 5.4) |
+| `NodePlaces` | the client says that the output has the places of nodes (section 4.1) |
 | `MapRejected` | the key encoder refuses the map (`InvalidRename`, `RenameCollision`) |
 
 Row level:
@@ -304,13 +305,29 @@ spec/abi.md "Definition hash"), which is the model for the walker (section
 5.1 says why it is not reused).
 
 **Every node.** The node kind, the node's flag bits under the kind's
-`semantic` and `conditional_abi` masks of `kiln_ast::roles::EXPR_ROLES`, the
-node's type as a type key, then each header word by its role in the table:
-an expression or statement is walked, a declaration is an entity reference,
-a type is a type key, a symbol is its text, a constant is a value, an enum
-discriminant, boolean or count is written raw, a location is skipped. A
-word whose role is a side record or a cold-map value goes to the function
-written for that record (section 5.2).
+`semantic` mask of `kiln_ast::roles::EXPR_ROLES`, for each bit of its
+`conditional_abi` mask the answer of the ABI query that reads it at the place
+where the node stands (never the stored bit), the node's type, then each
+header word by its role in the table: an expression or statement is walked,
+a declaration is an entity reference, a type is a type key, a symbol is its
+text, a constant is a value, an enum discriminant, boolean or count is
+written raw, a location is skipped. The radix of an integer literal is
+skipped too: it is spelling. A word whose role is a side record or a
+cold-map value goes to the function written for that record (section 5.2).
+
+**Types.** A type is the key of its canonical type *and* the facts that code
+generation reads from the type as it is written and that the canonical type
+does not hold. The canonical type drops typedef-names, and these can carry
+`aligned`, `may_alias` and `align_value`; before C++17 it also drops the
+exception specification of a function type. An access through a pointer to
+such a typedef-name has another alignment or another alias class, so two
+bodies with the same canonical types can give different code. Each fact is
+asked of the function that code generation itself calls, for the type and
+for every type it is made of, and written only where it differs from the
+canonical type's: a typedef-name that carries nothing changes no row. The
+functions are named in spec/sema.md 8c. This holds at every place where the
+text below says "type key" of a type in the tree. The keys of entities are
+made of canonical types only.
 
 **Entity references.** A local variable or parameter is the index of its
 first appearance in the row (as `DefHasher::local` does). A block-scope
@@ -479,6 +496,22 @@ the row different.
 | `__builtin_LINE`, `__builtin_FILE`, `__builtin_COLUMN`, `__builtin_source_location` and what the library builds on them | the node kind `SourceLocExpr`, its `SourceLocKind`, and `ColdExprData::source_loc` (`SourceLocValues`: file, file name, function, line, column, the location object) | `crates/kiln_ast/src/expr.rs` |
 | a string the compiler made for a file name, wherever a pointer to it ends up (in a stored constant too) | `ColdExprData::string_maker` on the literal that is the pointer's origin: `StringMaker::SourceLoc` with role `File` or `FileName` | same |
 | `__LINE__`, `__FILE__`, `__FILE_NAME__`, `__BASE_FILE__`, `__INCLUDE_LEVEL__` as tokens | `Ast::literal_builtin(e)`, when the unit was parsed with `builtin_literals` | spec/ast.md §22 |
+| the file and line beside an `annotate` attribute | the attribute on the entity, and its latest declaration | `crates/kiln_codegen/src/annotate.rs` |
+| the `!srcloc` of an `asm` statement | `AsmData::srclocs` | `crates/kiln_codegen/src/asm.rs` |
+| the line and column of a contract assertion | `Ast::contract_sites` | `crates/kiln_codegen/src/contracts.rs` |
+| the `!srcloc` of a call of a function with `error` or `warning` | the attribute on the callee | `crates/kiln_codegen/src/eh.rs`, `call_srcloc` |
+
+The last four are written by code generation itself, without debug
+information. The list is closed by a lint: every decoding of a position in
+`kiln_codegen` and `kiln_oven` carries an `expect` with its reason
+(`xtask/position-disallowed-expects.txt`), and the two that only take the
+offset in the file are the `!srcloc`s. What is left there besides debug
+information is written for any node or definition: the data of UBSan checks,
+the coverage mapping and the link-time metadata. The `Ast` does not say that
+they are on, so the client does (`OutcomeConfig::node_places`), and the unit
+is `NodePlaces`. A sanitizer's ignorelist reads the name of a file, which a
+shift does not change. The one position in `kiln_oven` is in the text of a
+diagnostic.
 
 Without the literal table, a literal token made by a builtin macro can still
 be told from a written one: its spelling is in the source manager's scratch
@@ -486,7 +519,9 @@ space, which is the test `DefHasher::in_scratch` uses
 (`crates/kiln_abi/src/odr_def/expr.rs`). That test does not tell `__LINE__`
 from the result of `#` or `##`. So without the table every scratch-space
 literal goes to `spelled_text`, and `position` holds only the builtin sites.
-With the table the split is exact. The outcome records which of the two
+With the table the split is exact for a literal of one token; of a string
+literal of several the table lists the first builtin macro, whose component
+takes everything the preprocessor made in it (4.4). The outcome records which of the two
 modes it was computed in, and outcomes of different modes are not comparable
 (the mode is part of `config`).
 
@@ -538,6 +573,19 @@ the literal table does not list as a builtin macro: the result of `#` or
 rewrites a qualified name inside the condition, the string changes; a client
 that accepts that ignores this component.
 
+A string literal of several pieces keeps its written pieces in `core`; only
+the made ones go to the component. `"cannot open A: " __FILE__` and
+`"cannot open B: " __FILE__` differ in what the program says, not in where it
+is. The tree holds the joined string only, so the walker decodes each piece
+again at its spelling and checks that they give the stored string; where they
+do not, the whole literal is `core`.
+
+The array type of a masked string holds its length, so it goes to the
+component with the string. `__extension__` or a cast that passes the string
+on has the same type, and a marker stands for it in `core`: the usual
+assertion macro passes `__extension__ __PRETTY_FUNCTION__`. A cast to a
+typedef-name with written facts (section 2) keeps its type in `core`.
+
 ### 4.5 Strings that name symbols
 
 - An `asm("name")` label on a declaration (`ColdDeclData::asm_label`) *is*
@@ -553,6 +601,8 @@ that accepts that ignores this component.
   of the unit makes the row `SymbolNameString`. `alias` and `ifunc` define an
   entity that has no body and no initializer: it has a function or variable
   row all the same, and is a root.
+  `cpu_dispatch` emits a resolver: the declared row is a root. `#pragma weak
+  a = b` declares an alias, which has a function row.
 - The text of an `asm` statement and of file-scope `asm` is in `core` raw. A
   symbol named inside assembly text is not followed (section 10.4).
 
@@ -615,8 +665,8 @@ how it is hashed.
 **(2) The role tables.** `kiln_ast::roles` (spec/ast.md §20.1) describes
 every header word of every expression, statement, type and attribute kind,
 gives per expression kind the flag masks `semantic`, `spelling_only` and
-`conditional_abi`, and lists every cold side map in `COLD_MAPS`; its tests
-check that every kind has a row and that the listed maps are the maps that
+`conditional_abi` (section 2 says how the bits of each are written), and
+lists every cold side map in `COLD_MAPS`; its tests check that every kind has a row and that the listed maps are the maps that
 exist. The walker uses them as data:
 
 - header words and flags are handled by role (section 2), so there is no
@@ -884,10 +934,14 @@ leaving out the non-dependent part:
   encoder has a long list of refusals (spec/ast.md §18.12.10). Rows for
   patterns would be mostly unknown.
 
-What "is a pattern" means is one test, `kiln_abi::odr::is_templated`
+What "is a pattern" means is asked of the definition, not of the first
+declaration (a block-scope declaration in a template can name an entity of
+the namespace). The test is `kiln_abi::odr::is_templated`
 (`crates/kiln_abi/src/odr.rs`: the declaration or an enclosing one is a
-partial specialization or has a pattern link). The flag `DEPENDENT_CTX` is
-not that test.
+partial specialization or has a pattern link), or that the definition is or
+is in a function with the flag `DEPENDENT_CTX`: a friend that a class
+template defines has no pattern link. The flag on other declarations is not
+that test.
 
 An edit that makes a pattern ill-formed gives P' an error, and the unit is
 `UnitHasErrors`.
@@ -914,14 +968,15 @@ for this closed list of kinds:
 
 | kind | written |
 |---|---|
-| `UnaryExprOrTypeTraitExpr` (`sizeof`, `alignof`) | the trait and the operand's *type* as a key. The number is computed from the class's layout, which is the class row's. |
+| `UnaryExprOrTypeTraitExpr` (`sizeof`, `alignof`) | the trait and the operand's *type* (section 2: with the alignment that a typedef-name carries). The number is computed from the type and the class's layout, which is the class row's. `alignof` and `__alignof__` of an expression that names a variable or a member have that declaration's alignment, which the type does not show: then also a reference to the declaration, its type, and the alignment attributes on it and on the declarations of the entity before it. |
 | `CXXNoexceptExpr` | the stored boolean (`noexcept_value`) |
 | `RequiresExpr`, `ConceptSpecializationExpr` | the stored satisfaction (`ExprArena::satisfied`). Not the concept's arguments, not the requirement bodies. |
 | `TypeTraitExpr`, `ArrayTypeTraitExpr` | the stored result |
-| `CXXTypeidExpr` with an unevaluated operand | the operand's type as a key |
-| `decltype` | nothing: types are canonical in keys |
+| `CXXTypeidExpr` with an unevaluated operand | the operand's type |
+| `decltype` | nothing: the type it names is written with its written facts (section 2), its operand is not |
 
-A reference inside such an operand is no reference for the live set.
+A reference inside such an operand is no reference for the live set. The
+declaration that an `alignof` names is one: its alignment is the value.
 
 A `static_assert` stores no result (`StaticAssertData`,
 `crates/kiln_ast/src/decl.rs`) and has no row: when it fails the unit has an

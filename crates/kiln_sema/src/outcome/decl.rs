@@ -109,13 +109,13 @@ impl Walker<'_, '_> {
         self.run()
     }
 
-    /// A call. One of `__builtin_operator_new` or
+    /// The node of a call. One of `__builtin_operator_new` or
     /// `__builtin_operator_delete` calls a global function that no node
     /// names: it is written in place of the callee.
-    pub(super) fn call(&mut self, e: ExprId, n: &ExprNode) -> Written {
+    pub(super) fn call_node(&mut self, e: ExprId, n: &ExprNode) -> Written {
         let ast = self.ast;
-        let Some(f) = ast.builtin_allocation_function(e) else { return self.node(n) };
-        self.header(n)?;
+        let Some(f) = ast.builtin_allocation_function(e) else { return self.node(e, n) };
+        self.header(e, n)?;
         self.out.bytes(&[tag::ALLOCATION, n.aux()]);
         self.decl_ref(f)?;
         let args: Vec<ExprId> = ast.lists.iter(ast.exprs.call_args(e)).collect();
@@ -204,6 +204,7 @@ impl Walker<'_, '_> {
         // Identity: the links. There is no body.
         let FunctionData { redecl: _, params, body: _, spec, templ: _ } = *data;
         let node = ast.decls.get(latest);
+        self.reach_owner(d);
         self.out.bytes(&[node.kind() as u8, visibility.visibility(latest) as u8]);
         self.signature(node.ty(), true)?;
         self.stored_exception(node.ty())?;

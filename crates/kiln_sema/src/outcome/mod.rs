@@ -30,6 +30,7 @@ mod stream;
 mod tables;
 mod trace;
 mod value;
+mod written;
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -74,6 +75,11 @@ pub struct OutcomeConfig {
     /// that `__LINE__` is told from `#` and `##`. Without it every literal
     /// the preprocessor made is in [`Digest::spelled_text`].
     pub literal_table: bool,
+    /// The command line makes code generation write the place of nodes that
+    /// have no record of it, as the `UBSan` checks that report, a coverage
+    /// mapping and the link-time metadata do. The unit is then
+    /// [`UnknownReason::NodePlaces`].
+    pub node_places: bool,
 }
 
 /// The digests of one unit under one name map. Owned data: it outlives the
@@ -209,6 +215,9 @@ pub enum UnknownReason {
     CMode,
     /// Unit: the map's source or target is `std` or inside it.
     ReservedNamespace,
+    /// Unit: the output has the places of nodes
+    /// ([`OutcomeConfig::node_places`]).
+    NodePlaces,
     /// Unit: the key encoder refuses the map.
     MapRejected(UnkeyableReason),
     /// Row: the entity has no identity key.
@@ -240,6 +249,7 @@ impl UnknownReason {
             | Self::UnitImportsModule
             | Self::CMode
             | Self::ReservedNamespace
+            | Self::NodePlaces
             | Self::MapRejected(_)
             | Self::Unkeyable(_)
             | Self::DuplicateKey
@@ -261,6 +271,7 @@ impl fmt::Display for UnknownReason {
             Self::UnitImportsModule => f.write_str("UnitImportsModule"),
             Self::CMode => f.write_str("CMode"),
             Self::ReservedNamespace => f.write_str("ReservedNamespace"),
+            Self::NodePlaces => f.write_str("NodePlaces"),
             Self::MapRejected(r) => write!(f, "MapRejected({r:?})"),
             Self::Unkeyable(r) => write!(f, "Unkeyable({r:?})"),
             Self::RefersToUnkeyable(_, r) => write!(f, "RefersToUnkeyable({r:?})"),

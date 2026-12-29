@@ -257,7 +257,7 @@ impl<'a, 'n> Walker<'a, 'n> {
             names,
             out: Stream::new(),
             masks: Masks::default(),
-            locals: Locals::default(),
+            locals: Locals::for_row(ast, owner),
             owner,
             refs: Vec::new(),
             uses: Uses::default(),
@@ -299,7 +299,7 @@ impl<'a, 'n> Walker<'a, 'n> {
                 Work::Local(d) | Work::OptLocal(Some(d)) => self.local_decl(d)?,
                 Work::Ref(d) => self.decl_ref(d)?,
                 Work::EndUse(located) => self.end_use(located),
-                Work::EndShared => self.end_shared(),
+                Work::EndShared => self.end_shared()?,
                 Work::Discarded => self.discarded += 1,
                 Work::Emitted => self.discarded -= 1,
                 Work::OptExpr(None) | Work::OptStmt(None) | Work::OptLocal(None) => self.none(),
@@ -352,8 +352,9 @@ impl<'a, 'n> Walker<'a, 'n> {
         self.name_type(q)
     }
 
-    /// A type, by its key alone. An anonymous class has none, and is
-    /// written by where it is.
+    /// A type, by the key of its canonical type and what only the type as
+    /// written holds. An anonymous class has no key, and is written by where
+    /// it is.
     pub(super) fn name_type(&mut self, q: QualType) -> Written {
         if let Some(inner) = self.anonymous_class(q) {
             let (class, path) = self.anonymous_path(inner)?;
@@ -362,8 +363,13 @@ impl<'a, 'n> Walker<'a, 'n> {
         }
         match self.names.type_key(q) {
             Ok(k) => {
+                let facts = self.names.written_facts(q)?;
                 self.out.byte(tag::TYPE);
                 self.out.u128(k);
+                self.out.byte(u8::from(facts.is_some()));
+                if let Some(f) = facts {
+                    self.out.u128(f);
+                }
                 Ok(())
             }
             Err(r) => {

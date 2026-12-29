@@ -1,0 +1,14 @@
+# A typedef gives a type an alignment that the canonical type does not have.
+identity
+args -Wno-everything
+unit different
+different type
+different reference
+different expression
+different declared
+different specifier
+different found
+equal same
+different u
+different v
+different w

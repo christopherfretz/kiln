@@ -9,9 +9,11 @@ use kiln_source::fx::FxHashMap;
 use super::expr::Defaults;
 use super::masks::Sites;
 use super::stream::digest;
-use super::{Ordinals, OutcomeMap};
+use super::written::WrittenTypes;
+use super::{Ordinals, OutcomeMap, UnknownReason};
 use crate::UnkeyableReason;
 use crate::bmi_ast::{encode_args_mapped, encode_decl_mapped, encode_type_mapped};
+use crate::target::Target;
 
 type Key = Result<u128, UnkeyableReason>;
 
@@ -20,9 +22,10 @@ type Key = Result<u128, UnkeyableReason>;
 pub(super) struct Names<'a> {
     ast: &'a Ast,
     map: OutcomeMap<'a>,
-    ordinals: Ordinals,
+    pub(super) ordinals: Ordinals,
     decls: FxHashMap<DeclId, Key>,
     types: FxHashMap<QualType, Key>,
+    written: WrittenTypes<'a>,
     /// The records of the masked sites, and the unit's symbols.
     pub(super) sites: Sites<'a>,
     /// The default arguments and default member initializers written.
@@ -32,17 +35,28 @@ pub(super) struct Names<'a> {
 }
 
 impl<'a> Names<'a> {
-    pub(super) fn new(ast: &'a Ast, map: OutcomeMap<'a>, sites: Sites<'a>) -> Self {
+    pub(super) fn new(
+        ast: &'a Ast,
+        target: &'a Target,
+        map: OutcomeMap<'a>,
+        sites: Sites<'a>,
+    ) -> Self {
         Self {
             ast,
             map,
             ordinals: Ordinals::default(),
             decls: FxHashMap::default(),
             types: FxHashMap::default(),
+            written: WrittenTypes::new(ast, target),
             sites,
             defaults: Defaults::default(),
             rejected: None,
         }
+    }
+
+    /// What `q` says as written and its canonical type does not.
+    pub(super) fn written_facts(&mut self, q: QualType) -> Result<Option<u128>, UnknownReason> {
+        self.written.facts(q)
     }
 
     /// The key of `d`'s entity.

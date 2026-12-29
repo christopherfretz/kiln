@@ -65,6 +65,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::sync::{Arc, Mutex};
 
 use kiln_ast::decl::DeclKind;
@@ -77,6 +78,7 @@ use kiln_driver::outcome::{
 };
 use kiln_driver::templ_opts::stack_size_of;
 use kiln_driver::{DeclIdentityMove, DeclIdentityMoveError, Io, NamespaceRename, SharedWriter};
+use kiln_sema::outcome::{OutcomeConfig, unit_outcome as walk};
 
 /// The name map of an `expect` file.
 #[derive(Clone, Debug)]
@@ -1149,36 +1151,42 @@ fn alone(p: &Path, args: &[&str]) -> Input {
 
 /// The verdict on the row of `f` in two units that share [`COMMON`].
 fn verdicts(cases: &[(&str, &str)]) -> Vec<RowVerdict> {
-    verdicts_of("f", cases)
+    row_verdicts("f", &[], cases)
 }
 
-/// The same for the row of `entity`.
-fn verdicts_of(entity: &str, cases: &[(&str, &str)]) -> Vec<RowVerdict> {
+/// The verdict on the row that `row` names, in units that share
+/// [`COMMON`].
+fn row_verdicts(row: &str, args: &[&str], cases: &[(&str, &str)]) -> Vec<RowVerdict> {
     let dir = scratch::scratch("outcome-pairs");
+    let line = [&["-Wno-everything"], args].concat();
     let write = |name: &str, text: &str| {
         let p = dir.join(name);
         std::fs::write(&p, format!("{COMMON}{text}\n")).unwrap();
-        side(&alone(&p, &["-Wno-everything"]), &Map::Identity).unwrap()
+        side(&alone(&p, &line), &Map::Identity).unwrap()
     };
     cases
         .iter()
         .map(|(before, after)| {
             let (b, a) = (write("before.cpp", before), write("after.cpp", after));
             let c = compare(&b.outcome, &a.outcome);
-            let is_it = |d: DeclId| is_named(&b.names[&d.index()], entity);
-            let row = c.rows.iter().find(|r| r.before.is_some_and(is_it));
-            row.unwrap_or_else(|| panic!("no row of {entity} in {before}")).verdict
+            let is_row = |d: DeclId| is_named(&b.names[&d.index()], row);
+            let found = c.rows.iter().find(|r| r.before.is_some_and(is_row));
+            found.unwrap_or_else(|| panic!("no row of {row}: {:?}", b.names)).verdict
         })
         .collect()
 }
 
 fn all_are(cases: &[(&str, &str)], wanted: RowVerdict) {
-    all_of("f", cases, wanted);
+    rows_are("f", &[], cases, wanted);
 }
 
-fn all_of(entity: &str, cases: &[(&str, &str)], wanted: RowVerdict) {
+fn all_of(row: &str, cases: &[(&str, &str)], wanted: RowVerdict) {
+    rows_are(row, &[], cases, wanted);
+}
+
+fn rows_are(row: &str, args: &[&str], cases: &[(&str, &str)], wanted: RowVerdict) {
     let mut wrong = String::new();
-    for ((b, a), v) in cases.iter().zip(verdicts_of(entity, cases)) {
+    for ((b, a), v) in cases.iter().zip(row_verdicts(row, args, cases)) {
         if v != wanted {
             let _ = writeln!(wrong, "{v:?}\n    {b}\n    {a}");
         }
@@ -1461,6 +1469,105 @@ fn a_changed_fact_changes_a_declared_row() {
     );
 }
 
+/// The unit verdict on pairs of whole programs, in both orders, and what is
+/// wrong with it.
+fn unit_verdicts(args: &[&str], cases: &[(&str, &str)], wanted: UnitVerdict) -> String {
+    let dir = scratch::scratch("outcome-units");
+    let line = [&["-Wno-everything"], args].concat();
+    let write = |name: &str, text: &str| {
+        let p = dir.join(name);
+        std::fs::write(&p, format!("{text}\n")).unwrap();
+        side(&alone(&p, &line), &Map::Identity).unwrap()
+    };
+    let mut wrong = String::new();
+    for (before, after) in cases {
+        let (b, a) = (write("before.cpp", before), write("after.cpp", after));
+        for (one, two, order) in [(&b, &a, ""), (&a, &b, " in the other order")] {
+            let c = compare(&one.outcome, &two.outcome);
+            if c.unit == wanted {
+                continue;
+            }
+            let _ = writeln!(wrong, "{:?}{order}\n    {before}\n    {after}", c.unit);
+            for (name, verdict, live) in rows(&c, one, two, false) {
+                if live && verdict != "equal" {
+                    let _ = writeln!(wrong, "        {verdict} {name}");
+                }
+            }
+        }
+    }
+    wrong
+}
+
+fn units_are(cases: &[(&str, &str)], wanted: UnitVerdict) {
+    let wrong = unit_verdicts(&[], cases, wanted);
+    assert!(wrong.is_empty(), "\n{wrong}");
+}
+
+/// A candidate whose signature cannot be formed is no part of the unit's
+/// code.
+#[test]
+fn a_dropped_candidate_does_not_change_the_unit() {
+    let same = |s: &'static str| (s, s);
+    let detect = "namespace d { template<class T> auto g(int) -> typename T::type;
+                  template<class T> int g(...); } int f() { return sizeof(d::g<int>(0)); }";
+    let call = "struct S { int x; }; int h(S, long) { return 1; }";
+    let use_it = "int f(S s) { return h(s, 0); }";
+    let never = "template<class T> typename T::type h(T, int);";
+    units_are(
+        &[
+            same(detect),
+            (&format!("{call} {use_it}"), &format!("{call} {never} {use_it}")),
+            same("#include <vector>"),
+            same("#include <string>"),
+            same("#include <memory>"),
+            same("#include <vector>\nint f() { return 0; }"),
+        ],
+        UnitVerdict::Equal,
+    );
+}
+
+/// A member function leads to its class: to the layout behind `this`, and
+/// in a constructor or destructor to the vtable.
+#[test]
+fn a_member_function_needs_its_class() {
+    let returns = |text: &str| (text.to_owned(), text.replace("return 1", "return 2"));
+    let wider = |text: &str| (text.to_owned(), text.replace("int a;", "long a;"));
+    let cases = [
+        returns("struct S { S(); virtual int v() { return 1; } }; S::S() {}"),
+        returns("void g(); struct S { ~S(); virtual int v() { return 1; } }; S::~S() { g(); }"),
+        returns("struct S { S(); virtual int v() { return 1; } }; S::S() = default;"),
+        returns(
+            "struct B { virtual int v() { return 0; } };
+             struct S : B { S(); int v() override { return 1; } }; S::S() {}",
+        ),
+        returns(
+            "template<class T> struct S { S(); virtual int v() { return 1; } };
+             template<> S<int>::S() {}",
+        ),
+        wider("struct S { int a; void f(); }; void S::f() {}"),
+        wider("struct S { int a; void f(); }; void g(S &s) { s.f(); }"),
+        wider("struct S { int a; S(); }; S::S() {}"),
+        wider("struct S { int a; operator int(); }; S::operator int() { return 1; }"),
+        wider("struct Q { int a; }; struct S { Q q; void f(); }; void S::f() {}"),
+        wider("struct S { struct { int a; }; void f(); }; void S::f() {}"),
+    ];
+    let cases: Vec<_> = cases.iter().map(|(b, a)| (b.as_str(), a.as_str())).collect();
+    units_are(&cases, UnitVerdict::Different);
+    // A static one has no object.
+    let cases = [
+        wider("struct S { int a; static int f(); }; int S::f() { return 1; }"),
+        wider("struct S { int a; static int f(); }; int g() { return S::f(); }"),
+        returns(
+            "struct S { virtual int v() { return 1; } static int f(); }; int S::f() { return 3; }",
+        ),
+        returns(
+            "inline int k() { return 1; } struct S { void f() { k(); } }; int g() { return 3; }",
+        ),
+    ];
+    let cases: Vec<_> = cases.iter().map(|(b, a)| (b.as_str(), a.as_str())).collect();
+    units_are(&cases, UnitVerdict::Equal);
+}
+
 /// What the row of `x` says when it is not in the unit's code.
 #[test]
 fn a_row_is_live_when_the_unit_can_emit_it_or_refers_to_it() {
@@ -1561,6 +1668,18 @@ fn members_of_anonymous_classes_have_a_place() {
     all_are(&changed, RowVerdict::Different);
 }
 
+/// The declaration an `alignof` names.
+#[test]
+fn a_changed_declaration_changes_the_row() {
+    all_are(
+        &[(
+            "unsigned long f() { return __alignof__(n); }",
+            "unsigned long f() { return __alignof__(l); }",
+        )],
+        RowVerdict::Different,
+    );
+}
+
 /// What does not change the typed tree does not change the row.
 #[test]
 fn spelling_does_not_change_the_row() {
@@ -1576,6 +1695,32 @@ fn spelling_does_not_change_the_row() {
                 "__attribute__((noinline)) void f() {}",
                 "__attribute__((noinline)) void f(); void f() {}",
             ),
+            ("int f() { return 16; }", "int f() { return 0x10; }"),
+            // The candidates that a call's lookup found beside the callee.
+            (
+                "namespace old { int o(unsigned char); int o(char); } int f(char x) { return old::o(x); }",
+                "namespace old { int o(char); } int f(char x) { return old::o(x); }",
+            ),
+            (
+                "namespace old { template<class T> int o(T *); int o(char); } int f(char x) { return old::o(x); }",
+                "namespace old { int o(char); } int f(char x) { return old::o(x); }",
+            ),
+            ("int f() { return 16; }", "int f() { return 020; }"),
+            // A designator that names the member whose turn it is.
+            (
+                "struct D2 { int a, b; }; int f() { D2 d = {1, 2}; return d.a; }",
+                "struct D2 { int a, b; }; int f() { D2 d = {.a = 1, .b = 2}; return d.a; }",
+            ),
+            // The list that a nested designator opens has a flag of its own.
+            (
+                "struct D2 { int a, b; }; struct D3 { D2 d; }; int f() { D3 d = {1}; return d.d.a; }",
+                "struct D2 { int a, b; }; struct D3 { D2 d; }; int f() { D3 d = {.d.a = 1}; return d.d.a; }",
+            ),
+            ("int f(int *p) { return *p; }", "typedef int U; int f(U *p) { return *p; }"),
+            (
+                "typedef int U; int f(U *p) { return *p; }",
+                "typedef int U __attribute__((unused)); int f(U *p) { return *p; }",
+            ),
         ],
         RowVerdict::Equal,
     );
@@ -1588,8 +1733,8 @@ fn what_is_not_covered_is_unknown() {
     let cases = [
         same("void f(int a) { typedef int T[a]; }"),
         same("void f(int a) { int b[a]; }"),
+        same("void f(int a, int b[a++]) {}"),
         same("unsigned long f(int a) { return sizeof(int[a]); }"),
-        same("unsigned long f(int a) { alignas(16) int b; return __alignof__(b); }"),
         same("int f() __attribute__((alias(\"no_such_symbol\")));"),
         same("extern int f __attribute__((alias(\"no_such_symbol\")));"),
     ];
@@ -1625,6 +1770,39 @@ fn a_weakref_to_another_unit_is_unknown() {
     );
 }
 
+/// `cpu_dispatch` (x86 only) emits a resolver for a function without a body.
+#[test]
+fn a_dispatched_function_without_a_body_has_a_row() {
+    let dir = scratch::scratch("outcome-dispatch");
+    let args = ["--target=x86_64-unknown-linux-gnu"];
+    let unit = |name: &str, cpus: &str| {
+        let p = dir.join(name);
+        let text = format!("__attribute__((cpu_dispatch({cpus}))) void f();\n");
+        std::fs::write(&p, text).unwrap();
+        side(&alone(&p, &args), &Map::Identity).unwrap().outcome
+    };
+    let one = unit("one.cpp", "generic, ivybridge");
+    for (other, verdict) in
+        [("generic, ivybridge", RowVerdict::Equal), ("generic, haswell", RowVerdict::Different)]
+    {
+        let c = compare(&one, &unit("other.cpp", other));
+        assert_eq!(c.rows.iter().map(|r| r.verdict).collect::<Vec<_>>(), [verdict], "{other}");
+    }
+}
+
+/// Code generation writes the place of an annotated field into each function
+/// that accesses it; the row of the class has it.
+#[test]
+fn the_place_of_an_annotated_field_is_in_its_class_row() {
+    let text = "struct S { int x __attribute__((annotate(\"a\"))); }; int f(S &s) { return s.x; }";
+    let wrong = inline_pair(
+        text,
+        &format!("\n{text}"),
+        "identity\nunit equal-in-core\nequal-in-core S position\nequal f",
+    );
+    assert!(wrong.is_empty(), "{wrong}");
+}
+
 /// A unit or a map that the comparison says nothing about, and why.
 #[test]
 fn unit_level_unknowns_have_their_reason() {
@@ -1647,7 +1825,838 @@ fn unit_level_unknowns_have_their_reason() {
     assert_eq!(reason(&cpp, &[], &rename("old", "app")), "MapRejected(RenameCollision)");
     assert_eq!(reason(&cpp, &[], &rename("old", "std")), "ReservedNamespace");
     assert_eq!(reason(&cpp, &[], &rename("std::x", "app")), "ReservedNamespace");
+    assert_eq!(reason(&cpp, &["-fsanitize=undefined"], &Map::Identity), "NodePlaces");
+    let mapping = ["-fprofile-instr-generate", "-fcoverage-mapping"];
+    assert_eq!(reason(&cpp, &mapping, &Map::Identity), "NodePlaces");
+    // Neither a check that traps nor another sanitizer writes a place.
+    for args in
+        [&["-fsanitize=undefined", "-fsanitize-trap=undefined"][..], &["-fsanitize=address"]]
+    {
+        let s = side(&alone(&cpp, args), &Map::Identity).unwrap();
+        assert_eq!(compare(&s.outcome, &s.outcome).unit, UnitVerdict::Equal, "{args:?}");
+    }
     let c = dir.join("a.c");
     std::fs::write(&c, "int f(void) { return 1; }\n").unwrap();
     assert_eq!(reason(&c, &["-x", "c", "-std=c17"], &Map::Identity), "CMode");
+    let (m, pcm, user) = (dir.join("m.cppm"), dir.join("m.pcm"), dir.join("user.cpp"));
+    std::fs::write(&m, "export module m;\nexport int f() { return 41; }\n").unwrap();
+    std::fs::write(&user, "import m;\nint g() { return f(); }\n").unwrap();
+    let kilnpp = Path::new(env!("CARGO_BIN_EXE_kiln")).with_file_name("kiln++");
+    let built = Command::new(kilnpp)
+        .args(["-std=c++20", "--precompile", "-o"])
+        .args([&pcm, &m])
+        .output()
+        .unwrap();
+    assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+    let import = format!("-fmodule-file=m={}", pcm.display());
+    assert_eq!(reason(&user, &[&import], &Map::Identity), "UnitImportsModule");
+}
+
+/// What code generation reads from a type as it is written, and the
+/// canonical type does not hold.
+#[test]
+fn a_fact_of_the_written_type_changes_the_row() {
+    // The same function `f` over two meanings of the name `U`.
+    let over = |plain: &str, other: &str, f: &str| (format!("{plain} {f}"), format!("{other} {f}"));
+    let int = "typedef int U;";
+    let wide = "typedef int U __attribute__((aligned(16)));";
+    let narrow = "typedef int U __attribute__((aligned(1)));";
+    let alias = "typedef int __attribute__((may_alias)) U;";
+    let cases = [
+        over(int, wide, "unsigned long f() { return alignof(U); }"),
+        over(int, wide, "unsigned long f() { return alignof(const U); }"),
+        over(int, narrow, "unsigned long f() { return alignof(U[2]); }"),
+        over(int, narrow, "int f(const char *p) { return *(const U *)p; }"),
+        over(int, wide, "void f() { U a; }"),
+        over(int, wide, "void f() { U a = 1; g(a); }"),
+        over(int, narrow, "void f() { U a[2]; }"),
+        over(int, wide, "void f(U a) {}"),
+        over(int, wide, "U f() { return 1; }"),
+        over(int, narrow, "int f(U **p) { return **p; }"),
+        over(int, narrow, "int f(U &p) { return p; }"),
+        over(int, narrow, "typedef U V; int f(V *p) { return *p; }"),
+        over(int, narrow, "using P = U *; int f(P p) { return *p; }"),
+        over(int, narrow, "template <class T> using P = T *; int f(P<U> p) { return *p; }"),
+        over(int, narrow, "bool f(U *p) { return __atomic_is_lock_free(sizeof(U), p); }"),
+        over(int, alias, "int f(int *i, float *p) { *i = 1; *(U *)p = 0; return *i; }"),
+        over(int, alias, "int f(U *p) { return *p; }"),
+        over(int, alias, "void f(U (*p)[2]) { (*p)[0] = 1; }"),
+        // On the first typedef-name, even where a class's own alignment is
+        // the same.
+        over(
+            "typedef A U;",
+            "typedef A U __attribute__((aligned(4)));",
+            "void f(U *p) { p->m(); }",
+        ),
+        over(
+            "typedef int *U __attribute__((align_value(32)));",
+            "typedef int *U __attribute__((align_value(64)));",
+            "int f(U p) { return *p; }",
+        ),
+        over(
+            "typedef int *U;",
+            "typedef int *U __attribute__((align_value(64)));",
+            "int f(U p) { return *p; }",
+        ),
+    ];
+    let cases: Vec<(&str, &str)> = cases.iter().map(|(b, a)| (b.as_str(), a.as_str())).collect();
+    all_are(&cases, RowVerdict::Different);
+    // Before C++17 the canonical type does not say what a call through a
+    // pointer can throw.
+    let cases = [
+        ("void f(void (*p)()) { p(); }", "void f(void (*p)() noexcept) { p(); }"),
+        ("void f(void (*p)()) { p(); }", "void f(void (*p)() throw()) { p(); }"),
+        (
+            "void f(void (A::*p)(), A *a) { (a->*p)(); }",
+            "void f(void (A::*p)() noexcept, A *a) { (a->*p)(); }",
+        ),
+        (
+            "void k(); void f(decltype(&k) p) { p(); }",
+            "void k() noexcept; void f(decltype(&k) p) { p(); }",
+        ),
+    ];
+    rows_are("f", &["-std=c++14"], &cases, RowVerdict::Different);
+}
+
+/// How a specialization came to be decides its linkage.
+#[test]
+fn the_origin_of_a_specialization_changes_its_row() {
+    let used = "template<class T> int f(T x) { return x; } int g() { return f(1); }";
+    let member =
+        "template<class T> struct S { int f() { return 1; } }; int g(S<int> &s) { return s.f(); }";
+    let with = |base: &str, more: &str| format!("{base} {more}");
+    let special = "template<class T> int f(T x) { return x; } template<> int f<int>(int x) { return x; } int g() { return f(1); }";
+    rows_are(
+        "f<int>",
+        &[],
+        &[
+            (used, special),
+            (used, &with(used, "template int f<int>(int);")),
+            (special, &with(used, "template int f<int>(int);")),
+            (
+                "template<class T> inline int f(T x) { return x; } template<> inline int f<int>(int x) { return x; } int g() { return f(1); }",
+                "template<class T> inline int f(T x) { return x; } int g() { return f(1); }",
+            ),
+        ],
+        RowVerdict::Different,
+    );
+    // Nothing is emitted for either.
+    let immediate = "template<class T> consteval int f(T x) { return x; } int g() { return f(1); }";
+    rows_are(
+        "f<int>",
+        &[],
+        &[(immediate, &with(immediate, "template int f<int>(int);"))],
+        RowVerdict::Different,
+    );
+    // Without a definition of its own the function has no row.
+    rows_are(
+        "f<int>",
+        &[],
+        &[(used, &with(used, "extern template int f<int>(int);"))],
+        RowVerdict::Removed,
+    );
+    rows_are(
+        "S<int>::f",
+        &[],
+        &[
+            (member, &with(member, "template struct S<int>;")),
+            (member, &with(member, "extern template struct S<int>;")),
+            (member, &with(member, "template int S<int>::f();")),
+        ],
+        RowVerdict::Different,
+    );
+}
+
+/// What `expect` says of two units, in both orders, without the literal table
+/// and with it: what is wrong.
+fn inline_pair(before: &str, after: &str, expect: &str) -> String {
+    let dir = scratch::scratch("outcome-inline");
+    std::fs::write(dir.join("before.cpp"), before).unwrap();
+    std::fs::write(dir.join("after.cpp"), after).unwrap();
+    let mut wrong = String::new();
+    for table in [false, true] {
+        let mut e = parse_expect(expect, table);
+        e.args.push("-Wno-everything".to_owned());
+        wrong += &pair(&dir, &e).unwrap();
+    }
+    if wrong.is_empty() { wrong } else { format!("{before}\n{after}\n{wrong}\n") }
+}
+
+/// All declarations of a variable or function decide whether it has a row,
+/// not the first alone.
+#[test]
+fn an_entity_first_declared_in_a_block_has_a_row() {
+    let mut wrong = String::new();
+    // A row is named by the first declaration of its entity.
+    for (before, after, name) in [
+        (
+            "void g() { extern int v; }\nint v = 1;",
+            "void g() { extern int v; }\nint v = 2;",
+            "g()::v",
+        ),
+        (
+            "extern \"C\" { void g() { extern int w; } }\nextern \"C\" int w = 1;",
+            "extern \"C\" { void g() { extern int w; } }\nextern \"C\" int w = 2;",
+            "g()::w",
+        ),
+        (
+            "template<class T> void g() { extern int v; }\nint v = 1;",
+            "template<class T> void g() { extern int v; }\nint v = 2;",
+            "v",
+        ),
+    ] {
+        let expect = |name: &str| {
+            let g = name.rsplit_once("()::").map_or(String::new(), |(g, _)| format!("equal {g}\n"));
+            format!("unit different\ndifferent {name}\n{g}")
+        };
+        wrong += &inline_pair(before, after, &expect(name));
+        let inside = |text: &str| format!("namespace n {{\n{text}\n}}");
+        wrong += &inline_pair(&inside(before), &inside(after), &expect(&format!("n::{name}")));
+    }
+    for (g, name) in [
+        ("void g() { int k(); }", "g()::k"),
+        ("template<class T> void g() { int k(); }", "k"),
+        ("int k(); template<class T> void g() { int k(); }", "k"),
+        ("struct S; template<class T> struct Q { void g() { int k(); } friend int k(); };", "k"),
+    ] {
+        wrong += &inline_pair(
+            &format!("{g}\nint k() {{ return 1; }}"),
+            &format!("{g}\nint k() {{ return 2; }}"),
+            &format!("unit different\ndifferent {name}"),
+        );
+    }
+    assert!(wrong.is_empty(), "\n{wrong}");
+    // In the block it names the entity, also when that was declared before.
+    all_are(
+        &[(
+            "int v, w; int f() { extern int v; return v; }",
+            "int v, w; int f() { extern int w; return w; }",
+        )],
+        RowVerdict::Different,
+    );
+}
+
+/// A function that a class template defines as a friend is a pattern, with
+/// all that is in it. Its instantiation has a row.
+#[test]
+fn a_friend_that_a_class_template_defines_is_a_pattern() {
+    let mut wrong = String::new();
+    for (before, after, expect) in [
+        (
+            "template <class T> struct A { friend int k() { return 1; } };\nint f() { return 1; }",
+            "template <class T> struct A { friend int k() { return 9; } };\nint f() { return 1; }",
+            "unit equal\nequal f",
+        ),
+        (
+            "template <class T> struct A { friend int k() { struct L { int m() { return 1; } int i = 1; }; enum E { e }; return L().m(); } };\nint f() { return 1; }",
+            "template <class T> struct A { friend int k() { struct L { int m() { return 2; } int i = 2; }; enum E { e, d }; return L().m(); } };\nint f() { return 1; }",
+            "unit equal\nequal f",
+        ),
+        (
+            "template <class T> struct A { friend bool eq(const A &a, const A &b) { return &a == &b; } };\nint f() { return 1; }",
+            "template <class T> struct A { friend bool eq(const A &a, const A &b) { return &b == &a; } };\nint f() { return 1; }",
+            "unit equal\nequal f",
+        ),
+        (
+            "template <class T> struct A { friend int k(A) { return 1; } };\nint f() { return k(A<int>()); }",
+            "template <class T> struct A { friend int k(A) { return 9; } };\nint f() { return k(A<int>()); }",
+            "unit different\ndifferent k\nequal f",
+        ),
+        (
+            "int k(); template <class T> struct A { friend int k() { return 1; } };\nA<int> a; int f() { return k(); }",
+            "int k(); template <class T> struct A { friend int k() { return 9; } };\nA<int> a; int f() { return k(); }",
+            "unit different\ndifferent k\nequal f",
+        ),
+    ] {
+        wrong += &inline_pair(before, after, expect);
+    }
+    assert!(wrong.is_empty(), "\n{wrong}");
+}
+
+/// What sema adds to a constructor or destructor, and how a definition is
+/// emitted: facts of the function that its body does not show.
+#[test]
+fn a_fact_beside_the_body_changes_the_row() {
+    let different = |row: &str, cases: &[(&str, &str)]| {
+        rows_are(row, &[], cases, RowVerdict::Different);
+    };
+    different(
+        "V::V",
+        &[
+            (
+                "struct V { int a; V(); }; V::V() : a(1) {}",
+                "struct V { int a; V(); }; V::V() : a(2) {}",
+            ),
+            ("struct V { int a; V(); }; V::V() : a(1) {}", "struct V { int a; V(); }; V::V() {}"),
+            (
+                "struct V { int a, b; V(); }; V::V() : a(1) {}",
+                "struct V { int a, b; V(); }; V::V() : b(1) {}",
+            ),
+            ("struct V : A { V(); }; V::V() : A(1) {}", "struct V : A { V(); }; V::V() : A(2) {}"),
+        ],
+    );
+    // The deallocation function that the deleting destructor calls.
+    different(
+        "V::~V",
+        &[(
+            "struct V { virtual ~V(); void operator delete(void *); }; V::~V() {}",
+            "struct V { virtual ~V(); void operator delete(void *, unsigned long); }; V::~V() {}",
+        )],
+    );
+    // With its key function defined here a class's table is emitted, and its
+    // virtual functions with it. The call makes the function live in both.
+    different(
+        "V::f",
+        &[(
+            "struct V { virtual void f(); }; inline void V::f() {} void u(V &v) { v.V::f(); }",
+            "struct V { virtual void o(); virtual void f(); }; inline void V::f() {} void u(V &v) { v.V::f(); }",
+        )],
+    );
+    // What the deallocation function is given: the conversion of `this`.
+    let destroying = |v: &str| {
+        format!(
+            "namespace std {{ struct destroying_delete_t {{}}; }}
+             struct Q {{ void operator delete(Q *, std::destroying_delete_t); }};
+             struct M : Q {{}}; struct V : {v} {{ virtual ~V(); }}; V::~V() {{}}"
+        )
+    };
+    different("V::~V", &[(&destroying("Q"), &destroying("M"))]);
+    // The constructor that an inherited one stands for, where the base's
+    // own is an inherited one too. It has that constructor's name.
+    let inherits = |from: &str| {
+        format!(
+            "struct A1 {{ A1(); A1(int); }}; struct A2 {{ A2(); A2(int); }};
+             struct V0 : A1, A2 {{ using {from}; }}; struct V : V0 {{ using V0::V0; }}; V v(1);"
+        )
+    };
+    different("V::A1", &[(&inherits("A1::A1"), &inherits("A2::A2"))]);
+    // An explicit object parameter is in the function's key.
+    let (object, none) = (
+        "struct V { int f(this V v) { return 1; } };",
+        "struct V { static int f(V v) { return 1; } };",
+    );
+    rows_are("V::f", &["-std=c++23"], &[(object, none), (none, object)], RowVerdict::Removed);
+}
+
+/// The settings and the format of an outcome are compared before its rows.
+#[test]
+fn outcomes_of_other_settings_are_not_compared() {
+    let dir = scratch::scratch("outcome-config");
+    let p = dir.join("a.cpp");
+    std::fs::write(&p, "int f() { return 1; }\n").unwrap();
+    let outcome = |literal_table: bool| {
+        let line = ["-fsyntax-only".to_owned(), p.to_str().unwrap().to_owned()];
+        run_front_end("kiln++", &line, FrontEndOptions::default(), |fe| {
+            let cfg = OutcomeConfig { literal_table, node_places: false };
+            walk(fe.ast, fe.sm, &cfg, OutcomeMap::Identity)
+        })
+        .unwrap()
+        .value
+        .unwrap()
+    };
+    let (plain, table) = (outcome(false), outcome(true));
+    let is_unknown = |b: &UnitOutcome, a: &UnitOutcome| {
+        let c = compare(b, a);
+        assert!(c.rows.is_empty());
+        assert_eq!(c.unit, UnitVerdict::Unknown(None));
+    };
+    assert_eq!(compare(&plain, &outcome(false)).unit, UnitVerdict::Equal);
+    is_unknown(&plain, &table);
+    is_unknown(&table, &plain);
+    let mut other = plain.clone();
+    other.scheme = "another";
+    is_unknown(&plain, &other);
+    is_unknown(&other, &plain);
+}
+
+/// The items of a unit that have no entity are compared beside its rows.
+#[test]
+fn items_without_an_entity_decide_the_unit() {
+    let dir = scratch::scratch("outcome-items");
+    let outcome = |name: &str, item: &str| {
+        let p = dir.join(name);
+        std::fs::write(&p, format!("{item}\nint f() {{ return 1; }}\n")).unwrap();
+        side(&alone(&p, &[]), &Map::Identity).unwrap().outcome
+    };
+    let mut wrong = String::new();
+    for (item, other) in [
+        ("asm(\"nop\");", "asm(\"int3\");"),
+        ("#pragma comment(lib, \"m\")", "#pragma comment(lib, \"n\")"),
+    ] {
+        for (after, unit) in [
+            (item, UnitVerdict::Equal),
+            (other, UnitVerdict::Different),
+            ("", UnitVerdict::Different),
+        ] {
+            let c = compare(&outcome("before.cpp", item), &outcome("after.cpp", after));
+            if c.unit != unit || c.rows.iter().any(|r| r.verdict != RowVerdict::Equal) {
+                let _ = writeln!(wrong, "{item} {after} {c:?}");
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "\n{wrong}");
+}
+
+/// Two definitions with one key: the versions of a multiversioned function.
+#[test]
+fn two_entities_with_one_key_are_unknown() {
+    let of = |avx2: &str| {
+        format!(
+            "__attribute__((target(\"default\"))) int f() {{ return 1; }}
+             __attribute__((target(\"avx2\"))) int f() {{ return {avx2}; }}"
+        )
+    };
+    let args = &["--target=x86_64-unknown-linux-gnu"];
+    let unknown = RowVerdict::Unknown(UnknownReason::DuplicateKey);
+    rows_are("f", args, &[(&of("2"), &of("2")), (&of("2"), &of("3"))], unknown);
+}
+
+/// A template's definition has no row, however it was declared before.
+#[test]
+fn a_pattern_has_no_row() {
+    let text = "template<class T> int f(T); template<class T> int f(T x) { return x; }
+        template<class T> struct S; template<class T> struct S {
+            int m(); static int s; struct N; enum E : int; template<class U> int t(U);
+            int d = 1; S(); friend int r(S) { return 1; }
+        };
+        template<class T> int S<T>::m() { return 1; }
+        template<class T> S<T>::S() : d(2) {}
+        template<class T> int S<T>::s = 1;
+        template<class T> struct S<T>::N { int i = 1; void n() {} };
+        template<class T> enum S<T>::E : int { e };
+        template<class T> template<class U> int S<T>::t(U) { return 1; }
+        template<class T> struct S<T *> { int i = 1; void p() {} };
+        template<class T> extern const int v; template<class T> const int v = 1;
+        template<class T> const int v<T *> = 2;
+        struct O { template<class T> void o() { struct L { int i = 1; void l() {} }; } };
+        void a() { auto g = [](auto x) { struct L { void l() {} }; return x; }; }";
+    let dir = scratch::scratch("outcome-patterns");
+    let p = dir.join("a.cpp");
+    std::fs::write(&p, text).unwrap();
+    let s = side(&alone(&p, &[]), &Map::Identity).unwrap();
+    let mut found: Vec<&str> = s.names.values().map(String::as_str).collect();
+    found.sort_unstable();
+    // The complete generic closure belongs to the enclosing function.
+    assert_eq!(found, ["O", "a()"]);
+}
+
+/// The class facts of a local class: its tag, its definition bits, the
+/// `#pragma pack` it was defined under, its attributes. The class is not
+/// used, so nothing else in the row can tell the two apart.
+#[test]
+fn a_local_class_writes_its_own_facts() {
+    all_are(
+        &[
+            (
+                "void f() { struct C { public: int a; }; }",
+                "void f() { class C { public: int a; }; }",
+            ),
+            ("void f() { struct C { int a; int b; }; }", "void f() { union C { int a; int b; }; }"),
+            ("void f() { struct C { int a; }; }", "void f() { struct C final { int a; }; }"),
+            (
+                "void f() {\n#pragma pack(1)\nstruct C { char a; int b; };\n#pragma pack()\n}",
+                "void f() {\n#pragma pack(2)\nstruct C { char a; int b; };\n#pragma pack()\n}",
+            ),
+            (
+                "void f() { struct C { char a; int b; }; }",
+                "void f() { struct __attribute__((packed)) C { char a; int b; }; }",
+            ),
+            (
+                "void f() { struct alignas(8) C { int a; }; }",
+                "void f() { struct alignas(16) C { int a; }; }",
+            ),
+        ],
+        RowVerdict::Different,
+    );
+}
+
+/// How many bases, which, and for each `virtual` and the access.
+#[test]
+fn a_local_class_writes_its_bases() {
+    const B: &str = "struct P { int p; }; struct Q { int p; };";
+    let pair = |before: &str, after: &str| {
+        let one = |bases: &str| format!("{B} void f() {{ struct C {bases} {{ int a; }}; }}");
+        (one(before), one(after))
+    };
+    let cases = [
+        pair(": P", ": Q"),
+        pair(": P, Q", ": Q, P"),
+        pair(": virtual P, virtual Q", ": virtual P, Q"),
+        pair(": private P", ": protected P"),
+    ];
+    let cases: Vec<_> = cases.iter().map(|(b, a)| (b.as_str(), a.as_str())).collect();
+    all_are(&cases, RowVerdict::Different);
+}
+
+/// What a member function's declaration says beside its type.
+#[test]
+fn a_member_of_a_local_class_writes_its_specifiers() {
+    all_are(
+        &[
+            (
+                "void f() { struct C { int g() { return 1; } }; }",
+                "void f() { struct C { constexpr int g() { return 1; } }; }",
+            ),
+            (
+                "void f() { struct C { C(int) {} }; }",
+                "void f() { struct C { explicit C(int) {} }; }",
+            ),
+        ],
+        RowVerdict::Different,
+    );
+}
+
+/// The deallocation function of a virtual destructor: a using-declaration
+/// chooses it, and writes nothing itself.
+#[test]
+fn a_virtual_destructor_of_a_local_class_writes_its_deallocation_function() {
+    const B: &str = "struct P { void operator delete(void *); };
+                     struct Q { void operator delete(void *); };";
+    let one = |from: &str| {
+        format!(
+            "{B} void f() {{ struct C : P, Q {{ using {from}::operator delete; \
+             virtual ~C() {{}} }}; }}"
+        )
+    };
+    all_are(&[(&one("P"), &one("Q"))], RowVerdict::Different);
+}
+
+/// `mutable` and the width of a bit-field.
+#[test]
+fn a_field_of_a_local_class_writes_its_flags_and_width() {
+    all_are(
+        &[
+            (
+                "void f() { struct C { mutable int a; int b; }; }",
+                "void f() { struct C { int a; mutable int b; }; }",
+            ),
+            (
+                "int f(int v) { struct C { int a : 3; }; C c; c.a = v; return c.a; }",
+                "int f(int v) { struct C { int a : 4; }; C c; c.a = v; return c.a; }",
+            ),
+        ],
+        RowVerdict::Different,
+    );
+}
+
+/// The underlying type, the promotion type, whether the first is fixed,
+/// whether the enumeration is scoped. The enumerations are empty: a value
+/// would have the type too. A `mode` replaces the underlying type and leaves
+/// the promotion type of the written one.
+#[test]
+fn a_local_enumeration_writes_its_types_and_flags() {
+    all_are(
+        &[
+            ("void f() { enum E : short {}; }", "void f() { enum E : signed char {}; }"),
+            (
+                "void f() { enum __attribute__((mode(HI))) E : int {}; }",
+                "void f() { enum __attribute__((mode(HI))) E : long {}; }",
+            ),
+            ("void f() { enum E {}; }", "void f() { enum E : unsigned {}; }"),
+            ("void f() { enum E : int {}; }", "void f() { enum class E : int {}; }"),
+        ],
+        RowVerdict::Different,
+    );
+}
+
+/// A closure in a constructor initializer is counted among the types of the
+/// constructor, and so has a key.
+#[test]
+fn a_closure_in_a_constructor_initializer_has_an_ordinal() {
+    let one = "int f(int n) { struct C { int x; C(int v) : x([](int a) { return a + 1; }(v)) {} }; \
+               C c(n); return c.x; }";
+    let other = "int f(int n) { struct C { int x; C(int v) : x([](int a) { return a + 2; }(v)) {} }; \
+                 C c(n); return c.x; }";
+    all_are(&[(one, one)], RowVerdict::Equal);
+    all_are(&[(one, other)], RowVerdict::Different);
+}
+
+/// A class first declared by an elaborated-type-specifier in a declaration
+/// is not among the declarations of that statement, only in its lexical
+/// list.
+#[test]
+fn a_class_first_named_in_a_declaration_has_an_ordinal() {
+    let one = "bool f() { struct T *p = 0; return p == 0; }";
+    let other = "bool f() { union T *p = 0; return p == 0; }";
+    all_are(&[(one, one)], RowVerdict::Equal);
+    all_are(&[(one, other)], RowVerdict::Different);
+}
+
+/// A member splice names a capture's field itself: the closure and the
+/// position of the capture.
+#[test]
+fn a_splice_of_a_capture_writes_its_position() {
+    let support = concat!("-I", env!("CARGO_MANIFEST_DIR"), "/../../tests/support");
+    let one = |closure: &str, i: u32| {
+        format!(
+            "#include \"kiln_meta.h\"
+             constexpr auto all = std::meta::access_context::unchecked();
+             int f(int v, int w) {{
+               auto a = [v, w] {{ return v + w; }};
+               auto b = [v, w] {{ return v + w; }};
+               return {closure}.[:nonstatic_data_members_of(^^decltype({closure}), all)[{i}]:];
+             }}"
+        )
+    };
+    let args = ["-std=c++26", "-freflection", support];
+    let (a0, a1, b0) = (one("a", 0), one("a", 1), one("b", 0));
+    assert_eq!(
+        row_verdicts("f", &args, &[(&a0, &a0), (&a0, &a1), (&a0, &b0)]),
+        [RowVerdict::Equal, RowVerdict::Different, RowVerdict::Different]
+    );
+}
+
+/// What the walk that numbers block-scope types does not meet has no key
+/// (spec/sema.md, "Which entities get an ordinal"). A key alone does not
+/// replace the definition.
+#[test]
+fn a_block_scope_entity_without_an_ordinal_is_unknown() {
+    const LOCAL: &str = "unknown RefersToUnkeyable(Local)";
+    let cases = [
+        ("int f() { decltype([] { return 1; }) x; return x(); }", LOCAL),
+        ("int f() { struct C : decltype([] { return 1; }) {}; C c; return c(); }", LOCAL),
+        (
+            "template<auto L> int u() { return L(); } int f() { return u<[] { return 1; }>(); }",
+            LOCAL,
+        ),
+        ("bool f(void *p) { return static_cast<struct Tag *>(p) == 0; }", LOCAL),
+        ("int f() { if (struct T *q = 0) return 1; return 0; }", LOCAL),
+        (
+            "int f() { int s = 0; template for (constexpr int v : {1, 2}) { \
+             struct C { int g() { return 1; } }; C c; s = s + c.g(); } return s; }",
+            LOCAL,
+        ),
+        (
+            "int f() { struct C { friend struct D; int a; }; C c; c.a = 1; return c.a; }",
+            "unknown Unkeyable(Local)",
+        ),
+        (
+            "int f() { struct C { union { int a; int b; }; }; C c; c.a = 1; return c.a; }",
+            "unknown Unkeyable(Unsupported)",
+        ),
+        ("bool f() { return requires { [] { return 1; }(); }; }", "equal"),
+        (
+            "unsigned long f() { return sizeof([] { return 1; }); }",
+            "unknown NotCovered(unwritten block-scope definition)",
+        ),
+        (
+            "int f() { int s = 0; template for (constexpr int v : {1, 2}) { \
+             enum E { e = 1 }; s = s + e + [] { return 1; }(); } return s; }",
+            "equal",
+        ),
+    ];
+    for (text, wanted) in cases {
+        let v = row_verdicts("f", &["-std=c++26"], &[(text, text)]);
+        assert_eq!(verdict_text(v[0]), wanted, "{text}");
+    }
+}
+
+/// A type key alone says nothing about the definition in a skipped operand.
+#[test]
+fn an_unwritten_local_definition_prevents_equality() {
+    let cases = [
+        (
+            "int f() { int a = 1, b = 2; return sizeof([a] { return a; }) + b; }",
+            "int f() { int a = 1, b = 2; return sizeof([a,b] { return a+b; }) + b; }",
+        ),
+        (
+            "int f() { return sizeof([] { struct L { int a; }; return L{}; }()); }",
+            "int f() { return sizeof([] { struct L { int a; int b; }; return L{}; }()); }",
+        ),
+        (
+            "int f() { return sizeof([x=1] { return x; }); }",
+            "int f() { return sizeof([x=1L] { return x; }); }",
+        ),
+        (
+            "int f(int a) { return sizeof([a] { return a; }); }",
+            "int f(int a) { return sizeof([&a] { return a; }); }",
+        ),
+        (
+            "int f() { int a=1,b=2; return __datasizeof([a] { return a; }) + b; }",
+            "int f() { int a=1,b=2; return __datasizeof([a,b] { return a+b; }) + b; }",
+        ),
+        (
+            "int f() { return sizeof([] { enum E : char { x }; return x; }()); }",
+            "int f() { return sizeof([] { enum E : long { x }; return x; }()); }",
+        ),
+        (
+            "struct P { int p; }; struct Q { int p; }; namespace std { class type_info; }
+             const void *f() { return &typeid([] { struct L : P {}; return L{}; }()); }",
+            "struct P { int p; }; struct Q { int p; }; namespace std { class type_info; }
+             const void *f() { return &typeid([] { struct L : Q {}; return L{}; }()); }",
+        ),
+        (
+            "int f() { return [] { return sizeof([x=1] { return x; }); }(); }",
+            "int f() { return [] { return sizeof([x=1L] { return x; }); }(); }",
+        ),
+        (
+            "int f() { return sizeof(({ struct L { int i; }; L{}; })); }",
+            "int f() { return sizeof(({ struct L { long i; }; L{}; })); }",
+        ),
+        (
+            "int f() { return sizeof(({ enum E : char { x }; x; })); }",
+            "int f() { return sizeof(({ enum E : long { x }; x; })); }",
+        ),
+        (
+            "bool f() { return noexcept([x=1] { return x; }); }",
+            "bool f() { return noexcept([x=1L] { return x; }); }",
+        ),
+        (
+            "void f() { struct L { int a = sizeof([x=1] { return x; }); }; }",
+            "void f() { struct L { int a = sizeof([x=1L] { return x; }); }; }",
+        ),
+    ];
+    let missing = RowVerdict::Unknown(UnknownReason::NotCovered(
+        kiln_sema::outcome::Uncovered::Fact("unwritten block-scope definition"),
+    ));
+    all_are(&cases, missing);
+    all_are(&cases.map(|(a, b)| (b, a)), missing);
+}
+
+/// The same for the rows that are no function's, and for a default argument
+/// or default member initializer, whose stream is its own.
+#[test]
+fn an_unwritten_local_definition_prevents_equality_in_every_stream() {
+    let missing = RowVerdict::Unknown(UnknownReason::NotCovered(
+        kiln_sema::outcome::Uncovered::Fact("unwritten block-scope definition"),
+    ));
+    let uses = [
+        ("var", "extern const unsigned long var = LAMBDA;"),
+        ("f", "int def(int a = LAMBDA); int f() { return def(); }"),
+        ("f", "int def(int a = LAMBDA); int f() { return def() + def(); }"),
+        ("f", "struct S { int a = LAMBDA; }; int f() { return S{}.a; }"),
+        ("S::a", "struct S { int a = LAMBDA; S(); }; S::S() {}"),
+    ];
+    for (row, text) in uses {
+        let with = |closure: &str| text.replace("LAMBDA", closure);
+        let (before, after) =
+            (with("sizeof([x=1] { return x; })"), with("sizeof([x=1L] { return x; })"));
+        all_of(row, &[(&before, &after), (&after, &before), (&before, &before)], missing);
+        let (before, after) = (with("[] { return 1; }()"), with("[] { return 2; }()"));
+        all_of(row, &[(&before, &before)], RowVerdict::Equal);
+        all_of(row, &[(&before, &after)], RowVerdict::Different);
+    }
+}
+
+/// Kiln accepts a non-static member without an object in an evaluated
+/// typeid operand today. If that becomes an error, this pair needs a
+/// different form. The walked glvalue has type P, and neither an object
+/// nor a pointer-to-member names the closure.
+#[test]
+fn a_capture_field_reference_writes_its_closure() {
+    let support = concat!("-I", env!("CARGO_MANIFEST_DIR"), "/../../tests/support");
+    let one = |closure: &str| {
+        format!(
+            "#include \"kiln_meta.h\"
+             constexpr auto all = std::meta::access_context::unchecked();
+             namespace std {{ class type_info; }}
+             struct P {{ virtual int g(); }};
+             const void *f(P v) {{
+               auto a = [v] {{}};
+               auto b = [v] {{}};
+               return &typeid([:nonstatic_data_members_of(^^decltype({closure}), all)[0]:]);
+             }}"
+        )
+    };
+    let args = ["-std=c++26", "-freflection", support];
+    let (a, b) = (one("a"), one("b"));
+    assert_eq!(
+        row_verdicts("f", &args, &[(&a, &a), (&a, &b), (&b, &a)]),
+        [RowVerdict::Equal, RowVerdict::Different, RowVerdict::Different]
+    );
+}
+
+/// The key identifies the union by its place in Box. A change in the
+/// definition belongs to the class row, not to a use of the first field.
+#[test]
+fn a_function_can_name_an_unnamed_member_type() {
+    let a = "struct Box { union { int a; long b; } u; }; int f(Box& x) { return x.u.a; }";
+    let b = a.replace("long b", "int b");
+    all_are(&[(a, a), (a, &b), (&b, a)], RowVerdict::Equal);
+}
+
+#[test]
+fn unnamed_member_types_follow_the_enclosing_class() {
+    let nested =
+        "struct Box { union Child { struct { const char *ptr; unsigned long length; } data; } u; };
+                  unsigned long f(Box& x) { return x.u.data.length; }";
+    let aligned = "struct Box { struct __attribute__((aligned)) {} pad; };
+                   void f(Box& x) { (void)x.pad; }";
+    let enumeration = "struct Box { enum { N = 4 }; }; int f() { return Box::N; }";
+    let local = "int f() { struct C { union { int a; long b; } u; }; C x; return x.u.a; }";
+    let template = "template<class T> struct C { union { T a; long b; } u; };
+                    int f(C<int>& x) { return x.u.a; }";
+    let linkage = "typedef struct { int a; } X; int f(X &x) { return x.a; }";
+    all_are(
+        &[nested, aligned, enumeration, local, template, linkage].map(|s| (s, s)),
+        RowVerdict::Equal,
+    );
+
+    // The field and the selected union member keep their names. Only
+    // the union's ordinal in the containing class changes.
+    let one =
+        "struct Box { union { int a; } u; union { int a; } v; }; int f(Box& x) { return x.u.a; }";
+    let two =
+        "struct Box { union { int a; } v; union { int a; } u; }; int f(Box& x) { return x.u.a; }";
+    all_are(&[(one, two), (two, one)], RowVerdict::Different);
+}
+
+#[test]
+fn an_unnamed_member_type_moves_with_its_class() {
+    let before = "namespace old { struct A { union { int a; long b; } u; }; }
+                  int f(old::A& x) { return x.u.a; }";
+    let after = before.replace("old", "app");
+    let wrong = inline_pair(
+        before,
+        &after,
+        "move old -> app: A
+         unit equal
+         equal old::A
+         equal old::A::(unnamed union at before.cpp:1:28)
+         equal f",
+    );
+    assert!(wrong.is_empty(), "{wrong}");
+}
+
+#[test]
+fn a_namespace_variable_does_not_name_its_type_for_linkage() {
+    for text in [
+        "struct { int a; } obj; int f() { return obj.a; }",
+        "static union { int a; long b; } u; int f() { return u.a; }",
+    ] {
+        assert_eq!(
+            verdict_text(verdicts(&[(text, text)])[0]),
+            "unknown RefersToUnkeyable(UnnamedClass)"
+        );
+    }
+}
+
+/// A condition on the declaration names its own parameter, even though
+/// the body declares another name for that position.
+#[test]
+fn a_parameter_in_an_earlier_attribute_is_local_to_the_row() {
+    let text = r#"
+        int f(int x) __attribute__((diagnose_if(x > 0, "positive", "warning")));
+        int f(int y) { return y; }
+    "#;
+    all_are(&[(text, text)], RowVerdict::Equal);
+}
+
+/// A constructor specialization can name its array parameter in an
+/// attribute before its initializer list.
+#[test]
+fn an_instantiated_constructor_attribute_names_its_parameter() {
+    let text = r#"
+        struct Base { constexpr Base(const char *, unsigned long) {} };
+        struct L : Base {
+            template<unsigned long N> constexpr L(const char (&s)[N])
+                __attribute__((enable_if(__builtin_strlen(s) == N - 1, "length")))
+                : Base(s, N - 1) {}
+        };
+        L value("abcdefgh");
+    "#;
+    for std in ["-std=gnu++17", "-std=gnu++23"] {
+        let row = row_verdicts("L::L<9>", &[std], &[(text, text)]);
+        assert_eq!(row, [RowVerdict::Equal]);
+    }
 }

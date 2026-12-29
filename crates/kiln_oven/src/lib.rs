@@ -72,6 +72,7 @@ use kiln_diag::Diag;
 use kiln_source::Loc;
 use kiln_source::fx::{FxHashMap, FxHashSet};
 
+pub use compile::alignof_operand_decl;
 pub use failure::{EvalFailure, FailKind, Note, Overflow};
 
 /// Behaviour a checked non-silent manifest evaluation at `-fclang-compat=22`

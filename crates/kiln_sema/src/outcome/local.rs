@@ -1,8 +1,8 @@
 //! References to declarations, and the declarations of a function's own
-//! body: locals, parameters and labels by the index of their first
-//! appearance.
+//! body. The function's parameters come first in parameter order, then
+//! other locals by first appearance. Labels have their own count.
 
-use std::cell::RefCell;
+use std::cell::{OnceCell, RefCell};
 
 use kiln_ast::attr::{AttrKind, AttrNode};
 use kiln_ast::decl::{
@@ -13,6 +13,7 @@ use kiln_ast::expr::ExprKind;
 use kiln_ast::fp::FpOverride;
 use kiln_ast::ids::{RawId as _, StringLitId};
 use kiln_ast::lambda::{CaptureKind, LambdaCapture, LambdaData};
+use kiln_ast::names::OverloadedOperator as O;
 use kiln_ast::roles::{Words, attr_roles, expr_roles};
 use kiln_ast::types::{ExcSpec, TypeKind};
 use kiln_ast::{Ast, AttrId, DeclId, ExprId, QualType, StmtId};
@@ -27,6 +28,7 @@ use crate::UnkeyableReason;
 /// The indices given to the declarations of one row.
 #[derive(Debug, Default)]
 pub(super) struct Locals {
+    numbered: FxHashSet<DeclId>,
     defined: FxHashSet<DeclId>,
     index: FxHashMap<DeclId, u32>,
     labels: FxHashMap<DeclId, u32>,
@@ -36,6 +38,18 @@ pub(super) struct Locals {
 }
 
 impl Locals {
+    /// A function's own parameters precede even declarations in its
+    /// attributes. Reserve their positions before any expression runs.
+    pub(super) fn for_row(ast: &Ast, owner: DeclId) -> Self {
+        let mut locals = Self::default();
+        if let Some(f) = ast.decls.function(ast.definition(owner).unwrap_or(owner)) {
+            for p in ast.lists.iter::<DeclId>(f.params) {
+                locals.declare(p);
+            }
+        }
+        locals
+    }
+
     /// The index of `d`, declared now.
     fn declare(&mut self, d: DeclId) -> u32 {
         let next = self.index.len() as u32;
@@ -60,9 +74,27 @@ impl Locals {
 }
 
 impl Walker<'_, '_> {
+    /// An attribute can come from another declaration of this function.
+    /// Check ownership and the actual slot before using the definition's
+    /// parameter. A nested prototype can have the same context and index.
+    fn redeclared_parameter(&self, d: DeclId) -> Option<u32> {
+        let ast = self.ast;
+        let slot = usize::from(ast.decls.param(d)?.index);
+        let function = ast.decls.get(d).ctx()?;
+        if ast.first(function) != ast.first(self.owner)
+            || ast.lists.at(ast.decls.function(function)?.params, slot) != Some(d)
+        {
+            return None;
+        }
+        let def = ast.definition(self.owner).unwrap_or(self.owner);
+        let body_param = ast.lists.at::<DeclId>(ast.decls.function(def)?.params, slot)?;
+        self.locals.index.get(&body_param).copied()
+    }
+
     /// A reference to `d`.
     pub(super) fn decl_ref(&mut self, d: DeclId) -> Written {
-        if let Some(&i) = self.locals.index.get(&d) {
+        if let Some(i) = self.locals.index.get(&d).copied().or_else(|| self.redeclared_parameter(d))
+        {
             self.out.byte(tag::LOCAL);
             self.out.u32(i);
             return Ok(());
@@ -144,7 +176,7 @@ impl Walker<'_, '_> {
     /// Whether `d` is a variable of a function's body. A block-scope
     /// `extern` names a namespace-scope entity.
     fn is_block_variable(&self, d: DeclId) -> bool {
-        in_function(self.ast, d) && !self.ast.is_block_scope_extern(self.ast.first(d))
+        in_function(self.ast, d) && !self.ast.is_block_scope_extern(d)
     }
 
     /// Whether `q` holds an array bound that is computed where `q` is
@@ -173,6 +205,18 @@ impl Walker<'_, '_> {
         if let Some(builtin::OPERATOR_NEW | builtin::OPERATOR_DELETE) = self.ast.decls.builtin_id(d)
         {
             return Err(fact("builtin allocation call"));
+        }
+        // The place its call is reported at is that of a node around it.
+        let n = self.ast.decls.get(d);
+        if self.ast.inherited_attr(d, AttrKind::ERROR).is_some()
+            && (n.kind() == K::CXXConstructor
+                || n.kind() == K::CXXDestructor
+                || matches!(
+                    n.name().as_operator(),
+                    Some(O::New | O::ArrayNew | O::Delete | O::ArrayDelete)
+                ))
+        {
+            return Err(fact("implicit call of a function with `error`"));
         }
         self.reach(d);
         self.name_entity(d)
@@ -316,16 +360,21 @@ impl Walker<'_, '_> {
         self.opt_ty(ast.decls.get(d).ty())?;
         if let Some(p) = ast.decls.param(d) {
             // The default argument is written at each call that uses it.
-            // Spelling: the type before adjustment. Derived: the position.
-            let ParamData { default_arg: _, original_ty: _, index: _, flags } = *p;
-            self.out.byte(u8::from(flags & ParamData::EXPLICIT_OBJECT != 0));
+            // Derived: the position. Spelling: the type before adjustment,
+            // unless the function computes its bounds. Identity: the flags;
+            // that the parameter is the explicit object is in the function's
+            // key and its `FnSpec`.
+            let ParamData { default_arg: _, original_ty, index: _, flags: _ } = *p;
+            if original_ty.is_some_and(|t| self.has_run_time_bound(t)) {
+                return Err(fact("parameter type with a run-time bound"));
+            }
         }
         self.attrs(d)
     }
 
-    /// A variable of the function's body: its facts, then its initializer,
-    /// then what its structured bindings hold.
-    fn variable(&mut self, d: DeclId) -> Written {
+    /// A variable of the function's body, or that of a compound literal: its
+    /// facts, then its initializer, then what its structured bindings hold.
+    pub(super) fn variable(&mut self, d: DeclId) -> Written {
         let ast = self.ast;
         let Some(v) = ast.decls.var(d) else { return Err(UnknownReason::ErrorNode) };
         // Identity: the redeclaration and template links, the index among
@@ -400,6 +449,12 @@ impl Walker<'_, '_> {
 
     /// The attributes of `decls`, without those that have a bit of `skip`.
     pub(super) fn attrs_of(&mut self, decls: &[DeclId], skip: u8) -> Written {
+        self.attrs_where(decls, |a| a.flags & skip == 0)
+    }
+
+    /// The alignment operands of `decls` and those of their attributes that
+    /// `counts` says yes to.
+    fn attrs_where(&mut self, decls: &[DeclId], counts: impl Fn(&AttrNode) -> bool) -> Written {
         let ast = self.ast;
         let mut list = Vec::new();
         for &d in decls {
@@ -412,14 +467,33 @@ impl Walker<'_, '_> {
             list.extend(
                 ast.lists
                     .iter::<AttrId>(ast.attrs.of_decl(d))
-                    .filter(|&a| ast.attrs.get(a).flags & skip == 0),
+                    .filter(|&a| counts(ast.attrs.get(a))),
             );
         }
         self.count(list.len());
+        let mut annotated = false;
         for a in list {
+            annotated |= ast.attrs.get(a).kind == AttrKind::ANNOTATE;
             self.attr(a)?;
         }
-        Ok(())
+        // Code generation asks the latest declaration for its place.
+        match decls.last() {
+            Some(&d) if annotated => self.annotated(d),
+            Some(_) | None => Ok(()),
+        }
+    }
+
+    /// Declaration `d` under an `alignof`: which it is, its type and the
+    /// alignment attributes it has, its own and those of the declarations
+    /// before it. A later one's do not count, so the entity alone does not
+    /// say them.
+    pub(super) fn declared_alignment(&mut self, d: DeclId) -> Written {
+        let ast = self.ast;
+        self.decl_ref(d)?;
+        // With the alignment that a typedef-name gives it.
+        self.opt_ty(ast.decls.get(d).ty())?;
+        let decls: Vec<DeclId> = ast.attr_self_and_prev(d).collect();
+        self.attrs_where(&decls, |a| a.kind == AttrKind::ALIGNED)
     }
 
     /// One attribute: its kind, the flags of its kind, its words.
@@ -566,6 +640,31 @@ pub(super) fn closure(w: &mut Walker<'_, '_>, e: ExprId) -> Written {
 }
 
 impl Walker<'_, '_> {
+    /// Include an entire lexical scope, even operands whose result alone
+    /// enters the stream. Looking only at key requests would miss cache
+    /// hits and would charge a caller for types defined by another row.
+    pub(super) fn number_scope(&mut self, owner: DeclId) {
+        let mut cache = self.names.ordinals.owners.borrow_mut();
+        let index = cache.entry(owner).or_insert_with(|| type_declarations(self.ast, owner));
+        self.locals.numbered.extend(index.keys().copied());
+    }
+
+    /// Only commit a digest after all deferred bodies have been written.
+    pub(super) fn check_definitions(&mut self) -> Written {
+        self.number_scope(self.owner);
+        self.check_numbered()
+    }
+
+    /// Whether the stream holds the definition of every type numbered so
+    /// far.
+    pub(super) fn check_numbered(&self) -> Written {
+        if self.locals.numbered.is_subset(&self.locals.defined) {
+            Ok(())
+        } else {
+            Err(fact("unwritten block-scope definition"))
+        }
+    }
+
     fn first_definition(&mut self, d: DeclId, tag: u8, key: u128) -> bool {
         let fresh = self.locals.defined.insert(self.ast.first(d));
         self.out.byte(if fresh { tag } else { SEEN });
@@ -576,6 +675,11 @@ impl Walker<'_, '_> {
     fn capture(&mut self, c: &LambdaCapture) -> Written {
         // Locations and spelling (explicit or implicit, expansion syntax).
         let LambdaCapture { kind, var, field, loc: _, ellipsis: _, implicit: _, init } = *c;
+        // Other bytes separate these cases too: the member's type a copy
+        // from a reference and `this` from `*this`, the variable captured an
+        // init-capture from a plain one. No source attributes the member. Of
+        // the closure's own two, `mutable` is also the `const` of the call
+        // operator's type, and the default shows in the captures it led to.
         self.out.bytes(&[kind as u8, u8::from(init)]);
         let field = field.ok_or(UnknownReason::ErrorNode)?;
         self.opt_ty(self.ast.decls.get(field).ty())?;
@@ -604,6 +708,9 @@ impl Walker<'_, '_> {
     fn local_field(&mut self, d: DeclId) -> Written {
         let data = self.ast.decls.field(d).ok_or(UnknownReason::ErrorNode)?;
         let FieldData { bit_width, init, flags } = *data;
+        if init.is_some() {
+            self.number_scope(d);
+        }
         self.out.byte(MEMBER);
         self.local_name(d);
         self.opt_ty(self.ast.decls.get(d).ty())?;
@@ -624,6 +731,7 @@ impl Walker<'_, '_> {
         if !self.first_definition(d, tag::FUNCTION, key) {
             return Ok(());
         }
+        self.number_scope(d);
         self.out.byte(ast.decls.get(def).kind() as u8);
         // An implicit declaration with no definition can still have a
         // deferred exception specification. Its signature is in the key.
@@ -770,12 +878,48 @@ pub(super) fn in_function(ast: &Ast, d: DeclId) -> bool {
 /// type. The two key caches share this index for the duration of one run.
 #[derive(Default, Debug)]
 pub(crate) struct Ordinals {
+    members: OnceCell<FxHashMap<DeclId, u32>>,
     owners: RefCell<FxHashMap<DeclId, FxHashMap<DeclId, u32>>>,
 }
 
 type LocalId = (DeclId, u32, u32);
 
+/// Match the class case of the ABI's unnamed-tag discriminator. An
+/// unnamed enum consumes a position too, even with a first enumerator.
+fn unnamed_member_owner(ast: &Ast, d: DeclId) -> Option<DeclId> {
+    let n = ast.decls.get(d);
+    if !matches!(n.kind(), K::CXXRecord | K::Enum)
+        || !n.name().is_empty()
+        || ast.first(d) != d
+        || ast.closure_lambda(d).is_some()
+        || ast.decls.typedef_for_anon(d).is_some()
+    {
+        return None;
+    }
+    n.ctx().filter(|&c| ast.decls.record(c).is_some())
+}
+
 impl Ordinals {
+    /// A class member belongs to its class definition, outside the
+    /// function's lexical count. Index all classes once in declaration
+    /// order so a wide class costs no scan per member.
+    pub(crate) fn unnamed_member(&self, ast: &Ast, d: DeclId) -> Option<(DeclId, u32)> {
+        let owner = unnamed_member_owner(ast, d)?;
+        let table = self.members.get_or_init(|| {
+            let mut counts = FxHashMap::default();
+            let mut table = FxHashMap::default();
+            for tag in ast.decls.ids() {
+                if let Some(class) = unnamed_member_owner(ast, tag) {
+                    let next = counts.entry(class).or_insert(0);
+                    table.insert(tag, *next);
+                    *next += 1;
+                }
+            }
+            table
+        });
+        Some((owner, *table.get(&d)?))
+    }
+
     /// The encoder expands the owner on its own work stack. In particular
     /// a lambda in a local method names that method through its local class.
     pub(crate) fn get(&self, ast: &Ast, d: DeclId) -> Option<Result<LocalId, UnkeyableReason>> {
@@ -1017,4 +1161,67 @@ fn written_body(data: &kiln_ast::stmt::CoroutineBodyData) -> StmtId {
         param_moves: _,
     } = *data;
     body
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use kiln_ast::DeclHead;
+    use kiln_ast::decl::FnSpec;
+    use kiln_ast::names::DeclName;
+    use kiln_ast::types::{FuncInfo, TypeContext};
+    use kiln_source::symbol::Interner;
+    use kiln_source::{Loc, SourceManager};
+
+    use super::*;
+    use crate::outcome::masks::Sites;
+    use crate::outcome::names::Names;
+    use crate::outcome::{OutcomeConfig, OutcomeMap};
+    use crate::target::target_of;
+
+    #[test]
+    fn own_parameters_have_their_body_indices_before_attributes_run() {
+        let mut ast = Ast::new(Arc::new(Interner::new()), TypeContext::default());
+        let ty = ast.types.function(
+            QualType::INT,
+            &[QualType::INT; 2],
+            FuncInfo::default(),
+            ExcSpec::None,
+        );
+        let mut make = |name, prev| {
+            let name = DeclName::ident(ast.symbols().intern(name));
+            let h = DeclHead::new(ast.tu, name, Loc::INVALID);
+            let f = ast.builder().function(h, K::Function, ty, FnSpec::new(), prev);
+            let params = [0, 1].map(|i| {
+                ast.builder().param(f, DeclName::EMPTY, Loc::INVALID, QualType::INT, i, 0)
+            });
+            ast.builder().set_params(f, &params).unwrap();
+            (f, params)
+        };
+        let (f, first) = make("f", None);
+        let (def, own) = make("f", Some(f));
+        let (_, other) = make("g", None);
+        let body = ast.builder().compound(&[], Loc::INVALID, Loc::INVALID);
+        ast.builder().set_body(def, body).unwrap();
+        let target = target_of(&ast);
+        let sm = SourceManager::new();
+        let sites = Sites::new(&ast, &sm, OutcomeConfig::default());
+        let mut names = Names::new(&ast, &target, OutcomeMap::Identity, sites);
+        let [a, b, x, y] = [first[0], first[1], own[0], own[1]].map(|p| {
+            let mut w = Walker::new(&ast, &mut names, f);
+            w.decl_ref(p).unwrap();
+            w.out.finish()
+        });
+        assert_eq!((a, b), (x, y));
+        assert_ne!(a, b);
+        let mut w = Walker::new(&ast, &mut names, f);
+        // The second parameter is used first. Writing the parameter
+        // declarations later must not assign either a new index.
+        w.decl_ref(own[1]).unwrap();
+        w.decl_ref(own[0]).unwrap();
+        assert_eq!(w.locals.declare(own[0]), 0);
+        assert_eq!(w.locals.declare(own[1]), 1);
+        assert_eq!(w.decl_ref(other[0]), Err(fact("variable of an enclosing function")));
+    }
 }

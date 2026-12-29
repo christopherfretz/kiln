@@ -1,0 +1,8 @@
+# An `alignof` has the type of the declaration that lookup found, neither the
+# first one nor the last one.
+identity
+args -Wno-everything
+unit different
+different named
+equal last
+equal u

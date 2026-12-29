@@ -1,0 +1,6 @@
+# The alignment an `alignof` of an opaque enumeration keeps stands instead of
+# the declaration: neither `x` nor its `alignas` is in the row.
+identity
+args -Wno-everything
+unit equal
+equal use

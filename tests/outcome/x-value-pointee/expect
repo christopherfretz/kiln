@@ -1,0 +1,8 @@
+# A constant class with a pointer to another variable.
+identity
+unit different
+different make
+different use
+equal Holder
+removed a
+added b
