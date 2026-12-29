@@ -77,7 +77,8 @@ impl<'a> Names<'a> {
                     | UnkeyableReason::TemplateParameter
                     | UnkeyableReason::Splice
                     | UnkeyableReason::OverBudget
-                    | UnkeyableReason::Unsupported => {}
+                    | UnkeyableReason::Unsupported
+                    | UnkeyableReason::UndecidedQualifier { .. } => {}
                 }
                 Err(r)
             }
