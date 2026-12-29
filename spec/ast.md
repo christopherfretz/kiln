@@ -19211,6 +19211,8 @@ What a moving member meets under its name at the destination decides:
   and neither is `using acme::h;` beside a moving `legacy::h(long)`. Its
   own key is that of the respelled declaration in `acme`, not the key of
   `acme::Ref`. `using o::Ref;` beside a class `acme::Ref` is one.
+- A using-declaration can repeat one that the destination has itself
+  ([namespace.udecl]), see below.
 - A class and a function of one name do not compete
   ([basic.scope.hiding]).
 - An unnamed enumeration competes by its first enumerator, which is what
@@ -19222,12 +19224,44 @@ What a moving member meets under its name at the destination decides:
   legacy::g; }`). One that stays or moves elsewhere does.
 - Anything else of the same name does.
 
+**Repeated using-declarations (WP-6920).** A using-declaration that
+arrives in a namespace is no collision with one that the namespace has
+directly when both have one key after the move and name the same set of
+entities. Both stand. They are one introduction with two declarations, and
+the key of the one that moved is the key of the one that was there:
+
+```cpp
+namespace o { int h(int); }
+namespace legacy { using o::h; int f() { return h(1); } }
+namespace acme { using o::h; int g() { return h(2); } }
+```
+
+Moving `legacy` to `acme` gives a unit with `using o::h;` twice in `acme`.
+Kiln gives the two using-declarations one key there, and their shadows one
+key. The later shadow takes the place of the earlier one in lookup, so
+`h(1)` has one candidate. Either namespace can have the using-declaration
+more than once. The set that counts at the destination is that of the
+using-declaration that a lookup finds, which is the last one.
+
+A using-declaration names what is declared before it, so two with one key
+can name different entities. With `namespace o { int h(long); }` between
+`legacy` and `acme`, one names `h(int)` and the other both. The merge could
+change what a call finds, and the move is refused with the kind
+`DifferentTargets`. A using-declaration in a class or a block is no member
+of the namespace, and this rule does not apply to it. A move can select the
+using-declaration alone, which gives it the same key. If it is a stay
+instead, it is not checked and keeps its key.
+
 `DestinationCollision` has a `kind`. `Redundant` says that the two only
-repeat each other: equal using-declarations, two typedefs of one type, or
-two aliases of one namespace. Both may stand in one namespace, but they
-have one key, so the move is refused all the same. `Clash` is every other
+repeat each other: two typedefs of one type, or two aliases of one
+namespace. Both may stand in one namespace, but they have one key, so the
+move is refused all the same. `DifferentTargets` says that they are equal
+using-declarations that name different entities. `Clash` is every other
 collision. `existing` is the using-declaration when the destination has
 the name from one.
+
+`DestinationAmbiguous` has the `existing` declaration too. If lookup finds
+several, it is the one declared first.
 
 These destinations are refused too:
 
@@ -19255,8 +19289,9 @@ a qualified name records the functions that the name finds. With
 `template <class T> auto q(T t) -> decltype(acme::f(t));` and an `f` that
 moves to `acme`, the keys of `q` differ.
 
-Tests: `crates/kiln_driver/tests/decl_identity_move/merge.rs` and the
-`move-merge` pairs of `tests/outcome/`.
+Tests: `crates/kiln_driver/tests/decl_identity_move/merge.rs`,
+`repeated_usings.rs` beside it, and the `move-merge` pairs of
+`tests/outcome/`.
 
 #### 18.12.10 Identity keys of rows (WP-5445, WP-5450)
 

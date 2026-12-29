@@ -9,13 +9,14 @@ use super::{
 };
 use kiln_ast::decl::DeclKind;
 use kiln_ast::dump::AstNames;
+use kiln_driver::DestinationCollisionKind::{DifferentTargets, Redundant};
 use kiln_driver::front_end::FrontEnd;
 
-fn namespace(fe: &FrontEnd<'_, '_>, path: &str) -> DeclId {
+pub(super) fn namespace(fe: &FrontEnd<'_, '_>, path: &str) -> DeclId {
     named(fe, path, |k| k == DeclKind::Namespace)
 }
 
-fn named(fe: &FrontEnd<'_, '_>, name: &str, kind: impl Fn(DeclKind) -> bool) -> DeclId {
+pub(super) fn named(fe: &FrontEnd<'_, '_>, name: &str, kind: impl Fn(DeclKind) -> bool) -> DeclId {
     let names = AstNames::for_keys(fe.ast, fe.sm);
     fe.ast
         .decls
@@ -46,7 +47,7 @@ fn listed(fe: &FrontEnd<'_, '_>, path: &str) -> Vec<DeclId> {
         .collect()
 }
 
-fn answer(fe: &FrontEnd<'_, '_>, moved: &[DeclId], stays: &[DeclId]) -> String {
+pub(super) fn answer(fe: &FrontEnd<'_, '_>, moved: &[DeclId], stays: &[DeclId]) -> String {
     let ast = fe.ast;
     let names = AstNames::for_keys(ast, fe.sm);
     let name = |d: DeclId| {
@@ -59,14 +60,18 @@ fn answer(fe: &FrontEnd<'_, '_>, moved: &[DeclId], stays: &[DeclId]) -> String {
     match DeclIdentityMove::with_stays(ast, fe.sm, RENAME, moved, stays, &[]) {
         Ok(_) => "accepted".to_owned(),
         Err(Error::DestinationCollision { incoming, existing, kind }) => {
-            let kind = if kind == Clash { "clash" } else { "redundant" };
+            let kind = match kind {
+                Clash => "clash",
+                Redundant => "redundant",
+                DifferentTargets => "different targets",
+            };
             format!("{kind} {} / {}", name(incoming), name(existing))
         }
         Err(Error::DestinationInlineMismatch { incoming, existing }) => {
             format!("inline {} / {}", name(incoming), name(existing))
         }
-        Err(Error::DestinationAmbiguous { incoming, scope }) => {
-            format!("ambiguous {} in {}", name(incoming), name(scope))
+        Err(Error::DestinationAmbiguous { incoming, scope, existing }) => {
+            format!("ambiguous {} in {} with {}", name(incoming), name(scope), name(existing))
         }
         Err(Error::Unkeyable(d)) => format!("unkeyable {}", name(d)),
         Err(e) => panic!("{e:?}"),
@@ -75,7 +80,7 @@ fn answer(fe: &FrontEnd<'_, '_>, moved: &[DeclId], stays: &[DeclId]) -> String {
 
 /// The answer to a move of `legacy` as a namespace, for each program. The
 /// list of its members must get the same one where `list` says so.
-fn answers(name: &str, list: bool, cases: &[(&str, &str)]) {
+pub(super) fn answers(name: &str, list: bool, cases: &[(&str, &str)]) {
     let dir = scratch(name);
     for compat in [22, 19] {
         for (text, wanted) in cases {
@@ -130,7 +135,7 @@ fn keys(fe: &FrontEnd<'_, '_>, plan: Option<&DeclIdentityMove<'_>>) -> Keys {
 /// Moves the namespace `legacy` of `before` except for `stays`, and
 /// requires every entity to have the key it has in `after`, and distinct
 /// entities distinct keys. The names of the two differ in `legacy` alone.
-fn moves_to(name: &str, before: &str, stays: &[&str], after: &str) {
+pub(super) fn moves_to(name: &str, before: &str, stays: &[&str], after: &str) {
     let dir = scratch(name);
     let path = dir.join("test.cpp");
     for compat in [22, 19] {
@@ -325,12 +330,12 @@ fn a_using_declaration_of_a_destination_member_moves_beside_it() {
             (
                 "namespace o { struct R; } namespace acme { using o::R; } \
                  namespace legacy { using o::R; }",
-                "redundant using legacy::R / using acme::R",
+                "accepted",
             ),
             (
                 "namespace o { int f(); } namespace acme { using o::f; } \
                  namespace legacy { using o::f; }",
-                "redundant using legacy::f / using acme::f",
+                "accepted",
             ),
         ],
     );
@@ -377,16 +382,28 @@ fn distinct_entities_of_one_name_keep_distinct_keys() {
             (
                 "namespace acme { inline namespace v { int f(int); } } \
                  namespace legacy { int f(int); }",
-                "ambiguous legacy::f(int) in acme",
+                "ambiguous legacy::f(int) in acme with acme::v::f(int)",
             ),
             (
                 "namespace acme { namespace { int f(char); } } namespace legacy { int f(int); }",
-                "ambiguous legacy::f(int) in acme",
+                "ambiguous legacy::f(int) in acme with acme::(anonymous namespace)::f(char)",
             ),
             (
                 "namespace o { int f(char); } namespace acme { using namespace o; } \
                  namespace legacy { int f(int); }",
-                "ambiguous legacy::f(int) in acme",
+                "ambiguous legacy::f(int) in acme with o::f(char)",
+            ),
+            // Of several, the one declared first.
+            (
+                "namespace o { int f; } namespace p { int f; } \
+                 namespace acme { using namespace p; using namespace o; } \
+                 namespace legacy { int f(int); }",
+                "ambiguous legacy::f(int) in acme with o::f",
+            ),
+            (
+                "namespace o { int f(int); } namespace acme { inline namespace v { using o::f; } } \
+                 namespace legacy { int f(int); }",
+                "ambiguous legacy::f(int) in acme with using acme::v::f",
             ),
             (
                 "namespace acme { typedef struct {} st; } namespace legacy { int st(); }",
@@ -430,7 +447,7 @@ fn what_moves_along_is_not_in_the_way() {
     );
     let dir = scratch("move-merge-sibling-stays");
     for (using, wanted) in [
-        ("using namespace legacy;", "ambiguous legacy::g(char) in acme"),
+        ("using namespace legacy;", "ambiguous legacy::g(char) in acme with legacy::g(int)"),
         ("using legacy::g;", "accepted"),
     ] {
         parse(&dir.join("test.cpp"), &format!("{two} namespace acme {{ {using} }}"), 22, |fe| {
@@ -532,11 +549,11 @@ fn an_alias_or_a_used_namespace_is_no_destination() {
             ),
             (
                 "namespace legacy { int f(); } namespace x { namespace acme {} } using namespace x;",
-                "ambiguous legacy in ",
+                "ambiguous legacy in  with x::acme",
             ),
             (
                 "namespace legacy::d { int f(); } namespace acme { inline namespace v { namespace d {} } }",
-                "ambiguous legacy::d in acme",
+                "ambiguous legacy::d in acme with acme::v::d",
             ),
         ],
     );

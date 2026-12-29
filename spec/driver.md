@@ -3573,7 +3573,8 @@ single overload, such as `f(char)`. Read its definition-time candidates with
 `definition_candidates_after_move`, or encode an individual target or
 introducer with the plan. Compare the opaque keys to keys from the
 revised parse using the same compiler, language and target configuration.
-A namespace can move into one that exists: the two merge (WP-6917).
+A namespace can move into one that exists: the two merge (WP-6917), and
+both can have the same using-declaration (WP-6920).
 A preparation error reports a conflicting or ambiguous destination or
 missing placement evidence. To inspect every selected specialization
 whose placement owner stays behind without failing on the first one,
