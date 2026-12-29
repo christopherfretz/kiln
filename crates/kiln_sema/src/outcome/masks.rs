@@ -409,11 +409,12 @@ impl Walker<'_, '_> {
 
     /// `__extension__` or a cast, whose operand is evaluated. Where it only
     /// passes a masked string on, its type is the string's and holds the
-    /// length: the type goes to the component of the string.
+    /// length: the marker stands for it, and the component has it with the
+    /// string.
     pub(super) fn wrapper(&mut self, e: ExprId, n: &ExprNode) -> Written {
         let Some(site) = self.passed_on(e, n)? else { return self.node(n) };
         self.out.bytes(&[tag::EXPR, n.kind() as u8, meaning_flags(n)]);
-        self.masked(site, |w| w.ty(n.ty()))?;
+        self.out.bytes(&site.marker());
         self.node_words(n)
     }
 
@@ -458,12 +459,11 @@ impl Walker<'_, '_> {
     /// The object of string `lit` that literal `origin` made, for a pointer
     /// into it.
     pub(super) fn pointee_string(&mut self, lit: StringLitId, origin: ExprId) -> Written {
-        match self.string_site(origin, lit)? {
-            Some((site, runs)) => self.runs(lit, origin, site, &runs),
-            None => {
-                self.string(lit);
-                self.ty(self.ast.exprs.get(origin).ty())
-            }
+        if let Some((site, runs)) = self.string_site(origin, lit)? {
+            self.runs(lit, origin, site, &runs)
+        } else {
+            self.string(lit);
+            self.ty(self.ast.exprs.get(origin).ty())
         }
     }
 

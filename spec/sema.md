@@ -16543,9 +16543,9 @@ core*, and the comparison names the components.
   stored constant is masked as the literal is. `__func__` in a stored
   constant is not: no record leads from its literal to the `PredefinedExpr`.
 - A masked string's array type goes to the component with its bytes, because
-  the type holds the length. So does the type of `__extension__` and of a
-  cast that pass the string on with that same type, through parentheses and
-  each other: the core has their kind and the marker of the string's site. A
+  the type holds the length. `__extension__` and a cast that pass the string
+  on with that same type, through parentheses and each other, have the marker
+  of the string's site in the core in place of their type. A
   type elsewhere that holds the length, as `sizeof(__func__)` writes, and a
   cast to another array type are in the core.
 - The object of `__builtin_source_location()` in a stored constant is a

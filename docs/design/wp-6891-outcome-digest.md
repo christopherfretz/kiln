@@ -530,10 +530,10 @@ is. The tree holds the joined string only, so the walker decodes each piece
 again at its spelling and checks that they give the stored string; where they
 do not, the whole literal is `core`.
 
-The array type of a masked string holds its length, and so does the type of
-`__extension__` or a cast that passes the string on. Both go to the component
-with the string: the usual assertion macro passes `__extension__
-__PRETTY_FUNCTION__`.
+The array type of a masked string holds its length, so it goes to the
+component with the string. `__extension__` or a cast that passes the string
+on has the same type, and a marker stands for it in `core`: the usual
+assertion macro passes `__extension__ __PRETTY_FUNCTION__`.
 
 ### 4.5 Strings that name symbols
 
