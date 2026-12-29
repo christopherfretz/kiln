@@ -5,7 +5,7 @@
 //! that is not a definition takes). Code generation and tooling clients
 //! share this one implementation.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 
 use kiln_source::fx::FxHashMap;
 
@@ -13,7 +13,7 @@ use crate::Ast;
 use crate::attr::{AttrKind, AttrNode};
 use crate::consts::{ConstValue, PtrBase, Scalar};
 use crate::decl::DeclKind;
-use crate::ids::{ArgListId, DeclId, QualType};
+use crate::ids::{ArgListId, DeclId, QualType, TypeId};
 use crate::linkage::Linkage;
 use crate::templates::SpecKind;
 use crate::types::{ArgView, TemplateName, TypeView};
@@ -203,12 +203,29 @@ pub struct VisibilityQuery<'a> {
     opts: VisibilityOptions,
     active: bool,
     cache: RefCell<FxHashMap<(DeclId, u8), Lv>>,
+    /// The answers of [`Self::type_lv_of`], by canonical type.
+    type_cache: RefCell<FxHashMap<TypeId, Lv>>,
+    type_steps: Cell<u64>,
 }
 
 impl<'a> VisibilityQuery<'a> {
     /// A query over `ast` under `opts`.
     pub fn new(ast: &'a Ast, opts: VisibilityOptions) -> Self {
-        Self { ast, opts, active: is_active(ast, &opts), cache: RefCell::default() }
+        Self {
+            ast,
+            opts,
+            active: is_active(ast, &opts),
+            cache: RefCell::default(),
+            type_cache: RefCell::default(),
+            type_steps: Cell::new(0),
+        }
+    }
+
+    /// How many types the walks over types have visited, for a test of
+    /// their cost.
+    #[doc(hidden)]
+    pub const fn type_steps(&self) -> u64 {
+        self.type_steps.get()
     }
 
     /// The options.
@@ -761,38 +778,60 @@ impl<'a> VisibilityQuery<'a> {
         lv
     }
 
-    /// clang `getTypeLinkageAndVisibility` (visibility only): a class or
-    /// enumeration's type visibility, through pointers, references,
-    /// arrays, member pointers and function types.
+    /// clang `getTypeLinkageAndVisibility` (visibility only): the type
+    /// visibility of every class and enumeration that `q` names through
+    /// pointers, references, arrays, member pointers and function types.
+    ///
+    /// The answer for each type is kept: a type can have any number of paths
+    /// to it, and every specialization asks for the types of its arguments.
+    /// A record's own arguments are asked for through [`Self::lv_comp`].
     fn type_lv_of(&self, q: QualType) -> Lv {
-        let ast = self.ast;
-        let t = ast.types.canonical(q);
-        match ast.types.canonical_view(t) {
-            TypeView::Pointer(p) | TypeView::LValueRef(p) | TypeView::RValueRef(p) => {
-                self.type_lv_of(p)
+        let types = &self.ast.types;
+        let root = types.canonical(q);
+        let known = |q: QualType| self.type_cache.borrow().get(&types.canonical(q).ty()).copied();
+        let mut stack = vec![root];
+        while let Some(&t) = stack.last() {
+            if known(t).is_some() {
+                stack.pop();
+                continue;
             }
-            TypeView::Complex(e) | TypeView::Atomic(e) => self.type_lv_of(e),
-            TypeView::ConstantArray(_)
-            | TypeView::IncompleteArray(_)
-            | TypeView::VariableArray { .. }
-            | TypeView::Vector { .. } => {
-                ast.types.element(t).map_or(Lv::DEFAULT, |e| self.type_lv_of(e))
-            }
-            TypeView::MemberPointer { pointee, class } => {
-                let mut lv = self.type_lv_of(QualType::unqual(class));
-                lv.merge(self.type_lv_of(pointee));
-                lv
-            }
-            TypeView::Function(p) => {
-                let mut lv = self.type_lv_of(p.ret());
-                for &x in ast.types.params(&p) {
-                    lv.merge(self.type_lv_of(x));
+            let mut lv = Lv::DEFAULT;
+            let parts: Vec<QualType> = match types.canonical_view(t) {
+                TypeView::Pointer(p)
+                | TypeView::LValueRef(p)
+                | TypeView::RValueRef(p)
+                | TypeView::Complex(p)
+                | TypeView::Atomic(p) => vec![p],
+                TypeView::ConstantArray(_)
+                | TypeView::IncompleteArray(_)
+                | TypeView::VariableArray { .. }
+                | TypeView::Vector { .. } => types.element(t).into_iter().collect(),
+                TypeView::MemberPointer { pointee, class } => {
+                    vec![pointee, QualType::unqual(class)]
                 }
-                lv
+                TypeView::Function(p) => {
+                    types.params(&p).iter().copied().chain([p.ret()]).collect()
+                }
+                TypeView::Record(d) | TypeView::Enum(d) => {
+                    lv = self.lv_comp(self.canon_tag(d), Comp::TYPE);
+                    Vec::new()
+                }
+                _ => Vec::new(),
+            };
+            let open = stack.len();
+            for p in parts {
+                match known(p) {
+                    Some(part) => lv.merge(part),
+                    None => stack.push(types.canonical(p)),
+                }
             }
-            TypeView::Record(d) | TypeView::Enum(d) => self.lv_comp(self.canon_tag(d), Comp::TYPE),
-            _ => Lv::DEFAULT,
+            if stack.len() == open {
+                self.type_steps.set(self.type_steps.get() + 1);
+                self.type_cache.borrow_mut().insert(t.ty(), lv);
+                stack.pop();
+            }
         }
+        known(root).unwrap_or(Lv::DEFAULT)
     }
 
     /// clang `useInlineVisibilityHidden`: `-fvisibility-inlines-hidden`

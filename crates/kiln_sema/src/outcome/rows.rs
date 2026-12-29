@@ -40,7 +40,7 @@ pub(super) fn unit(
     sm: &SourceManager,
     cfg: OutcomeConfig,
     map: OutcomeMap<'_>,
-) -> (UnitOutcome, Cover) {
+) -> (UnitOutcome, Cover, u64) {
     let unknown = unit_unknown(ast, cfg, map);
     let mut out = UnitOutcome {
         scheme: SCHEME,
@@ -55,7 +55,7 @@ pub(super) fn unit(
     };
     let mut cover = Cover::default();
     if out.unknown.is_some() {
-        return (out, cover);
+        return (out, cover, 0);
     }
     let target = target_of(ast);
     let mut names = Names::new(ast, &target, map, Sites::new(ast, sm, cfg));
@@ -122,7 +122,9 @@ pub(super) fn unit(
         out.unkeyed.clear();
         cover = Cover::default();
     }
-    (out, cover)
+    let steps = names.type_steps()
+        + options.visibility.iter().map(VisibilityQuery::type_steps).sum::<u64>();
+    (out, cover, steps)
 }
 
 /// The queries whose answer depends on the command line, once for each

@@ -126,13 +126,14 @@ For one parsed unit and one name map, the *unit outcome*:
 - `scheme`: a string that names the stream format. Digests are comparable
   only between outcomes of the same kiln build with the same `scheme`. They
   are never stored across builds.
-- `config`: one digest of everything in the command line and target that
-  code generation and the constant evaluator read (language year, target
-  layout, the fold modes, `-fno-builtin` lists, exceptions and RTTI
-  switches). Two outcomes with different `config` are not comparable.
+- `config`: one digest of the target and of every option of the command line
+  but those on a closed list of options that change no outcome (inputs and
+  outputs, search directories and macros, diagnostics, recorded tables, debug
+  information). A new option is read until it is put on the list. Two
+  outcomes with different `config` are not comparable.
 - `unit`: one digest of the unit's items that no row describes: file-scope
   `asm` strings, the symbols that an `alias` or `ifunc` attribute makes of a
-  declaration without a definition (key, attribute, target), and the ordered
+  declaration without a row (key, attribute, target), and the ordered
   pragmas, in order. When the run did not record the pragmas, one that
   changed no declaration makes this digest unknown.
   It also holds the order of function emission where code depends on it

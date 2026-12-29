@@ -16499,7 +16499,10 @@ that it has no such relation to changes nothing.
 
 **The stream.** A digest is the 128-bit FNV-1a hash of the bytes a walk over
 the definition writes. The walk has a work stack of its own and does not
-recurse on the depth of the program. Every item begins with a tag and every
+recurse on the depth of the program. A walk over a type visits each distinct
+type once, not once for every path to it, or stops at a fixed limit (the key
+encoder's budget, spec/ast.md §18.12.10, and the length of a printed name):
+the cost of an outcome follows the size of the unit. Every item begins with a tag and every
 list with its length:
 
 | tag | item | then |

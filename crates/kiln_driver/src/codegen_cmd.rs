@@ -3236,6 +3236,103 @@ mod tests {
         }
     }
 
+    /// No option changes what the LLVM tools get without a change of what
+    /// the outcome digest reads of the command line (spec/driver.md
+    /// "Outcome entry"). The options are those of the driver that have a
+    /// pass, a flag of one or an argument of `opt` or `llc`.
+    #[test]
+    fn what_reaches_llvm_is_in_the_outcome_config() {
+        const BASES: &[&[&str]] = &[
+            &[],
+            &["-O2"],
+            &["-fsanitize=address"],
+            &["-fsanitize=memory"],
+            &["-fsanitize=hwaddress"],
+            &["-fsanitize-coverage=edge"],
+            &["-fprofile-instr-generate"],
+            &["--coverage"],
+            &["-flto"],
+            &["-flto=thin"],
+        ];
+        const OPTIONS: &[&str] = &[
+            "-O0",
+            "-O1",
+            "-O3",
+            "-Os",
+            "-Oz",
+            "-Og",
+            "-fno-pic",
+            "-fPIC",
+            "-ffunction-sections",
+            "-fdata-sections",
+            "-ffp-contract=fast",
+            "-ffast-math",
+            "-mcmodel=large",
+            "-mcmodel=medium",
+            "-march=x86-64-v3",
+            "-mbranches-within-32B-boundaries",
+            "-mtls-dialect=gnu2",
+            "-moutline",
+            "-mno-outline",
+            "-fstack-reuse=none",
+            "-flto",
+            "-flto=thin",
+            "-fsplit-lto-unit",
+            "-fsanitize=address",
+            "-fsanitize=thread",
+            "-fsanitize=memory",
+            "-fsanitize=undefined",
+            "-fsanitize-recover=all",
+            "-fno-sanitize-recover=all",
+            "-fsanitize-recover=address",
+            "-fsanitize-recover=memory",
+            "-fsanitize-address-use-after-return=always",
+            "-fsanitize-address-use-after-return=never",
+            "-fsanitize-address-use-after-scope",
+            "-fno-sanitize-address-use-after-scope",
+            "-fsanitize-memory-track-origins",
+            "-fsanitize-memory-track-origins=1",
+            "-fsanitize-coverage=trace-pc-guard",
+            "-fsanitize-coverage=trace-cmp,trace-div,trace-gep",
+            "-fsanitize-coverage=stack-depth",
+            "-fsanitize-coverage-stack-depth-callback-min=8",
+            "-fprofile-instr-generate",
+            "-fprofile-update=atomic",
+            "--coverage",
+            "-ftest-coverage",
+            "-fprofile-arcs",
+        ];
+        let facts = IrFacts { coro: true, always_inline: true, entry_instrumentation: true };
+        for target in ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"] {
+            let target = format!("--target={target}");
+            // What the tools get, and what the digest reads.
+            let both = |more: &[&str]| {
+                let line = [&["-c", "a.cpp", &target][..], more].concat();
+                let a = args(&line);
+                let tc = crate::quiet_toolchain_of(&a);
+                let mut tools = ir_passes(&a, &tc, facts).unwrap_or_default();
+                tools.push(llc(&a, &tc, Phase::Object, "-".to_owned(), "a.cpp"));
+                if a.codegen.lto.is_some() {
+                    tools.push(lto_writer(&a, &tc, "-".to_owned()));
+                }
+                let tools: Vec<_> = tools.into_iter().map(|c| (c.tool, c.args)).collect();
+                (format!("{tools:?}"), crate::outcome::command_line_text(&a))
+            };
+            let mut reached = std::collections::BTreeSet::new();
+            for &base in BASES {
+                let (tools, read) = both(base);
+                for &option in OPTIONS {
+                    let (with, read_with) = both(&[base, &[option]].concat());
+                    if with != tools {
+                        reached.insert(option);
+                        assert_ne!(read, read_with, "{target} {base:?} {option}");
+                    }
+                }
+            }
+            assert!(reached.len() > OPTIONS.len() / 2, "{target}: {reached:?}");
+        }
+    }
+
     #[test]
     fn link_default_gcc_install_dir() {
         let gcc = crate::toolchain::GccInstall {
