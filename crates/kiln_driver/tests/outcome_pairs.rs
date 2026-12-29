@@ -1151,8 +1151,9 @@ fn a_pattern_has_no_row() {
     assert_eq!(found, ["O", "a()", "a()::(lambda at a.cpp:16:29)"]);
 }
 
-/// The number of errors in the unit `text`, and the state of each row.
-fn states(text: &str) -> (u32, Vec<(String, RowState)>) {
+/// The number of errors in the unit `text`, its outcome, and the name of
+/// each row's entity.
+fn lambda_unit(text: &str) -> (u32, UnitOutcome, Vec<(String, DeclId)>) {
     let dir = scratch::scratch("outcome-lambda");
     let path = dir.join("a.cpp");
     std::fs::write(&path, text).unwrap();
@@ -1163,10 +1164,33 @@ fn states(text: &str) -> (u32, Vec<(String, RowState)>) {
         let outcome = outcome_of(fe, &Map::Identity);
         let names = AstNames::for_keys(fe.ast, fe.sm);
         let rows = outcome.rows.values().chain(&outcome.unkeyed);
-        rows.map(|r| (name_of(&names, fe.ast, r.decl), r.state)).collect()
+        let names = rows.map(|r| (name_of(&names, fe.ast, r.decl), r.decl)).collect();
+        (outcome, names)
     })
     .unwrap();
-    (report.errors, report.value.unwrap())
+    let (outcome, names) = report.value.unwrap();
+    (report.errors, outcome, names)
+}
+
+/// The number of errors in the unit `text`, and the state of each row.
+fn states(text: &str) -> (u32, Vec<(String, RowState)>) {
+    let (errors, outcome, names) = lambda_unit(text);
+    let rows = outcome.rows.values().chain(&outcome.unkeyed);
+    (errors, names.into_iter().zip(rows).map(|((name, _), r)| (name, r.state)).collect())
+}
+
+/// The row that holds the body of the one lambda of a unit: that of its
+/// call operator, or that of `owner`, which the lambda is in, when a closure
+/// is a part of its owner's row.
+fn body_row<T: Copy>(rows: &[(String, T)], owner: &str) -> T {
+    let of = |is: &dyn Fn(&str) -> bool| {
+        let mut found = rows.iter().filter(|(name, _)| is(name));
+        let row = found.next().map(|&(_, x)| x);
+        assert!(found.next().is_none(), "more than one row for {owner}");
+        row
+    };
+    let row = of(&|n| n.contains(")::operator()")).or_else(|| of(&|n| is_named(n, owner)));
+    row.unwrap_or_else(|| panic!("no row holds the lambda of {owner}"))
 }
 
 /// The call operators instantiated from one generic lambda share its
@@ -1222,9 +1246,10 @@ fn a_reference_to_an_init_capture_is_no_error_node() {
     assert!(wrong.is_empty(), "\n{wrong}");
 }
 
-/// A node that is an error keeps the row of the call operator without a
-/// digest, also beside an init-capture. The bodies name no init-capture in
-/// an evaluated operand: the reason of such a row can be the capture.
+/// A node that is an error keeps the row that holds the call operator's
+/// body without a digest, also beside an init-capture. The bodies name no
+/// init-capture in an evaluated operand: the reason of such a row can be
+/// the capture.
 #[test]
 fn an_error_beside_an_init_capture_has_no_digest() {
     let state_of = |body: &str| {
@@ -1233,10 +1258,7 @@ fn an_error_beside_an_init_capture_has_no_digest() {
              inline auto l = [m = 1](auto x, ...) -> int {{ {body} }};
              int g() {{ return l(S()); }}"
         ));
-        let mut ops = rows.iter().filter(|(name, _)| name.contains(")::operator()"));
-        let (_, state) = ops.next().unwrap_or_else(|| panic!("no call operator: {body}"));
-        assert!(ops.next().is_none(), "{rows:?}: {body}");
-        (errors, *state)
+        (errors, body_row(&rows, "l"))
     };
     // The error is a mark on a node that is written as any other: the
     // dependence alone refuses it.
@@ -1267,7 +1289,7 @@ fn an_error_beside_an_init_capture_has_no_digest() {
 }
 
 /// A call operator that names its init-capture only in an operand that is
-/// not evaluated has a digest, which is compared.
+/// not evaluated has a digest, or its owner has, which is compared.
 #[test]
 fn an_init_capture_in_an_unevaluated_operand_is_compared() {
     let size = |ret: &str| {
@@ -1284,28 +1306,21 @@ fn an_init_capture_in_an_unevaluated_operand_is_compared() {
         )
     };
     let (plus, minus) = (size("int(sizeof(m)) + x"), size("int(sizeof(m)) - x"));
-    let (v, w) = (throws("noexcept(m.v())"), throws("noexcept(m.w())"));
-    let dir = scratch::scratch("outcome-unevaluated");
+    let (nothrow, may_throw) = (throws("noexcept(m.v())"), throws("noexcept(m.w())"));
     for (before, after, wanted) in [
         (&plus, &plus, RowVerdict::Equal),
         (&plus, &minus, RowVerdict::Different),
         (&minus, &plus, RowVerdict::Different),
-        (&v, &v, RowVerdict::Equal),
-        (&v, &w, RowVerdict::Different),
-        (&w, &v, RowVerdict::Different),
+        (&nothrow, &nothrow, RowVerdict::Equal),
+        (&nothrow, &may_throw, RowVerdict::Different),
+        (&may_throw, &nothrow, RowVerdict::Different),
     ] {
-        // One path: the names of the two closures are the same.
-        let of = |text: &str| {
-            let p = dir.join("a.cpp");
-            std::fs::write(&p, text).unwrap();
-            side(&p, &["-Wno-everything".to_owned()], &Map::Identity)
-        };
-        let (b, a) = (of(before), of(after));
-        let c = compare(&b.outcome, &a.outcome);
-        let is_operator = |d: DeclId| b.names[&d.index()].contains(")::operator()");
-        let mut found = c.rows.iter().filter(|r| r.before.is_some_and(is_operator));
-        let row = found.next().unwrap_or_else(|| panic!("no call operator: {:?}", b.names));
-        assert!(found.next().is_none(), "{:?}", b.names);
-        assert_eq!(row.verdict, wanted, "\n{before}\n{after}");
+        let ((errors, old, names), (new_errors, new, _)) =
+            (lambda_unit(before), lambda_unit(after));
+        assert_eq!(errors + new_errors, 0, "\n{before}\n{after}");
+        let row = body_row(&names, "f");
+        let compared = compare(&old, &new);
+        let pair = compared.rows.iter().find(|r| r.before == Some(row)).expect("a compared row");
+        assert_eq!(pair.verdict, wanted, "\n{before}\n{after}");
     }
 }
