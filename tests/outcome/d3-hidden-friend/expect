@@ -2,7 +2,7 @@
 move tools -> lib: rank(lib::Id, int)
 unit different
 different app::order<lib::Id>
-unknown NotCovered(class) lib::Id
-equal lib::rank(lib::Id, long)
+equal lib::Id
+live-on-one-side lib::rank(lib::Id, long)
 equal tools::rank
 equal use

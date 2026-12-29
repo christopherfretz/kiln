@@ -11,7 +11,7 @@ different exchange
 different label
 different literal
 different select
-unknown NotCovered(class) S
+equal S
 added __builtin_clz(unsigned int)
 removed __builtin_ctz(unsigned int)
-unknown NotCovered(declared) __builtin_popcount(unsigned int)
+equal __builtin_popcount(unsigned int)

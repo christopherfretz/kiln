@@ -3,8 +3,8 @@ identity
 unit different
 different use
 different bits
-unknown NotCovered(class) Base
-unknown NotCovered(class) Derived
-unknown NotCovered(class) Reading
+equal Base
+equal Derived
+equal Reading
 removed Reading::operator int() const
 added Reading::operator long() const

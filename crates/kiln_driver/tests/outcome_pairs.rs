@@ -26,13 +26,19 @@
 //! removed old::f
 //! unknown NotCovered(class) A  an unknown row with its reason
 //! equal-in-core old::g position name_text
-//! not-live app::Box<int>
+//! live-on-one-side old::g      not compared, and the unit is different
+//! not-live app::Box<int>       live on neither side
+//! non-live-unequal 1           how many such pairs are known not to be
+//!                              equal, without the line none
+//! init-order different         the order the unit starts its variables in,
+//!                              without the line equal
 //! ```
 //!
-//! A row that no line names must be equal; an `equal` line says that there
-//! is such a row. In a pair of directories a row of an entity written
-//! outside them, in a system header, may be unknown. A name is the one
-//! before the edit; an added row has only the one after it.
+//! A row that no line names must be equal, or live on neither side and not
+//! compared; an `equal` line says that there is such a live row. In a pair
+//! of directories a row of an entity written outside them, in a system
+//! header, may be unknown. A name is the one before the edit; an added row
+//! has only the one after it.
 #![forbid(unsafe_code)]
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -107,6 +113,8 @@ struct Expect {
     map: Map,
     args: Vec<String>,
     unit: String,
+    init_order: String,
+    non_live_unequal: usize,
     lines: Vec<Line>,
 }
 
@@ -155,7 +163,9 @@ fn reason_len(text: &str) -> usize {
 fn row_line(word: &str, rest: &str) -> Line {
     let line = |verdict: String, name: &str| Line { verdict, name: name.trim().to_owned() };
     match word {
-        "equal" | "different" | "added" | "removed" | "not-live" => line(word.to_owned(), rest),
+        "equal" | "different" | "added" | "removed" | "live-on-one-side" | "not-live" => {
+            line(word.to_owned(), rest)
+        }
         "unknown" => {
             let (reason, name) = rest.split_at(reason_len(rest));
             line(format!("unknown {reason}"), name)
@@ -176,8 +186,14 @@ fn row_line(word: &str, rest: &str) -> Line {
 }
 
 fn parse_expect(text: &str) -> Expect {
-    let mut e =
-        Expect { map: Map::Identity, args: Vec::new(), unit: String::new(), lines: Vec::new() };
+    let mut e = Expect {
+        map: Map::Identity,
+        args: Vec::new(),
+        unit: String::new(),
+        init_order: "equal".to_owned(),
+        non_live_unequal: 0,
+        lines: Vec::new(),
+    };
     let mut staying = Vec::new();
     for l in text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
         let (word, rest) = l.split_once(' ').unwrap_or((l, ""));
@@ -201,6 +217,8 @@ fn parse_expect(text: &str) -> Expect {
             "stay" => staying.extend(names(rest)),
             "args" => e.args.extend(rest.split_whitespace().map(str::to_owned)),
             "unit" => rest.clone_into(&mut e.unit),
+            "init-order" => rest.clone_into(&mut e.init_order),
+            "non-live-unequal" => e.non_live_unequal = rest.parse().expect("a number"),
             _ => e.lines.push(row_line(word, rest)),
         }
     }
@@ -449,6 +467,8 @@ fn verdict_text(v: RowVerdict) -> String {
         RowVerdict::Unknown(r) => format!("unknown {r}"),
         RowVerdict::Added => "added".to_owned(),
         RowVerdict::Removed => "removed".to_owned(),
+        RowVerdict::LiveOnOneSide => "live-on-one-side".to_owned(),
+        RowVerdict::NotCompared => "not-compared".to_owned(),
     }
 }
 
@@ -497,18 +517,27 @@ fn foreign(before: &Side) -> BTreeSet<&str> {
 /// What differs from the `expect` file, one line each.
 fn check(
     e: &Expect,
-    unit: UnitVerdict,
+    c: &Comparison,
     rows: &[(String, String, bool)],
     foreign: &BTreeSet<&str>,
 ) -> String {
     let mut wrong = String::new();
+    let unit = c.unit;
+    let order = verdict_text(c.init_order);
+    if e.init_order != order {
+        let _ = writeln!(wrong, "init-order {order}, expected {}", e.init_order);
+    }
+    if e.non_live_unequal != c.non_live_unequal {
+        let _ = writeln!(wrong, "non-live-unequal {}", c.non_live_unequal);
+    }
     if e.unit != unit_text(unit) {
         let _ = writeln!(wrong, "unit {} ({unit:?}), expected {}", unit_text(unit), e.unit);
     }
     let mut used = vec![false; e.lines.len()];
     for (name, verdict, live) in rows {
         let may_be_unknown = verdict.starts_with("unknown ") && foreign.contains(name.as_str());
-        let mut expected = if may_be_unknown { verdict } else { "equal" };
+        let as_found = may_be_unknown || verdict == "not-compared";
+        let mut expected = if as_found { verdict } else { "equal" };
         for (l, used) in e.lines.iter().zip(&mut used).filter(|(l, _)| is_named(name, &l.name)) {
             *used = true;
             if l.verdict == "not-live" {
@@ -538,7 +567,7 @@ fn pair(dir: &Path, e: &Expect) -> Result<String, Lacks> {
     let (before, after) = (side(&p, &e.map)?, side(&q, &Map::Identity)?);
     let forward = compare(&before.outcome, &after.outcome);
     let found = rows(&forward, &before, &after, false);
-    let mut wrong = check(e, forward.unit, &found, &foreign(&before));
+    let mut wrong = check(e, &forward, &found, &foreign(&before));
     let Some(inverse) = e.map.inverse(&before) else { return Ok(wrong) };
     let (first, second) = (side(&q, &inverse)?, side(&p, &Map::Identity)?);
     let backward = compare(&first.outcome, &second.outcome);
@@ -548,7 +577,10 @@ fn pair(dir: &Path, e: &Expect) -> Result<String, Lacks> {
     };
     let mirrored = plain(rows(&backward, &second, &first, true));
     let found = plain(found);
-    if unit_text(backward.unit) != unit_text(forward.unit) || mirrored != found {
+    let same_unit = unit_text(backward.unit) == unit_text(forward.unit)
+        && backward.init_order == forward.init_order
+        && backward.non_live_unequal == forward.non_live_unequal;
+    if !same_unit || mirrored != found {
         let _ = writeln!(wrong, "the other order: {:?}", backward.unit);
         for r in mirrored.iter().filter(|r| !found.contains(r)) {
             let _ = writeln!(wrong, "    only there: {r:?}");
@@ -570,7 +602,9 @@ fn itself(dir: &Path, e: &Expect) -> Result<String, Lacks> {
     }
     let c = compare(&one.outcome, &two.outcome);
     for (name, verdict, _) in rows(&c, &one, &two, false) {
-        if verdict != "equal" && !verdict.starts_with("unknown ") {
+        if !["equal", "not-compared"].contains(&verdict.as_str())
+            && !verdict.starts_with("unknown ")
+        {
             let _ = writeln!(wrong, "{verdict} {name}");
         }
     }
@@ -580,8 +614,7 @@ fn itself(dir: &Path, e: &Expect) -> Result<String, Lacks> {
     Ok(wrong)
 }
 
-fn pairs() -> Vec<PathBuf> {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/outcome");
+fn pairs(root: &Path) -> Vec<PathBuf> {
     let mut dirs: Vec<PathBuf> = std::fs::read_dir(root)
         .unwrap()
         .map(|e| e.unwrap().path())
@@ -592,23 +625,58 @@ fn pairs() -> Vec<PathBuf> {
     dirs
 }
 
+/// The exceptions apply only to the before/after verdicts. Self-comparison
+/// and repeatability remain mandatory even for a listed pair.
+fn not_yet(root: &Path) -> BTreeSet<String> {
+    let mut names = BTreeSet::new();
+    for line in std::fs::read_to_string(root.join("not-yet.txt")).unwrap().lines() {
+        let (name, reason) = line.split_once(" # ").expect("pair # reason");
+        assert!(!reason.trim().is_empty(), "missing reason for {name}");
+        assert!(names.insert(name.to_owned()), "duplicate {name} in not-yet.txt");
+    }
+    names
+}
+
 /// Runs every pair for both targets: what the compiler predeclares is not
 /// the same, and no `expect` file says for which it is.
-fn each(run: impl Fn(&Path, &Expect) -> Result<String, Lacks>) {
-    let (mut wrong, mut ran) = (String::new(), 0);
-    for dir in pairs() {
-        let name = dir.file_name().unwrap().display();
-        for target in ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"] {
+fn each(run: fn(&Path, &Expect) -> Result<String, Lacks>, check_expect: bool) {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/outcome");
+    let dirs = pairs(&root);
+    let listed = if check_expect { not_yet(&root) } else { BTreeSet::new() };
+    let mut wrong = String::new();
+    for name in &listed {
+        if !dirs.iter().any(|d| d.file_name().unwrap() == name.as_str()) {
+            let _ = writeln!(wrong, "no pair directory for {name} in not-yet.txt");
+        }
+    }
+    for target in ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"] {
+        let mut ran = 0;
+        let mut results = Vec::new();
+        for dir in &dirs {
+            let name = dir.file_name().unwrap().to_str().unwrap();
             let mut e = parse_expect(&std::fs::read_to_string(dir.join("expect")).unwrap());
             e.args.push(format!("--target={target}"));
-            match run(&dir, &e) {
+            let result = std::panic::catch_unwind(|| run(dir, &e)).unwrap_or_else(|p| {
+                let message = p
+                    .downcast_ref::<String>()
+                    .map(String::as_str)
+                    .or_else(|| p.downcast_ref::<&str>().copied())
+                    .unwrap_or("non-string payload");
+                Ok(format!("panic: {message}"))
+            });
+            let pending = listed.contains(name);
+            results.push((name, result.as_ref().is_ok_and(String::is_empty), pending));
+            match result {
                 Ok(w) => {
                     ran += 1;
-                    if !w.is_empty() {
+                    if w.is_empty() && pending {
+                        let _ = writeln!(wrong, "{target}: remove {name} from not-yet.txt");
+                    } else if !w.is_empty() && !pending {
                         let _ = writeln!(wrong, "== {name} {target}\n{w}");
+                    } else if pending {
+                        eprintln!("== {name} {target} (not yet)\n{w}");
                     }
                 }
-                // Past the capture of a passing test's output.
                 Err(Lacks(header)) => {
                     let _ = writeln!(
                         std::io::stderr(),
@@ -617,19 +685,31 @@ fn each(run: impl Fn(&Path, &Expect) -> Result<String, Lacks>) {
                 }
             }
         }
+        if check_expect {
+            for (label, prefix) in [("real", "real"), ("all", "")] {
+                let group = results.iter().filter(|(name, _, _)| name.starts_with(prefix));
+                let total = group.clone().count();
+                let passed = group.clone().filter(|(_, ok, _)| *ok).count();
+                let pending = group.filter(|(_, _, listed)| *listed).count();
+                let _ = writeln!(
+                    std::io::stderr(),
+                    "{target} {label} pairs: {passed} of {total} give their expected verdict ({pending} listed as not yet)"
+                );
+            }
+        }
+        assert!(ran > 0);
     }
     assert!(wrong.is_empty(), "\n{wrong}");
-    assert!(ran > 0);
 }
 
 #[test]
 fn every_pair_has_its_verdicts_in_both_orders() {
-    each(pair);
+    each(pair, true);
 }
 
 #[test]
 fn every_unit_equals_itself_and_two_runs_agree() {
-    each(itself);
+    each(itself, false);
 }
 
 const COMMON: &str = "
@@ -644,6 +724,11 @@ template<int N> int t() { return N; }
 
 /// The verdict on the row of `f` in two units that share [`COMMON`].
 fn verdicts(cases: &[(&str, &str)]) -> Vec<RowVerdict> {
+    verdicts_of("f", cases)
+}
+
+/// The same for the row of `entity`.
+fn verdicts_of(entity: &str, cases: &[(&str, &str)]) -> Vec<RowVerdict> {
     let dir = scratch::scratch("outcome-pairs");
     let write = |name: &str, text: &str| {
         let p = dir.join(name);
@@ -655,15 +740,20 @@ fn verdicts(cases: &[(&str, &str)]) -> Vec<RowVerdict> {
         .map(|(before, after)| {
             let (b, a) = (write("before.cpp", before), write("after.cpp", after));
             let c = compare(&b.outcome, &a.outcome);
-            let is_f = |d: DeclId| b.names[&d.index()].starts_with("f(");
-            c.rows.iter().find(|r| r.before.is_some_and(is_f)).expect("a row of f").verdict
+            let is_it = |d: DeclId| is_named(&b.names[&d.index()], entity);
+            let row = c.rows.iter().find(|r| r.before.is_some_and(is_it));
+            row.unwrap_or_else(|| panic!("no row of {entity} in {before}")).verdict
         })
         .collect()
 }
 
 fn all_are(cases: &[(&str, &str)], wanted: RowVerdict) {
+    all_of("f", cases, wanted);
+}
+
+fn all_of(entity: &str, cases: &[(&str, &str)], wanted: RowVerdict) {
     let mut wrong = String::new();
-    for ((b, a), v) in cases.iter().zip(verdicts(cases)) {
+    for ((b, a), v) in cases.iter().zip(verdicts_of(entity, cases)) {
         if v != wanted {
             let _ = writeln!(wrong, "{v:?}\n    {b}\n    {a}");
         }
@@ -757,8 +847,14 @@ fn a_changed_fact_changes_the_row() {
             ("void *f(int *a) { return a; }", "void *f(int *a) { return a + 1; }"),
             ("int f(int *a) { return a[1]; }", "int f(int *a) { return a[2]; }"),
             ("int f(int a) { return a; }", "int f(int a) noexcept { return a; }"),
-            ("int f(int a) { return a; }", "inline int f(int a) { return a; }"),
-            ("int f(int a) { return a; }", "constexpr int f(int a) { return a; }"),
+            (
+                "int f(int a) { return a; } int g1() { return f(1); }",
+                "inline int f(int a) { return a; } int g1() { return f(1); }",
+            ),
+            (
+                "int f(int a) { return a; } int g1() { return f(1); }",
+                "constexpr int f(int a) { return a; } int g1() { return f(1); }",
+            ),
             ("int f(int a) { return a; }", "[[noreturn]] int f(int a) { return a; }"),
             ("int f(int a) { return a; }", "__attribute__((noinline)) int f(int a) { return a; }"),
             (
@@ -766,16 +862,244 @@ fn a_changed_fact_changes_the_row() {
                 "__attribute__((aligned(32))) void f() {}",
             ),
             ("__attribute__((visibility(\"hidden\"))) void f() {}", "void f() {}"),
-            (
-                "__attribute__((annotate(\"a\"))) void f() {}",
-                "__attribute__((annotate(\"b\"))) void f() {}",
-            ),
             ("void f() {}", "void f() asm(\"other\"); void f() {}"),
             ("void f() { [[likely]] g(1); }", "void f() { [[unlikely]] g(1); }"),
             ("int f(int a) { return a ?: 1; }", "int f(int a) { return a ?: 2; }"),
         ],
         RowVerdict::Different,
     );
+}
+
+/// So does the text of an attribute.
+#[test]
+fn a_changed_annotation_changes_the_row() {
+    all_are(
+        &[(
+            "__attribute__((annotate(\"a\"))) void f() {}",
+            "__attribute__((annotate(\"b\"))) void f() {}",
+        )],
+        RowVerdict::Different,
+    );
+}
+
+/// One fact of a class changes and its row is different. Every class is
+/// live by `f`.
+#[test]
+fn a_changed_fact_changes_the_class_row() {
+    let live = |s: &str| format!("{s} int f(C &c) {{ return sizeof(c); }}");
+    let cases = [
+        ("struct C { int x; };", "struct C { long x; };"),
+        ("struct C { int x; };", "struct C { int y; };"),
+        ("struct C { int x, y; };", "struct C { int y, x; };"),
+        ("struct C { int x; };", "class C { public: int x; };"),
+        ("struct C { int x; };", "struct C { mutable int x; };"),
+        ("struct C { int x : 3; };", "struct C { int x : 4; };"),
+        ("struct C { int x : 3; };", "struct C { int x; };"),
+        ("struct C { int : 3; int x; };", "struct C { int : 0; int x; };"),
+        ("struct C { int x; };", "struct alignas(16) C { int x; };"),
+        ("struct C { alignas(8) int x; };", "struct C { alignas(16) int x; };"),
+        ("struct C { char a; int x; };", "struct __attribute__((packed)) C { char a; int x; };"),
+        ("struct C { char a; int x; };", "#pragma pack(2)\nstruct C { char a; int x; };"),
+        (
+            "struct M {}; struct C { M m; int x; };",
+            "struct M {}; struct C { [[no_unique_address]] M m; int x; };",
+        ),
+        ("struct C { int x; };", "struct C { int x = 1; };"),
+        ("struct C { union { int x; long y; }; };", "struct C { union { int x; short y; }; };"),
+        ("struct C { union { int x; long y; }; };", "struct C { struct { int x; long y; }; };"),
+        ("struct C : B {};", "struct C : virtual B {};"),
+        ("struct C : B {};", "struct C : private B {};"),
+        ("struct M {}; struct C : B, M {};", "struct M {}; struct C : M, B {};"),
+        ("struct C { ~C(); };", "struct C { virtual ~C(); };"),
+        ("struct C { ~C(); };", "struct C { ~C() = default; };"),
+        ("struct C { C(const C &); };", "struct C { C(const C &) = delete; };"),
+        ("struct C { C(const C &); };", "struct C { C(const C &) noexcept; };"),
+        ("struct C { C(); };", "struct C { template<class T> C(T); C(); };"),
+        ("struct C : B { int v(); };", "struct C : B { int v() final; };"),
+        ("struct C : B { int v(); };", "struct C : B { int v(int); };"),
+        ("struct C { virtual int w(); };", "struct C { virtual int w() = 0; };"),
+        ("struct C { virtual int w(); int z(); };", "struct C { virtual int w(), z(); };"),
+        ("struct C { virtual int w(); };", "struct C { virtual int w() noexcept; };"),
+        ("struct C { int w(); };", "struct C { static int w(); };"),
+        ("struct C { int x; };", "struct C final { int x; };"),
+    ];
+    let texts = cases.map(|(b, a)| (live(b), live(a)));
+    let cases: Vec<_> = texts.iter().map(|(b, a)| (b.as_str(), a.as_str())).collect();
+    all_of("C", &cases, RowVerdict::Different);
+}
+
+/// What sema completes on demand, and what says nothing about objects of
+/// the class, is not in its row.
+#[test]
+fn a_use_of_a_class_does_not_change_its_row() {
+    let live = |s: &str| format!("{s} int f(C &c) {{ return sizeof(c); }}");
+    let cases = [
+        ("struct C { int x; };", "struct C { int x; }; void g1(C c) { C d = c; d = c; }"),
+        (
+            "struct C { template<class T> void t(T) noexcept(sizeof(T) > 1); };",
+            "struct C { template<class T> void t(T) noexcept(sizeof(T) > 1); };\
+             bool b1 = noexcept(C().t(1));",
+        ),
+        (
+            "template<class T> struct Q { void m() noexcept(T(1)); }; using C = Q<int>;",
+            "template<class T> struct Q { void m() noexcept(T(1)); }; using C = Q<int>;\
+             bool b1 = noexcept(C().m());",
+        ),
+        ("struct C { int x; };", "struct C { int x; typedef int T; friend void g(int); };"),
+        ("struct C { int x; };", "struct C;\nstruct C { public: int x; };"),
+    ];
+    let texts = cases.map(|(b, a)| (live(b), live(a)));
+    let cases: Vec<_> = texts.iter().map(|(b, a)| (b.as_str(), a.as_str())).collect();
+    let (instance, plain): (Vec<_>, Vec<_>) =
+        cases.into_iter().partition(|(b, _)| b.contains("struct Q"));
+    all_of("C", &plain, RowVerdict::Equal);
+    all_of("Q<int>", &instance, RowVerdict::Equal);
+}
+
+/// The same for an enumeration, a variable, a member initializer and an
+/// entity without a definition.
+#[test]
+fn a_changed_fact_changes_the_other_rows() {
+    let cases = [
+        ("enum F { k0, k1 };", "enum F { k0, k1 = 5 };"),
+        ("enum F { k0, k1 };", "enum F { k0, k2 };"),
+        ("enum F { k0, k1 };", "enum F : int { k0, k1 };"),
+        ("enum F : int { k0, k1 };", "enum F : char { k0, k1 };"),
+        ("enum F : int { k0, k1 };", "enum class F : int { k0, k1 };"),
+        ("enum F : int;", "enum F : char;"),
+    ];
+    let texts =
+        cases.map(|(b, a)| [b, a].map(|s| format!("{s} int f(F *e) {{ return e != nullptr; }}")));
+    let cases: Vec<_> = texts.iter().map(|[b, a]| (b.as_str(), a.as_str())).collect();
+    all_of("F", &cases, RowVerdict::Different);
+    all_of(
+        "v",
+        &[
+            ("int v = 1;", "int v = 2;"),
+            ("int v = 1;", "long v = 1;"),
+            ("int v = 1;", "int v;"),
+            ("int v = 1;", "thread_local int v = 1;"),
+            ("int v;", "thread_local int v;"),
+            ("int v = 1;", "constinit int v = 1;"),
+            ("int v = 1;", "alignas(16) int v = 1;"),
+            ("int v = 1;", "__attribute__((section(\"s\"))) int v = 1;"),
+            ("int v = 1;", "extern int v asm(\"w\"); int v = 1;"),
+            ("int v = 1;", "__attribute__((weak)) int v = 1;"),
+            ("int v = 1;", "__attribute__((visibility(\"hidden\"))) int v = 1;"),
+            ("int v = h(1);", "int v = h(2);"),
+            ("extern const int v; const int v = 1;", "extern const int v; const int v = 2;"),
+            ("extern int v; int f() { return v; }", "extern long v; int f() { return v; }"),
+            (
+                "extern int v; int f() { return v; }",
+                "extern thread_local int v; int f() { return v; }",
+            ),
+        ],
+        RowVerdict::Different,
+    );
+    all_of(
+        "u",
+        &[
+            ("int u(); int f() { return u(); }", "int u() noexcept; int f() { return u(); }"),
+            ("int u(); int f() { return u(); }", "[[noreturn]] int u(); int f() { return u(); }"),
+            (
+                "int u(); int f() { return u(); }",
+                "int u() __attribute__((pure)); int f() { return u(); }",
+            ),
+            ("int u(); int f() { return u(); }", "int u() asm(\"w\"); int f() { return u(); }"),
+            ("int u(int); int f() { return u(1); }", "int u(int = 2); int f() { return u(1); }"),
+        ],
+        RowVerdict::Different,
+    );
+    all_of(
+        "S::m",
+        &[(
+            "struct S { int m = 1; }; int f(S &s) { return s.m; }",
+            "struct S { int m = 2; }; int f(S &s) { return s.m; }",
+        )],
+        RowVerdict::Different,
+    );
+}
+
+/// What the row of `x` says when it is not in the unit's code.
+#[test]
+fn a_row_is_live_when_the_unit_can_emit_it_or_refers_to_it() {
+    let not_live = |s: &'static str| (s, s);
+    all_of(
+        "x",
+        &[
+            not_live("inline int x() { return 1; }"),
+            not_live("inline int x() { return 1; } int f() { return sizeof(x()); }"),
+            not_live("static_assert(sizeof(int)); inline int x = 1;"),
+            not_live("struct x { int m(); };"),
+            not_live("inline int x() { return 1; } void f() { if constexpr (false) x(); }"),
+            not_live("inline int x() { return 1; } void f() { if constexpr (true); else x(); }"),
+            not_live(
+                "struct Q { int m() { return x(); } static inline int x() { return 1; } };\
+                      inline int x() { return 1; } int f(Q &q) { return sizeof(q); }",
+            ),
+        ],
+        RowVerdict::NotCompared,
+    );
+    let live = |s: &'static str| (s, s);
+    all_of(
+        "x",
+        &[
+            live("int x() { return 1; }"),
+            live("__attribute__((used)) inline int x() { return 1; }"),
+            live("inline int x() { return 1; } int f() { return x(); }"),
+            live("inline int x() { return 1; } int n1 = x();"),
+            live("int x;"),
+            live("thread_local int x;"),
+            live("struct Q { static int m; }; int x = 1, Q::m = x;"),
+            live("inline int x() { return 1; } int f() { static int s = x(); return s; }"),
+            live("inline int x() { return 1; } void f() { if constexpr (true) x(); else g(1); }"),
+            live("inline int x() { return 1; } void f() { if (false) x(); }"),
+            live(
+                "inline int x() { return 1; } constexpr int c() { if consteval { return x(); }\
+                  return 2; } int f() { return c(); }",
+            ),
+            live("inline int x = h(1);"),
+            live("inline int x = 1; int f() { return x; }"),
+            live("struct x { int m; }; int f(x *(*p)[2]) { return 1; }"),
+            live("struct x { int m; }; struct Q { x a[2]; }; Q q1;"),
+            live("struct x { virtual int m(); }; int x::m() { return 1; }"),
+            live(
+                "inline int x() { return 1; } struct Q { virtual int m() { return x(); } };\
+                  void f() { Q q; }",
+            ),
+            live(
+                "inline int x() { return 1; } struct Q { ~Q() { x(); } }; struct P1 { Q q; };\
+                  void f() { P1 p; }",
+            ),
+            live(
+                "inline void x(void *) {} struct Q { virtual ~Q() {}\
+                  void operator delete(void *p) { ::x(p); } }; void f() { Q q; }",
+            ),
+        ],
+        RowVerdict::Equal,
+    );
+}
+
+/// An allocation builtin writes the global function it calls.
+#[test]
+fn an_allocation_builtin_names_its_function() {
+    let new = "void *f() { return __builtin_operator_new(4); }";
+    let delete = "void f(void *p) { __builtin_operator_delete(p); }";
+    let hidden = "__attribute__((noinline)) void operator delete(void *) noexcept;";
+    all_are(&[(new, new), (delete, delete)], RowVerdict::Equal);
+    all_of("operator delete", &[(delete, &format!("{hidden} {delete}"))], RowVerdict::Different);
+}
+
+/// Members of an anonymous union or struct are written by their place.
+#[test]
+fn members_of_anonymous_classes_have_a_place() {
+    let two = "struct S { int a; union { int b; struct { int c, d; }; }; union { int e; }; };";
+    let f = |body: &str| format!("{two} int f(S &s) {{ return {body}; }}");
+    let texts = ["s.b", "s.c", "s.d", "s.e"].map(f);
+    let same: Vec<_> = texts.iter().map(|t| (t.as_str(), t.as_str())).collect();
+    all_are(&same, RowVerdict::Equal);
+    let changed: Vec<_> = texts.windows(2).map(|w| (w[0].as_str(), w[1].as_str())).collect();
+    all_are(&changed, RowVerdict::Different);
 }
 
 /// What does not change the typed tree does not change the row.
@@ -807,7 +1131,6 @@ fn what_is_not_covered_is_unknown() {
         same("void f(int a) { int b[a]; }"),
         same("unsigned long f(int a) { return sizeof(int[a]); }"),
         same("unsigned long f(int a) { alignas(16) int b; return __alignof__(b); }"),
-        same("void *f() { return __builtin_operator_new(4); }"),
     ];
     for ((text, _), v) in cases.iter().zip(verdicts(&cases)) {
         assert!(
@@ -817,7 +1140,9 @@ fn what_is_not_covered_is_unknown() {
                 | RowVerdict::EqualInCore(_)
                 | RowVerdict::Different
                 | RowVerdict::Added
-                | RowVerdict::Removed => false,
+                | RowVerdict::Removed
+                | RowVerdict::LiveOnOneSide
+                | RowVerdict::NotCompared => false,
             },
             "{v:?} {text}"
         );

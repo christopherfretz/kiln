@@ -2,5 +2,5 @@
 identity
 unit different
 different use
-unknown NotCovered(class) Size
-unknown NotCovered(member-initializer) Size::h
+equal Size
+different Size::h

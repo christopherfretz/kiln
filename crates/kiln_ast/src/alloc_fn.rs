@@ -4,9 +4,9 @@
 //! generation and the visibility query (spec/ast.md §29.3; WP-3851).
 
 use crate::Ast;
-use crate::decl::DeclKind;
-use crate::ids::{DeclId, QualType, TypeId};
-use crate::names::OverloadedOperator;
+use crate::decl::{DeclKind, builtin};
+use crate::ids::{DeclId, ExprId, QualType, TypeId};
+use crate::names::{DeclName, OverloadedOperator};
 use crate::types::TypeView;
 
 /// What clang knows about a global allocation or deallocation function.
@@ -65,6 +65,24 @@ impl Ast {
             self.decls.get(n).kind() == DeclKind::Namespace
                 && named(n, "std")
                 && self.decls.get(n).ctx().is_some_and(|c| self.is_tu_level_ctx(c))
+        })
+    }
+
+    /// The function that `call`, a call of `__builtin_operator_new` or
+    /// `__builtin_operator_delete`, calls: the global allocation or
+    /// deallocation function of the type sema gave the callee. `None` for
+    /// any other call, and when the unit declares no such function.
+    pub fn builtin_allocation_function(&self, call: ExprId) -> Option<DeclId> {
+        let op = match self.decls.builtin_id(crate::side_effects::callee_decl(self, call)?)? {
+            builtin::OPERATOR_NEW => OverloadedOperator::New,
+            builtin::OPERATOR_DELETE => OverloadedOperator::Delete,
+            _ => return None,
+        };
+        let ty = self.exprs.get(self.exprs.callee(call)).ty();
+        let ty = self.types.canonical(self.types.pointee(ty).unwrap_or(ty));
+        self.lookup_local(self.tu, DeclName::operator(op)).iter().find(|&f| {
+            let n = self.decls.get(f);
+            n.kind() == DeclKind::Function && n.ty().is_some_and(|t| self.types.canonical(t) == ty)
         })
     }
 

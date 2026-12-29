@@ -2,7 +2,7 @@
 rename old -> app
 unit different
 different old::build
-unknown NotCovered(class) Box
+equal Box
 added Box::Box(double, int)
 removed Box::Box(int, int)
 added app::Unit<double>

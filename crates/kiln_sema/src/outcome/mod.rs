@@ -13,8 +13,11 @@
 //! map order and no arena id reaches a stream.
 
 mod bytes;
+mod class;
 mod compare;
+mod decl;
 mod expr;
+mod live;
 mod local;
 pub(crate) use local::Ordinals;
 mod names;
@@ -22,6 +25,8 @@ mod place;
 mod rows;
 mod stmt;
 mod stream;
+#[cfg(test)]
+mod tables;
 mod trace;
 mod value;
 
@@ -85,11 +90,15 @@ pub struct UnitOutcome {
     /// The rows by row key: a hash of the row kind and the identity key of
     /// its entity under the map.
     pub rows: BTreeMap<u128, Row>,
-    /// The rows of entities that have no key, in declaration order.
+    /// The rows of entities that have no key, the live ones first.
     pub unkeyed: Vec<Row>,
     /// What every declaration named in a row or its reason is, as plain
     /// data. Never compared by [`compare`].
     pub entities: BTreeMap<DeclId, EntityInfo>,
+    /// The variables that need code at the start of the program, in the
+    /// order the unit starts them, by row key. In no row, and compared
+    /// apart from the unit's items.
+    pub init_order: RowState,
 }
 
 impl UnitOutcome {
@@ -109,8 +118,8 @@ pub struct Row {
     /// The entity's first declaration in this parse, for the caller's own
     /// reports. Never compared.
     pub decl: DeclId,
-    /// The unit's emitted code can depend on the row. True for every row
-    /// until reachability is computed.
+    /// The unit's emitted code can depend on the row: the unit emits the
+    /// entity, or a live row refers to it.
     pub live: bool,
     /// The digest, or why there is none.
     pub state: RowState,
@@ -154,6 +163,8 @@ pub enum RowState {
     Digest(Digest),
     /// It was not.
     Unknown(UnknownReason),
+    /// The row is not live, and nothing was written.
+    NotLive,
 }
 
 impl RowState {
@@ -161,7 +172,7 @@ impl RowState {
     #[must_use]
     pub const fn unknown(self) -> Option<UnknownReason> {
         match self {
-            Self::Digest(_) => None,
+            Self::Digest(_) | Self::NotLive => None,
             Self::Unknown(r) => Some(r),
         }
     }

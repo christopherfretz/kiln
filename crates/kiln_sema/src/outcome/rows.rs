@@ -16,15 +16,17 @@ use kiln_ast::types::NoexceptValue;
 use kiln_ast::visibility::{VisibilityOptions, VisibilityQuery};
 use kiln_ast::{Ast, AttrId, DeclId, QualType};
 use kiln_source::SourceManager;
-use kiln_source::fx::FxHashSet;
 
+use super::class::named_class;
+use super::live::{Live, init_order};
 use super::local::in_function;
 use super::names::Names;
-use super::stream::{SideIndex, Stream, Walker, Work, Written, fact, id, not_covered, tag};
+use super::stream::{SideIndex, Stream, Walker, Work, Written, fact, id, tag};
 use super::{
-    Digest, NoRowStream, OutcomeConfig, OutcomeMap, Row, RowKind, RowState, SCHEME, Uncovered,
-    UnitOutcome, UnknownReason,
+    Digest, NoRowStream, OutcomeConfig, OutcomeMap, Row, RowKind, RowState, SCHEME, UnitOutcome,
+    UnknownReason,
 };
+use crate::UnkeyableReason;
 
 /// The outcome of one unit.
 pub(super) fn unit(
@@ -41,44 +43,31 @@ pub(super) fn unit(
         rows: BTreeMap::new(),
         unkeyed: Vec::new(),
         entities: BTreeMap::new(),
+        init_order: RowState::Digest(core_only(&Stream::new())),
     };
     if out.unknown.is_some() {
         return out;
     }
     let mut names = Names::new(ast, map);
     let visibility = VisibilityQuery::new(ast, VisibilityOptions::default());
-    let mut functions = FxHashSet::default();
-    let mut refs = Vec::new();
-    for d in ast.decls.ids() {
-        if d != ast.first(d) || is_predeclared_tag(ast, d) {
-            continue;
-        }
-        let Some(kind) = row_kind(ast, d) else { continue };
-        let state = if kind == RowKind::Function {
-            functions.insert(d);
-            let mut w = Walker::new(ast, &mut names, d);
-            match w.function(d, &visibility) {
-                Ok(()) => {
-                    refs.append(&mut w.refs);
-                    RowState::Digest(core_only(&w.out))
-                }
-                Err(r) => RowState::Unknown(r),
-            }
-        } else {
-            RowState::Unknown(not_covered(Uncovered::Row(kind)))
+    // A row is written when a root or a live row first leads to it: what
+    // the unit's code cannot depend on is only listed.
+    let mut live = Live::new(ast);
+    while let Some((d, kind)) = live.next() {
+        let mut w = Walker::new(ast, &mut names, d);
+        let written = write(&mut w, kind, d, &visibility);
+        live.reach(&w.refs);
+        let state = match written {
+            Ok(()) => RowState::Digest(core_only(&w.out)),
+            Err(r) => RowState::Unknown(r),
         };
         add(&mut out, &mut names, Row { kind, decl: d, live: true, state });
     }
-    // What a written stream names and no definition here describes.
-    refs.sort_unstable_by_key(|d| d.index());
-    refs.dedup();
-    for d in refs {
-        if !functions.contains(&d) && row_kind(ast, d).is_none() {
-            let kind = RowKind::Declared;
-            let state = RowState::Unknown(not_covered(Uncovered::Row(kind)));
-            add(&mut out, &mut names, Row { kind, decl: d, live: true, state });
-        }
+    for (d, kind) in live.rest() {
+        let state = RowState::NotLive;
+        add(&mut out, &mut names, Row { kind, decl: d, live: false, state });
     }
+    out.init_order = init_order(ast, &mut names);
     if let Some(r) = names.rejected {
         out.unknown = Some(UnknownReason::MapRejected(r));
         out.rows.clear();
@@ -88,8 +77,8 @@ pub(super) fn unit(
 }
 
 fn add(out: &mut UnitOutcome, names: &mut Names<'_>, mut row: Row) {
-    let key = match names.decl_key(row.decl) {
-        Ok(k) => row_key(row.kind, k),
+    let key = match row_key(names, row.kind, row.decl) {
+        Ok(k) => k,
         Err(r) => {
             row.state = RowState::Unknown(UnknownReason::Unkeyable(r));
             out.unkeyed.push(row);
@@ -101,62 +90,75 @@ fn add(out: &mut UnitOutcome, names: &mut Names<'_>, mut row: Row) {
             e.insert(row);
         }
         Entry::Occupied(mut e) => {
-            e.get_mut().state = RowState::Unknown(UnknownReason::DuplicateKey);
+            let first = e.get_mut();
+            first.live |= row.live;
+            first.state = RowState::Unknown(UnknownReason::DuplicateKey);
         }
     }
 }
 
+/// The key of a row.
+pub(super) fn row_key(
+    names: &mut Names<'_>,
+    kind: RowKind,
+    d: DeclId,
+) -> Result<u128, UnkeyableReason> {
+    let k = names.decl_key(d)?;
+    let mut s = Stream::new();
+    s.byte(kind as u8);
+    s.u128(k);
+    Ok(s.finish())
+}
+
 /// A digest without masked sites.
-const fn core_only(s: &Stream) -> Digest {
+pub(super) const fn core_only(s: &Stream) -> Digest {
     Digest { core: s.finish(), position: 0, name_text: 0, spelled_text: 0 }
 }
 
-fn row_key(kind: RowKind, entity: u128) -> u128 {
-    let mut s = Stream::new();
-    s.byte(kind as u8);
-    s.u128(entity);
-    s.finish()
+/// Writes the row of `d`.
+fn write(w: &mut Walker<'_, '_>, kind: RowKind, d: DeclId, vis: &VisibilityQuery<'_>) -> Written {
+    match kind {
+        RowKind::Function => w.function(d, vis),
+        RowKind::Variable => w.variable_row(d, vis),
+        RowKind::MemberInit => w.member_init_row(d),
+        RowKind::Class => w.class_row(d, vis),
+        RowKind::Enumeration => w.enumeration_row(d, vis),
+        RowKind::Declared => w.declared_row(d, vis),
+    }
 }
 
-/// The side index of the row `key`, walked again.
+/// The side index of the row `key`, walked again. A row that is not live
+/// has one too.
 pub(super) fn stream(ast: &Ast, map: OutcomeMap<'_>, key: u128) -> Result<SideIndex, NoRowStream> {
     if let Some(r) = unit_unknown(ast, map) {
         return Err(NoRowStream::Unknown(r));
     }
     let mut names = Names::new(ast, map);
-    let mut found = ast.decls.ids().filter_map(|d| {
-        if d != ast.first(d) || is_predeclared_tag(ast, d) {
-            return None;
-        }
-        let kind = row_kind(ast, d)?;
-        (row_key(kind, names.decl_key(d).ok()?) == key).then_some((kind, d))
-    });
-    let (Some((kind, d)), second) = (found.next(), found.next()) else {
-        drop(found);
-        return Err(names
-            .rejected
-            .map_or(NoRowStream::NoRow, |r| NoRowStream::Unknown(UnknownReason::MapRejected(r))));
-    };
-    drop(found);
+    let firsts = || ast.decls.ids().filter(|&d| d == ast.first(d) && !is_predeclared_tag(ast, d));
+    let mut found: Vec<(RowKind, DeclId)> = firsts()
+        .filter_map(|d| Some((row_kind(ast, d)?, d)))
+        .filter(|&(kind, d)| row_key(&mut names, kind, d) == Ok(key))
+        .collect();
     if let Some(r) = names.rejected {
         return Err(NoRowStream::Unknown(UnknownReason::MapRejected(r)));
     }
-    if second.is_some() {
+    if found.is_empty() {
+        // An entity that has no row of its own and that a live row names.
+        found = firsts()
+            .filter(|&d| row_kind(ast, d).is_none())
+            .map(|d| (RowKind::Declared, d))
+            .filter(|&(kind, d)| row_key(&mut names, kind, d) == Ok(key))
+            .collect();
+    }
+    let mut found = found.into_iter();
+    let Some((kind, d)) = found.next() else { return Err(NoRowStream::NoRow) };
+    if found.next().is_some() {
         return Err(NoRowStream::Unknown(UnknownReason::DuplicateKey));
     }
-    match kind {
-        RowKind::Function => {
-            let visibility = VisibilityQuery::new(ast, VisibilityOptions::default());
-            let mut w = Walker::new(ast, &mut names, d).indexed();
-            w.function(d, &visibility).map_err(NoRowStream::Unknown)?;
-            Ok(w.out.into_side())
-        }
-        RowKind::Variable
-        | RowKind::MemberInit
-        | RowKind::Class
-        | RowKind::Enumeration
-        | RowKind::Declared => Err(NoRowStream::Unknown(not_covered(Uncovered::Row(kind)))),
-    }
+    let visibility = VisibilityQuery::new(ast, VisibilityOptions::default());
+    let mut w = Walker::new(ast, &mut names, d).indexed();
+    write(&mut w, kind, d, &visibility).map_err(NoRowStream::Unknown)?;
+    Ok(w.out.into_side())
 }
 
 /// The settings the [`Ast`] holds. The rest of the command line and the
@@ -237,7 +239,7 @@ fn literal(s: &mut Stream, ast: &Ast, text: StringLitId) {
 /// Whether the definition of `d` is one the compiler itself predeclares
 /// for the target: implicit, and at no place in the source. `va_list`'s
 /// class is one, in a scope and with a name that depend on the target.
-fn is_predeclared_tag(ast: &Ast, d: DeclId) -> bool {
+pub(super) fn is_predeclared_tag(ast: &Ast, d: DeclId) -> bool {
     ast.definition(d).is_some_and(|def| {
         let n = ast.decls.get(def);
         (ast.decls.record(def).is_some() || n.kind() == K::Enum)
@@ -249,7 +251,7 @@ fn is_predeclared_tag(ast: &Ast, d: DeclId) -> bool {
 /// The kind of the row entity `d` (a first declaration) has: `None` for a
 /// declaration without a definition, a pattern, and what is written inside
 /// another row.
-fn row_kind(ast: &Ast, d: DeclId) -> Option<RowKind> {
+pub(super) fn row_kind(ast: &Ast, d: DeclId) -> Option<RowKind> {
     if super::local::embedded(ast, d) {
         return None;
     }
@@ -261,6 +263,10 @@ fn row_kind(ast: &Ast, d: DeclId) -> Option<RowKind> {
         }
         K::CXXRecord | K::ClassTemplateSpecialization => {
             ast.definition(d)?;
+            // Its fields are in the row of the class it is in.
+            if ast.is_anonymous_record(d) && named_class(ast, d) != d {
+                return None;
+            }
             RowKind::Class
         }
         K::Enum => {
@@ -273,10 +279,9 @@ fn row_kind(ast: &Ast, d: DeclId) -> Option<RowKind> {
             RowKind::MemberInit
         }
         K::Var | K::VarTemplateSpecialization => {
-            if in_function(ast, d)
-                || (ast.definition(d).is_none()
-                    && ast.redecls_of(d).all(|r| ast.decls.var(r).is_none_or(|v| v.init.is_none())))
-            {
+            let defines =
+                |r| ast.is_var_definition(r) || ast.decls.var(r).is_some_and(|v| v.init.is_some());
+            if in_function(ast, d) || !ast.redecls_of(d).any(defines) {
                 return None;
             }
             RowKind::Variable
@@ -353,13 +358,9 @@ impl Walker<'_, '_> {
         self.out.text(format!("{emission:?}").as_bytes());
         // Every declaration can add an attribute or an `asm` label; one
         // copied from an earlier declaration is there too.
-        let mut chain: Vec<DeclId> = ast.redecls_of(def).collect();
-        chain.reverse();
-        self.attrs_of(&chain, AttrNode::INHERITED)?;
-        match chain.iter().find_map(|&r| ast.decls.cold.asm_label.get(r)) {
-            Some(&label) => self.string(label),
-            None => self.none(),
-        }
+        let chain = self.declarations(def);
+        self.labels_and_attributes(&chain)?;
+        self.library_identity(&chain)?;
         self.count(ast.lists.len(params));
         for p in ast.lists.iter::<DeclId>(params) {
             self.parameter(p)?;

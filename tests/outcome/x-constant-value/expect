@@ -3,4 +3,4 @@ identity
 unit different
 different size
 different use
-unknown NotCovered(class) Tag<2>
+equal Tag<2>

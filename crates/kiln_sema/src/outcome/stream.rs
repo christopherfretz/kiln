@@ -7,10 +7,11 @@ use kiln_ast::ids::{ListId, RawId, StringLitId};
 use kiln_ast::roles::{Role, Words};
 use kiln_ast::stmt::StmtKind;
 use kiln_ast::{Ast, DeclId, ExprId, QualType, StmtId};
+use kiln_source::fx::FxHashSet;
 use kiln_source::symbol::Symbol;
 
 use super::expr::Uses;
-use super::local::Locals;
+use super::local::{Locals, holder};
 use super::names::Names;
 use super::trace::StreamNode;
 use super::{Uncovered, UnknownReason};
@@ -56,6 +57,16 @@ pub(super) mod tag {
     pub(in crate::outcome) const UNIT_ASM: u8 = 128;
     pub(in crate::outcome) const UNIT_ALIAS: u8 = 129;
     pub(in crate::outcome) const UNIT_LIBRARY: u8 = 130;
+    pub(in crate::outcome) const CLASS: u8 = 64;
+    pub(in crate::outcome) const MEMBER_FIELD: u8 = 65;
+    pub(in crate::outcome) const MEMBER_FUNCTION: u8 = 66;
+    pub(in crate::outcome) const ANONYMOUS: u8 = 67;
+    pub(in crate::outcome) const PATH: u8 = 68;
+    pub(in crate::outcome) const ENUMERATION: u8 = 69;
+    pub(in crate::outcome) const VARIABLE_ROW: u8 = 70;
+    pub(in crate::outcome) const MEMBER_INIT: u8 = 71;
+    pub(in crate::outcome) const DECLARED: u8 = 72;
+    pub(in crate::outcome) const ALLOCATION: u8 = 73;
 }
 
 /// Either the item was written whole, or the row is unknown.
@@ -190,6 +201,10 @@ pub(super) enum Work {
     EndUse(Option<ExprId>),
     /// The end of one that is a stream of its own.
     EndShared,
+    /// What follows up to [`Work::Emitted`] is never emitted: it is
+    /// written, and what it names is not live by it.
+    Discarded,
+    Emitted,
 }
 
 impl Work {
@@ -204,6 +219,8 @@ impl Work {
             Self::OptLocal(d) => d.map(StreamNode::Decl),
             // The end of a tree writes for the use around it.
             Self::EndUse(_) | Self::EndShared => None,
+            // They write nothing.
+            Self::Discarded | Self::Emitted => None,
         }
     }
 }
@@ -217,9 +234,14 @@ pub(super) struct Walker<'a, 'n> {
     pub(super) locals: Locals,
     /// The row's own entity.
     pub(super) owner: DeclId,
-    /// Functions and variables the stream names.
+    /// The entities the row makes live, by first declaration.
     pub(super) refs: Vec<DeclId>,
     pub(super) uses: Uses,
+    /// How many discarded statements are open.
+    pub(super) discarded: u32,
+    /// The types whose classes are in `refs`, and whether a discarded
+    /// statement named them.
+    pub(super) reached_types: FxHashSet<(QualType, bool)>,
     stack: Vec<Work>,
 }
 
@@ -233,6 +255,8 @@ impl<'a, 'n> Walker<'a, 'n> {
             owner,
             refs: Vec::new(),
             uses: Uses::default(),
+            discarded: 0,
+            reached_types: FxHashSet::default(),
             stack: Vec::new(),
         }
     }
@@ -270,6 +294,8 @@ impl<'a, 'n> Walker<'a, 'n> {
                 Work::Ref(d) => self.decl_ref(d)?,
                 Work::EndUse(located) => self.end_use(located),
                 Work::EndShared => self.end_shared(),
+                Work::Discarded => self.discarded += 1,
+                Work::Emitted => self.discarded -= 1,
                 Work::OptExpr(None) | Work::OptStmt(None) | Work::OptLocal(None) => self.none(),
             }
         }
@@ -298,8 +324,36 @@ impl<'a, 'n> Walker<'a, 'n> {
         self.out.bytes(&[tag::STMT, kind as u8]);
     }
 
-    /// A type, by its key.
+    pub(super) const fn is_discarded(&self) -> bool {
+        self.discarded != 0
+    }
+
+    /// The row makes `d`'s entity live.
+    pub(super) fn reach(&mut self, d: DeclId) {
+        if self.is_discarded() {
+            return;
+        }
+        // What is written in a function has no row. A row that names it
+        // from outside depends on the one it is written in.
+        if let Some(d) = holder(self.ast, d) {
+            self.refs.push(d);
+        }
+    }
+
+    /// A type, by its key. The classes and enumerations in it are live.
     pub(super) fn ty(&mut self, q: QualType) -> Written {
+        self.reach_type(q);
+        self.name_type(q)
+    }
+
+    /// A type, by its key alone. An anonymous class has none, and is
+    /// written by where it is.
+    pub(super) fn name_type(&mut self, q: QualType) -> Written {
+        if let Some(inner) = self.anonymous_class(q) {
+            let (class, path) = self.anonymous_path(inner)?;
+            self.out.bytes(&[tag::ANONYMOUS, self.ast.types.canonical(q).quals_bits()]);
+            return self.path(class, &path);
+        }
         match self.names.type_key(q) {
             Ok(k) => {
                 self.out.byte(tag::TYPE);

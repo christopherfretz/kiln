@@ -3,6 +3,6 @@ identity
 unit different
 different make
 different list
-unknown NotCovered(class) Box
+equal Box
 removed Box::Box(int)
 added Box::Box(long)

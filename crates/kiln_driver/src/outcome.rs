@@ -44,6 +44,7 @@ pub fn unit_outcome(fe: &FrontEnd<'_, '_>, map: OutcomeMap<'_>) -> UnitOutcome {
             rows: std::collections::BTreeMap::new(),
             unkeyed: Vec::new(),
             entities: std::collections::BTreeMap::new(),
+            init_order: RowState::Unknown(reason),
         };
     }
     let mut out = walk(fe.ast, fe.sm, &walker_config(fe), map);
@@ -376,6 +377,10 @@ fn code_generation(s: &mut Settings, o: &CodegenOptions) {
     read!(s: large_data_threshold, reflection_mangling, outline_expansions);
     read!(s: contract_default_handler, cxx_modules, hardening, sanitize, ignorelist);
     read!(s: coverage_lists, lto, lto_module_flags);
+    read_coverage(s, coverage);
+}
+
+fn read_coverage(s: &mut Settings, o: &CoverageOptions) {
     let CoverageOptions {
         gcov,
         instr,
@@ -386,7 +391,7 @@ fn code_generation(s: &mut Settings, o: &CodegenOptions) {
         expanded: _,
         comp_dir: _,
         prefix_map: _,
-    } = coverage;
+    } = o;
     // Not the files gcov names: they follow the input's name.
     s.add("gcov", &gcov.is_some());
     read!(s: instr, instr_path, mapping);

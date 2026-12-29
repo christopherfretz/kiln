@@ -97,13 +97,18 @@ impl Walker<'_, '_> {
     fn if_stmt(&mut self, s: StmtId, n: &StmtNode) {
         let IfData { init, cond_var, cond, then, els } = *self.ast.stmts.if_data(s);
         self.out.byte(n.aux() as u8);
-        self.defer(&[
-            Work::OptStmt(init),
-            Work::OptLocal(cond_var),
-            Work::OptExpr(cond),
-            Work::OptStmt(then),
-            Work::OptStmt(els),
-        ]);
+        let mut items = vec![Work::OptStmt(init), Work::OptLocal(cond_var), Work::OptExpr(cond)];
+        // Written either way. What only a branch that is never emitted
+        // names is not live by it.
+        let taken = if cond_var.is_none() { self.taken_branch(s, cond) } else { None };
+        for (branch, when) in [(then, true), (els, false)] {
+            if taken.is_none_or(|t| t == when) {
+                items.push(Work::OptStmt(branch));
+            } else {
+                items.extend([Work::Discarded, Work::OptStmt(branch), Work::Emitted]);
+            }
+        }
+        self.defer(&items);
     }
 
     fn switch_stmt(&mut self, s: StmtId) {

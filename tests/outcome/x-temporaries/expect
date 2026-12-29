@@ -4,6 +4,6 @@ unit different
 different extended
 different statement
 different constant
-unknown NotCovered(class) T
-unknown NotCovered(declared) T::T(int)
-unknown NotCovered(declared) T::~T()
+equal T
+equal T::T(int)
+equal T::~T()

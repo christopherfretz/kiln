@@ -3,5 +3,5 @@ identity
 unit different
 different use
 different other
-unknown NotCovered(declared) in(const char *)
-unknown NotCovered(declared) where(int)
+equal in(const char *)
+equal where(int)

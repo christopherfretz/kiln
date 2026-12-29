@@ -6,7 +6,7 @@ different pick
 different unequal
 different marked
 different common
-unknown NotCovered(class) Key
-unknown NotCovered(class) Mark
+equal Key
+different Mark
 added Mark::operator!=(Mark) const
 removed Mark::operator==(Mark) const

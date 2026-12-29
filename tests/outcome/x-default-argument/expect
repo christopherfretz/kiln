@@ -3,5 +3,5 @@ identity
 unit different
 different use
 different twice
-unknown NotCovered(declared) keep(int, int)
-unknown NotCovered(declared) put(int, int)
+equal keep(int, int)
+equal put(int, int)

@@ -1,0 +1,5 @@
+# The same tree of `size` over another class.
+rename old -> app
+unit different
+different old::Frame
+equal old::size
