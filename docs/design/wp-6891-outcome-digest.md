@@ -265,8 +265,10 @@ evidence (6.4). References are:
 - from the row of a member function that is not static, with a body: its
   class. `this` points to an object of it, a constructor and a destructor
   store its vtables. The declared row of one without a body does not refer to
-  its class: what refers to it refers to the class too, by the type of the
-  object or of the pointer to member;
+  its class. A reference through an object or a pointer to member writes
+  that type and so refers to the class. For an explicit object member
+  function such as `void f(this int)`, `&S::f` is a plain function pointer
+  of type `void (*)(int)` and that type does not name `S`;
 - from a class row: its bases, the classes its fields hold by value, every
   virtual member function, its selected destructor and that destructor's
   deallocation function. Not its other member functions: what calls one

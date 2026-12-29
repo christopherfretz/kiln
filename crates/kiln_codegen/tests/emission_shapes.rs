@@ -561,3 +561,37 @@ fn retained_weak_and_defaulted_under_explicit_instantiation() {
         assert_eq!(linkage(m, sym), Linkage::WeakOdr, "{sym}");
     }
 }
+
+/// The first body of b is a GNU extern inline definition. The later
+/// definition supplies its symbol and its place in the constructor list.
+#[test]
+fn a_constructor_uses_the_emitted_definition_in_c() {
+    use kiln_abi::emission::Emit;
+    use kiln_abi::startup::ctor_dtor_functions;
+
+    let unit = lower(
+        "__attribute__((constructor)) void a(void) {}
+         extern inline __attribute__((gnu_inline, constructor)) void b(void) {}
+         __attribute__((constructor)) void y(void) {}
+         inline __attribute__((gnu_inline)) void b(void) {}
+         __attribute__((constructor)) void z(void) {}",
+        Some(kiln_lex::CStd::C17),
+    );
+    let ast = &unit.tu.ast;
+    let mut anon = AnonIds::default();
+    let functions = ctor_dtor_functions(Emit::new(ast, unit.o));
+    let answers: Vec<_> = functions
+        .iter()
+        .map(|f| (mangle::mangle_decl(ast, &mut anon, f.decl), f.at_definition))
+        .collect();
+    let expected = [("a", true), ("b", false), ("y", true), ("b", true), ("z", true)];
+    assert_eq!(answers, expected.map(|(name, at)| (name.to_owned(), at)));
+    let ir = unit.module.to_text();
+    let list = ir.lines().find(|line| line.starts_with("@llvm.global_ctors")).unwrap();
+    let names: Vec<_> = list
+        .split("ptr @")
+        .skip(1)
+        .map(|s| s.split([',', ' ']).next().unwrap().trim_matches('"'))
+        .collect();
+    assert_eq!(names, ["a", "y", "b", "z"]);
+}

@@ -482,6 +482,11 @@ impl<'a> Emit<'a> {
     /// - a member function in the body of a class that is such a member, is
     ///   nested in one, or is local to a function inside one.
     ///
+    /// Two limits apply to `true`. A function with either attribute in
+    /// a nested class of a local class defined out of line at block scope
+    /// can be emitted only on use, or never. A C++ member can also give
+    /// `true` when code generation ignores its `constructor` attribute.
+    ///
     /// `false` promises nothing about the place: a use decides it (a friend
     /// defined in a class, an instantiation), or this rule does not say.
     #[must_use]

@@ -16423,9 +16423,11 @@ pointers, references, arrays, function and member pointer types. The type of
 an unevaluated operand counts, its expression does not. A field refers to its
 class and to its own default member initializer, an enumerator to its
 enumeration. The function row of a member function that is not static refers
-to the class. The declared row of one does not: what refers to it writes the
-type of the object or of the pointer to member, and so refers to the class
-itself. A class row refers to its bases, the classes and enumerations its
+to the class. The declared row of one does not. A reference through an
+object or a pointer to member writes that type and so refers to the class.
+For an explicit object member function, `&S::f` is a plain function pointer.
+In `struct S { int a; void f(this int); };` its type `void (*)(int)` does
+not name `S`. A class row refers to its bases, the classes and enumerations its
 fields hold by value, its virtual member functions, the selected destructor
 and that destructor's deallocation function; to no other member. A declared
 row refers to the classes and enumerations in its type. A reference to what is written
