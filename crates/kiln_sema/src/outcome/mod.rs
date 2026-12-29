@@ -20,6 +20,7 @@ mod rows;
 mod stmt;
 mod stream;
 mod value;
+mod written;
 
 use std::collections::BTreeMap;
 use std::fmt;

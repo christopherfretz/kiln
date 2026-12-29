@@ -131,7 +131,7 @@ impl Walker<'_, '_> {
     /// Whether `d` is a variable of a function's body. A block-scope
     /// `extern` names a namespace-scope entity.
     fn is_block_variable(&self, d: DeclId) -> bool {
-        in_function(self.ast, d) && !self.ast.is_block_scope_extern(self.ast.first(d))
+        in_function(self.ast, d) && !self.ast.is_block_scope_extern(d)
     }
 
     /// Whether `q` holds an array bound that is computed where `q` is
@@ -281,9 +281,14 @@ impl Walker<'_, '_> {
         self.opt_ty(ast.decls.get(d).ty())?;
         if let Some(p) = ast.decls.param(d) {
             // The default argument is written at each call that uses it.
-            // Spelling: the type before adjustment. Derived: the position.
-            let ParamData { default_arg: _, original_ty: _, index: _, flags } = *p;
-            self.out.byte(u8::from(flags & ParamData::EXPLICIT_OBJECT != 0));
+            // Derived: the position. Spelling: the type before adjustment,
+            // unless the function computes its bounds. Identity: the flags;
+            // that the parameter is the explicit object is in the function's
+            // key and its `FnSpec`.
+            let ParamData { default_arg: _, original_ty, index: _, flags: _ } = *p;
+            if original_ty.is_some_and(|t| self.has_run_time_bound(t)) {
+                return Err(fact("parameter type with a run-time bound"));
+            }
         }
         self.attrs(d)
     }
@@ -393,36 +398,17 @@ impl Walker<'_, '_> {
         Ok(())
     }
 
-    /// Declaration `d` under an `alignof`: which it is, and the alignment
-    /// attributes it has, its own and those of the declarations before it. A
-    /// later one's do not count, so the entity alone does not say them.
+    /// Declaration `d` under an `alignof`: which it is, its type and the
+    /// alignment attributes it has, its own and those of the declarations
+    /// before it. A later one's do not count, so the entity alone does not
+    /// say them.
     pub(super) fn declared_alignment(&mut self, d: DeclId) -> Written {
         let ast = self.ast;
-        if let Some(t) = ast.decls.get(d).ty() {
-            self.no_typedef_alignment(t)?;
-        }
         self.decl_ref(d)?;
+        // With the alignment that a typedef-name gives it.
+        self.opt_ty(ast.decls.get(d).ty())?;
         let decls: Vec<DeclId> = ast.attr_self_and_prev(d).collect();
-        for a in decls.iter().flat_map(|&r| ast.lists.iter::<AttrId>(ast.attrs.of_decl(r))) {
-            let a = ast.attrs.get(a);
-            // `b` is the type of an `alignas(T)`.
-            if a.kind == AttrKind::ALIGNED
-                && let Some(t) = QualType::from_raw(a.b)
-            {
-                self.no_typedef_alignment(t)?;
-            }
-        }
         self.attrs_where(&decls, |a| a.kind == AttrKind::ALIGNED)
-    }
-
-    /// Fails when the alignment of `q` is that of a typedef with attributes:
-    /// the key of a type is its canonical type's.
-    pub(super) fn no_typedef_alignment(&self, q: QualType) -> Written {
-        let q = self.ast.layout_ref_pointee(q).unwrap_or(q);
-        if self.ast.layout_attributed_typedef(q) {
-            return Err(fact("alignment of a typedef"));
-        }
-        Ok(())
     }
 
     /// One attribute: its kind, the flags of its kind, its words.

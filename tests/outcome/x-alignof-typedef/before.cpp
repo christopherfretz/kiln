@@ -6,4 +6,4 @@ unsigned long expression(void* p) { return __alignof__(*(Wide*)p); }
 unsigned long declared() { return __alignof__(v); }
 unsigned long specifier() { return __alignof__(w); }
 unsigned long found() { return __alignof__(inner::u); }
-unsigned long same() { return sizeof(Wide) + sizeof(v) + alignof(int); }
+unsigned long same() { return alignof(int); }

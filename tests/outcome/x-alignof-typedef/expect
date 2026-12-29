@@ -1,11 +1,14 @@
-# The alignment a typedef gives a type is not in the type's key.
+# A typedef gives a type an alignment that the canonical type does not have.
 identity
 args -Wno-everything
-unit unknown
-unknown NotCovered(alignment of a typedef) type
-unknown NotCovered(alignment of a typedef) expression
-unknown NotCovered(alignment of a typedef) reference
-unknown NotCovered(alignment of a typedef) declared
-unknown NotCovered(alignment of a typedef) specifier
-unknown NotCovered(alignment of a typedef) found
+unit different
+different type
+different reference
+different expression
+different declared
+different specifier
+different found
 equal same
+unknown NotCovered(declared) u
+unknown NotCovered(declared) v
+unknown NotCovered(declared) w
