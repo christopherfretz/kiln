@@ -19169,9 +19169,10 @@ Measured in both declaration orders, moving `legacy` to `acme` gives
 `existing` fields identify the two functions.
 
 Kiln compares entities of the same name. A using-declaration contributes
-each entity it names ([namespace.udecl]). Its own declaration key retains
-the introduction. When the destination gets the name from a using-declaration,
-`existing` identifies that introduction.
+each entity it names ([namespace.udecl]). A target already among those
+entities does not compete with the others in that same introduction.
+The declaration key preserves the introduction. When the destination
+gets the name from a using-declaration, `existing` identifies it.
 
 - Overloads compete when their signatures match after the move. Distinct
   overloads can also come from a named inline namespace of the destination.

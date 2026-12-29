@@ -686,6 +686,11 @@ impl<'a> DeclIdentityMove<'a> {
         if direct && self.repeats(incoming, existing)? {
             return Err(collision(DestinationCollisionKind::Redundant));
         }
+        // A target already in this introduction cannot compete with the
+        // other targets that the same using-declaration brings with it.
+        if arrival.entities.iter().any(|target| target.decl == entity) {
+            return Ok(());
+        }
         let clash = collision(DestinationCollisionKind::Clash);
         if arrival.entities.is_empty() {
             return Err(clash);
@@ -696,7 +701,7 @@ impl<'a> DeclIdentityMove<'a> {
         let mut existing_shape = None;
         for target in &mut arrival.entities {
             let d = target.decl;
-            if d == entity || direct && tag_and_value(ast, d, entity) {
+            if direct && tag_and_value(ast, d, entity) {
                 continue;
             }
             if !overloadable(ast, d) || !overloadable(ast, entity) {

@@ -887,3 +887,23 @@ fn a_new_overload_can_change_a_parameter_or_a_partial_specialization() {
         }
     }
 }
+
+#[test]
+fn introducing_an_entire_visible_overload_set_does_not_compare_it_with_itself() {
+    answers(
+        "move-existing-using-set",
+        true,
+        &[
+            (
+                "namespace o { void f(int); void f(char); } \
+                 namespace acme { using namespace o; } namespace legacy { using acme::f; }",
+                "accepted",
+            ),
+            (
+                "namespace o { struct X {}; void X(int); } \
+                 namespace acme { using namespace o; } namespace legacy { using acme::X; }",
+                "accepted",
+            ),
+        ],
+    );
+}
