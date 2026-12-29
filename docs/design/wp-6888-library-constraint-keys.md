@@ -62,15 +62,88 @@ Nine places need more than one change across their keys.
 
 ### Charges reached through other keys
 
-`WrittenRefs::subst_reliance` tests the account, unrecorded lookups, and
-links to delegations and selection attempts. `subst_certified` propagates a
-failed verdict back to callers. I checked the target keys and attempts at
-each key at both levels. The `__cref`, `remove_cv_t` and `remove_reference_t`
-keys here have `cert=1`.
+I followed every `delegation=` recursively, including edges from certified
+keys. I also followed attempts at each key's own selection place, omitting
+self and base-clause attempts as `WrittenRefs::subst_reliance` does.
+The [script](#following-the-keys) prints the full key names per root and
+once per distinct target. The counts below exclude the starting keys.
+I traversed each dump separately before taking the union by full key.
 
-I traced these four children at level 22. The two header dumps matched the
-uninstrumented runs byte for byte. The classes and remedies refer to the
-same rules as the direct charges.
+| Level | Delegation targets | Of these, `cert=0` | Additional targets through attempts | All targets | Of these, `cert=0` |
+|---|---:|---:|---:|---:|---:|
+| 22 | 102 | 54 | 15 | 117 | 54 |
+| 19 | 104 | 54 | 15 | 119 | 54 |
+
+The additional pair at 19 adds only `__cref<const wchar_t *>` and
+`remove_reference_t<const wchar_t *>`. With that pair left out, both levels
+give the first row. Following all edges **changes none of the single-cause
+counts**. Every key counted in the four nonzero rows above has only
+certified targets or none. At 518, 525 and 533 even accounting for the
+direct misses, the alias and the trait at 223 leaves the type check at
+382 and the skipped conjuncts reached through 422 and 487.
+
+#### Why the reached keys fail
+
+The quoted rules for [skips](#skips-181415) (ordering), [misses](#misses-181411)
+(closed types and signature) and [class reads](#changing-the-arguments)
+(extent and trait) apply here too. Two more rules from §18.14.11 matter.
+
+**Reliance.**
+
+> A consumer that walks the table itself must follow both kinds of edge
+> recursively: the key's delegation records (`subst_delegations`), and the
+> keys attempted at the key's own selection place
+> (`subst_attempts_at(SelectionPlace::Subst(key))`), except `BaseClause`
+> attempts and the key's attempt on itself. It requires `unaccounted() ==
+> Some(0)` on every reached key: a numeric zero on the key and on all it
+> delegates to is not enough, because a key attempted at its place can be
+> charged (WP-5838).
+
+`subst_certified` propagates a failed verdict to each caller on the reverse
+edges built by `subst_reliance`. The rows marked *reliance* have zero direct
+charges. There are 18 such keys and 36 with direct charges among the 54.
+Each of the 18 requires the indicated target to be certified. For 422 and
+487, the partial match reaches the satisfaction check at the same line.
+That check skips the right conjunct and reaches 390. For 400 the check
+reaches 382 directly. At 232 the check reaches 223, which delegates to
+the three partial matches at 400, 422 and 487.
+
+**Rule L.**
+
+> Whatever the search finds, and whatever its form (an unqualified name's
+> class-scope step that finds nothing included: a choice that brought the
+> name in would hide the outer declaration; a failed qualified lookup: it
+> would flip a substitution failure), each class it went through whose
+> choice is missed charges the innermost open holder (rule L; H1: the
+> innermost key, extent or deduced-default attempt); the member extents
+> around a key are charged by rule K when that key closes.
+
+> A class's choice is missed when its committed `BaseClause` key is not
+> certified (its own account, or a delegation it records, for example the
+> alias that names the base), or, with no committed key (a key a module
+> image left out included), when its pattern has an impure base-clause; a
+> declared class (non-template, explicit specialization) carries its bases
+> in its own declaration extent instead.
+
+For the seven `_Require` arguments below, the only delegation from that
+alias is to the certified `__enable_if_t<true, void>`. The miss came by a
+different route. At both levels `end_deduced_default_attempt` first called
+`charge_once` on the `__and_` base clause at type_traits:176:12 with a
+signature miss. Its argument pack was the same as the alias's. In
+`drain_base_choice_reads`, `apply_base_choice_read` saw that class's
+uncertified base choice with no covering delegation. The alias still had
+zero misses. `apply_extent_charge_with_memo_limit` called `charge_once`,
+leaving one at type_traits:2224:11. The base-clause key is evidence for
+the miss, outside the delegation totals. A proof would have to account for
+the signature evaluation and the resulting base choice.
+
+At 382 the two bit iterators have four rows and no skipped requirement.
+`add_token_less_miss` charges their `RequiresExpr`. The `unsigned long`
+case in the first table has three later requirements instead. At 422 and
+487 I saw `note_skipped_arm` append a `Conjunct` event for each failed
+left operand. These are the same ordering charges as at 533. I traced
+the four files with uncertified descendants at both levels. The dumps
+matched their uninstrumented versions byte for byte.
 
 | Child | Setter and cause | Class | What a cure would be |
 |---|---|---|---|
@@ -79,11 +152,94 @@ same rules as the direct charges.
 | `__primary_traits_iter<I>` at 223 | In `eval_binary_trait`, `trait_complete` needs `iterator_traits<I>` for `__is_base_of`. `link_completion_as` reads its charged summary through `note_extent_miss` and `charge_once`. The watch reports `miss-in-trait`. | Ruled limit | Link the trait to the class records that establish its bases. |
 | `convertible_to<P, const volatile void *>` at concepts:72 | `add_token_less_miss` adds the closed-type miss on the `RequiresExpr` containing the cast. | Ruled limit | Cover the type read through the pointer in this check as well as in the caller. |
 
-Both ADL checks use the first child. The swap check also reaches the
+For `I`, both ADL checks use the first child. The swap check also reaches the
 charged return-type alias `_Require`. All three iterator partials use the
 second child, which reaches the third through the partial match and
 constraint check of `__iter_traits_impl`. Both comparison operands reach
 the same `convertible_to` key.
+
+#### Every uncertified target
+
+Here `J` is `std::_Bit_const_iterator`. The other abbreviations are those
+of [the argument comparison](#changing-the-arguments). `A<T>` stands for
+the pack `__not_<__is_tuple_like<T>>, is_move_constructible<T>,
+is_move_assignable<T>` used by both `_Require` and `__and_`. The last
+column identifies the quoted rule above or in the linked sections.
+A given partial and its satisfaction check are separate keys.
+
+| Place | Target at both levels | Setter or propagator | Class and rule |
+|---|---|---|---|
+| 223:15 | `sat:__primary_traits_iter<I>` | `link_completion_as` → `charge_once` | Ruled limit, trait, extent |
+| 223:15 | `sat:__primary_traits_iter<J>` | `link_completion_as` → `charge_once` | Ruled limit, trait, extent |
+| 232:14 | `partial:__iter_traits_impl<I, I>` | `subst_certified` | Ruled limit, reliance to `sat` at 232 |
+| 232:14 | `sat:__iter_traits_impl<I, I>` | `subst_certified` | Ruled limit, reliance to 223 |
+| 232:14 | `partial:__iter_traits_impl<J, J>` | `subst_certified` | Ruled limit, reliance to `sat` at 232 |
+| 232:14 | `sat:__iter_traits_impl<J, J>` | `subst_certified` | Ruled limit, reliance to 223 |
+| 237:13 | `alias:__iter_traits<I, I>` | `end_extent` → `charge_once` | Ruled limit, class extent |
+| 237:13 | `alias:__iter_traits<J, J>` | `end_extent` → `charge_once` | Ruled limit, class extent |
+| 382:15 | `sat:__iter_with_nested_types<I>` | `add_token_less_miss` | Ruled limit, closed types |
+| 382:15 | `sat:__iter_with_nested_types<J>` | `add_token_less_miss` | Ruled limit, closed types |
+| 390:15 | `sat:__iter_without_nested_types<I>` | `subst_certified` | Ruled limit, reliance to 382 |
+| 390:15 | `sat:__iter_without_nested_types<J>` | `subst_certified` | Ruled limit, reliance to 382 |
+| 400:12 | `sat:__iterator_traits<I>` | `subst_certified` | Ruled limit, reliance to 382 |
+| 400:12 | `partial:__iterator_traits<I, void>` | `subst_certified` | Ruled limit, reliance to `sat` at 400 |
+| 400:12 | `sat:__iterator_traits<J>` | `subst_certified` | Ruled limit, reliance to 382 |
+| 400:12 | `partial:__iterator_traits<J, void>` | `subst_certified` | Ruled limit, reliance to `sat` at 400 |
+| 422:12 | `sat:__iterator_traits<I>` | `note_skipped_arm` | Ruled limit, ordering at 421:11 |
+| 422:12 | `partial:__iterator_traits<I, void>` | `subst_certified` | Ruled limit, reliance to `sat` at 422 |
+| 422:12 | `sat:__iterator_traits<J>` | `note_skipped_arm` | Ruled limit, ordering at 421:11 |
+| 422:12 | `partial:__iterator_traits<J, void>` | `subst_certified` | Ruled limit, reliance to `sat` at 422 |
+| 422:12 | `sat:__iterator_traits<N<char>>` | `note_skipped_arm` | Ruled limit, ordering at 421:11 |
+| 422:12 | `partial:__iterator_traits<N<char>, void>` | `subst_certified` | Ruled limit, reliance to `sat` at 422 |
+| 422:12 | `sat:__iterator_traits<N<wchar_t>>` | `note_skipped_arm` | Ruled limit, ordering at 421:11 |
+| 422:12 | `partial:__iterator_traits<N<wchar_t>, void>` | `subst_certified` | Ruled limit, reliance to `sat` at 422 |
+| 487:12 | `sat:__iterator_traits<I>` | `note_skipped_arm` | Ruled limit, ordering at 486:11 |
+| 487:12 | `partial:__iterator_traits<I, void>` | `subst_certified` | Ruled limit, reliance to `sat` at 487 |
+| 487:12 | `sat:__iterator_traits<J>` | `note_skipped_arm` | Ruled limit, ordering at 486:11 |
+| 487:12 | `partial:__iterator_traits<J, void>` | `subst_certified` | Ruled limit, reliance to `sat` at 487 |
+| 487:12 | `sat:__iterator_traits<N<char>>` | `note_skipped_arm` | Ruled limit, ordering at 486:11 |
+| 487:12 | `partial:__iterator_traits<N<char>, void>` | `subst_certified` | Ruled limit, reliance to `sat` at 487 |
+| 487:12 | `sat:__iterator_traits<N<wchar_t>>` | `note_skipped_arm` | Ruled limit, ordering at 486:11 |
+| 487:12 | `partial:__iterator_traits<N<wchar_t>, void>` | `subst_certified` | Ruled limit, reliance to `sat` at 487 |
+| concepts:117:15 | `sat:__class_or_enum<I>` | `note_skipped_arm` × 2 + `add_token_less_miss` | Ruled limit, ordering + closed types |
+| concepts:117:15 | `sat:__class_or_enum<J>` | `note_skipped_arm` × 2 + `add_token_less_miss` | Ruled limit, ordering + closed types |
+| concepts:117:15 | `sat:__class_or_enum<N<char>>` | `note_skipped_arm` × 2 | Ruled limit, ordering |
+| concepts:117:15 | `sat:__class_or_enum<N<wchar_t>>` | `note_skipped_arm` × 2 | Ruled limit, ordering |
+| concepts:117:15 | `sat:__class_or_enum<R<char>>` | `note_skipped_arm` × 2 | Ruled limit, ordering |
+| concepts:117:15 | `sat:__class_or_enum<R<wchar_t>>` | `note_skipped_arm` × 2 | Ruled limit, ordering |
+| concepts:117:15 | `sat:__class_or_enum<S<char>>` | `note_skipped_arm` × 2 | Ruled limit, ordering |
+| concepts:117:15 | `sat:__class_or_enum<S<wchar_t>>` | `note_skipped_arm` × 2 | Ruled limit, ordering |
+| concepts:117:15 | `sat:__class_or_enum<V>` | `note_skipped_arm` × 2 | Ruled limit, ordering |
+| concepts:117:15 | `sat:__class_or_enum<const I>` | `note_skipped_arm` × 2 + `add_token_less_miss` | Ruled limit, ordering + closed types |
+| concepts:117:15 | `sat:__class_or_enum<const J>` | `note_skipped_arm` × 2 + `add_token_less_miss` | Ruled limit, ordering + closed types |
+| concepts:117:15 | `sat:__class_or_enum<const N<char>>` | `note_skipped_arm` × 2 | Ruled limit, ordering |
+| concepts:117:15 | `sat:__class_or_enum<const N<wchar_t>>` | `note_skipped_arm` × 2 | Ruled limit, ordering |
+| concepts:117:15 | `sat:__class_or_enum<const V>` | `note_skipped_arm` × 2 | Ruled limit, ordering |
+| concepts:72:13 | `sat:convertible_to<P, const volatile void *>` | `add_token_less_miss` | Ruled limit, closed types |
+| type_traits:2224:11 | `alias:_Require<A<I>>` | `apply_base_choice_read` → `charge_once` | Ruled limit, rule L, signature |
+| type_traits:2224:11 | `alias:_Require<A<J>>` | `apply_base_choice_read` → `charge_once` | Ruled limit, rule L, signature |
+| type_traits:2224:11 | `alias:_Require<A<N<char>>>` | `apply_base_choice_read` → `charge_once` | Ruled limit, rule L, signature |
+| type_traits:2224:11 | `alias:_Require<A<N<wchar_t>>>` | `apply_base_choice_read` → `charge_once` | Ruled limit, rule L, signature |
+| type_traits:2224:11 | `alias:_Require<A<R<char>>>` | `apply_base_choice_read` → `charge_once` | Ruled limit, rule L, signature |
+| type_traits:2224:11 | `alias:_Require<A<R<wchar_t>>>` | `apply_base_choice_read` → `charge_once` | Ruled limit, rule L, signature |
+| type_traits:2224:11 | `alias:_Require<A<V>>` | `apply_base_choice_read` → `charge_once` | Ruled limit, rule L, signature |
+
+#### Every certified target
+
+The lists below expand over the same measured arguments. The last two
+rows are the extra selection attempts. No key in this table had a charge.
+
+| Place | Key and arguments | 22 | 19 |
+|---|---|---:|---:|
+| concepts:114:13 | `alias:__cref<T>` for each distinct operand type of the pairs at 294 | 7 | 8 |
+| type_traits:1640:11 | `alias:remove_reference_t<T>` for those same operand types and each reference below at 1619 | 21 | 22 |
+| type_traits:1591:11 | `alias:remove_cv_t<T>` for each argument at 1318 | 14 | 14 |
+| type_traits:116:11 | `alias:__enable_if_t<true, void>` | 1 | 1 |
+| 382:15 | `sat:__iter_with_nested_types<N<C>>` | 2 | 2 |
+| 390:15 | `sat:__iter_without_nested_types<N<C>>` | 2 | 2 |
+| type_traits:3368:25 | `var-init:is_convertible_v<P, const volatile void *>` | 1 | 1 |
+| type_traits:111:12 | `partial:enable_if<true, void>` | 1 | 1 |
+| type_traits:1619:12 | `partial:remove_reference<T &>` for `I`, `J`, `N<C>`, `V` and their const forms, plus `S<C>` and `R<C>` | 14 | 14 |
 
 ## Changing the arguments
 
@@ -331,6 +487,148 @@ for level in 22 19; do
     -std=gnu++23 -DNDEBUG -fclang-compat=$level -fsyntax-only \
     -fkiln-written-ref-keys -fkiln-dump-written-refs test.cpp > keys.$level
 done
+```
+
+### Following the keys
+
+Save the following Python 3 script as `follow.py`. Use the file stems
+`onlyvector`, `onlyformat`, `onlysystem_error`, `eq`, `cpp17`, `nested`
+in the order of the reproduction table, and `allvec` for the additional
+file. Save the corresponding dumps as `stem.22` and `stem.19`.
+
+```sh
+python3 follow.py 22 > edges.22
+python3 follow.py 19 > edges.19
+```
+
+`selected` limits the roots to the argument comparison. `cause` transcribes
+the traced direct causes for this set only. A zero account contributes
+no cause of its own. For each root the script takes the union of its
+causes and those of all its uncertified targets, then counts singletons
+by key and again by place. Repeated roots across files count once.
+Each `target` line gives the route, the certificate bit and the full key.
+For each `_Require` target the script checks the same argument pack in
+the base-clause account separately.
+
+```python
+from collections import Counter, defaultdict
+from pathlib import Path
+import re, sys
+
+level = sys.argv[1]
+def selected(file, k):
+    head, _, args = k.partition('<')
+    if not head.startswith('sat:'):
+        return False
+    site = head.split('@')[-1].rsplit(':', 1)[0]
+    line = site.split(':')[-1]
+    if file == 'eq':
+        return site == 'concepts:294' and args == 'int, char *>'
+    if file in ('nested', 'cpp17'):
+        n = '382' if file == 'nested' else '323'
+        return site == 'iterator_concepts.h:' + n and args == 'unsigned long>'
+    if file == 'onlysystem_error':
+        return site == 'compare:529' and args == 'const std::error_category *, const std::error_category *>'
+    if site not in ('concepts:186', 'concepts:294', 'ptr_traits.h:87', 'format:1318',
+                    *('iterator_concepts.h:' + n for n in ('109','260','518','525','533'))):
+        return False
+    if file == 'onlyvector':
+        return line in ('109','260','518','525','533','186') and '_Bit_' in args
+    if file == 'allvec':
+        return line in ('109','260','186') and 'vector<X,' in args
+    if line == '294':
+        return re.fullmatch(r'(int|long|unsigned int|unsigned long), (const )?(char|wchar_t) \*>', args)
+    if line == '109' and 'reverse_iterator' in args:
+        return False
+    return line == '1318' or (line in ('87','109','186','260')
+                              and ('__normal_iterator' in args or '_Sink_iter' in args))
+
+def follow(root, extra):
+    seen, todo = set(), [root]
+    while todo:
+        k = todo.pop()
+        for t in edges[k] | (attempts[k] if extra else set()):
+            if t not in seen:
+                seen.add(t)
+                todo.append(t)
+    return seen
+
+def cause(k):
+    if 'unaccounted=0 ' in record[k]:
+        return set()
+    n = k.split('<', 1)[0].split(':')[-2]
+    if n == '294' or (n == '382' and k.endswith('<unsigned long>')):
+        return {'later'}
+    if n == '1318':
+        return {'argument', 'completion'} if 'basic_string_view' in k else {'argument'}
+    if n == '87' or (n == '260' and '_Bit_' not in k and 'reverse_iterator' not in k):
+        return {'completion'}
+    if n in ('260','109','518','525','533','382','72') and ('_Bit_' in k or n == '72'):
+        return {'closure', 'ordering'} if n == '533' else {'closure'}
+    if n == '117':
+        return {'ordering', 'closure'} if '_Bit_' in k else {'ordering'}
+    if n in ('422','487'):
+        return {'ordering'}
+    if n == '109':
+        return {'bases' if 'vector<X,' in k else 'completion'}
+    if n == '260':
+        return {'extent'}
+    if n == '323':
+        return {'later', 'ordering'}
+    if n == '529':
+        return {'argument', 'closure'}
+    if n == '186':
+        if '_Sink_iter' in k:
+            return {'ordering', 'completion'}
+        extra = {'bases'} if 'vector<X,' in k else {'extent'} if 'reverse_iterator' in k else set()
+        return {'ordering', 'signature'} | extra
+    reason = {'237':'extent', '223':'trait', '2224':'base choice'}
+    return {reason[n]}
+
+roots, delegated, full, failed = {}, set(), set(), set()
+for file in ('eq','nested','cpp17','onlysystem_error','onlyvector','allvec','onlyformat'):
+    record, edges, attempts = {}, defaultdict(set), defaultdict(set)
+    for row in Path(f'{file}.{level}').read_text().splitlines():
+        if not row.startswith('keys  key='):
+            continue
+        k, sep, v = row[10:].partition(' rows=')
+        if sep:
+            record[k] = v
+        k, sep, v = row[10:].partition(' delegation=')
+        if sep:
+            edges[k].add(v)
+        k, sep, v = row[10:].partition(' place=subst:')
+        if sep and k != v and not k.startswith('base-clause:'):
+            attempts[v].add(k)
+    for root in record:
+        if 'cert=0' not in record[root] or not selected(file, root):
+            continue
+        ds, all_keys = follow(root, False), follow(root, True)
+        bad = {k for k in all_keys if 'cert=0' in record[k]}
+        for k in sorted(bad):
+            if k.startswith('alias:std::_Require@type_traits:2224:11<'):
+                base = 'base-clause:std::__and_@type_traits:176:12<' + k.split('<', 1)[1]
+                assert record[base] == '1 unaccounted=1 cert=0'
+                print('base read', base)
+        delegated.update(ds)
+        full.update(all_keys)
+        failed.update(bad)
+        causes = set().union(*(cause(k) for k in bad | {root}))
+        # In these dumps all single-cause roots have clean targets.
+        assert len(causes) != 1 or not bad
+        previous = roots.setdefault(root, causes)
+        assert causes and previous == causes
+        print('root', file, root, sorted(causes))
+        for k in sorted(all_keys):
+            print(root, '->' if k in ds else 'attempt', k, record[k])
+for k in sorted(full):
+    print('target', 'delegation' if k in delegated else 'attempt', int(k not in failed), k)
+print(len(delegated), len(delegated & failed), len(full), len(failed))
+by_place = defaultdict(set)
+for k, causes in roots.items():
+    by_place[k.split('<', 1)[0]].update(causes)
+for group in (roots, by_place):
+    print(Counter(next(iter(v)) for v in group.values() if len(v) == 1))
 ```
 
 ## Key blocks at levels 22 and 19
