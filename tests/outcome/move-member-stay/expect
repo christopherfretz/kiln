@@ -1,0 +1,7 @@
+move old -> app: proj
+stay proj::R
+unit equal
+equal app::proj::seen
+equal old::proj::R
+equal old::proj::a
+equal use

@@ -19049,7 +19049,11 @@ Likewise, retaining `f(char)` leaves `f(int)` and `f(unsigned char)`
 moving. This changes placement only, not which declarations admit keys.
 
 A stay outside a selected namespace or of a class member alone gives
-`InvalidStay`. An unnamed namespace or a declaration inside one gives
+`InvalidStay`. A friend defined inside a class moves with the class
+([class.friend], [temp.friend]). Listing the friend alone also gives
+`InvalidStay` if the class moves. Listing both in either order is valid.
+A friend declared in the class and defined in the namespace may stay
+independently. An unnamed namespace or a declaration inside one gives
 `StayInUnnamedNamespace`. Selecting the same entity to move and stay,
 including through redeclarations, or moving part of a staying namespace
 gives `ConflictingSelection`. Individual specializations belong in
