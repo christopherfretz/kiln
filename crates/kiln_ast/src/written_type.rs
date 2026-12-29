@@ -105,6 +105,13 @@ impl Ast {
                 // `desugar_once` of these is the canonical type.
                 TypeView::QualifiedArray { base, .. } => x = QualType::unqual(base),
                 TypeView::ExtQual { base, .. } => x = base,
+                // `desugar_once` keeps one that names another spelling of
+                // itself (`tuple<A...>` with the pack substituted).
+                TypeView::TemplateSpecialization { underlying: Some(u), .. }
+                    if u.ty() != x.ty() =>
+                {
+                    x = u;
+                }
                 _ => {
                     let next = types.desugar_once(x);
                     if next.ty() == x.ty() {

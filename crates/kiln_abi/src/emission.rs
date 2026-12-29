@@ -471,6 +471,70 @@ impl<'a> Emit<'a> {
             && matches!(self.vtable(c), Emission::Always(Always::Strong | Always::Retained))
     }
 
+    /// Whether code generation emits the function definition `d` when it
+    /// comes to the declaration `d` is in, whatever uses it: of two such
+    /// functions with a `constructor` or `destructor` attribute the one
+    /// with the lower id is emitted first. The body is written,
+    /// [`EmissionQuery::fn_emission`] is `Always`, and `d` is
+    ///
+    /// - a member of a namespace, a linkage specification or an export
+    ///   block (an out-of-class member definition included), or
+    /// - a member function in the body of a class that is such a member, is
+    ///   nested in one, or is local to a function inside one.
+    ///
+    /// `false` promises nothing about the place: a use decides it (a friend
+    /// defined in a class, an instantiation), or this rule does not say.
+    #[must_use]
+    pub fn emitted_at_definition(&self, d: DeclId) -> bool {
+        let ast = self.ast;
+        if !matches!(self.function(d), Emission::Always(_))
+            || self.fn_body(ast.first(d)) != Some(d)
+            || self.is_implicit_instantiation(d)
+            || crate::odr_verify::made_by_instantiation(ast, d)
+        {
+            return false;
+        }
+        let kind = |x: DeclId| ast.decls.get(x).kind();
+        let is_block = |x: DeclId| {
+            matches!(
+                kind(x),
+                DeclKind::TranslationUnit
+                    | DeclKind::Namespace
+                    | DeclKind::LinkageSpec
+                    | DeclKind::Export
+            )
+        };
+        // Whether the walk over the members of `ctx` meets `x`: a friend's
+        // declaration is in no such list.
+        let is_listed = |ctx: DeclId, x: DeclId| {
+            ast.decls.member_list(ctx).is_some_and(|l| l.last == Some(x))
+                || ast.decls.members_after(ctx, Some(x)).next().is_some()
+        };
+        let Some(mut ctx) = ast.decls.lexical_ctx(d) else { return false };
+        if is_block(ctx) {
+            return is_listed(ctx, d);
+        }
+        if kind(d) != DeclKind::CXXMethod || kind(ctx) != DeclKind::CXXRecord || !is_listed(ctx, d)
+        {
+            return false;
+        }
+        // The local classes of a declaration are emitted after it, whatever
+        // function they are in. Not through a closure: nothing lists its
+        // class.
+        for _ in 0..256 {
+            let is_class = kind(ctx) == DeclKind::CXXRecord;
+            if !(is_class && ast.closure_lambda(ctx).is_none() || kind(ctx).is_function()) {
+                return false;
+            }
+            let Some(outer) = ast.decls.lexical_ctx(ctx) else { return false };
+            if is_block(outer) {
+                return is_listed(outer, ctx);
+            }
+            ctx = outer;
+        }
+        false
+    }
+
     /// Whether definition `d` is discardable (emitted only where used):
     /// [`Self::definition`] is `OnUse`.
     pub fn discardable_fn(&self, d: DeclId) -> bool {
@@ -524,8 +588,8 @@ impl<'a> Emit<'a> {
     }
 
     /// The first redeclaration of function `first` with a body that is
-    /// not a template pattern.
-    fn fn_body(&self, first: DeclId) -> Option<DeclId> {
+    /// not a template pattern: the definition code generation emits.
+    pub fn fn_body(&self, first: DeclId) -> Option<DeclId> {
         let ast = self.ast;
         ast.redecls_of(first).find(|&r| {
             ast.decls.function(r).is_some_and(|f| {

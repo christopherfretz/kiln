@@ -126,15 +126,18 @@ For one parsed unit and one name map, the *unit outcome*:
 - `scheme`: a string that names the stream format. Digests are comparable
   only between outcomes of the same kiln build with the same `scheme`. They
   are never stored across builds.
-- `config`: one digest of everything in the command line and target that
-  code generation and the constant evaluator read (language year, target
-  layout, the fold modes, `-fno-builtin` lists, exceptions and RTTI
-  switches). Two outcomes with different `config` are not comparable.
+- `config`: one digest of the target and of every option of the command line
+  but those on a closed list of options that change no outcome (inputs and
+  outputs, search directories and macros, diagnostics, recorded tables, debug
+  information). A new option is read until it is put on the list. Two
+  outcomes with different `config` are not comparable.
 - `unit`: one digest of the unit's items that no row describes: file-scope
   `asm` strings, the symbols that an `alias` or `ifunc` attribute makes of a
-  declaration without a definition (key, attribute, target), and the ordered
+  declaration without a row (key, attribute, target), and the ordered
   pragmas, in order. When the run did not record the pragmas, one that
   changed no declaration makes this digest unknown.
+  It also holds the order of function emission where code depends on it
+  (inferred `nounwind` and `llvm.used`, spec/sema.md 8c).
 - `rows`: a map from *row key* to *row*.
 - or, in place of all rows, one *unit-level unknown* with its reason.
 
@@ -150,10 +153,10 @@ or an unknown with a reason. The kinds:
 | kind | one row per | what its digest covers |
 |---|---|---|
 | function | function definition that is not a template pattern: written, instantiated, or defined by sema (implicit and defaulted members) | declarator facts, constructor initializers, the body, the closures and local classes inside it |
-| variable | variable definition that is not a pattern: namespace scope, static data member, variable template specialization | type, storage facts, the initializer tree, the stored evaluation state and value |
+| variable | variable definition that is not a pattern, with an initializer or without: namespace scope, static data member, variable template specialization | type, storage facts, the initializer tree, the stored evaluation state and value |
 | member initializer | field with a default member initializer in a class that is not a pattern | the initializer tree |
 | class | complete class that is not a pattern | bases, fields, the class's definition bits, the facts of its member functions that class-level code reads, the selected destructor, the override lists |
-| enumeration | complete enumeration | underlying type, enumerators and values |
+| enumeration | complete enumeration, one with a fixed underlying type also where it is only declared | underlying type, enumerators and values |
 | declared | entity that a live row refers to and that has no definition row | the declaration facts a user of the entity reads: type, exception specification as stored, attributes, builtin identity |
 
 A **digest** has four components:
@@ -259,9 +262,11 @@ evidence (6.4). References are:
 - from a function, variable or member-initializer row: every entity and
   every class or enumeration type its stream names, outside unevaluated
   operands;
-- from the row of a member function that is not static, with a body or
-  without: its class. `this` points to an object of it, a constructor and a
-  destructor store its vtables, a virtual call reads one;
+- from the row of a member function that is not static, with a body: its
+  class. `this` points to an object of it, a constructor and a destructor
+  store its vtables. The declared row of one without a body does not refer to
+  its class: what refers to it refers to the class too, by the type of the
+  object or of the pointer to member;
 - from a class row: its bases, the classes its fields hold by value, every
   virtual member function, its selected destructor and that destructor's
   deallocation function. Not its other member functions: what calls one
@@ -848,7 +853,8 @@ without errors:
 1. unit verdict **equal** implies that the item sets are equal after the
    substitution (for *shift* and *rename*: the whole text);
 2. for every function row that is **equal** and whose references are all
-   equal rows: the item of that function is equal after the substitution;
+   equal rows, in units whose `unit` is equal: the item of that function is
+   equal after the substitution;
 3. the reverse sanity check: for *shift* and *rename* pairs the verdict must
    be equal or equal in core. A different or unknown verdict there is a
    reported miss (an unstable ordinal, a fact hashed that should not be). The
@@ -1508,9 +1514,25 @@ and no row shows that a variable moved past another. Within the unit the
 component `init_order` does: the keys of the variables that need code at the
 start of the program, in the order the unit starts them, and then every
 function with a body that has a `constructor` or `destructor` attribute, in
-the order of the definitions, each with its kind and priority. A definition
-that an instantiation made is emitted where it is first used, so with one of
-those `init_order` is unknown. Which variables need code
+the order of the definitions, each with its kind and priority. That is the
+order they run in only if code generation emits each of them at its
+definition, which the emission query answers (`Emit::emitted_at_definition`,
+spec/abi.md "Emission query"). With one for which it does not say so,
+`init_order` is unknown: the place in the list can then follow the uses, and
+no row holds the order of those. An example is a friend that is defined in its
+class. With
+
+```cpp
+struct T {
+  __attribute__((constructor)) friend void fa(T *) {}
+  __attribute__((constructor)) friend void fb(T *) {}
+};
+void f(T *t) { fa(t); }
+void k(T *t) { fb(t); }
+```
+
+`llvm.global_ctors` lists `fa` first, and `fb` first when the lines of `f` and
+`k` change places. Which variables need code
 is read from the tree and errs on the side of code. The order in which the
 variables of several units start is the linker's and is not claimed.
 

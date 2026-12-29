@@ -4,7 +4,7 @@
 //! with the local types it names.
 
 use kiln_ast::types::TypeView;
-use kiln_ast::{Ast, DeclId, QualType};
+use kiln_ast::{Ast, DeclId, QualType, TypeId};
 use kiln_source::fx::FxHashMap;
 
 use super::expr::Defaults;
@@ -47,6 +47,10 @@ pub(super) struct Names<'a> {
     pub(super) sites: Sites<'a>,
     /// The default arguments and default member initializers written.
     pub(super) defaults: Defaults,
+    /// The answers of [`Self::named_tag`], by canonical type.
+    tags: FxHashMap<TypeId, Option<DeclId>>,
+    /// The types that [`Self::named_tag`] visited.
+    tag_steps: u64,
     /// The encoder refused the map itself.
     pub(super) rejected: Option<UnkeyableReason>,
 }
@@ -68,6 +72,8 @@ impl<'a> Names<'a> {
             written: WrittenTypes::new(ast, target),
             sites,
             defaults: Defaults::default(),
+            tags: FxHashMap::default(),
+            tag_steps: 0,
             rejected: None,
         }
     }
@@ -75,6 +81,12 @@ impl<'a> Names<'a> {
     /// What `q` says as written and its canonical type does not.
     pub(super) fn written_facts(&mut self, q: QualType) -> Result<Option<u128>, UnknownReason> {
         self.written.facts(q)
+    }
+
+    /// How many types the walks of this table have visited. The key encoder
+    /// is not counted: it has a budget of its own for each key.
+    pub(super) const fn type_steps(&self) -> u64 {
+        self.tag_steps + self.written.steps
     }
 
     /// The key of `d`'s entity.
@@ -158,26 +170,68 @@ impl<'a> Names<'a> {
     }
 
     /// The first class or enumeration `q` names through pointers,
-    /// references, arrays and function types, for a report.
-    pub(super) fn named_tag(&self, q: QualType) -> Option<DeclId> {
-        let types = &self.ast.types;
-        let mut stack = vec![types.canonical(q)];
-        while let Some(q) = stack.pop() {
-            let view = types.canonical_view(q);
-            if let TypeView::Record(d) | TypeView::Enum(d) = view {
-                return Some(self.ast.first(d));
+    /// references, arrays and function types, for a report. The answer for
+    /// each type is kept: this is asked of types whose key is over the
+    /// encoder's budget, which can have any number of paths, and by every
+    /// row that names one.
+    pub(super) fn named_tag(&mut self, q: QualType) -> Option<DeclId> {
+        let root = self.ast.types.canonical(q).ty();
+        // A type with its parts, and how many of them have no answer.
+        let mut stack = vec![(root, self.tag_parts(q), 0)];
+        while let Some((t, parts, next)) = stack.last_mut() {
+            let mut found = None;
+            if !self.tags.contains_key(t) {
+                match parts {
+                    TagParts::Tag(d) => found = Some(*d),
+                    TagParts::Types(parts) => {
+                        if let Some(&part) = parts.get(*next) {
+                            match self.tags.get(&part.ty()) {
+                                Some(None) => {
+                                    *next += 1;
+                                    continue;
+                                }
+                                Some(&Some(d)) => found = Some(d),
+                                None => {
+                                    let of = self.tag_parts(part);
+                                    stack.push((part.ty(), of, 0));
+                                    continue;
+                                }
+                            }
+                        }
+                    }
+                }
+                self.tag_steps += 1;
+                self.tags.insert(*t, found);
             }
-            if let Some(p) = types.proto(q) {
-                stack.extend(types.params(p).iter().rev());
-                stack.push(p.ret());
-            } else if let TypeView::MemberPointer { pointee, class } = view {
-                stack.extend([pointee, QualType::unqual(class)]);
-            } else if let Some(inner) = types.pointee(q).or_else(|| types.element(q)) {
-                stack.push(inner);
-            }
+            stack.pop();
         }
-        None
+        self.tags.get(&root).copied().flatten()
     }
+
+    /// The canonical types that [`Self::named_tag`] asks after `q`, in order.
+    fn tag_parts(&self, q: QualType) -> TagParts {
+        let types = &self.ast.types;
+        let q = types.canonical(q);
+        let view = types.canonical_view(q);
+        let parts: Vec<QualType> = if let TypeView::Record(d) | TypeView::Enum(d) = view {
+            return TagParts::Tag(self.ast.first(d));
+        } else if let Some(p) = types.proto(q) {
+            [p.ret()].into_iter().chain(types.params(p).iter().copied()).collect()
+        } else if let TypeView::MemberPointer { pointee, class } = view {
+            vec![QualType::unqual(class), pointee]
+        } else {
+            types.pointee(q).or_else(|| types.element(q)).into_iter().collect()
+        };
+        TagParts::Types(parts.into_iter().map(|p| types.canonical(p)).collect())
+    }
+}
+
+/// What [`Names::tag_parts`] says of a type.
+enum TagParts {
+    /// It is a class or enumeration, with this first declaration.
+    Tag(DeclId),
+    /// It is made of these types.
+    Types(Vec<QualType>),
 }
 
 #[cfg(test)]
