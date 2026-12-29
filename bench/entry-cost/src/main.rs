@@ -24,7 +24,8 @@ use std::time::Instant;
 use kiln_ast::DeclId;
 use kiln_ast::decl::DeclKind;
 use kiln_driver::front_end::{FrontEnd, FrontEndOptions, run_front_end};
-use kiln_driver::{MovedDeclarations, SharedWriter, UsingDirectiveWitnessIndex};
+use kiln_driver::outcome::{OutcomeMap, UnitOutcome, UnknownReason, unit_outcome};
+use kiln_driver::{MovedDeclarations, SharedWriter, UsingDirectiveWitnessIndex, decl_identity_key};
 use kiln_pp::PpRecordScope;
 use kiln_source::{FileId, FileOrigin, Loc, Overlay};
 
@@ -141,6 +142,9 @@ fn read_list(path: &Path) -> Result<Vec<Unit>, String> {
 enum Row {
     /// No recording option.
     Plain,
+    /// No recording option, then the outcome digest of the unit under the
+    /// identity map ([`unit_outcome`]).
+    Outcome,
     /// `written_refs`.
     Refs,
     /// `written_refs` + `written_ref_keys`: the pre-image map pass.
@@ -200,8 +204,9 @@ enum Row {
     CliPchRefs,
 }
 
-const ROWS: [(Row, &str); 23] = [
+const ROWS: [(Row, &str); 24] = [
     (Row::Plain, "plain"),
+    (Row::Outcome, "outcome"),
     (Row::Refs, "refs"),
     (Row::MapPass, "map-pass"),
     (Row::RefsExtents, "refs+extents"),
@@ -343,6 +348,50 @@ struct Counts {
     bytes: u64,
     /// Of those, files whose bytes came from the overlay.
     overlaid: usize,
+    /// The outcome digest's counts ([`Row::Outcome`]).
+    outcome: Option<OutcomeCounts>,
+}
+
+/// What one [`unit_outcome`] holds, and how long it took.
+#[derive(Default, Debug, Clone)]
+struct OutcomeCounts {
+    ns: u128,
+    /// Rows of the unit's entities, with and without a key.
+    rows: usize,
+    /// Of those, the rows the emitted code can depend on.
+    live: usize,
+    /// The live rows without a digest, by reason; `unit:<reason>` when the
+    /// unit has no rows at all.
+    unknown: BTreeMap<String, usize>,
+    /// The size of [`UnitOutcome::to_bytes`].
+    bytes: usize,
+}
+
+impl OutcomeCounts {
+    fn of(o: &UnitOutcome) -> Self {
+        let mut c = Self { bytes: o.to_bytes().len(), ..Self::default() };
+        // One word each: a result line is split at white space.
+        let word = |r: UnknownReason| r.to_string().replace(char::is_whitespace, "_");
+        if let Some(r) = o.unknown {
+            c.unknown.insert(format!("unit:{}", word(r)), 1);
+        }
+        for r in o.rows.values().chain(&o.unkeyed) {
+            c.rows += 1;
+            c.live += usize::from(r.live);
+            if let Some(why) = r.state.unknown().filter(|_| r.live) {
+                *c.unknown.entry(word(why)).or_default() += 1;
+            }
+        }
+        c
+    }
+
+    /// `<reason>:<count>` of every reason, the most frequent first.
+    fn reasons(&self) -> String {
+        let mut v: Vec<(&String, &usize)> = self.unknown.iter().collect();
+        v.sort_by_key(|&(r, n)| (std::cmp::Reverse(*n), r));
+        let v: Vec<String> = v.iter().map(|(r, n)| format!("{r}:{n}")).collect();
+        if v.is_empty() { "none".to_owned() } else { v.join(",") }
+    }
 }
 
 fn counts(fe: &FrontEnd<'_, '_>) -> Counts {
@@ -434,6 +483,21 @@ fn one(args: &[String]) -> Result<(), String> {
             out.insert("fired", fired.load(Ordering::Relaxed).to_string());
             (r.0, r.1)
         }
+        Row::Outcome => {
+            let report = run_front_end(&u.argv0, &words, opts, |fe| {
+                let start = Instant::now();
+                let o = unit_outcome(fe, OutcomeMap::Identity);
+                let ns = start.elapsed().as_nanos();
+                let mut c = counts(fe);
+                c.outcome = Some(OutcomeCounts { ns, ..OutcomeCounts::of(&o) });
+                c
+            })
+            .map_err(|e| e.to_string())?;
+            let c = report.value.ok_or_else(|| {
+                format!("{}: no parse: {:?}", u.name, report.first_error.map(|e| e.message))
+            })?;
+            (c, report.errors)
+        }
         _ => {
             let r = parse(u, &words, opts, false)?;
             (r.0, r.1)
@@ -455,6 +519,17 @@ fn one(args: &[String]) -> Result<(), String> {
         ("parse_ns", parse_ns.to_string()),
     ] {
         let _ = write!(line, " {k}={v}");
+    }
+    if let Some(o) = &c.outcome {
+        let _ = write!(
+            line,
+            " outcome_ns={} outcome_rows={} outcome_live={} outcome_bytes={} outcome_unknown={}",
+            o.ns,
+            o.rows,
+            o.live,
+            o.bytes,
+            o.reasons()
+        );
     }
     for (k, v) in out {
         let _ = write!(line, " {k}={v}");
@@ -642,15 +717,19 @@ fn digest_with(
     let report = run_front_end(argv0, words, opts, |fe| {
         let (k, e) = tables_text(fe);
         let extra = mode.more.then(|| more_text(fe));
+        let o = OutcomeCounts::of(&unit_outcome(fe, OutcomeMap::Identity));
         let counts = format!(
-            "keys_n={} subst_rows_n={} extents_n={}",
+            "keys_n={} subst_rows_n={} extents_n={} outcome_n={} live_n={} unknown={}",
             fe.ast.written_refs.subst_key_len(),
             fe.ast
                 .written_refs
                 .subst_keys()
                 .map(|(id, _)| fe.ast.written_refs.subst_rows(id).len())
                 .sum::<usize>(),
-            fe.ast.decl_extents.len()
+            fe.ast.decl_extents.len(),
+            o.rows,
+            o.live,
+            o.reasons()
         );
         (k, e, counts, extra)
     })
@@ -881,6 +960,44 @@ fn prepare_child(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+/// `outcome-detail`: in a child process and not measured, what the
+/// `outcome` row leaves out: the time to encode the identity key of every
+/// entity the unit's outcome names, once each. The outcome also encodes
+/// the types it meets and maps the names, so its own share is higher.
+fn outcome_detail(args: &[String]) -> Result<(), String> {
+    let [list, unit, scratch] = args else {
+        return Err(USAGE.to_owned());
+    };
+    let units = read_list(Path::new(list))?;
+    let u = units.iter().find(|u| &u.name == unit).ok_or_else(|| format!("no unit {unit}"))?;
+    let words = u.with(&extra_words(u, Row::Outcome, Path::new(scratch)));
+    let mut opts = Row::Outcome.options();
+    opts.working_directory = Some(u.dir.clone());
+    let report = run_front_end(&u.argv0, &words, opts, |fe| {
+        let start = Instant::now();
+        let o = unit_outcome(fe, OutcomeMap::Identity);
+        let outcome = start.elapsed();
+        let (mut keys, mut bytes) = (0usize, 0usize);
+        let start = Instant::now();
+        for &d in o.entities.keys() {
+            if let Some(k) = decl_identity_key(fe.ast, fe.sm, d, None) {
+                keys += 1;
+                bytes += k.len();
+            }
+        }
+        let time = start.elapsed();
+        format!(
+            "entities={} keys={keys} key_bytes={bytes} key_ns={} outcome_ns={}",
+            o.entities.len(),
+            time.as_nanos(),
+            outcome.as_nanos()
+        )
+    })
+    .map_err(|e| e.to_string())?;
+    println!("OUTCOME {}", report.value.ok_or_else(|| format!("{}: no parse", u.name))?);
+    Ok(())
+}
+
 /// `std-key`: the directory this program's entry looks in for `std` in
 /// the cache of `row` (from `-v`'s remark), printed.
 fn std_key_child(args: &[String]) -> Result<(), String> {
@@ -938,11 +1055,14 @@ struct Sample {
     fields: BTreeMap<String, String>,
 }
 
+/// The timings among the fields a run prints.
+const TIMINGS: [&str; 2] = ["parse_ns", "outcome_ns"];
+
 /// Whether a row's runs recorded different counts: every field a run
-/// printed except `parse_ns`, the one timing among them.
+/// printed except [`TIMINGS`].
 fn counts_differ(runs: &[Sample]) -> bool {
     fn counts(s: &Sample) -> Vec<(&String, &String)> {
-        s.fields.iter().filter(|(k, _)| k.as_str() != "parse_ns").collect()
+        s.fields.iter().filter(|(k, _)| !TIMINGS.contains(&k.as_str())).collect()
     }
     runs.iter().skip(1).any(|s| counts(s) != counts(&runs[0]))
 }
@@ -1200,7 +1320,15 @@ fn prepare(
         exe,
         &["prepare", &list.display().to_string(), &u.name, &scratch.display().to_string()],
     )?;
-    let detail = detail.lines().find(|l| l.starts_with("DETAIL ")).unwrap_or_default().to_owned();
+    let mut detail =
+        detail.lines().find(|l| l.starts_with("DETAIL ")).unwrap_or_default().to_owned();
+    let keys = run_child(
+        exe,
+        &["outcome-detail", &list.display().to_string(), &u.name, &scratch.display().to_string()],
+    )?;
+    if let Some(l) = keys.lines().find(|l| l.starts_with("OUTCOME ")) {
+        let _ = write!(detail, "; {l}");
+    }
     Ok((cli, detail))
 }
 
@@ -1374,6 +1502,7 @@ fn run(args: &[String]) -> Result<(), String> {
             );
         }
     }
+    table.push_str(&outcome_table(&units, &samples));
     let _ = writeln!(table, "\nDetail (the `all` row: input, edited header, the rest):\n");
     for (name, d) in &details {
         let _ = writeln!(table, "- {name}: {d}");
@@ -1385,6 +1514,45 @@ fn run(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+/// The `outcome` rows beside `plain`: what the digest adds, and its counts.
+fn outcome_table(units: &[Unit], samples: &BTreeMap<(String, Row), Vec<Sample>>) -> String {
+    let mut out = String::from(
+        "\n| unit | outcome ms | wall over plain | peak RSS over plain | rows | live rows | \
+         outcome KiB | live rows without a digest |\n|---|---|---|---|---|---|---|---|\n",
+    );
+    let mut any = false;
+    for u in units {
+        let of = |row| samples.get(&(u.name.clone(), row)).filter(|v| !v.is_empty());
+        let Some(v) = of(Row::Outcome) else { continue };
+        any = true;
+        let mid =
+            |v: &[Sample], f: fn(&Sample) -> f64| median(&mut v.iter().map(f).collect::<Vec<_>>());
+        let over = |f: fn(&Sample) -> f64| {
+            of(Row::Plain).map(|p| mid(p, f)).filter(|&p| p > 0.0).map_or_else(
+                || "-".to_owned(),
+                |p| format!("{:+.1}%", (mid(v, f) / p - 1.0) * 100.0),
+            )
+        };
+        let ns = mid(v, |s| s.fields.get("outcome_ns").and_then(|n| n.parse().ok()).unwrap_or(0.0));
+        let get = |k: &str| v[0].fields.get(k).cloned().unwrap_or_else(|| "-".to_owned());
+        let _ = writeln!(
+            out,
+            "| {} | {:.1} | {} | {} | {} | {} | {} | {} |",
+            u.name,
+            ns / 1e6,
+            over(|s| s.wall_ms),
+            over(|s| s.rss_kib),
+            get("outcome_rows"),
+            get("outcome_live"),
+            get("outcome_bytes")
+                .parse::<u64>()
+                .map_or_else(|e| e.to_string(), |b| (b / 1024).to_string()),
+            get("outcome_unknown").replace(',', ", ")
+        );
+    }
+    if any { out } else { String::new() }
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let rest = args.get(1..).unwrap_or_default();
@@ -1393,6 +1561,7 @@ fn main() -> ExitCode {
         Some("one") => one(rest),
         Some("prepare") => prepare_child(rest),
         Some("std-key") => std_key_child(rest),
+        Some("outcome-detail") => outcome_detail(rest),
         Some("digest") => digest(rest),
         Some("digest-file") => digest_file(rest),
         Some("prefix-run") => prefix::run(rest),
@@ -1432,6 +1601,7 @@ mod tests {
         let plain = FrontEndOptions::default();
         let full = Some(PpRecordScope::Full);
         assert_eq!(switches(Row::Plain), (false, false, false, None, false));
+        assert_eq!(switches(Row::Outcome), (false, false, false, None, false));
         assert_eq!(switches(Row::Refs), (true, false, false, None, false));
         assert_eq!(switches(Row::MapPass), (true, true, false, None, false));
         assert_eq!(switches(Row::RefsExtents), (true, false, true, None, false));
@@ -1625,11 +1795,11 @@ mod tests {
                 .collect(),
         };
         let base = "rows=4 spec_rows=2 extents=3 exps=5 incs=6 lookups=7 files=8 bytes=9 \
-                    overlaid=1 fired=8 loaders=8 reloaded=7 errors=0 parse_ns=100";
+                    overlaid=1 fired=8 loaders=8 reloaded=7 errors=0 parse_ns=100 outcome_ns=5 outcome_live=3";
         assert!(!counts_differ(&[run(base), run(&base.replace("parse_ns=100", "parse_ns=200"))]));
         assert!(!counts_differ(&[run(base)]));
         for (k, v) in run(base).fields {
-            if k == "parse_ns" {
+            if TIMINGS.contains(&k.as_str()) {
                 continue;
             }
             let changed = base.replace(&format!("{k}={v}"), &format!("{k}={v}0"));
