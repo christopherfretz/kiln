@@ -1381,10 +1381,46 @@ fn an_unwritten_local_definition_prevents_equality() {
             "int f() { return sizeof(({ enum E : char { x }; x; })); }",
             "int f() { return sizeof(({ enum E : long { x }; x; })); }",
         ),
+        (
+            "bool f() { return noexcept([x=1] { return x; }); }",
+            "bool f() { return noexcept([x=1L] { return x; }); }",
+        ),
+        (
+            "void f() { struct L { int a = sizeof([x=1] { return x; }); }; }",
+            "void f() { struct L { int a = sizeof([x=1L] { return x; }); }; }",
+        ),
     ];
     let missing = RowVerdict::Unknown(UnknownReason::NotCovered(
         kiln_sema::outcome::Uncovered::Fact("unwritten block-scope definition"),
     ));
     all_are(&cases, missing);
     all_are(&cases.map(|(a, b)| (b, a)), missing);
+}
+
+/// Kiln accepts a non-static member without an object in an evaluated
+/// typeid operand today. If that becomes an error, this pair needs a
+/// different form. The walked glvalue has type P, and neither an object
+/// nor a pointer-to-member names the closure.
+#[test]
+fn a_capture_field_reference_writes_its_closure() {
+    let support = concat!("-I", env!("CARGO_MANIFEST_DIR"), "/../../tests/support");
+    let one = |closure: &str| {
+        format!(
+            "#include \"kiln_meta.h\"
+             constexpr auto all = std::meta::access_context::unchecked();
+             namespace std {{ class type_info; }}
+             struct P {{ virtual int g(); }};
+             const void *f(P v) {{
+               auto a = [v] {{}};
+               auto b = [v] {{}};
+               return &typeid([:nonstatic_data_members_of(^^decltype({closure}), all)[0]:]);
+             }}"
+        )
+    };
+    let args = ["-std=c++26", "-freflection", support];
+    let (a, b) = (one("a"), one("b"));
+    assert_eq!(
+        row_verdicts("f", &args, &[(&a, &a), (&a, &b), (&b, &a)]),
+        [RowVerdict::Equal, RowVerdict::Different, RowVerdict::Different]
+    );
 }

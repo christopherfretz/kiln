@@ -16580,8 +16580,10 @@ Measured examples (`f` compared with itself):
 Local item tags are 112 for a closure, 113 for a class, 114 for an
 enumeration, 115 for a field definition, 116 for an already written
 definition and 117 for a reference to a capture field: the closure's key
-and the position of the capture, for a member splice of a closure (the
-body of a lambda names the captured variable). A member function of a
+and the position of the capture. A member splice can name the field
+directly. In `typeid([:m:])` with a capture of polymorphic class type,
+kiln walks the glvalue and its type names the captured class alone.
+The body of a lambda names the captured variable. A member function of a
 local class or closure is a function item, tag 16, as at namespace scope.
 A closure holds
 the capture default and mutability, then captures in member order with
