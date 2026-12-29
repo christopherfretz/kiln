@@ -6,10 +6,12 @@ use kiln_ast::types::TypeView;
 use kiln_ast::{Ast, DeclId, QualType};
 use kiln_source::fx::FxHashMap;
 
-use super::OutcomeMap;
 use super::stream::digest;
+use super::written::WrittenTypes;
+use super::{OutcomeMap, UnknownReason};
 use crate::UnkeyableReason;
 use crate::bmi_ast::{encode_decl_mapped, encode_type_mapped};
+use crate::target::Target;
 
 type Key = Result<u128, UnkeyableReason>;
 
@@ -20,13 +22,26 @@ pub(super) struct Names<'a> {
     map: OutcomeMap<'a>,
     decls: FxHashMap<DeclId, Key>,
     types: FxHashMap<QualType, Key>,
+    written: WrittenTypes<'a>,
     /// The encoder refused the map itself.
     pub(super) rejected: Option<UnkeyableReason>,
 }
 
 impl<'a> Names<'a> {
-    pub(super) fn new(ast: &'a Ast, map: OutcomeMap<'a>) -> Self {
-        Self { ast, map, decls: FxHashMap::default(), types: FxHashMap::default(), rejected: None }
+    pub(super) fn new(ast: &'a Ast, target: &'a Target, map: OutcomeMap<'a>) -> Self {
+        Self {
+            ast,
+            map,
+            decls: FxHashMap::default(),
+            types: FxHashMap::default(),
+            written: WrittenTypes::new(ast, target),
+            rejected: None,
+        }
+    }
+
+    /// What `q` says as written and its canonical type does not.
+    pub(super) fn written_facts(&mut self, q: QualType) -> Result<Option<u128>, UnknownReason> {
+        self.written.facts(q)
     }
 
     /// The key of `d`'s entity.
