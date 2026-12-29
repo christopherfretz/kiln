@@ -1,8 +1,6 @@
 real17-p14 # the move is refused: `InvalidSelection` of the unnamed namespace in `legacy::proj`, which has no path to select it by
 real17-p14b # the move is refused: `InvalidSelection` of the unnamed namespace in `legacy::proj`, which has no path to select it by
 real17-p14e # the move is refused: `InvalidSelection` of the unnamed namespace in `legacy::proj`, which has no path to select it by
-real17-s3 # equal-in-core spelled_text legacy::proj::run()
 real23-p14 # the move is refused: `InvalidSelection` of the unnamed namespace in `legacy::proj`, which has no path to select it by
 real23-p14b # the move is refused: `InvalidSelection` of the unnamed namespace in `legacy::proj`, which has no path to select it by
 real23-p14e # the move is refused: `InvalidSelection` of the unnamed namespace in `legacy::proj`, which has no path to select it by
-real23-s3 # equal-in-core spelled_text legacy::proj::run()
