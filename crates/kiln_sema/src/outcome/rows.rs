@@ -214,7 +214,10 @@ fn unit_items(ast: &Ast) -> RowState {
                     Some(name) => s.text(ast.symbols().as_str(name).as_bytes()),
                     None => return RowState::Unknown(UnknownReason::ErrorNode),
                 }
-                literal(&mut s, ast, StringLitId::new(a));
+                match id(a) {
+                    Ok(target) => literal(&mut s, ast, target),
+                    Err(r) => return RowState::Unknown(r),
+                }
             }
         }
     }
@@ -225,8 +228,8 @@ fn unit_items(ast: &Ast) -> RowState {
     RowState::Digest(core_only(&s))
 }
 
-fn literal(s: &mut Stream, ast: &Ast, id: StringLitId) {
-    let (encoding, bytes) = ast.strings.get(id);
+fn literal(s: &mut Stream, ast: &Ast, text: StringLitId) {
+    let (encoding, bytes) = ast.strings.get(text);
     s.byte(encoding as u8);
     s.text(bytes);
 }
