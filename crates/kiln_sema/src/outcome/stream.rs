@@ -247,6 +247,10 @@ pub(super) struct Walker<'a, 'n> {
     pub(super) owner: DeclId,
     /// The entities the row makes live, by first declaration.
     pub(super) refs: Vec<DeclId>,
+    /// The definitions inside functions and initializers that the row's
+    /// stream holds, also through the digest of a shared default argument or
+    /// default member initializer.
+    pub(super) defined: Vec<DeclId>,
     pub(super) uses: Uses,
     /// How many discarded statements are open.
     pub(super) discarded: u32,
@@ -266,6 +270,7 @@ impl<'a, 'n> Walker<'a, 'n> {
             locals: Locals::for_row(ast, owner),
             owner,
             refs: Vec::new(),
+            defined: Vec::new(),
             uses: Uses::default(),
             discarded: 0,
             reached_types: FxHashSet::default(),

@@ -1,0 +1,6 @@
+# The program runs the two members in another order.
+identity
+unit equal-in-core
+init-order different
+equal f()
+equal g()

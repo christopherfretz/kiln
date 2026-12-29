@@ -1,0 +1,1 @@
+void f() { if (false) { struct L { __attribute__((used)) static int k() { return 2; } }; } }

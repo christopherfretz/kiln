@@ -247,10 +247,14 @@ substitution left: it has no code), and
 every class row whose vtable the unit must emit (`Emit::vtable`). Also every
 variable that `alias` defines, which code generation emits whatever its
 linkage, and a function without a body that emission answers so for (a
-`cpu_dispatch` declaration), as a declared row. And the row that holds a
-function written inside it, such as a `used` member of a local class, for
-which emission answers so (interim, until WP-6918's scan of all forced
-entities). References are:
+`cpu_dispatch` declaration), as a declared row. And the row that `holder`
+gives for every block-scope entity that the unit emits, or whose symbol name
+it takes, before anything uses it: the emission query's answer for the
+function, or code generation's own early-emission filter for its class
+(`kiln_abi::emission::early_local_class`, the one function that both sides
+call). A block-scope entity is covered by a row only if that row's stream
+recorded its definition; which row was expected to write it is never
+evidence (6.4). References are:
 
 - from a function, variable or member-initializer row: every entity and
   every class or enumeration type its stream names, outside unevaluated
@@ -262,6 +266,9 @@ entities). References are:
   virtual member function, its selected destructor and that destructor's
   deallocation function. Not its other member functions: what calls one
   names it.
+- from every row whose key or stream names a closure, local class or local
+  enumeration that the stream does not define: the rows whose streams define
+  it. Here a name in a discarded statement counts as well.
 - from a declared row: every class and enumeration in its type, for a
   function its return type and its parameter types. A call passes and
   returns objects of them.
@@ -774,6 +781,10 @@ Whether the evaluator's memo state can change a folding result between two
 runs over equal trees was **not read**. The design assumes it cannot (a
 constant evaluation is deterministic in its inputs).
 
+A closure or local class in a default argument is defined by the rows that
+use the argument. With no live use it is defined by no row; if something of it
+is emitted, the unit is unknown.
+
 The references of 1.4 are meant to lead to every entity that code generation
 declares, defines or lays out. The table is where they come from, and no
 proof of that: the differential test over the corpus (5.5) checks it.
@@ -840,6 +851,15 @@ without errors:
 4. for *swap*, *literal* and *wrap* pairs whose IR differs, the verdict is
    not equal. This is assertion 1 read the other way; it is counted
    separately so that the run shows how many pairs really tested it.
+5. every function and variable that code generation created and that is
+   written inside another definition has its closure or local class among the
+   recorded definitions of a live row with a digest, or the unit verdict is
+   unknown;
+6. for every equal row whose references are all equal, every closure and
+   local type its keys mention is defined by that row or by one of its
+   references.
+
+Assertions 5 and 6 are not in the test yet (section 11).
 
 A pair with a parse error on either side is skipped and counted.
 
@@ -908,20 +928,12 @@ of it). A reference from another row is then (the owner's key, the ordinal
 of the type inside the owner, the member's name and signature). The ordinal
 is taken from a walk of the owner's body that only counts type declarations,
 cached per owner. If the owner's body changed so that the ordinals shift, the
-owner's row differs, and rows that refer into it may differ spuriously.
-An ordinal identifies a type. Comparing its definition requires a stream
-that wrote that definition. The lexical owner alone gives no such evidence.
-
-For a type numbered in a parameter's default argument, a row of any kind
-that names the type in its key or stream is
-`NotCovered(unwritten default-argument type)` unless its own stream or the
-shared stream of a default it uses writes the definition. A function whose default
-contains a local class, an enumeration or a closure with an attribute on
-its call operator is `NotCovered(unwritten default-argument definition)`.
-A plain closure alone does not trigger this second check. When the
-function has no row, it gets a live unkeyed diagnostic row. A member
-marked for emission inside an unnumbered closure, for example in a
-type alias, gives `NotCovered(emitted member outside a numbered scope)`.
+owner's row differs, and rows that refer into it may differ spuriously; no
+row can be falsely equal. An ordinal names a type only together with a stream
+that wrote its definition. That stream is recorded, not assumed: a row that
+names a block-scope type refers to a row whose stream wrote the definition,
+and is unknown when no row did. The stream is the owner's for a body or an
+initializer, and a user's for a default argument.
 
 The owner is the lexical one (`Ast::closure_owner`), up to the first entity
 with a key: a function, a variable (a lambda in a namespace-scope
@@ -929,7 +941,9 @@ initializer), a field (a lambda in a default member initializer), or a
 function and a parameter slot (a lambda in a default argument, which the key
 encoder already keys that way). This covers lambdas in header code: in an
 inline function, in a template instantiation (each instantiated body has its
-own closure, inside its own row), in a class body.
+own closure, inside its own row), in a class body. An owner with no key (a
+namespace, a class, an alias, a template parameter, a signature) gives no key;
+a row that names such a type is unknown.
 
 ### 6.5 Anonymous entities
 
@@ -1017,6 +1031,10 @@ for this closed list of kinds:
 
 A reference inside such an operand is no reference for the live set. The
 declaration that an `alignof` names is one: its alignment is the value.
+
+A class in an unevaluated operand can still have a member that is emitted
+when unused. Then the row that holds the operand is a root, and it is unknown
+unless it wrote the class.
 
 A `static_assert` stores no result (`StaticAssertData`,
 `crates/kiln_ast/src/decl.rs`) and has no row: when it fails the unit has an
@@ -1536,6 +1554,11 @@ Open measurements, each with what it decides:
 5. The size of the live set against the set of all defined entities on the
    same units: says how much 1.4 saves and how often a non-live row is
    one-sided.
+6. Whether code generation emits something for a block-scope entity only
+   while it emits an entity whose live row defines or names it, or because the
+   entity is emitted unused (1.4). This was read in code generation and is not
+   proved. Assertions 5 and 6 of 5.5 measure it: 'inside a live row' is tested
+   against the recorded definitions, never against `holder`.
 
 ## 12. Order of work
 
