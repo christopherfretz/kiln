@@ -34,6 +34,9 @@ struct Shared {
     digest: Digest,
     /// The functions and variables its stream names.
     refs: Box<[DeclId]>,
+    /// The types of default arguments that it names and does not define:
+    /// every row that uses it names them.
+    undefined: Box<[DeclId]>,
 }
 
 /// The default arguments and default member initializers a walk is inside
@@ -61,6 +64,8 @@ struct Outer {
     /// tree are all of its own, whichever use is met first.
     discarded: u32,
     reached_types: FxHashSet<(QualType, bool)>,
+    /// The types of default arguments that the walk had named.
+    named_defaults: FxHashSet<DeclId>,
 }
 
 impl Walker<'_, '_> {
@@ -498,8 +503,9 @@ impl Walker<'_, '_> {
         let located = outer.or_else(|| x.source_loc_values(e).map(|_| e));
         if !rebuilt
             && located.is_none()
-            && let Some(Shared { digest, refs }) = self.names.defaults.0.get(&tree)
+            && let Some(Shared { digest, refs, undefined }) = self.names.defaults.0.get(&tree)
         {
+            self.names.named_defaults.extend(undefined);
             if !self.is_discarded() {
                 self.refs.extend(refs);
             }
@@ -522,7 +528,16 @@ impl Walker<'_, '_> {
             let reached_types = std::mem::take(&mut self.reached_types);
             let refs = self.refs.len();
             let masks = std::mem::take(&mut self.masks);
-            self.uses.outer.push(Outer { out, masks, locals, refs, discarded, reached_types });
+            let named_defaults = std::mem::take(&mut self.names.named_defaults);
+            self.uses.outer.push(Outer {
+                out,
+                masks,
+                locals,
+                refs,
+                discarded,
+                reached_types,
+                named_defaults,
+            });
             self.defer(&[Work::Expr(tree), Work::EndShared]);
         }
         self.number_scope(scope);
@@ -542,13 +557,16 @@ impl Walker<'_, '_> {
             unreachable!("invariant: `default_use` pushes both before it defers the end")
         };
         self.check_numbered()?;
-        let Outer { out, masks, locals, refs, discarded, reached_types } = o;
+        let undefined = self.undefined_defaults();
+        let Outer { out, masks, locals, refs, discarded, reached_types, named_defaults } = o;
         let digest = self.digest();
         self.out = out;
         self.masks = masks;
         self.locals = locals;
         self.discarded = discarded;
         self.reached_types = reached_types;
+        self.names.named_defaults = named_defaults;
+        self.names.named_defaults.extend(&undefined);
         let mut named = self.refs.split_off(refs);
         named.sort_unstable_by_key(|d| d.index());
         named.dedup();
@@ -556,7 +574,7 @@ impl Walker<'_, '_> {
             self.refs.extend(&named);
         }
         self.embed(digest);
-        self.names.defaults.0.insert(tree, Shared { digest, refs: named.into() });
+        self.names.defaults.0.insert(tree, Shared { digest, refs: named.into(), undefined });
         Ok(())
     }
 
