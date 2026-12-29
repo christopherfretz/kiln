@@ -384,7 +384,7 @@ impl Members<'_> {
 
     /// The declarations that `text` names from inside the namespace
     /// `from`: also specializations when it has arguments.
-    fn named(&self, from: &str, text: &str) -> Vec<DeclId> {
+    fn matching(&self, from: &str, text: &str) -> Vec<DeclId> {
         let found: Vec<DeclId> = self
             .firsts()
             .filter(|&d| {
@@ -402,7 +402,40 @@ impl Members<'_> {
             })
             .collect();
         assert!(!found.is_empty(), "{text} in {from}");
-        self.entries(found)
+        found
+    }
+
+    fn named(&self, from: &str, text: &str) -> Vec<DeclId> {
+        self.entries(self.matching(from, text))
+    }
+
+    // A bound entry is ignored by the API. The inverse pair would try
+    // to find its name in the other namespace even though it never moved.
+    fn missing_owner(&self, from: &str, names: &[String], picked: &[DeclId]) -> Option<String> {
+        for name in names {
+            for d in self.matching(from, name) {
+                if DeclIdentityMove::selection_entry(self.ast, d).unwrap().is_some() {
+                    continue;
+                }
+                let mut parent = d;
+                loop {
+                    let Some(owners) = DeclIdentityMove::owners_of(self.ast, parent) else {
+                        return Some(name.clone());
+                    };
+                    parent = owners[0];
+                    if DeclIdentityMove::selection_entry(self.ast, parent)
+                        .unwrap()
+                        .is_some_and(|entry| picked.contains(&entry))
+                    {
+                        break;
+                    }
+                    if parent == self.ast.tu {
+                        return Some(name.clone());
+                    }
+                }
+            }
+        }
+        None
     }
 
     /// Select a namespace intact, including its unnamed members. Only a
@@ -482,7 +515,13 @@ impl Members<'_> {
     }
 }
 
-fn outcome_of(fe: &FrontEnd<'_, '_>, map: &Map) -> Result<UnitOutcome, DeclIdentityMoveError> {
+#[derive(Debug)]
+enum MoveIssue {
+    Refused(DeclIdentityMoveError),
+    MissingOwner(String),
+}
+
+fn outcome_of(fe: &FrontEnd<'_, '_>, map: &Map) -> Result<UnitOutcome, MoveIssue> {
     let path = |s: &'static str| -> Vec<&'static str> { s.split("::").collect() };
     // The paths live as long as the test.
     let leak = |s: &str| -> &'static str { Box::leak(s.to_owned().into_boxed_str()) };
@@ -496,10 +535,15 @@ fn outcome_of(fe: &FrontEnd<'_, '_>, map: &Map) -> Result<UnitOutcome, DeclIdent
         Map::Move { from, to, names, stay, there } => {
             let members = Members { ast: fe.ast, names: AstNames::for_keys(fe.ast, fe.sm) };
             let (picked, stays, retained) = members.moved(from, to, names.as_deref(), stay, there);
+            if let Some(names) = names
+                && let Some(name) = members.missing_owner(from, names, &picked)
+            {
+                return Err(MoveIssue::MissingOwner(name));
+            }
             let (from, to) = (path(leak(from)), path(leak(to)));
             let rename = NamespaceRename { from: &from, to: &to };
-            let m =
-                DeclIdentityMove::with_stays(fe.ast, fe.sm, rename, &picked, &stays, &retained)?;
+            let m = DeclIdentityMove::with_stays(fe.ast, fe.sm, rename, &picked, &stays, &retained)
+                .map_err(MoveIssue::Refused)?;
             unit_outcome(fe, OutcomeMap::Move(&m))
         }
     })
@@ -571,7 +615,7 @@ fn side(input: &Input, map: &Map) -> Result<Side, Lacks> {
     Ok(try_side(input, map)?.unwrap_or_else(|e| panic!("the move is refused: {e:?}")))
 }
 
-fn try_side(input: &Input, map: &Map) -> Result<Result<Side, DeclIdentityMoveError>, Lacks> {
+fn try_side(input: &Input, map: &Map) -> Result<Result<Side, MoveIssue>, Lacks> {
     // A closure's name holds its file's path.
     let main = Path::new(input.line.last().unwrap());
     let dir = format!("{}/", main.parent().unwrap().display());
@@ -717,9 +761,16 @@ fn check(
 /// one can carry another.
 fn pair(dir: &Path, e: &Expect) -> Result<String, Lacks> {
     let (p, q) = inputs(dir, e);
+    let before = match try_side(&p, &e.map)? {
+        Err(MoveIssue::MissingOwner(name)) => {
+            return Ok(format!("member list names {name} without its owner\n"));
+        }
+        Err(MoveIssue::Refused(error)) => Err(error),
+        Ok(before) => Ok(before),
+    };
     if let Some(reason) = e.unit.strip_prefix("refused ") {
         assert!(e.lines.is_empty(), "a refused move has no rows");
-        let error = try_side(&p, &e.map)?.expect_err("expected a refused move");
+        let error = before.expect_err("expected a refused move");
         eprintln!("{}: {error:?}", dir.display());
         let printed = format!("{error:?}");
         let variant = printed.split(['(', ' ', '{']).next().unwrap();
@@ -727,7 +778,8 @@ fn pair(dir: &Path, e: &Expect) -> Result<String, Lacks> {
         side(&q, &Map::Identity)?;
         return Ok(String::new());
     }
-    let (before, after) = (side(&p, &e.map)?, side(&q, &Map::Identity)?);
+    let before = before.unwrap_or_else(|e| panic!("the move is refused: {e:?}"));
+    let after = side(&q, &Map::Identity)?;
     let forward = compare(&before.outcome, &after.outcome);
     let found = rows(&forward, &before, &after, false);
     let mut wrong = check(e, forward.unit, &found, &foreign(&before));
@@ -1602,4 +1654,27 @@ fn alias_guides_in_a_namespace_move() {
         side(&input, &e.map).unwrap().outcome
     };
     assert_eq!(select(": Al, g"), select(""));
+}
+
+#[test]
+fn a_member_list_names_a_bound_follower_without_its_owner() {
+    let dir = scratch::scratch("outcome-member-owner");
+    let text = "namespace acme { inline int seen(){return 0;} }
+        namespace legacy { template<class T> struct W { W(T){} friend int g(W){return 1;} };
+        W(int)->W<long>; inline int f(){return 1;} }
+        int use(){ legacy::W w(1); return g(w)+legacy::f(); }";
+    let after = text
+        .replace("inline int f()", "} namespace acme { inline int f()")
+        .replace("legacy::f()", "acme::f()");
+    write_pair(&dir, &[("before.cpp", text), ("after.cpp", &after)]);
+    for name in ["g", "<deduction guide for W>"] {
+        let e = parse_expect(&format!("move legacy -> acme: f, {name}\nunit equal\n"));
+        assert_eq!(
+            pair(&dir, &e).unwrap(),
+            format!("member list names {name} without its owner\n")
+        );
+        let with_owner = parse_expect(&format!("move legacy -> acme: W, {name}\nunit equal\n"));
+        let (input, _) = inputs(&dir, &with_owner);
+        try_side(&input, &with_owner.map).unwrap().unwrap();
+    }
 }

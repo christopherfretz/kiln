@@ -19040,11 +19040,15 @@ union, its object and all its members ([class.union.anon]). For example,
 listing `b` in `auto [a,b] = source;` also checks the destination of `a`.
 
 A deduction guide follows the template it names ([temp.deduct.guide]).
-A friend defined in a class that is templated (a pattern, a partial
-specialization, an instantiation, or a member class of one) follows
-that class ([temp.friend]).
-An entry for either is accepted and has no effect. A friend defined in
-a non-templated class follows its class unless listed separately. A body,
+A friend function or function template defined by a class has no
+independent placement when its definition lies inside a declaration
+with template parameters, at any depth ([temp.pre], [temp.friend]).
+A class template, a partial specialization and a member template have
+parameters. An explicit specialization's `template<>` has none.
+Every friend declaration produced by instantiating a class also follows
+the class. A list entry for such a friend or a guide is accepted and
+has no effect. Otherwise a defined friend follows its class unless
+listed separately. A body,
 `= default` and `= delete` each define a function ([dcl.fct.def.general]).
 Selecting `S` alone in
 `struct S { int x; friend bool operator==(const S&, const S&) = default; friend int del(S) = delete; };`
@@ -19054,6 +19058,13 @@ A full explicit specialization has its own definition ([temp.expl.spec]).
 For `template<> struct W<int> { friend int g(W) { return 1; } };`
 in `legacy`, moving just `g` gives the key of `acme::g(legacy::W<int>)`.
 Moving the namespace with a stay for `g` gives `legacy::g(acme::W<int>)`.
+The same holds for a friend defined in `template<> struct W<int>::In`
+at namespace scope. In contrast, in
+`template<class T> struct C { template<class U> struct M {}; template<> struct M<int> { friend int g(M) { return 1; } }; };`
+listing `g` alone leaves every key unchanged. Its definition lies inside
+`C`. In `template<class T> struct W { friend int g(W) { return 1; } }; template struct W<int>;`
+listing the generated `g(W<int>)` alone also leaves every key unchanged.
+
 `DeclIdentityMove::selection_entry` gives the shared entry of a declaration
 and its parts, or no entry for a guide or a friend bound to its class.
 
@@ -19079,6 +19090,14 @@ It keeps its placement, including its nested declarations and its own
 specializations. For example, moving `old::pkg` can leave
 `old::pkg::detail::Keep` and its members behind. An unnamed namespace
 inside `pkg` follows the move, even though it has no selectable path.
+A declaration in an unnamed namespace has no namespace path to check
+at the destination. In
+`namespace legacy { namespace { struct X { friend int g(X) { return 1; } }; } }`
+moving `legacy` to `acme` gives every declaration the key found in the
+edited parse. The friend has no key on either side. The same holds
+with a block `extern` and a lambda in the body, a deleted friend, a
+defaulted comparison used or unused, a friend template, a called
+friend of a class template and a friend in a nested class.
 Likewise, retaining `f(char)` leaves `f(int)` and `f(unsigned char)`
 moving. This changes placement only, not which declarations admit keys.
 

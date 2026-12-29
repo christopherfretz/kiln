@@ -66,9 +66,9 @@ pub enum DeclIdentityMoveError {
 /// selections. Selecting an entity moves all its redeclarations,
 /// nested declarations and specializations. A structured binding or an
 /// injected member of an anonymous union selects its whole declaration.
-/// Guides and friends defined in templated classes have no placement of
-/// their own. A friend defined in a plain class follows it unless listed
-/// separately. A listed retained specialization
+/// Guides and friends defined inside a template or produced by instantiation
+/// have no placement of their own. Other defined friends follow their class
+/// unless listed separately. A listed retained specialization
 /// and its members keep their original placement. Independently named
 /// entities in signatures and template arguments use their own placement.
 pub struct DeclIdentityMove<'a> {
@@ -450,11 +450,7 @@ impl<'a> DeclIdentityMove<'a> {
                 continue;
             }
             // No named destination path passes through an unnamed namespace.
-            // Keep the existing refusal for a friend defined there.
             if ast.in_anonymous_namespace(d) {
-                if defined_friend_owner(ast, d).is_some() {
-                    return Err(DeclIdentityMoveError::Unkeyable(d));
-                }
                 continue;
             }
             incoming.push(d);
@@ -904,35 +900,41 @@ fn defined_friend_owner(ast: &Ast, d: DeclId) -> Option<(DeclId, Tie)> {
     };
     let mut class = owner;
     for _ in 0..MAX_DEPTH {
-        // The member specialization kind lives on the first declaration,
-        // even when the friend is written in a later definition.
-        class = ast.first(class);
-        // [temp.expl.spec] A full specialization has its own definition,
-        // even when its semantic parent is an instantiated class.
-        let kind = ast
-            .spec_info(class)
-            .map(|(_, s)| s.kind)
-            .or_else(|| ast.member_spec_info(class).map(|(_, s)| s.kind));
-        if kind == Some(SpecKind::ExplicitSpecialization) {
+        if ast.decls.get(class).kind().payload() != PayloadClass::Record {
             break;
         }
-        if ast.described_template(class).is_some()
-            || ast.partial_spec_info(class).is_some()
-            || matches!(
-                kind,
-                Some(
-                    SpecKind::ImplicitInstantiation
-                        | SpecKind::ExplicitInstantiationDeclaration
-                        | SpecKind::ExplicitInstantiationDefinition
-                )
-            )
-        {
+        let first = ast.first(class);
+        let def = ast.definition(class).unwrap_or(class);
+        // [temp.pre] A template or a partial specialization binds the
+        // friend wherever the template itself was defined.
+        if ast.described_template(first).is_some() || ast.partial_spec_info(first).is_some() {
             return Some((owner, Tie::Bound));
         }
-        let Some(parent) = ast.semantic_parent(class) else { break };
-        if is_ns(ast.decls.get(parent).kind()) {
-            break;
-        }
+        let kind = ast
+            .spec_info(first)
+            .map(|(_, s)| s.kind)
+            .or_else(|| ast.member_spec_info(first).map(|(_, s)| s.kind));
+        let next = match kind {
+            // A member of a template can be defined out of line.
+            None => ast.semantic_parent(def),
+            // [temp.expl.spec] An explicit specialization can itself
+            // be written inside a template. Follow its definition.
+            Some(SpecKind::ExplicitSpecialization) => ast.decls.lexical_ctx(def),
+            Some(
+                SpecKind::Undeclared
+                | SpecKind::ImplicitInstantiation
+                | SpecKind::ExplicitInstantiationDeclaration
+                | SpecKind::ExplicitInstantiationDefinition,
+            ) => {
+                // A member first produced by instantiation can still
+                // have a written definition at namespace scope.
+                if ast.has_written_out_of_class_member_def(first) {
+                    break;
+                }
+                return Some((owner, Tie::Bound));
+            }
+        };
+        let Some(parent) = next else { break };
         class = parent;
     }
     Some((owner, Tie::Carried))

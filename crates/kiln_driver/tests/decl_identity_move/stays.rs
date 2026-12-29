@@ -911,6 +911,20 @@ fn unnamed_namespace_members_have_no_destination_competitors() {
     let dir = scratch("move-unnamed-followers");
     let unnamed = |item: &str| format!("namespace legacy {{ namespace {{ {item} }} }}");
     for item in [
+        unnamed("struct X { friend int g(X) { return 1; } };"),
+        unnamed(
+            "struct X { friend int g(X) { extern int counter; return [] { return counter; }(); } };",
+        ),
+        unnamed("struct X { friend int g(X) = delete; };"),
+        unnamed("struct X { friend bool operator==(const X&, const X&) = default; };"),
+        unnamed(
+            "struct X { friend bool operator==(const X&, const X&) = default; }; bool use(X x) { return x == x; }",
+        ),
+        unnamed("struct X { template<class U> friend int g(X, U) { return 1; } };"),
+        unnamed(
+            "template<class T> struct X { friend int g(X) { return 1; } }; int use() { return g(X<int>{}); }",
+        ),
+        unnamed("struct X { struct Y { friend int g(Y) { return 1; } }; };"),
         unnamed("template<class T> struct V { V(T) {} }; int u() { V v(1); return 0; }"),
         unnamed(
             "template<class T> struct V { V(T) {} }; V(int) -> V<long>; int u() { V v(1); return 0; }",
@@ -929,25 +943,27 @@ fn unnamed_namespace_members_have_no_destination_competitors() {
     ] {
         let before = format!("{item} namespace legacy {{ inline int f() {{return 1;}} }}");
         let after = before.replace("legacy", "acme");
-        let keys = |text: &str, project: bool| {
-            parse(&dir.join("test.cpp"), text, 22, |fe| {
-                let ast = fe.ast;
-                let plan = project.then(|| {
-                    let ns = lookup(ast, ast.tu, "legacy");
-                    let plan = DeclIdentityMove::new(ast, fe.sm, RENAME, &[ns], &[]).unwrap();
-                    let f = lookup(ast, ns, "f");
-                    assert_ne!(plan.declaration_key(f).unwrap(), plain(fe, f));
-                    plan
-                });
-                ast.decls
-                    .ids()
-                    .map(|d| match &plan {
-                        Some(plan) => plan.declaration_key(d).ok(),
-                        None => decl_identity_key(ast, fe.sm, d, None),
-                    })
-                    .collect::<Vec<_>>()
-            })
-        };
-        assert_eq!(keys(&before, true), keys(&after, false), "{item}");
+        for compat in [22, 19] {
+            let keys = |text: &str, project: bool| {
+                parse(&dir.join("test.cpp"), text, compat, |fe| {
+                    let ast = fe.ast;
+                    let plan = project.then(|| {
+                        let ns = lookup(ast, ast.tu, "legacy");
+                        let plan = DeclIdentityMove::new(ast, fe.sm, RENAME, &[ns], &[]).unwrap();
+                        let f = lookup(ast, ns, "f");
+                        assert_ne!(plan.declaration_key(f).unwrap(), plain(fe, f));
+                        plan
+                    });
+                    ast.decls
+                        .ids()
+                        .map(|d| match &plan {
+                            Some(plan) => plan.declaration_key(d).ok(),
+                            None => decl_identity_key(ast, fe.sm, d, None),
+                        })
+                        .collect::<Vec<_>>()
+                })
+            };
+            assert_eq!(keys(&before, true), keys(&after, false), "{item}");
+        }
     }
 }
