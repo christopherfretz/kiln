@@ -2163,7 +2163,7 @@ fn a_block_scope_entity_without_an_ordinal_is_unknown() {
         ),
         (
             "int f() { struct C { union { int a; int b; }; }; C c; c.a = 1; return c.a; }",
-            "unknown Unkeyable(UnnamedClass)",
+            "unknown Unkeyable(Unsupported)",
         ),
         ("bool f() { return requires { [] { return 1; }(); }; }", "equal"),
         (
@@ -2295,4 +2295,99 @@ fn a_capture_field_reference_writes_its_closure() {
         row_verdicts("f", &args, &[(&a, &a), (&a, &b), (&b, &a)]),
         [RowVerdict::Equal, RowVerdict::Different, RowVerdict::Different]
     );
+}
+
+/// The key identifies the union by its place in Box. A change in the
+/// definition belongs to the class row, not to a use of the first field.
+#[test]
+fn a_function_can_name_an_unnamed_member_type() {
+    let a = "struct Box { union { int a; long b; } u; }; int f(Box& x) { return x.u.a; }";
+    let b = a.replace("long b", "int b");
+    all_are(&[(a, a), (a, &b), (&b, a)], RowVerdict::Equal);
+}
+
+#[test]
+fn unnamed_member_types_follow_the_enclosing_class() {
+    let nested =
+        "struct Box { union Child { struct { const char *ptr; unsigned long length; } data; } u; };
+                  unsigned long f(Box& x) { return x.u.data.length; }";
+    let aligned = "struct Box { struct __attribute__((aligned)) {} pad; };
+                   void f(Box& x) { (void)x.pad; }";
+    let enumeration = "struct Box { enum { N = 4 }; }; int f() { return Box::N; }";
+    let local = "int f() { struct C { union { int a; long b; } u; }; C x; return x.u.a; }";
+    let template = "template<class T> struct C { union { T a; long b; } u; };
+                    int f(C<int>& x) { return x.u.a; }";
+    let linkage = "typedef struct { int a; } X; int f(X &x) { return x.a; }";
+    all_are(
+        &[nested, aligned, enumeration, local, template, linkage].map(|s| (s, s)),
+        RowVerdict::Equal,
+    );
+
+    // The field and the selected union member keep their names. Only
+    // the union's ordinal in the containing class changes.
+    let one =
+        "struct Box { union { int a; } u; union { int a; } v; }; int f(Box& x) { return x.u.a; }";
+    let two =
+        "struct Box { union { int a; } v; union { int a; } u; }; int f(Box& x) { return x.u.a; }";
+    all_are(&[(one, two), (two, one)], RowVerdict::Different);
+}
+
+#[test]
+fn an_unnamed_member_type_moves_with_its_class() {
+    let before = "namespace old { struct A { union { int a; long b; } u; }; }
+                  int f(old::A& x) { return x.u.a; }";
+    let after = before.replace("old", "app");
+    let wrong = inline_pair(
+        before,
+        &after,
+        "move old -> app: A
+         unit equal
+         equal old::A
+         equal old::A::(unnamed union at before.cpp:1:28)
+         equal f",
+    );
+    assert!(wrong.is_empty(), "{wrong}");
+}
+
+#[test]
+fn a_namespace_variable_does_not_name_its_type_for_linkage() {
+    for text in [
+        "struct { int a; } obj; int f() { return obj.a; }",
+        "static union { int a; long b; } u; int f() { return u.a; }",
+    ] {
+        assert_eq!(
+            verdict_text(verdicts(&[(text, text)])[0]),
+            "unknown RefersToUnkeyable(UnnamedClass)"
+        );
+    }
+}
+
+/// A condition on the declaration names its own parameter, even though
+/// the body declares another name for that position.
+#[test]
+fn a_parameter_in_an_earlier_attribute_is_local_to_the_row() {
+    let text = r#"
+        int f(int x) __attribute__((diagnose_if(x > 0, "positive", "warning")));
+        int f(int y) { return y; }
+    "#;
+    all_are(&[(text, text)], RowVerdict::Equal);
+}
+
+/// A constructor specialization can name its array parameter in an
+/// attribute before its initializer list.
+#[test]
+fn an_instantiated_constructor_attribute_names_its_parameter() {
+    let text = r#"
+        struct Base { constexpr Base(const char *, unsigned long) {} };
+        struct L : Base {
+            template<unsigned long N> constexpr L(const char (&s)[N])
+                __attribute__((enable_if(__builtin_strlen(s) == N - 1, "length")))
+                : Base(s, N - 1) {}
+        };
+        L value("abcdefgh");
+    "#;
+    for std in ["-std=gnu++17", "-std=gnu++23"] {
+        let row = row_verdicts("L::L<9>", &[std], &[(text, text)]);
+        assert_eq!(row, [RowVerdict::Equal]);
+    }
 }

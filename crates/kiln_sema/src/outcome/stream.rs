@@ -257,7 +257,7 @@ impl<'a, 'n> Walker<'a, 'n> {
             names,
             out: Stream::new(),
             masks: Masks::default(),
-            locals: Locals::default(),
+            locals: Locals::for_row(ast, owner),
             owner,
             refs: Vec::new(),
             uses: Uses::default(),

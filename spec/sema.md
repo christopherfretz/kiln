@@ -16428,7 +16428,7 @@ list with its length:
 | 2 | statement | kind, operands |
 | 3 | type | the key of the canonical type; 0, or 1 and the digest of what only the type as written holds |
 | 4 | function or variable outside the row | its key |
-| 5 | local variable, parameter or structured binding | its index by first appearance in the row |
+| 5 | local variable, parameter or structured binding | its index in the row, with the function’s own parameters first in parameter order |
 | 6 | label | its index by first appearance, then its attributes at the first |
 | 7 | field | its key (class and name) |
 | 8 | enumerator | its key, its value |
@@ -16461,6 +16461,12 @@ list with its length:
 | 129 | an alias of `#pragma weak`, in `unit` | its name, its target |
 | 130 | a library of `#pragma comment(lib)`, in `unit` | its string |
 
+- A function row reserves the indices of its parameters before writing
+  attributes. A parameter in an earlier declaration of that function
+  uses the same index as the parameter at that position in the definition.
+  This applies wherever the row writes a reference, including in the
+  condition of `enable_if` or `diagnose_if`. Other locals take the next
+  index in order of first appearance.
 - Header words are written by their role in `kiln_ast::roles`: an operand is
   walked, an entity or type is its key, a string its bytes, a location is
   skipped. The radix of an integer literal is spelling and is not written.
@@ -16870,7 +16876,7 @@ Measured examples (`f` compared with itself):
 | `if (struct T *q = 0) return 1; return 0;` | `RefersToUnkeyable(Local)` |
 | a class with a member function in the body of a `template for`, and a call of it | `RefersToUnkeyable(Local)` |
 | a local class with the member `friend struct D;` | `Unkeyable(Local)` |
-| a local class with an anonymous union member | `Unkeyable(UnnamedClass)` |
+| a local class with an anonymous union member (the injected `IndirectField`) | `Unkeyable(Unsupported)` |
 | `return sizeof([] { return 1; });` | `NotCovered(unwritten block-scope definition)` |
 | `return requires { [] { return 1; }(); };` | equal |
 | a lambda-expression or an enumeration in the body of a `template for` | equal |
