@@ -47,6 +47,10 @@
 //! have to merge namespaces. Compare those sides in the forward map's
 //! common key space in both orders.
 //!
+//! Of a pair whose unit is equal the LLVM IR is compared too, item by item
+//! at `-O0`, under the map: only the two paths that it names are compared as
+//! one, and two symbols of one side must not get one name by that.
+//!
 //! A row that no line names must be equal, or live on neither side and not
 //! compared; an `equal` line says that there is such a live row. In a pair
 //! of directories a row of an entity written outside them, in a system
@@ -54,6 +58,8 @@
 //! has only the one after it.
 #![forbid(unsafe_code)]
 
+#[path = "../../../xtask/outcome-diff/src/ir.rs"]
+mod ir;
 mod scratch;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -61,6 +67,7 @@ use std::fmt::Write as _;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::{Arc, Mutex};
 
 use kiln_abi::vtable::{VTableError, vtable_layout};
 use kiln_ast::decl::DeclKind;
@@ -71,7 +78,8 @@ use kiln_driver::outcome::{
     Comparison, Components, EditSide, OutcomeMap, RowKind, RowState, RowVerdict, UnitOutcome,
     UnitVerdict, UnknownReason, compare, unit_outcome,
 };
-use kiln_driver::{DeclIdentityMove, DeclIdentityMoveError, NamespaceRename};
+use kiln_driver::templ_opts::stack_size_of;
+use kiln_driver::{DeclIdentityMove, DeclIdentityMoveError, Io, NamespaceRename, SharedWriter};
 use kiln_sema::outcome::{OutcomeConfig, RowReferences, row_references};
 use kiln_sema::target::target_of;
 
@@ -799,6 +807,117 @@ fn itself(dir: &Path, e: &Expect) -> Result<String, Lacks> {
     Ok(wrong)
 }
 
+#[derive(Clone, Default)]
+struct Captured(Arc<Mutex<Vec<u8>>>);
+
+impl std::io::Write for Captured {
+    fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(b);
+        Ok(b.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// The LLVM IR of a side at `-O0`, before any pass, without debug
+/// information. The name of the side is not in it.
+fn ir_of(input: &Input) -> Result<String, Lacks> {
+    let (_, unit) = input.line.split_first().unwrap();
+    let mut line: Vec<String> =
+        ["-S", "-emit-llvm", "-O0", "-Xclang", "-disable-llvm-passes", "-w", "-o", "-"]
+            .map(str::to_owned)
+            .to_vec();
+    if let Some(dir) = &input.directory {
+        line.push(format!("-working-directory={}", dir.display()));
+    }
+    line.extend(unit.iter().cloned());
+    let (out, err) = (Captured::default(), Captured::default());
+    let status = std::thread::scope(|s| {
+        let run = || {
+            let io = Io {
+                stdout: Box::new(out.clone()),
+                stderr: SharedWriter::new(err.clone()),
+                stdin: Box::new(std::io::empty()),
+            };
+            kiln_driver::run(&line, io)
+        };
+        let thread = std::thread::Builder::new().stack_size(stack_size_of(&line));
+        thread.spawn_scoped(s, run).unwrap().join().unwrap()
+    });
+    let text = |c: &Captured| String::from_utf8_lossy(&c.0.lock().unwrap()).into_owned();
+    if status != 0 {
+        let message = text(&err);
+        let lacks = message.lines().find_map(|l| {
+            let (_, m) = l.split_once("error: ")?;
+            system_header(m, input.directory.as_deref()?)
+        });
+        return lacks.map_or_else(|| panic!("no IR for {line:?}\n{message}"), |h| Err(Lacks(h)));
+    }
+    let main = Path::new(input.line.last().unwrap());
+    let ir = text(&out);
+    Ok(match &input.directory {
+        Some(dir) => ir.replace(dir.to_str().unwrap(), "side"),
+        None => ir.replace(main.file_name().unwrap().to_str().unwrap(), "side.cpp"),
+    })
+}
+
+/// The unit of a pair that is equal has equal LLVM IR under the map. One
+/// that is equal in core has a position or a spelling in its IR that
+/// changed: it is not compared.
+fn ir_agrees(dir: &Path, e: &Expect) -> Result<String, Lacks> {
+    if e.unit != "equal" {
+        if e.unit == "equal-in-core" {
+            let _ = writeln!(
+                std::io::stderr(),
+                "IR not compared: {} is equal in core only",
+                dir.file_name().unwrap().display()
+            );
+        }
+        return Ok(String::new());
+    }
+    let (p, q) = inputs(dir, e);
+    Ok(ir_difference(&ir_of(&p)?, &ir_of(&q)?, &e.map))
+}
+
+/// What differs in two IR texts under the map. Of all names only the two
+/// paths of the map are compared as one. Two symbols of one side that this
+/// gives one name could stand for each other, so that is a difference too.
+fn ir_difference(before: &str, after: &str, map: &Map) -> String {
+    let path = |p: &str| p.split("::").map(str::to_owned).collect::<Vec<_>>();
+    let mut before = before.to_owned();
+    let names = match map {
+        Map::Identity => ir::Names::Same,
+        Map::Rename { from, to } | Map::Move { from, to, names: _, stay: _, there: _ } => {
+            let (from, to) = (path(from), path(to));
+            let same_length = from.len() == to.len()
+                && from[..from.len() - 1] == to[..to.len() - 1]
+                && from.last().unwrap().len() == to.last().unwrap().len();
+            if same_length && matches!(map, Map::Rename { .. }) {
+                before = ir::renamed(&before, from.last().unwrap(), to.last().unwrap());
+                ir::Names::Same
+            } else {
+                ir::Names::Moved(ir::Moved::new(&from, &to))
+            }
+        }
+    };
+    let (before, after) = (ir::items(&before, &names), ir::items(after, &names));
+    let mut out = String::new();
+    for (side, items) in [("before", &before), ("after", &after)] {
+        let mut by_name: BTreeMap<&str, &str> = BTreeMap::new();
+        for i in items.iter().filter(|i| !i.unnamed && i.name.starts_with(['@', '$', '%'])) {
+            if let Some(other) = by_name.insert(&i.compared_name, &i.name) {
+                let _ = writeln!(out, "IR: {other} and {} are one name {side} the edit", i.name);
+            }
+        }
+    }
+    if let Some(d) = ir::difference(&before, &after) {
+        let _ = writeln!(out, "IR: {d}");
+    }
+    out
+}
+
 fn pairs(root: &Path) -> Vec<PathBuf> {
     let mut dirs: Vec<PathBuf> = std::fs::read_dir(root)
         .unwrap()
@@ -942,6 +1061,54 @@ fn every_pair_has_its_verdicts_in_both_orders() {
 #[test]
 fn every_unit_equals_itself_and_two_runs_agree() {
     each(itself, false);
+}
+
+#[test]
+fn every_equal_pair_has_equal_ir() {
+    each(ir_agrees, false);
+}
+
+/// The IR check itself: a move of `old::k` that also exchanges two
+/// functions of namespaces that the map does not name.
+#[test]
+fn the_ir_check_keeps_the_other_namespaces() {
+    let s = scratch::scratch("outcome-pair-namespaces");
+    let unit = |f: &str, k: &str, call: &str| {
+        format!(
+            "namespace a {{ inline int g() {{ return 1; }} }}\n\
+             namespace b {{ inline int g() {{ return 2; }} }}\n\
+             namespace old {{ inline int f() {{ return {f}; }} }}\n\
+             namespace {k} {{ inline void k() {{}} }}\n\
+             int use() {{ {call}::k(); return old::f(); }}\n"
+        )
+    };
+    let expect = "move old -> app: k\nunit equal\n";
+    let write = |f: &str| {
+        let before = unit("a::g() - b::g()", "old", "old");
+        let after = unit(f, "app", "app");
+        write_pair(&s, &[("expect", expect), ("before.cpp", &before), ("after.cpp", &after)]);
+        ir_agrees(&s, &expect_of(&s)).unwrap()
+    };
+    assert_eq!(write("a::g() - b::g()"), "");
+    assert!(write("b::g() - a::g()").contains("@_ZN3old1fEv: "));
+}
+
+#[test]
+fn the_ir_check_refuses_two_symbols_with_one_name() {
+    let ir = "define void @_ZN3old1fEv() {\n  ret void\n}\n\
+              define void @_ZN3app1fEv() {\n  ret void\n}\n";
+    let map = |to: &str| Map::Move {
+        from: "old".to_owned(),
+        to: to.to_owned(),
+        names: None,
+        stay: Vec::new(),
+        there: Vec::new(),
+    };
+    assert_eq!(ir_difference(ir, ir, &map("other")), "");
+    let one = "@_ZN3old1fEv and @_ZN3app1fEv are one name";
+    assert!(ir_difference(ir, ir, &map("app")).contains(one));
+    let rename = Map::Rename { from: "old".to_owned(), to: "app".to_owned() };
+    assert!(ir_difference(ir, ir, &rename).contains("are one name before the edit"));
 }
 
 /// Writes the files of a pair of directories.
@@ -1247,6 +1414,13 @@ fn a_changed_fact_changes_the_class_row() {
         ("struct C { C(); };", "struct C { template<class T> C(T); C(); };"),
         ("struct C : B { int v(); };", "struct C : B { int v() final; };"),
         ("struct C : B { int v(); };", "struct C : B { int v(int); };"),
+        // `C::v` overrides one function in both, and only which one differs.
+        (
+            "struct P { virtual int a(); virtual int v(); }; struct Q { virtual int b(); int v(); };
+             struct C : P, Q { int v(); };",
+            "struct P { virtual int a(); int v(); }; struct Q { virtual int b(); virtual int v(); };
+             struct C : P, Q { int v(); };",
+        ),
         ("struct C { virtual int w(); };", "struct C { virtual int w() = 0; };"),
         ("struct C { virtual int w(); int z(); };", "struct C { virtual int w(), z(); };"),
         ("struct C { int w(); };", "struct C { static int w(); };"),

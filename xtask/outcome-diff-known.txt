@@ -1,0 +1,196 @@
+# The violations that `cargo xtask outcome-diff` is known to find
+# (docs/VALIDATION.md "Outcome differential"): a unit or a row that the
+# outcome digest calls equal and whose LLVM IR is not. One per line:
+#
+#   <file> <generator>[:<assertion>] <row> # <cause>
+#
+# The run fails on a violation that is not here, and on a line whose
+# violation is gone.
+#
+# A line with an assertion (`swap:4`) is for that one only, and one without
+# for all of them. Give a new line the assertion: the run prints it.
+#
+# A <row> of `(worker)` is a pair on which the worker itself did not end
+# well.
+tests/conformance/ast/dcl.asm/asm-stmt.cpp shift @_Z1fi # the !srcloc of an asm statement is its place in the source
+tests/conformance/ast/dcl.asm/asm-stmt.cpp shift @_Z1gRKi # the !srcloc of an asm statement is its place in the source
+tests/conformance/ast/dcl.asm/asm-stmt.cpp swap @_Z1fi # the !srcloc of an asm statement is its place in the source
+tests/conformance/ast/dcl.fct/local-function-decl.cpp literal @shared # the variable is first declared by a block-scope `extern`
+tests/conformance/ast/stmt.label/labels-asm-goto.cpp shift @_Z1fi # the !srcloc of an asm statement is its place in the source
+tests/conformance/ast/stmt.label/labels-asm-goto.cpp swap @_Z1fi # the !srcloc of an asm statement is its place in the source
+tests/conformance/basic.indet/uninit-suppress.cpp shift @_Z10asm_outputv # the !srcloc of an asm statement is its place in the source
+tests/conformance/basic.indet/uninit-suppress.cpp shift @_Z8asm_gotob # the !srcloc of an asm statement is its place in the source
+tests/conformance/basic.link/local-extern-instantiation-run.cpp literal @ev # the variable is first declared by a block-scope `extern`
+tests/conformance/basic.link/local-extern-unnamed-namespace-ir.cpp literal @sv # the variable is first declared by a block-scope `extern`
+tests/conformance/basic.scope.pdecl/elaborated-type-local-class-member-run.cpp swap @_Z5blockv # `nounwind` is inferred from the callees defined earlier in the unit
+tests/conformance/cpp.include/pch-defaulted-cmp-template-run.cpp literal @_ZNK1n1LI1EEeqERKS2_ # `nounwind` is inferred from the callees defined earlier in the unit
+tests/conformance/cpp.pragma/clang-attribute-apply.cpp shift @_Z10with_parami # the line that an `annotate` attribute writes is not in the row
+tests/conformance/cpp.pragma/clang-attribute-apply.cpp swap @llvm.global.annotations # the line that an `annotate` attribute writes is not in the row
+tests/conformance/cpp.pragma/clang-attribute-namespace.cpp shift @llvm.global.annotations # the line that an `annotate` attribute writes is not in the row
+tests/conformance/cpp.pragma/clang-attribute-push.cpp shift @llvm.global.annotations # the line that an `annotate` attribute writes is not in the row
+tests/conformance/cpp.pragma/ir-clang-attribute-declarator-paths.cpp shift @_Z6localsv # the line that an `annotate` attribute writes is not in the row
+tests/conformance/cpp.pragma/ir-clang-attribute-friend-target.cpp swap @_Z2eq1MS_ # `nounwind` is inferred from the callees defined earlier in the unit
+tests/conformance/cpp.pragma/ir-clang-attribute-friend-target.cpp swap @_Zeq1MS_ # `nounwind` is inferred from the callees defined earlier in the unit
+tests/conformance/dcl.asm/asm-goto-reachability.cpp shift @_Z1fi # the !srcloc of an asm statement is its place in the source
+tests/conformance/dcl.asm/asm-goto-reachability.cpp shift @_Z1gi # the !srcloc of an asm statement is its place in the source
+tests/conformance/dcl.asm/asm-goto-reachability.cpp shift @_Z1hv # the !srcloc of an asm statement is its place in the source
+tests/conformance/dcl.asm/asm-goto-reachability.cpp shift @_Z1ki # the !srcloc of an asm statement is its place in the source
+tests/conformance/dcl.asm/asm-goto-reachability.cpp swap @_Z1fi # the !srcloc of an asm statement is its place in the source
+tests/conformance/dcl.asm/asm-goto-reachability.cpp swap @_Z1gi # the !srcloc of an asm statement is its place in the source
+tests/conformance/dcl.asm/asm-goto-reachability.cpp swap @_Z1hv # the !srcloc of an asm statement is its place in the source
+tests/conformance/dcl.asm/asm-goto-reachability.cpp swap @_Z1ki # the !srcloc of an asm statement is its place in the source
+tests/conformance/dcl.asm/asm-goto.cpp shift @_Z1fv # the !srcloc of an asm statement is its place in the source
+tests/conformance/dcl.asm/asm-goto.cpp shift @_Z1gv # the !srcloc of an asm statement is its place in the source
+tests/conformance/dcl.asm/asm-goto.cpp shift @_Z1hi # the !srcloc of an asm statement is its place in the source
+tests/conformance/dcl.asm/asm-goto.cpp shift @_Z1ki # the !srcloc of an asm statement is its place in the source
+tests/conformance/dcl.asm/asm-goto.cpp swap @_Z1fv # the !srcloc of an asm statement is its place in the source
+tests/conformance/dcl.asm/asm-goto.cpp swap @_Z1gv # the !srcloc of an asm statement is its place in the source
+tests/conformance/dcl.asm/asm-goto.cpp swap @_Z1hi # the !srcloc of an asm statement is its place in the source
+tests/conformance/dcl.asm/asm-goto.cpp swap @_Z1ki # the !srcloc of an asm statement is its place in the source
+tests/conformance/dcl.asm/flag-and-register-operands.cpp shift @_Z2eqll # the !srcloc of an asm statement is its place in the source
+tests/conformance/dcl.asm/flag-and-register-operands.cpp shift @_Z2ltll # the !srcloc of an asm statement is its place in the source
+tests/conformance/dcl.asm/flag-and-register-operands.cpp shift @_Z6pinnedl # the !srcloc of an asm statement is its place in the source
+tests/conformance/dcl.asm/flag-and-register-operands.cpp swap @_Z2eqll # the !srcloc of an asm statement is its place in the source
+tests/conformance/dcl.asm/flag-and-register-operands.cpp swap @_Z2ltll # the !srcloc of an asm statement is its place in the source
+tests/conformance/dcl.asm/flag-and-register-operands.cpp swap @_Z6pinnedl # the !srcloc of an asm statement is its place in the source
+tests/conformance/dcl.asm/run.cpp shift @_Z13DoNotOptimizeI1PEvRT_ # the !srcloc of an asm statement is its place in the source
+tests/conformance/dcl.asm/run.cpp shift @_Z13DoNotOptimizeIiEvRKT_ # the !srcloc of an asm statement is its place in the source
+tests/conformance/dcl.asm/run.cpp shift @_Z13DoNotOptimizeIiEvRT_ # the !srcloc of an asm statement is its place in the source
+tests/conformance/dcl.asm/run.cpp shift @_Z15DoNotOptimize_mIiEvRT_ # the !srcloc of an asm statement is its place in the source
+tests/conformance/dcl.asm/run.cpp shift @main # the !srcloc of an asm statement is its place in the source
+tests/conformance/dcl.asm/run.cpp swap @_Z13DoNotOptimizeI1PEvRT_ # the !srcloc of an asm statement is its place in the source
+tests/conformance/dcl.asm/run.cpp swap @_Z13DoNotOptimizeIiEvRKT_ # the !srcloc of an asm statement is its place in the source
+tests/conformance/dcl.asm/run.cpp swap @_Z13DoNotOptimizeIiEvRT_ # the !srcloc of an asm statement is its place in the source
+tests/conformance/dcl.asm/run.cpp swap @_Z15DoNotOptimize_mIiEvRT_ # the !srcloc of an asm statement is its place in the source
+tests/conformance/dcl.asm/x87-st-output-x86_64.cpp shift @_Z1fdd # the !srcloc of an asm statement is its place in the source
+tests/conformance/dcl.attr.param/block-scope-ir.cpp shift @_Z2a5PiS_ # the line that an `annotate` attribute writes is not in the row
+tests/conformance/dcl.attr.param/block-scope-ir.cpp shift @_Z5call1v # the place that a sanitizer check reports is not in the row
+tests/conformance/dcl.attr.param/block-scope-ir.cpp shift @_Z5call3v # the place that a sanitizer check reports is not in the row
+tests/conformance/dcl.attr.param/block-scope-ir.cpp swap @_Z5call1v # the place that a sanitizer check reports is not in the row
+tests/conformance/dcl.attr.param/inherited-ast.cpp shift @_Z1fPiS_S_S_S_ii # the line that an `annotate` attribute writes is not in the row
+tests/conformance/dcl.attr.param/inherited-ast.cpp swap @_Z1fPiS_S_S_S_ii # the line that an `annotate` attribute writes is not in the row
+tests/conformance/dcl.attr.param/instantiate-ir.cpp shift @_Z1fIiLi32EEiPT_S1_S1_S1_S0_S0_S1_U17pass_object_size1 # the line that an `annotate` attribute writes is not in the row
+tests/conformance/dcl.attr.param/instantiate-ir.cpp swap @_Z1fIiLi32EEiPT_S1_S1_S1_S0_S0_S1_U17pass_object_size1 # the line that an `annotate` attribute writes is not in the row
+tests/conformance/dcl.attr.param/maybe-undef-ir.cpp swap @_Z2g1i # `maybe_undef` counts on the latest declaration only
+tests/conformance/dcl.attr.param/merge-ir.cpp shift @_Z2a1PiS_S_ # the line that an `annotate` attribute writes is not in the row
+tests/conformance/dcl.attr.param/merge-ir.cpp shift @_Z2a2PiS_S_ # the line that an `annotate` attribute writes is not in the row
+tests/conformance/dcl.attr.param/merge-ir.cpp shift @_Z2a3PiS_S_ # the line that an `annotate` attribute writes is not in the row
+tests/conformance/dcl.attr.param/merge-ir.cpp swap @_Z2a1PiS_S_ # the line that an `annotate` attribute writes is not in the row
+tests/conformance/dcl.attr.param/merge-ir.cpp swap @_Z2a2PiS_S_ # the line that an `annotate` attribute writes is not in the row
+tests/conformance/dcl.attr.param/pass-object-size-order-ir.cpp literal @_Z3usePii # the argument of `pass_object_size` is not in the row
+tests/conformance/dcl.attr/annotate-encoded-string-arg.cpp shift @llvm.global.annotations # the line that an `annotate` attribute writes is not in the row
+tests/conformance/dcl.attr/annotate-encoded-string-arg.cpp swap @llvm.global.annotations # the line that an `annotate` attribute writes is not in the row
+tests/conformance/dcl.attr/annotate-run-O2.cpp shift @_Z5twicei # the line that an `annotate` attribute writes is not in the row
+tests/conformance/dcl.attr/annotate-run-O2.cpp shift @main # the line that an `annotate` attribute writes is not in the row
+tests/conformance/dcl.attr/annotate-run-O2.cpp swap @_Z5twicei # the line that an `annotate` attribute writes is not in the row
+tests/conformance/dcl.attr/annotate-run-O2.cpp swap @llvm.global.annotations # the line that an `annotate` attribute writes is not in the row
+tests/conformance/dcl.attr/annotate-run-O2.cpp swap @main # the line that an `annotate` attribute writes is not in the row
+tests/conformance/dcl.attr/clang-attr-valid-forms-run.cpp shift @_ZN2ACC2Ev # the line that an `annotate` attribute writes is not in the row
+tests/conformance/dcl.attr/clang-attr-valid-forms-run.cpp swap @llvm.global.annotations # the line that an `annotate` attribute writes is not in the row
+tests/conformance/dcl.contract.func/declarations.cpp shift @_Z1gi # the contract is on an earlier declaration than the definition
+tests/conformance/dcl.contract.func/declarations.cpp shift @_ZN1S2stEi # the contract is on an earlier declaration than the definition
+tests/conformance/dcl.contract.func/declarations.cpp swap @_ZN1S2stEi # the contract is on an earlier declaration than the definition
+tests/conformance/dcl.contract.func/dump-function.cpp shift @_ZN4test1gEi # the contract is on an earlier declaration than the definition
+tests/conformance/dcl.contract.func/dump-function.cpp swap @_ZN4test1gEi # the contract is on an earlier declaration than the definition
+tests/conformance/dcl.fct.default/block-scopes-instantiated-run.cpp swap @_Z12ambiguous_ifi # `nounwind` is inferred from the callees defined earlier in the unit
+tests/conformance/dcl.link/concatenated-language-string-run.cpp swap @main # `nounwind` is inferred from the callees defined earlier in the unit
+tests/conformance/dcl.link/extern-c-block-scope-run.cpp literal @cv # the variable is first declared by a block-scope `extern`
+tests/conformance/driver.sanitize/ubsan-desc-identity-ir.cpp shift @_Z2f1P1Si # the place that a sanitizer check reports is not in the row
+tests/conformance/driver.sanitize/ubsan-desc-identity-ir.cpp shift @_Z2f2RA4_ii # the place that a sanitizer check reports is not in the row
+tests/conformance/driver.sanitize/ubsan-desc-identity-ir.cpp shift @_Z2f3i # the place that a sanitizer check reports is not in the row
+tests/conformance/driver.sanitize/ubsan-desc-identity-ir.cpp shift @_Z2f4i # the place that a sanitizer check reports is not in the row
+tests/conformance/driver.sanitize/ubsan-desc-identity-ir.cpp swap @_Z2f1P1Si # the place that a sanitizer check reports is not in the row
+tests/conformance/driver.sanitize/ubsan-desc-identity-ir.cpp swap @_Z2f2RA4_ii # the place that a sanitizer check reports is not in the row
+tests/conformance/driver.sanitize/ubsan-desc-identity-ir.cpp swap @_Z2f3i # the place that a sanitizer check reports is not in the row
+tests/conformance/driver.sanitize/ubsan-noreturn-asan-ir.cpp shift @_Z1av # the place that a sanitizer check reports is not in the row
+tests/conformance/driver.sanitize/ubsan-noreturn-asan-ir.cpp shift @_Z1bv # the place that a sanitizer check reports is not in the row
+tests/conformance/driver.sanitize/ubsan-noreturn-asan-ir.cpp shift @_Z1cv # the place that a sanitizer check reports is not in the row
+tests/conformance/driver.sanitize/ubsan-noreturn-asan-ir.cpp shift @_Z1dv # the place that a sanitizer check reports is not in the row
+tests/conformance/driver.sanitize/ubsan-noreturn-asan-ir.cpp shift @_Z1ev # the place that a sanitizer check reports is not in the row
+tests/conformance/driver.sanitize/ubsan-noreturn-asan-ir.cpp swap @_Z1av # the place that a sanitizer check reports is not in the row
+tests/conformance/driver.sanitize/ubsan-noreturn-asan-ir.cpp swap @_Z1bv # the place that a sanitizer check reports is not in the row
+tests/conformance/driver.sanitize/ubsan-noreturn-asan-ir.cpp swap @_Z1dv # the place that a sanitizer check reports is not in the row
+tests/conformance/driver.sanitize/ubsan-src-sharing-ir.cpp shift @_Z3addii # the place that a sanitizer check reports is not in the row
+tests/conformance/driver.sanitize/ubsan-src-sharing-ir.cpp shift @_Z3shlii # the place that a sanitizer check reports is not in the row
+tests/conformance/driver.sanitize/ubsan-src-sharing-ir.cpp shift @_Z3subii # the place that a sanitizer check reports is not in the row
+tests/conformance/driver.sanitize/ubsan-src-sharing-ir.cpp shift @_Z3usei # the place that a sanitizer check reports is not in the row
+tests/conformance/driver.sanitize/ubsan-src-sharing-ir.cpp swap @_Z3addii # the place that a sanitizer check reports is not in the row
+tests/conformance/driver.sanitize/ubsan-src-sharing-ir.cpp swap @_Z3shlii # the place that a sanitizer check reports is not in the row
+tests/conformance/driver.sanitize/ubsan-src-sharing-ir.cpp swap @_Z3subii # the place that a sanitizer check reports is not in the row
+tests/conformance/driver.sanitize/ubsan-src-sharing-ir.cpp swap @_Z3usei # the place that a sanitizer check reports is not in the row
+tests/conformance/driver.sanitize/ubsan-src-sharing-ir.cpp swap @_Z4filev # the place that a sanitizer check reports is not in the row
+tests/conformance/driver.sanitize/ubsan-src-sharing-ir.cpp swap @_Z5againv # the place that a sanitizer check reports is not in the row
+tests/conformance/driver.sanitize/ubsan-typename-ir.cpp shift @_Z2f1PN2ns5Outer5InnerE # the place that a sanitizer check reports is not in the row
+tests/conformance/driver.sanitize/ubsan-typename-ir.cpp shift @_Z2f2PN2ns1HIviEE # the place that a sanitizer check reports is not in the row
+tests/conformance/driver.sanitize/ubsan-typename-ir.cpp shift @_Z2f3PN2ns5Outer5InnerE # the place that a sanitizer check reports is not in the row
+tests/conformance/driver.sanitize/ubsan-typename-ir.cpp shift @_Z2f4PN2ns1HIviEE # the place that a sanitizer check reports is not in the row
+tests/conformance/driver.sanitize/ubsan-typename-ir.cpp shift @_Z2f5PN2ns1HIciEE # the place that a sanitizer check reports is not in the row
+tests/conformance/driver.sanitize/ubsan-typename-ir.cpp shift @_Z2f6PPN2ns5Outer5InnerE # the place that a sanitizer check reports is not in the row
+tests/conformance/driver.sanitize/ubsan-typename-ir.cpp shift @_Z2f7PN2ns1EE # the place that a sanitizer check reports is not in the row
+tests/conformance/driver.sanitize/ubsan-typename-ir.cpp shift @_Z2f8PN2ns1EE # the place that a sanitizer check reports is not in the row
+tests/conformance/driver.sanitize/ubsan-typename-ir.cpp shift @_Z2f9PN2ns1PIJicEEE # the place that a sanitizer check reports is not in the row
+tests/conformance/driver.sanitize/ubsan-typename-ir.cpp shift @_Z3f10PN2ns1PIJEEE # the place that a sanitizer check reports is not in the row
+tests/conformance/driver.sanitize/ubsan-typename-ir.cpp shift @_Z3f11v # the place that a sanitizer check reports is not in the row
+tests/conformance/driver.sanitize/ubsan-typename-ir.cpp shift @_Z3f14PSt16coroutine_handleIvE # the place that a sanitizer check reports is not in the row
+tests/conformance/driver.sanitize/ubsan-typename-ir.cpp shift @_Z3f15PN1n1XINS_1AEiEE # the place that a sanitizer check reports is not in the row
+tests/conformance/driver.sanitize/ubsan-typename-ir.cpp shift @_Z3f16PN1n1XIliEE # the place that a sanitizer check reports is not in the row
+tests/conformance/driver.sanitize/ubsan-typename-ir.cpp shift @_Z3f17PN1n1XIPNS_1AEiEE # the place that a sanitizer check reports is not in the row
+tests/conformance/driver.sanitize/ubsan-typename-ir.cpp shift @_Z3f18PN2ns5Outer1BE # the place that a sanitizer check reports is not in the row
+tests/conformance/driver.sanitize/ubsan-typename-ir.cpp shift @_Z3f19RN2ns5Outer1BE # the place that a sanitizer check reports is not in the row
+tests/conformance/driver.sanitize/ubsan-typename-ir.cpp shift @_Z3f20PN2ns5Outer5InnerE # the place that a sanitizer check reports is not in the row
+tests/conformance/driver.sanitize/ubsan-typename-ir.cpp shift @_Z3getIN1n1XINS0_1AEiEEEiPT_ # the place that a sanitizer check reports is not in the row
+tests/conformance/driver.sanitize/ubsan-typename-ir.cpp shift @_Z3getIN1n1XIPNS0_1AEiEEEiPT_ # the place that a sanitizer check reports is not in the row
+tests/conformance/driver.sanitize/ubsan-typename-ir.cpp shift @_Z3getIN1n1XIliEEEiPT_ # the place that a sanitizer check reports is not in the row
+tests/conformance/driver.sanitize/ubsan-typename-ir.cpp shift @_Z3getIN2ns1HIviEEEiPT_ # the place that a sanitizer check reports is not in the row
+tests/conformance/driver.sanitize/ubsan-typename-ir.cpp shift @_Z3getIN2ns5Outer5InnerEEiPT_ # the place that a sanitizer check reports is not in the row
+tests/conformance/driver.sanitize/ubsan-typename-ir.cpp shift @_ZN2ns1HIciE3getEv # the place that a sanitizer check reports is not in the row
+tests/conformance/driver.sanitize/ubsan-typename-ir.cpp shift @_ZN2ns1HIviE3getEv # the place that a sanitizer check reports is not in the row
+tests/conformance/driver.sanitize/ubsan-typename-ir.cpp shift @_ZNKSt16coroutine_handleIvE7addressEv # the place that a sanitizer check reports is not in the row
+tests/conformance/driver.sanitize/ubsan-typename-ir.cpp swap @_Z2f8PN2ns1EE # the place that a sanitizer check reports is not in the row
+tests/conformance/driver.sanitize/ubsan-typename-ir.cpp swap @_Z2f9PN2ns1PIJicEEE # the place that a sanitizer check reports is not in the row
+tests/conformance/driver.sanitize/ubsan-typename-ir.cpp wrap @_Z3f18PN2ns5Outer1BE # the type name that a sanitizer check reports is not in the row
+tests/conformance/driver.sanitize/ubsan-typename-ir.cpp wrap @_Z3f19RN2ns5Outer1BE # the type name that a sanitizer check reports is not in the row
+tests/conformance/driver.sanitize/ubsan-typename-ir.cpp wrap @_Z3getIN2ns5Outer5InnerEEiPT_ # the type name that a sanitizer check reports is not in the row
+tests/conformance/except.spec/ir-dependent-noexcept-mangling-cxx11.cpp literal @_Z10f_box_instI1SEv3BoxIDOgtstPvLi0EEFvvEES4_ # before C++17 an exception specification is in the mangled name only
+tests/conformance/except.spec/ir-dependent-noexcept-mangling-cxx11.cpp literal @_Z3usev # before C++17 an exception specification is in the mangled name only
+tests/conformance/except.spec/ir-dependent-noexcept-mangling-cxx14.cpp literal @_Z10f_box_instI1SEv3BoxIDOgtstPvLi0EEFvvEES4_ # before C++17 an exception specification is in the mangled name only
+tests/conformance/except.spec/ir-dependent-noexcept-mangling-cxx14.cpp literal @_Z3usev # before C++17 an exception specification is in the mangled name only
+tests/conformance/expr.const/builtins-lib-redecl-run.cpp swap @strlen # the attributes of a library function are those of its first use
+tests/conformance/expr.typeid/ir-abi-type-info-vtable-one-global.cpp rename @_ZTI1E # a class of `__cxxabiv1` is known by its name
+tests/conformance/expr.typeid/ir-abi-type-info-vtable-one-global.cpp wrap:4 @_ZTVN10__cxxabiv117__array_type_infoE # a class of `__cxxabiv1` is known by its name
+tests/conformance/expr.typeid/ir-abi-type-info-vtable-one-global.cpp wrap:4 @_ZTVN10__cxxabiv121__vmi_class_type_infoE # a class of `__cxxabiv1` is known by its name
+tests/conformance/expr.typeid/ir-fundamental-type-info-hidden.cpp rename @_ZTIN10qqqqqqqqqq23__fundamental_type_infoE # a class of `__cxxabiv1` is known by its name
+tests/conformance/expr.typeid/ir-fundamental-type-info-hidden.cpp wrap:4 @_ZTIDh # a class of `__cxxabiv1` is known by its name
+tests/conformance/expr.typeid/ir-fundamental-type-info-inline-dtor.cpp rename @_ZTIN10qqqqqqqqqq23__fundamental_type_infoE # a class of `__cxxabiv1` is known by its name
+tests/conformance/expr.typeid/ir-fundamental-type-info-inline-dtor.cpp wrap:4 @_ZTIDh # a class of `__cxxabiv1` is known by its name
+tests/conformance/expr.typeid/ir-fundamental-type-info-key-function.cpp rename @_ZTIN10qqqqqqqqqq23__fundamental_type_infoE # the type infos that a class of the name `__cxxabiv1::__fundamental_type_info` brings
+tests/conformance/expr.typeid/ir-fundamental-type-info-key-function.cpp wrap:4 @_ZTIPKc # the type infos that a class of the name `__cxxabiv1::__fundamental_type_info` brings
+tests/conformance/expr.typeid/ir-fundamental-type-info-linkage-spec.cpp rename @_ZTIN10qqqqqqqqqq23__fundamental_type_infoE # a class of `__cxxabiv1` is known by its name
+tests/conformance/expr.typeid/ir-fundamental-type-info-visibility.cpp rename @_ZTIN10qqqqqqqqqq23__fundamental_type_infoE # a class of `__cxxabiv1` is known by its name
+tests/conformance/expr.typeid/ir-fundamental-type-info-visibility.cpp wrap:4 @_ZTIDh # a class of `__cxxabiv1` is known by its name
+tests/conformance/expr.typeid/ir-fundamental-type-info-x86-64.cpp rename @_ZTIN10qqqqqqqqqq23__fundamental_type_infoE # a class of `__cxxabiv1` is known by its name
+tests/conformance/expr.typeid/ir-fundamental-type-info-x86-64.cpp wrap:4 @_ZTIDh # a class of `__cxxabiv1` is known by its name
+tests/conformance/ext.clang.pass.object.size/ir-pass-object-size-fold.cpp literal @_Z4passPcU17pass_object_size0S_U17pass_object_size3 # the argument of `pass_object_size` is not in the row
+tests/conformance/ext.clang.pass.object.size/ir-pass-object-size-fold.cpp literal @_Z5formsiP1Sb # the argument of `pass_object_size` is not in the row
+tests/conformance/ext.clang.pass.object.size/pass-object-size-lenient-xfail.cpp literal @_Z7lenientP1S # the argument of `pass_object_size` is not in the row
+tests/conformance/ext.gnu.builtins/constant-p-statement-expression-run.cpp shift @_ZL8assemblyi # the !srcloc of an asm statement is its place in the source
+tests/conformance/ext.gnu.constructor/constructor-run.cpp swap @llvm.global_ctors # the order of `constructor` functions of one priority
+tests/conformance/ext.gnu.model/model-ir-x86_64.cpp swap @g # a global that an earlier use made has no code model
+tests/conformance/module.unit/block-extern-attachment-ir.cpp literal @_ZN2nsW2m32nwE # the variable is first declared by a block-scope `extern`
+tests/conformance/module.unit/block-extern-attachment-ir.cpp swap @_ZW2m36use_fnv # `nounwind` is inferred from the callees defined earlier in the unit
+tests/conformance/namespace.def/block-extern-enclosing-template-ir.cpp literal @_ZN1a1i1xE # the variable is first declared by a block-scope `extern`
+tests/conformance/namespace.def/redeclaration-mangling.cpp wrap @_ZN1A1I1R1S1sEv # an asm label spells the mangled name of the class that moved
+tests/conformance/namespace.udecl/redeclared-after-using-block-beside-run.cpp swap @_Z5afterv # `nounwind` is inferred from the callees defined earlier in the unit
+tests/conformance/over.match.ctor/conversion-function-beside-better-lvalue-cxx17-run.cpp swap @_ZN1DC2Ev # `nounwind` is inferred from the callees defined earlier in the unit
+tests/conformance/over.match.funcs/template-id-implicit-object-const-only.cpp literal @_ZN1D1hILi2EEEiv # `nounwind` is inferred from the callees defined earlier in the unit
+tests/conformance/stmt.for/for-loop-analysis.cpp shift @_Z3u39i # the !srcloc of an asm statement is its place in the source
+tests/conformance/stmt.goto/goto-cleanups-run.cpp shift @_Z7asmgotoi # the !srcloc of an asm statement is its place in the source
+tests/conformance/stmt.goto/goto-in-template-run.cpp shift @_Z2agIiEiT_ # the !srcloc of an asm statement is its place in the source
+tests/conformance/stmt.goto/goto-in-template-run.cpp swap @_Z2agIiEiT_ # the !srcloc of an asm statement is its place in the source
+tests/conformance/temp.expl.spec/function-specialization-inherited-default-run.cpp swap @_Z4callv # `nounwind` is inferred from the callees defined earlier in the unit
+tests/conformance/temp.expl.spec/function-specialization-inherited-default-run.cpp swap @main # `nounwind` is inferred from the callees defined earlier in the unit
+tests/conformance/temp.local/injected-class-name-concept-template-template-arg-run.cpp swap (worker) # the front end panics on the swapped program, which is invalid
+tests/conformance/written_refs/labels.cpp shift @_Z1hi # the !srcloc of an asm statement is its place in the source
+tests/conformance/written_refs/labels.cpp shift @_Z9multi_asmi # the !srcloc of an asm statement is its place in the source
+tests/conformance/written_refs/labels.cpp swap @_Z1hi # the !srcloc of an asm statement is its place in the source
+tests/conformance/written_refs/subst-place-completing-tokens.cpp shift @_Z7operandR2ufIP3tagILi8EEE # the !srcloc of an asm statement is its place in the source

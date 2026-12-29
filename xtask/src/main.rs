@@ -30,6 +30,8 @@ mod libstdcxx;
 mod local_paths;
 mod odr_use_lint;
 mod oracle;
+mod outcome_diff;
+mod outcome_lint;
 mod pgo;
 mod phases;
 mod position_lint;
@@ -98,6 +100,9 @@ commands:
   build       `cargo build --release -p kiln_driver`; --pgo makes it profile-guided
               (instrumented build, training corpus, merge, final build; about three
               times the build time); `cargo xtask build --help`; spec/harness.md \"PGO build\"
+  outcome-diff edit the files of the conformance corpus and hold the outcome digest's
+              verdict on each edit against the LLVM IR of both sides; informational, not
+              part of ci (`cargo xtask outcome-diff --help`; docs/VALIDATION.md)
   pgo-profile the PGO pre-step alone: instrumented build, training and merge into one
               .profdata file for a later `cargo build --release` with
               RUSTFLAGS=-Cprofile-use=<file> (`cargo xtask pgo-profile --help`)
@@ -152,6 +157,7 @@ fn command() -> ExitCode {
         Some("clang-ast") => clang_ast::main(args),
         Some("clang-neg") => clang_neg::main(args),
         Some("extents") => extents::main(args),
+        Some("outcome-diff") => outcome_diff::main(args),
         Some("gcc-torture") => gcc_tests::torture::main(args),
         Some("gxx-dg") => gcc_tests::gxx::main(args),
         Some("diag-split") => diag_split::main(args),
