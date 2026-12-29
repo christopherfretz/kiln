@@ -16330,7 +16330,8 @@ with a body (written, instantiated, implicit or defaulted), complete class,
 complete enumeration, variable outside functions that has a definition or an
 initializer, field with a default member initializer, and for each function
 or variable that a written function row names and that has none of these
-(`declared`).
+(`declared`). Closures, local classes and local enumerations have none:
+section 9a.
 
 **The comparison.** `compare(before, after)` pairs rows by key. A pair is
 *equal* (all components), *equal in core* (`core` equal, the pair names the
@@ -16427,12 +16428,12 @@ header word that must hold an id and holds none is an `ErrorNode`.
   `CXXParenListInitExpr`, `CXXDefaultArgExpr`, `CXXDefaultInitExpr`,
   `CompoundLiteralExpr`, `CXXNewExpr`, `OffsetOfExpr`, `SizeOfPackExpr`,
   `PackIndexingExpr`, `CoawaitExpr`, `CoyieldExpr`, `StmtExpr`,
-  `AddrLabelExpr`, `ChooseExpr`, `PseudoObjectExpr`,
-  `GenericSelectionExpr`, and closures.
+  `AddrLabelExpr`, `ChooseExpr`, `PseudoObjectExpr`
+  and `GenericSelectionExpr`.
 - Values other than integers and booleans; a constant of an immediate call in
   a default argument.
-- Local classes and enumerations, a typedef with a run-time array bound, a
-  reference to an unnamed field or to a variable of an enclosing function.
+- A typedef with a run-time array bound, a reference to a variable of an
+  enclosing function.
 - `alignof` of an expression, a call of `__builtin_operator_new` or
   `__builtin_operator_delete`, code under a floating-point pragma, function
   contracts, annotations, a dynamic exception specification.
