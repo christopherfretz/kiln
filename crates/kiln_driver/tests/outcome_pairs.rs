@@ -643,6 +643,18 @@ fn a_changed_fact_changes_the_row() {
             ("int f(long a) { return (int)a; }", "int f(long a) { return (short)a; }"),
             ("void *f(int *a) { return a; }", "void *f(int *a) { return a + 1; }"),
             ("int f(int *a) { return a[1]; }", "int f(int *a) { return a[2]; }"),
+            ("void f() { [[likely]] g(1); }", "void f() { [[unlikely]] g(1); }"),
+            ("int f(int a) { return a ?: 1; }", "int f(int a) { return a ?: 2; }"),
+        ],
+        RowVerdict::Different,
+    );
+}
+
+/// So does a specifier or an attribute of the function.
+#[test]
+fn a_changed_specifier_changes_the_row() {
+    all_are(
+        &[
             ("int f(int a) { return a; }", "int f(int a) noexcept { return a; }"),
             ("int f(int a) { return a; }", "inline int f(int a) { return a; }"),
             ("int f(int a) { return a; }", "constexpr int f(int a) { return a; }"),
@@ -658,8 +670,6 @@ fn a_changed_fact_changes_the_row() {
                 "__attribute__((annotate(\"b\"))) void f() {}",
             ),
             ("void f() {}", "void f() asm(\"other\"); void f() {}"),
-            ("void f() { [[likely]] g(1); }", "void f() { [[unlikely]] g(1); }"),
-            ("int f(int a) { return a ?: 1; }", "int f(int a) { return a ?: 2; }"),
         ],
         RowVerdict::Different,
     );
