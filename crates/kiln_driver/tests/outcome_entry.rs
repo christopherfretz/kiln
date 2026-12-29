@@ -498,8 +498,7 @@ fn a_symbol_made_by_an_attribute_has_the_facts_of_a_definition() {
     assert_eq!(compare(&o, &o).unit, UnitVerdict::Equal);
     let other = of_text(&s, &text.replace("alias(\"a\")", "alias(\"b\")"), &[X86]);
     assert_eq!(compare(&o, &other).unit, UnitVerdict::Different);
-    // One more declaration changes no row, and in a unit with an alias the
-    // order is not followed.
+    // One more declaration changes no row, only the order of the declarations.
     let plain = format!("{before}extern \"C\" int c() __attribute__((alias(\"a\")));\n");
     let again = format!("{plain}\n\nextern \"C\" int c();\n");
     let c = compare(&of_text(&s, &plain, &[X86]), &of_text(&s, &again, &[X86]));
