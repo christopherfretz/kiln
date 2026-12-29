@@ -16359,7 +16359,9 @@ that class. Closures, local classes and local enumerations have none: section
 when it is a root or a live row refers to it. Roots are
 
 - a function whose emission `kiln_abi::emission` answers with `Always` or
-  `Unknown`, and a class whose vtable it answers so for;
+  `Unknown`, unless it is `Unknown` because the declaration is invalid (a
+  candidate that a failed substitution left), and a class whose vtable it
+  answers with either;
 - a variable that is not discardable (`Emit::discardable_var`), or that has
   to be emitted because it is `used`, or because its initializer or its
   destructor can run code at the start (`Emit::var_must_emit`);
@@ -16378,9 +16380,12 @@ class and to its own default member initializer, an enumerator to its
 enumeration. A class row refers to its bases, the classes and enumerations
 its fields hold by value, its virtual member functions, the selected
 destructor and that destructor's deallocation function; to no other member. A
-declared row refers to nothing. A reference to what is written inside a
-function, as a local class that a function returns, is one to the function
-whose row holds it.
+declared row refers to the classes and enumerations in its type. The row of a
+member function that is not static, defined or only declared, refers to its
+class: `this` points to an object of it, and a constructor or destructor
+stores its vtables. A reference to what is written inside a function, as a
+local class that a function returns, is one to the function whose row holds
+it.
 
 Code generation emits only one branch of an `if constexpr`, also in a
 function that is no instantiation and also when the other branch holds a
