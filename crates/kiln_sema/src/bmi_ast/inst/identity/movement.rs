@@ -6,6 +6,7 @@ use kiln_ast::decl::{DeclKind, Defaulted, DefinitionBits, FriendKind, PayloadCla
 use kiln_ast::linkage::LanguageLinkage;
 use kiln_ast::lookup::{LookupKind, NsLookupResult};
 use kiln_ast::names::{DeclName, DeclNameView};
+use kiln_ast::templates::is_template_parm_kind;
 use kiln_ast::{Ast, DeclId};
 use kiln_source::SourceManager;
 use kiln_source::fx::{FxHashMap, FxHashSet};
@@ -501,7 +502,12 @@ impl<'a> DeclIdentityMove<'a> {
         let mut all = NamespaceMembers::default();
         let mut in_source = FxHashMap::default();
         for d in ast.decls.ids() {
-            if canonical_selection(ast, d) != d
+            // The parameters of a template and of a declarator can have the
+            // namespace as their parent, but are no members of it.
+            let kind = ast.decls.get(d).kind();
+            if is_template_parm_kind(kind)
+                || matches!(kind, DeclKind::ParmVar | DeclKind::ImplicitParam)
+                || canonical_selection(ast, d) != d
                 || ast.spec_info(d).is_some()
                 || ast.partial_spec_info(d).is_some()
             {

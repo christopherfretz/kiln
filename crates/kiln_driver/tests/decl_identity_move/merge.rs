@@ -591,3 +591,47 @@ template <class T> auto q(T t) -> decltype(acme::f(t));
         assert_ne!(moved[q], after[q]);
     }
 }
+
+/// [class.friend], [temp.deduct.guide] What follows a class or a template
+/// arrives with it, and meets what is there.
+#[test]
+fn friends_and_guides_arrive_with_their_owners() {
+    let before = "
+namespace acme { struct T { friend int del(T) = delete; }; }
+namespace legacy {
+struct S { int x; friend bool operator==(const S &, const S &) = default;
+           friend int del(S) = delete; };
+template <class T> struct W { W(T); };
+W(int) -> W<long>;
+}
+";
+    moves_to("move-merge-followers", before, &[], &before.replace("legacy", "acme"));
+    answers(
+        "move-merge-follower-clash",
+        true,
+        &[(
+            "namespace acme { int del(int); } \
+             namespace legacy { struct S { friend int del(int) = delete; }; }",
+            "clash legacy::del(int) / acme::del(int)",
+        )],
+    );
+}
+
+/// [temp.param], [basic.scope.param] A parameter has its name in its own
+/// scope, so an entity of that name at the destination is no collision.
+#[test]
+fn parameters_do_not_collide_with_members() {
+    let before = "
+namespace acme { struct T {}; inline constexpr int N = 1; template <class> struct C {}; int v; }
+namespace legacy {
+template <class T, int N, template <class> class C> struct A { C<T> c[N]; };
+template <class T> int f(T v) { return sizeof v; }
+template <class T> concept Small = sizeof(T) < 8;
+template <class T> using Ptr = T *;
+extern int (*hook)(int v);
+typedef int Fn(int v);
+int g(int v);
+}
+";
+    moves_to("move-merge-parameters", before, &[], &before.replace("legacy", "acme"));
+}

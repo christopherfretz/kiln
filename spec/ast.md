@@ -19148,7 +19148,9 @@ lookup and its other edit obligations.
 **Merging into an existing namespace (WP-6917).** A selected namespace
 whose destination path is a namespace already merges into it
 ([namespace.def.general]). Each member that moves gets the check that it
-would get if it were selected alone, and members that stay get none. A
+would get if it were selected alone, and members that stay get none. The
+parameters of a template or a function are no members, so `T` in
+`template<class T>` does not meet an `acme::T`. A
 member namespace that exists at the destination merges in its turn; any
 other lands whole. The order of the two namespaces in the unit and the
 number of their blocks do not count. No key of an entity that was at the
