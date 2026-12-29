@@ -16796,8 +16796,8 @@ core*, and the comparison names the components.
   have the place of any node or definition. The `Ast` does not say that they
   are on: a caller whose command line asks for one of them sets
   `OutcomeConfig::node_places`, and the unit is `NodePlaces`. The driver's
-  entry does so for the first two; link-time metadata, like debug
-  information, is outside of what it answers for (spec/driver.md). This also
+  entry does so for all three (spec/driver.md): an outcome says nothing about
+  a link, but this metadata is in the unit's own output. This also
   holds the names of types in the type descriptors of the UBSan checks, which
   a renamed namespace changes. A caller that does not set the field gets
   `equal` for a function whose checks report another line or type name.
