@@ -443,9 +443,8 @@ impl Walker<'_, '_> {
             u8::from(pattern.is_some_and(inline)),
             spec(first).defaulted() as u8,
         ]);
-        // A declaration can add an attribute or an `asm` label; one copied
-        // from an earlier declaration is there too. Some count only up to
-        // the definition.
+        // A declaration can add an attribute; one copied from an earlier
+        // declaration is there too. Some count only up to the definition.
         let after = chain.iter().position(|&r| r == def).map_or(chain.len(), |i| i + 1);
         let (before, after) = chain.split_at(after);
         self.attrs_of(before, AttrNode::INHERITED)?;
@@ -456,8 +455,8 @@ impl Walker<'_, '_> {
                 None => self.none(),
             }
         }
-        self.out.byte(u8::from(ast.decls.cold.asm_label.get(first).is_some()));
-        match chain.iter().find_map(|&r| ast.decls.cold.asm_label.get(r)) {
+        // Sema keeps the label at the first declaration, whichever has it.
+        match ast.decls.cold.asm_label.get(first) {
             Some(&label) => self.string(label),
             None => self.none(),
         }

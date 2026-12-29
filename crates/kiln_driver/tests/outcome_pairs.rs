@@ -848,6 +848,8 @@ fn the_origin_of_a_specialization_changes_its_row() {
         RowVerdict::Different,
     );
     let consteval = "template<class T> struct S { consteval int f() const { return 1; } };";
+    let declared = "template<class T> struct S { __attribute__((visibility(\"default\"))) consteval int f() const; };";
+    let defined = "template<class T> consteval int S<T>::f() const { return 1; }";
     let call = "int g() { S<int> s; return s.f(); }";
     rows_are(
         "S<int>::f",
@@ -862,6 +864,12 @@ fn the_origin_of_a_specialization_changes_its_row() {
             (
                 &format!("{consteval} {call}"),
                 &format!("{consteval} {call} template struct S<int>;"),
+            ),
+            // The class covers the member, whose own kind stays implicit
+            // and whose visibility is written.
+            (
+                &format!("{declared} {defined} {call}"),
+                &format!("{declared} template struct S<int>; {defined} {call}"),
             ),
         ],
         RowVerdict::Different,
@@ -1335,6 +1343,32 @@ fn a_fact_of_another_declaration_changes_the_row() {
             ),
         ],
     );
+    // The first declaration of a system header can say more than the
+    // definition, and the symbol has the argument of its attribute.
+    let header = |spec: &str| {
+        format!(
+            "# 1 \"h.h\" 1 3\nextern \"C\" int f(int) {spec};\n# 2 \"a.cpp\" 2\nvoid x(); extern \"C\" int f(int a) {{ x(); return a; }}"
+        )
+    };
+    rows_are("f", &[], &[(&header(""), &header("noexcept"))], RowVerdict::Different);
+    let sized = |n: &str| {
+        let p = |n: &str| format!("int m(void *const p __attribute__((pass_object_size({n}))))");
+        format!("{}; {} {{ return 1; }}", p(n), p("0"))
+    };
+    never_equal(&[], &[(&sized("0"), &sized("1"))]);
+    // The pattern gets the attribute after the function was instantiated.
+    let pattern = |a: &str| {
+        format!(
+            "template<class T> int f(T x); int g() {{ return f(1); }} template<class T> {a} int f(T x) {{ return x; }}"
+        )
+    };
+    units_equal(&[X86], &[(&pattern(""), &pattern("[[maybe_unused]]"))]);
+    for a in ["used", "retain", "returns_twice"] {
+        rows_are("f<int>", &[X86], &[(&pattern(""), &pattern(&attr(a)))], RowVerdict::Different);
+    }
+    for a in ["weak", "visibility(\"hidden\")"] {
+        never_equal(&[X86], &[(&pattern(""), &pattern(&attr(a)))]);
+    }
     // A call passes the size that the attribute's argument asks for.
     let size = |n: &str| {
         format!(

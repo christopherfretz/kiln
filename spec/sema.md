@@ -16305,8 +16305,9 @@ Nothing in the compiler calls it; it is for a tooling client.
   target are not in it: the caller compares only parses with the same ones.
   Digests are comparable only within one build of kiln and are never stored;
 - `unknown`, a reason that covers the whole unit. Then there are no rows;
-- `unit`, the items that have no entity. A unit with a file-scope `asm` or a
-  `#pragma comment(lib)` is unknown here; ordered pragmas are not in the
+- `unit`, the items that have no entity, and the order in which functions are
+  emitted where code depends on it (below). A unit with a file-scope `asm` or
+  a `#pragma comment(lib)` is unknown here; ordered pragmas are not in the
   `Ast`, and the caller compares them;
 - `rows`, from a row key (the hash of the row's kind and the identity key of
   its entity under `map`, spec/ast.md §18.12.10) to a row, and `unkeyed`, the
@@ -16321,20 +16322,30 @@ A digest has the components `core`, `position`, `name_text` and
 `spelled_text`; the last three are 0 today, and what they will hold is in
 `core`.
 
-**Rows.** An entity has one row, at its first declaration, and all its
-declarations decide whether it has one: a variable first declared by a
-block-scope `extern` and defined in a namespace has a row. A template pattern
+**Rows.** An entity has one row, at its first declaration, when code
+generation can emit something for it. All its declarations decide that, by
+the query that code generation asks: a variable first declared by a
+block-scope `extern` and defined in a namespace has a row, and so has one
+that is defined without an initializer. A template pattern
 has none, with all that is in it: the definition or a scope around it is
 templated (`kiln_abi::odr::is_templated`) or is a function in a dependent
 context (a friend that a class template defines). Nor has a class or
 enumeration whose definition the compiler predeclares for the target (implicit and
 without a source location: `__va_list_tag` on x86-64, `std::__va_list` on
-AArch64). There is a row for each function
-with a body (written, instantiated, implicit or defaulted), complete class,
-complete enumeration, variable outside functions that has a definition or an
-initializer, field with a default member initializer, and for each function
-or variable that a written function row names and that has none of these
-(`declared`).
+AArch64). There is a row for each
+
+- function with a body (`kiln_abi` `Emit::fn_body`: written, instantiated,
+  implicit or defaulted), and each function that is emitted without one: a
+  `cpu_dispatch` function (its resolver), an `alias`, an `ifunc`. The row of
+  such a one is unknown;
+- variable that a declaration outside functions defines
+  (`Ast::is_var_definition`, with an initializer or without) or initializes,
+  or that is an instantiation of a variable template or an `alias`;
+- complete class, and complete enumeration; one with a fixed underlying type
+  is complete where it is declared;
+- field with a default member initializer;
+- function or variable that a written function row names and that has none of
+  these (`declared`).
 
 **The comparison.** `compare(before, after)` pairs rows by key. A pair is
 *equal* (all components), *equal in core* (`core` equal, the pair names the
@@ -16348,7 +16359,28 @@ or another `scheme` or `config`, makes the unit unknown.
 
 Only *equal* and *equal in core* claim something, and an equal row claims it
 for that function alone: it is the same function of the entities and types it
-names. *Different* means not shown equal.
+names. It does not say whether the functions it calls are emitted before it;
+`unit` does. *Different* means not shown equal.
+
+**The order of emission.** A function is `nounwind` when every function it
+calls is known not to throw, and for a callee whose type does not say so its
+body does, once it has been emitted. A strong, `weak`, `used`, `constructor` or
+`destructor` function is emitted where it is defined; one that is emitted on
+use comes after all of these, in the order of the first references. So `unit`
+holds, over the functions that have a digest:
+
+- for each call or other reference between two functions emitted where they are
+  defined, whether the one named is defined first. Nothing is written when its
+  type says that it does not throw;
+- for each set of functions emitted on use that name each other, the order of
+  its members and of the functions that name one of them;
+- the order of the `constructor`, of the `destructor`, and of the `used` or
+  `retain` functions, for two or more.
+
+Where the place is not known here (an explicit instantiation stands at its
+directive, an instantiation that is `used` at the end) and one of these would
+have to be written, `unit` is unknown. Moving a function above or below one
+that it has no such relation to changes nothing.
 
 **The stream.** A digest is the 128-bit FNV-1a hash of the bytes a walk over
 the definition writes. The walk has a work stack of its own and does not
@@ -16361,7 +16393,7 @@ list with its length:
 | 1 | expression | kind, flags, type, operands |
 | 2 | statement | kind, operands |
 | 3 | type | the key of the canonical type; 0, or 1 and the digest of what only the type as written holds |
-| 4 | function or variable outside the row | its key |
+| 4 | function or variable outside the row | its key; of the declaration that is named, which parameters have `pass_object_size` (with its argument and whether it is the dynamic one) or `maybe_undef` |
 | 5 | local variable, parameter or structured binding | its index by first appearance in the row |
 | 6 | label | its index by first appearance, then its attributes at the first |
 | 7 | field | its key (class and name) |
@@ -16395,7 +16427,8 @@ list with its length:
   from the canonical type's, the facts that code generation, layout and the
   evaluator read from the type as it is written: the alignment
   (`Layouter::type_layout`, and `Layouter::typedef_align_attr` even when it
-  asks for the alignment the type has), `may_alias` (`Ast::type_may_alias`),
+  asks for the alignment the type has; both through `layout.rs`), `may_alias`
+  (`Ast::type_may_alias`),
   `align_value` of the first typedef-name (`Ast::typedef_align_value`), and
   before C++17 whether a function type can throw. The facts are those of the
   type and of every type it is made of (pointee, element, return type and
@@ -16414,13 +16447,27 @@ list with its length:
 - An unevaluated operand is not walked: `sizeof`, `alignof` and `typeid` of
   one write its type, `noexcept`, the type traits, a requires-expression and
   a concept-id their stored result.
-- A function row writes the kind, type and exception specification, the
-  `FnSpec` bits that are not spelling, the visibility, how the definition is
-  emitted (`kiln_abi::emission`), how a specialization came to be (its own
-  `SpecKind` and the explicit instantiation that governs it), the attributes and `asm` label of all its
-  declarations, the parameters, an inherited constructor, the constructor
-  initializers in initialization order, the deallocation function of a
-  deleting destructor, and the body.
+- A function row writes, from the definition, the kind, type and exception
+  specification, the `FnSpec` bits that are not spelling, the parameters, an
+  inherited constructor, the constructor initializers in initialization
+  order, the deallocation function of a deleting destructor, and the body.
+- From the other declarations it writes what code generation reads there: the
+  first one's type, exception specification, `pass_object_size` and
+  `maybe_undef` parameters and whether it is defaulted; whether any of them
+  says `inline`, and whether any makes the function inline; the attributes of
+  all, those up to the definition apart from the later ones; the `asm`
+  label, which sema keeps at the first declaration. Contracts on any of them
+  make the row unknown. An instantiation also has from its pattern whether
+  that says `inline` and the attributes of `Ast::inherited_attr`.
+- It writes the visibility and whether it is written in the source, for each
+  setting of `-fvisibility`, `-fvisibility-inlines-hidden` and clang 21 and 22
+  compatibility, since the `Ast` does not hold the command line; how the
+  definition is emitted (`kiln_abi::emission`) for both of these; and how a
+  specialization came to be (its own `SpecKind` and the explicit instantiation
+  that governs it).
+- Its symbol holds facts that no key does: the ABI tags of the entities in it
+  are written (`kiln_abi::mangle::name_facts`), and before C++17 an exception
+  specification in it makes the row unknown.
 - No arena id and nothing in the iteration order of a hash map is written:
   two runs over one input give the same bytes.
 
@@ -16465,7 +16512,9 @@ list:
   a run-time array bound, an unnamed field, a variable of an enclosing
   function, `alignof` of an expression, a call of `__builtin_operator_new` or
   `__builtin_operator_delete`, a floating-point pragma, function contracts,
-  annotations, a dynamic exception specification.
+  annotations, a dynamic exception specification, an exception specification
+  in a linkage name, a function emitted without a body, the place where a
+  function is emitted (for `unit`).
 
 Measured: when the operators of an enumeration move into a namespace whose
 class template applies unary `&` to a dependent operand, every function row is
