@@ -1,0 +1,7 @@
+# A constant computed from `__LINE__` is a plain value, a line in the code
+# is not.
+identity
+unit different
+different stored
+plain equal-in-core used spelled_text
+table equal-in-core used position

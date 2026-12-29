@@ -27,7 +27,8 @@ use crate::toolchain::LangStd;
 /// alive.
 ///
 /// No option has to be set for the run
-/// (`FrontEndOptions::default()` is enough). A unit with an error, one that
+/// (`FrontEndOptions::default()` is enough). With `-fkiln-builtin-literals`
+/// on the command line `__LINE__` and the like are told from `#` and `##`. A unit with an error, one that
 /// was cut short, one in C, one that imports a module and a map into or out
 /// of `std` give an outcome without rows whose
 /// [`UnitOutcome::unknown`] is the reason.
@@ -77,7 +78,7 @@ pub fn row_stream(
     if let Some(reason) = unknown(fe) {
         return Err(NoRowStream::Unknown(reason));
     }
-    kiln_sema::outcome::row_stream(fe.ast, fe.sm, map, key)
+    kiln_sema::outcome::row_stream(fe.ast, fe.sm, &walker_config(fe), map, key)
 }
 
 /// Why no row of the run can be trusted.

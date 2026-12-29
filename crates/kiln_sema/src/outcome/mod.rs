@@ -20,6 +20,7 @@ mod expr;
 mod live;
 mod local;
 pub(crate) use local::Ordinals;
+mod masks;
 mod names;
 mod place;
 mod rows;
@@ -69,8 +70,9 @@ pub enum OutcomeMap<'a> {
 /// What a caller sets for one run.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct OutcomeConfig {
-    /// The parse kept the builtin-macro literal table (spec/ast.md §22).
-    /// Not read yet: every literal is hashed by its value.
+    /// The parse kept the builtin-macro literal table (spec/ast.md §22), so
+    /// that `__LINE__` is told from `#` and `##`. Without it every literal
+    /// the preprocessor made is in [`Digest::spelled_text`].
     pub literal_table: bool,
 }
 
@@ -178,9 +180,8 @@ impl RowState {
     }
 }
 
-/// The four components of a digest. `position`, `name_text` and
-/// `spelled_text` are 0 until their sites are masked; every such site is
-/// hashed into `core`.
+/// The four components of a digest. A masked site has a marker of its kind
+/// in `core` and its value in one of the others.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, kiln_snap::Snap)]
 pub struct Digest {
     /// Everything but the masked sites.
@@ -319,8 +320,9 @@ pub fn unit_outcome(
     out
 }
 
-/// The stream of the row `key` of the unit `ast` under `map`, written
-/// again with the node of each byte, for [`first_difference`].
+/// The stream of the row `key` of the unit `ast` under `cfg` and `map`,
+/// written again with the node of each byte, for [`first_difference`]. It is
+/// the stream of [`Digest::core`]: a masked site is its marker there.
 ///
 /// # Errors
 ///
@@ -329,8 +331,9 @@ pub fn unit_outcome(
 pub fn row_stream(
     ast: &Ast,
     sm: &SourceManager,
+    cfg: &OutcomeConfig,
     map: OutcomeMap<'_>,
     key: u128,
 ) -> Result<RowStream, NoRowStream> {
-    rows::stream(ast, map, key).map(|side| RowStream::new(ast, sm, side))
+    rows::stream(ast, sm, *cfg, map, key).map(|side| RowStream::new(ast, sm, side))
 }

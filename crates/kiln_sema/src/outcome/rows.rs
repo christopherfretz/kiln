@@ -20,6 +20,7 @@ use kiln_source::SourceManager;
 use super::class::named_class;
 use super::live::{Live, init_order};
 use super::local::in_function;
+use super::masks::Sites;
 use super::names::Names;
 use super::stream::{SideIndex, Stream, Walker, Work, Written, fact, id, tag};
 use super::{
@@ -31,7 +32,7 @@ use crate::UnkeyableReason;
 /// The outcome of one unit.
 pub(super) fn unit(
     ast: &Ast,
-    _sm: &SourceManager,
+    sm: &SourceManager,
     cfg: OutcomeConfig,
     map: OutcomeMap<'_>,
 ) -> UnitOutcome {
@@ -48,7 +49,7 @@ pub(super) fn unit(
     if out.unknown.is_some() {
         return out;
     }
-    let mut names = Names::new(ast, map);
+    let mut names = Names::new(ast, map, Sites::new(ast, sm, cfg));
     let visibility = VisibilityQuery::new(ast, VisibilityOptions::default());
     // A row is written when a root or a live row first leads to it: what
     // the unit's code cannot depend on is only listed.
@@ -58,7 +59,7 @@ pub(super) fn unit(
         let written = write(&mut w, kind, d, &visibility);
         live.reach(&w.refs);
         let state = match written {
-            Ok(()) => RowState::Digest(core_only(&w.out)),
+            Ok(()) => RowState::Digest(w.digest()),
             Err(r) => RowState::Unknown(r),
         };
         add(&mut out, &mut names, Row { kind, decl: d, live: true, state });
@@ -129,11 +130,17 @@ fn write(w: &mut Walker<'_, '_>, kind: RowKind, d: DeclId, vis: &VisibilityQuery
 
 /// The side index of the row `key`, walked again. A row that is not live
 /// has one too.
-pub(super) fn stream(ast: &Ast, map: OutcomeMap<'_>, key: u128) -> Result<SideIndex, NoRowStream> {
+pub(super) fn stream(
+    ast: &Ast,
+    sm: &SourceManager,
+    cfg: OutcomeConfig,
+    map: OutcomeMap<'_>,
+    key: u128,
+) -> Result<SideIndex, NoRowStream> {
     if let Some(r) = unit_unknown(ast, map) {
         return Err(NoRowStream::Unknown(r));
     }
-    let mut names = Names::new(ast, map);
+    let mut names = Names::new(ast, map, Sites::new(ast, sm, cfg));
     let firsts = || ast.decls.ids().filter(|&d| d == ast.first(d) && !is_predeclared_tag(ast, d));
     let mut found: Vec<(RowKind, DeclId)> = firsts()
         .filter_map(|d| Some((row_kind(ast, d)?, d)))
@@ -257,8 +264,10 @@ pub(super) fn row_kind(ast: &Ast, d: DeclId) -> Option<RowKind> {
     }
     let kind = match ast.decls.get(d).kind() {
         K::Function | K::CXXMethod | K::CXXConstructor | K::CXXDestructor | K::CXXConversion => {
-            let def = ast.definition(d)?;
-            ast.decls.function(def)?.body?;
+            // `alias` and `ifunc` define a function without a body.
+            if ast.alias_definition(d).is_none() {
+                ast.decls.function(ast.definition(d)?)?.body?;
+            }
             RowKind::Function
         }
         K::CXXRecord | K::ClassTemplateSpecialization => {

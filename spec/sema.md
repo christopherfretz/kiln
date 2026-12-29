@@ -16318,8 +16318,8 @@ Nothing in the compiler calls it; it is for a tooling client.
   its reason names. `compare` does not read it.
 
 `to_bytes` and `from_bytes` carry an outcome to another process of the same
-build. `row_stream` writes one row again and keeps its bytes with the node of
-each, and `first_difference` finds where two such streams part.
+build. `row_stream` writes the `core` of one row again and keeps its bytes with
+the node of each, and `first_difference` finds where two such streams part.
 
 `map` is the identity, a namespace rename, or a move of some declarations of
 a namespace (`DeclIdentityMove`). The parse before the edit takes the edit's
@@ -16328,8 +16328,7 @@ sides. A row has a kind, its declaration in this parse (to report, never
 compared), a `live` flag, and a digest, a reason, or neither when it is not
 live.
 A digest has the components `core`, `position`, `name_text` and
-`spelled_text`; the last three are 0 today, and what they will hold is in
-`core`.
+`spelled_text`; section 8d says what the last three hold.
 
 **Rows.** An entity has one row, at its first declaration. A template pattern
 has none (`kiln_abi::odr::is_templated`), nor has a class or enumeration
@@ -16430,8 +16429,9 @@ list with its length:
 | 35 | member pointer value | its kind, type, member and path |
 | 36 | aggregate value | type, bytes, padding, active union members, pointers |
 | 37, 38 | an unnamed object a value points into, at its first appearance and after it | its index and what it is; its index |
-| 39 | a default argument or default member initializer whose tree the uses share | the digest of the tree as a stream of its own |
+| 39 | a default argument or default member initializer whose tree the uses share | the `core` of the tree as a stream of its own |
 | 40 | one written at its use | whether sema rebuilt it, the tree |
+| 41 | in place of a masked value | the kind of the site and its detail (section 8d) |
 | 64 | class row | its facts |
 | 65, 66 | field, member function in a class row | its facts |
 | 67 | an anonymous struct or union as a type | its qualifiers, its path |
@@ -16541,7 +16541,7 @@ header word that must hold an id and holds none is an `ErrorNode`.
 | `DuplicateKey` | two entities of the unit have one row key |
 | `Reflection` | a reflection expression or value |
 | `ErrorNode` | a recovery node, or a dependent one outside a pattern |
-| `SymbolNameString` | an `alias`, `ifunc` or `weakref` attribute |
+| `SymbolNameString` | the string of an `alias`, `ifunc` or `weakref` attribute is the symbol of no entity of the unit, or of more than one |
 | `NotCovered(what)` | the list below |
 
 **The order of initialization.** `init_order` lists the row keys of the
@@ -16591,10 +16591,73 @@ The `real*` pairs are reduced from real code. Their expected verdicts record
 a tooling client's findings. For each target the harness reports how many
 of these pairs and how many of all pairs meet their expectations.
 `tests/outcome/not-yet.txt` lists outstanding mismatches, one `pair # reason`
-per line. Listed pairs still run. A match on either target requires removing
+per line. Listed pairs still run. A pair meets its expectation when it does
+both without the literal table and with it. A match on either target requires removing
 the entry, and a missing directory or an unlisted mismatch fails the test.
 A panic counts as a mismatch for that pair and the run continues. The list
 does not excuse failures of self-comparison or repeatability.
+
+## 8d. Outcome digest: masks (`outcome/masks.rs`, WP-6897)
+
+A digest has a `core` and three components beside it. At a *mask site* the
+core holds tag 41, the kind of the site and its detail (which macro, which
+identifier, which string), and the value goes to the stream of the site's
+component, in walk order. A site is one that a record of the compiler
+identifies, never the content of a string or the name of a macro. What no
+record identifies is in the core, where a change makes the row different. Two
+rows whose cores are equal and that differ in a component are *equal in
+core*, and the comparison names the components.
+
+| site | record | component |
+|---|---|---|
+| `__builtin_LINE()`, `__builtin_COLUMN()` | `SourceLocExpr`, `SourceLocKind`, `SourceLocValues` | `position` |
+| the string of a file or file name | `StringMaker::SourceLoc`, role `File` or `FileName` | `position` |
+| the string of a function's name | `StringMaker::SourceLoc`, role `Function` or `PrettyFunction` | `name_text` |
+| the line and column in the object of `__builtin_source_location()` | the object is the `location` of a recorded `SourceLocValues` | `position` |
+| a string made for a contract site | `StringMaker::ContractSite` | `name_text` |
+| `__func__`, `__FUNCTION__`, `__PRETTY_FUNCTION__` | `PredefinedExpr`, `PredefinedKind` | `name_text` |
+| a literal from `__LINE__`, `__FILE__`, `__FILE_NAME__`, `__BASE_FILE__`, `__INCLUDE_LEVEL__` | the literal table (spec/ast.md §22) | `position` |
+| another literal with a token spelled in the scratch space | the source manager | `spelled_text` |
+
+- The literal table is read only with `OutcomeConfig::literal_table`, and the
+  unit must then have been parsed with it. A literal from `__COUNTER__`,
+  `__DATE__`, `__TIME__`, `__TIMESTAMP__` or `__FLT_EVAL_METHOD__` then stays
+  in the core. Without the table every literal made by a builtin macro, `#`
+  or `##` is `spelled_text`, `__COUNTER__` too. The mode is in `config`.
+- A string literal of several pieces is one value, masked whole when the
+  table lists it or any piece is spelled in the scratch space.
+- A string is classified by the literal that made it, so a pointer to it in a
+  stored constant is masked as the literal is. `__func__` in a stored
+  constant is not: no record leads from its literal to the `PredefinedExpr`.
+- A masked string's array type goes to the component with its bytes, because
+  the type holds the length. A type elsewhere that holds the length, as
+  `sizeof(__func__)` writes, is in the core.
+- The object of `__builtin_source_location()` in a stored constant is a
+  `PtrBase::Const`. When it is the object of a recorded use its line and
+  column go to `position` and its two strings are masked by their makers. It
+  has no index among the constant objects: two locations are one object when
+  they are equal, which a moved line changes. An object the evaluator made
+  for a builtin written directly in an immediate invocation of a default
+  argument has no record and is in the core.
+- A value *computed* from a site is not masked: a `constexpr` variable
+  initialized from `__LINE__` holds a plain integer. So are the line and
+  column of a contract assertion.
+- A default argument or member initializer that its uses share has a digest
+  of four components, each written to its own stream at the use.
+
+**Strings that name symbols.** The `asm` label of a declaration is its symbol
+and is written raw. The string of `alias`, `ifunc` and `weakref` is not
+written: `kiln_abi::unit_symbols` gives the function or variable of the unit
+that has the symbol, and the row holds a reference to it and which of the
+symbols of a constructor or destructor it is. A string that is the symbol of
+none, or of more than one, makes the row `SymbolNameString`. A function that
+`alias` or `ifunc` defines has a function row without a body.
+
+Measured: a function with an assertion macro that moves into a namespace and
+down two lines is equal in core with `position` and `name_text` (with the
+literal table) or `name_text` and `spelled_text` (without); its caller is
+equal. Tests: the pairs of `tests/outcome/`, each without the table and with
+it (a line of `expect` after `plain` or `table` holds in one mode).
 
 ## 9. Target (`target.rs`)
 - `pub use kiln_abi::{Arch, Target}`.

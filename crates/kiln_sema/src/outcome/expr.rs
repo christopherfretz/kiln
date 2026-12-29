@@ -2,7 +2,7 @@
 
 use kiln_ast::expr::{
     CoawaitParts, CompoundAssignExtra, DeclRefExtra, ExprDeps, ExprKind as K, ExprNode,
-    InitListExtra, NewExtra, OffsetofStep, SourceLocKind, SourceLocValues, StringMaker, TraitKind,
+    InitListExtra, NewExtra, OffsetofStep, SourceLocKind, SourceLocValues, TraitKind,
     TypeidOperand,
 };
 use kiln_ast::fp::FpOverride;
@@ -11,9 +11,10 @@ use kiln_ast::roles::{Words, expr_roles};
 use kiln_ast::{DeclId, ExprId, QualType};
 use kiln_source::fx::{FxHashMap, FxHashSet};
 
-use super::UnknownReason;
 use super::local::{Locals, closure};
+use super::masks::{Masks, Site};
 use super::stream::{Stream, Walker, Work, Written, fact, id, tag};
+use super::{Digest, UnknownReason};
 
 /// A pattern of kinds that are written the same way.
 macro_rules! kinds {
@@ -28,7 +29,7 @@ pub(super) struct Defaults(FxHashMap<ExprId, Shared>);
 
 #[derive(Debug)]
 struct Shared {
-    digest: u128,
+    digest: Digest,
     /// The functions and variables its stream names.
     refs: Box<[DeclId]>,
 }
@@ -50,6 +51,7 @@ pub(super) struct Uses {
 #[derive(Debug)]
 struct Outer {
     out: Stream,
+    masks: Masks,
     locals: Locals,
     /// How many references the walk had.
     refs: usize,
@@ -77,8 +79,7 @@ impl Walker<'_, '_> {
         }
         match n.kind() {
             kinds![
-                IntegerLiteral CharacterLiteral CXXBoolLiteralExpr
-                CXXNullPtrLiteralExpr ImaginaryLiteral GNUNullExpr CXXThisExpr
+                CXXBoolLiteralExpr CXXNullPtrLiteralExpr ImaginaryLiteral GNUNullExpr CXXThisExpr
                 UnaryOperator BinaryOperator ArraySubscriptExpr
                 CXXMemberCallExpr CXXOperatorCallExpr ImplicitCastExpr
                 CStyleCastExpr CXXFunctionalCastExpr CXXStaticCastExpr
@@ -90,9 +91,10 @@ impl Walker<'_, '_> {
                 MaterializeTemporaryExpr CXXBindTemporaryExpr ExprWithCleanups
                 CXXDeleteExpr CXXPseudoDestructorExpr CXXThrowExpr VAArgExpr
                 AtomicExpr ShuffleVectorExpr ConvertVectorExpr
-                ExtVectorElementExpr FloatingLiteral StmtExpr AddrLabelExpr
+                ExtVectorElementExpr StmtExpr AddrLabelExpr
             ] => self.node(&n),
             K::CallExpr => self.call(e, &n),
+            kinds![IntegerLiteral CharacterLiteral FloatingLiteral] => self.literal(e, &n),
             K::DeclRefExpr => self.decl_ref_expr(e, &n),
             K::MemberExpr => self.member_expr(e, &n),
             kinds![
@@ -168,13 +170,22 @@ impl Walker<'_, '_> {
 
     /// The node's kind, its flags that are not spelling, its type.
     pub(super) fn header(&mut self, n: &ExprNode) -> Written {
+        self.expr_header(n.kind(), self.meaning_flags(n), n.ty())
+    }
+
+    /// The flags of a node that are not spelling.
+    pub(super) fn meaning_flags(&self, n: &ExprNode) -> u8 {
         let roles = expr_roles(n.kind()).flag_roles;
-        self.expr_header(n.kind(), n.raw_bits() & (roles.semantic | roles.conditional_abi), n.ty())
+        n.raw_bits() & (roles.semantic | roles.conditional_abi)
     }
 
     /// The header, then every header word by its role.
     pub(super) fn node(&mut self, n: &ExprNode) -> Written {
         self.header(n)?;
+        self.node_words(n)
+    }
+
+    pub(super) fn node_words(&mut self, n: &ExprNode) -> Written {
         let roles = expr_roles(n.kind());
         let words = Words { flags: n.raw_bits(), aux: u16::from(n.aux()), a: n.a(), b: n.b() };
         self.words(words, &[(&roles.aux, u32::from(n.aux())), (&roles.a, n.a()), (&roles.b, n.b())])
@@ -345,35 +356,6 @@ impl Walker<'_, '_> {
         self.defer(&items);
     }
 
-    fn string_literal(&mut self, e: ExprId, n: &ExprNode) -> Written {
-        self.made_string(e)?;
-        self.node(n)
-    }
-
-    /// Fails for a string a reflection query made.
-    pub(super) fn made_string(&self, e: ExprId) -> Written {
-        match self.ast.exprs.string_maker(e) {
-            Some(StringMaker::Reflection) => Err(UnknownReason::Reflection),
-            // The string itself is written: who made it changes nothing.
-            None
-            | Some(StringMaker::SourceLoc { role: _, decl: _ } | StringMaker::ContractSite) => {
-                Ok(())
-            }
-        }
-    }
-
-    /// `__func__` and the like: the kind and the string. The function it
-    /// names is the one whose row this is.
-    fn predefined(&mut self, e: ExprId, n: &ExprNode) -> Written {
-        let Some(name) = self.ast.exprs.predefined_name(e) else {
-            return Err(UnknownReason::ErrorNode);
-        };
-        self.header(n)?;
-        self.out.byte(n.aux());
-        self.through(name);
-        Ok(())
-    }
-
     /// A source-location builtin: its kind and its value here, or at the
     /// use of the default argument or default member initializer it is
     /// written in. It has none in the initializer itself.
@@ -390,16 +372,8 @@ impl Walker<'_, '_> {
         let SourceLocValues { file, file_name, function, line, column, location, at: _, ctx: _ } =
             *values;
         let value = match x.source_loc_kind(e) {
-            SourceLocKind::Line => {
-                self.out.byte(tag::WORD);
-                self.out.u32(line);
-                return Ok(());
-            }
-            SourceLocKind::Column => {
-                self.out.byte(tag::WORD);
-                self.out.u32(column);
-                return Ok(());
-            }
+            SourceLocKind::Line => return self.position(Site::Line, line),
+            SourceLocKind::Column => return self.position(Site::Column, column),
             SourceLocKind::File => Some(file),
             SourceLocKind::FileName => Some(file_name),
             SourceLocKind::Function => Some(function),
@@ -409,6 +383,15 @@ impl Walker<'_, '_> {
             Some(v) => self.value(v),
             None => Err(UnknownReason::ErrorNode),
         }
+    }
+
+    /// A line or a column.
+    fn position(&mut self, site: Site, value: u32) -> Written {
+        self.masked(site, |w| {
+            w.out.byte(tag::WORD);
+            w.out.u32(value);
+            Ok(())
+        })
     }
 
     /// `a op= b`: the operator, the types it converts to and computes in.
@@ -480,8 +463,8 @@ impl Walker<'_, '_> {
             if !self.is_discarded() {
                 self.refs.extend(refs);
             }
-            self.out.byte(tag::SHARED);
-            self.out.u128(*digest);
+            let digest = *digest;
+            self.embed(digest);
             return Ok(());
         }
         if self.uses.active.contains(&tree) {
@@ -498,7 +481,8 @@ impl Walker<'_, '_> {
             let discarded = std::mem::take(&mut self.discarded);
             let reached_types = std::mem::take(&mut self.reached_types);
             let refs = self.refs.len();
-            self.uses.outer.push(Outer { out, locals, refs, discarded, reached_types });
+            let masks = std::mem::take(&mut self.masks);
+            self.uses.outer.push(Outer { out, masks, locals, refs, discarded, reached_types });
             self.defer(&[Work::Expr(tree), Work::EndShared]);
         }
         Ok(())
@@ -516,8 +500,10 @@ impl Walker<'_, '_> {
         let (Some(tree), Some(o)) = (self.uses.active.pop(), self.uses.outer.pop()) else {
             unreachable!("invariant: `default_use` pushes both before it defers the end")
         };
-        let Outer { out, locals, refs, discarded, reached_types } = o;
-        let digest = std::mem::replace(&mut self.out, out).finish();
+        let Outer { out, masks, locals, refs, discarded, reached_types } = o;
+        let digest = self.digest();
+        self.out = out;
+        self.masks = masks;
         self.locals = locals;
         self.discarded = discarded;
         self.reached_types = reached_types;
@@ -527,8 +513,7 @@ impl Walker<'_, '_> {
         if !self.is_discarded() {
             self.refs.extend(&named);
         }
-        self.out.byte(tag::SHARED);
-        self.out.u128(digest);
+        self.embed(digest);
         self.names.defaults.0.insert(tree, Shared { digest, refs: named.into() });
     }
 

@@ -7,6 +7,7 @@ use kiln_ast::{Ast, DeclId, QualType};
 use kiln_source::fx::FxHashMap;
 
 use super::expr::Defaults;
+use super::masks::Sites;
 use super::stream::digest;
 use super::{Ordinals, OutcomeMap};
 use crate::UnkeyableReason;
@@ -22,6 +23,8 @@ pub(super) struct Names<'a> {
     ordinals: Ordinals,
     decls: FxHashMap<DeclId, Key>,
     types: FxHashMap<QualType, Key>,
+    /// The records of the masked sites, and the unit's symbols.
+    pub(super) sites: Sites<'a>,
     /// The default arguments and default member initializers written.
     pub(super) defaults: Defaults,
     /// The encoder refused the map itself.
@@ -29,13 +32,14 @@ pub(super) struct Names<'a> {
 }
 
 impl<'a> Names<'a> {
-    pub(super) fn new(ast: &'a Ast, map: OutcomeMap<'a>) -> Self {
+    pub(super) fn new(ast: &'a Ast, map: OutcomeMap<'a>, sites: Sites<'a>) -> Self {
         Self {
             ast,
             map,
             ordinals: Ordinals::default(),
             decls: FxHashMap::default(),
             types: FxHashMap::default(),
+            sites,
             defaults: Defaults::default(),
             rejected: None,
         }

@@ -1,0 +1,8 @@
+# `__COUNTER__` is state: with the literal table a shifted counter is a
+# difference. Without it nothing tells it from another literal the
+# preprocessor made.
+identity
+plain unit equal-in-core
+plain equal-in-core first spelled_text
+table unit different
+table different first

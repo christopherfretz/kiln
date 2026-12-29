@@ -1,0 +1,13 @@
+# Stored constants: a pointer to a literal is masked as the literal is. A
+# pointer to `__PRETTY_FUNCTION__`, the length of a name and the object the
+# evaluator made for a builtin written in an immediate call have no record.
+rename old -> appl
+unit different
+plain equal-in-core old::text spelled_text
+table equal-in-core old::text position
+different old::name
+different old::length
+different old::written
+equal std::source_location
+equal std::source_location::__impl
+equal own
