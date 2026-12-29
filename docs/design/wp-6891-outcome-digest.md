@@ -136,9 +136,10 @@ For one parsed unit and one name map, the *unit outcome*:
   declaration without a row (key, attribute, target), and the ordered
   pragmas, in order. When the run did not record the pragmas, one that
   changed no declaration makes this digest unknown.
-- `order`: the sequence of the unit's declarations, and what the code takes
-  from it (inferred `nounwind`, `llvm.used`, spec/sema.md 8c). The comparison
-  counts it with `unit`, and asks for the second only where the first differs.
+- `order`: the sequence of the unit's declarations, and a model of what the
+  code takes from it (inferred `nounwind`, spec/sema.md 8c). The comparison
+  counts the first with `unit`: where it differs, the unit is unknown. The
+  model is held against the first by the tests, and decides nothing.
 - `rows`: a map from *row key* to *row*.
 - or, in place of all rows, one *unit-level unknown* with its reason.
 
@@ -885,6 +886,20 @@ demangled or re-mangled:
   namespace, a using-directive for it after, and the map a move of that one
   declaration. The moved entity's own symbols are excluded from the
   comparison by their key (their names are section 10.4's).
+
+**What is outside the claim**, and so is not compared:
+
+- *Numbers in internal names.* A symbol that is `private` or `internal` and
+  whose name the compiler made by counting (`.str.3`, `__cxx_global_var_init.2`,
+  the `$_1` of a closure) is compared without the number, and a use of it by
+  what it is: the bytes of the string, the body of the function. Two uses that
+  exchange two such symbols with other contents differ. A number in an external
+  symbol, as the ABI counts closures and the statics and classes of an inline
+  function, is part of the claim.
+- *The order of the elements* of `llvm.used`, `llvm.compiler.used` and
+  `llvm.global.annotations`. The sequence holds the declarations that lead to
+  them. The model in `order.rs` still writes the order of the `used` functions,
+  which says more than the claim does.
 
 **The assertions.** For every pair in which both parses are complete and
 without errors:

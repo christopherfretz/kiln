@@ -1,6 +1,7 @@
 move legacy -> acme
 stay S
-unit equal
+# The declaration sequences differ.
+unit unknown
 not-live legacy::S
 not-live legacy::hid
 equal legacy::f

@@ -1,5 +1,6 @@
 # An undefined symbol is default by both declarations.
 identity
 args -fvisibility=hidden
-unit equal
+# The declaration sequences differ.
+unit unknown
 equal N::f()

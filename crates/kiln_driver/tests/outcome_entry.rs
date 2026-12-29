@@ -385,14 +385,15 @@ fn symbols_made_by_an_attribute_are_in_the_outcome() {
         }
     }
     // A redeclaration after it adds nothing to its row, and one more
-    // declaration in a unit with an alias is not followed. A weak reference
-    // makes no symbol, and the entity goes by the edit's map.
+    // declaration changes the order. A weak reference makes no symbol, and it
+    // is another declaration, and the entity goes by the edit's map.
     let twice = "int h() __attribute__((alias(\"f\"))); int h();";
     let equal = |a: &UnitOutcome, b| assert_eq!(compare(a, b).unit, UnitVerdict::Equal);
     let c = compare(&of_text(&s, &format!("{f}{twice} }}\n"), args), &all[1]);
     assert_order_unknown(&c);
     let weakref = "static int h() __attribute__((weakref(\"f\")));";
-    equal(&of_text(&s, &format!("{f}{weakref} }}\n"), args), &all[0]);
+    let weakref = of_text(&s, &format!("{f}{weakref} }}\n"), args);
+    assert_order_unknown(&compare(&weakref, &all[0]));
     let renamed = s.write("renamed.cpp", &texts[1].replace("namespace n", "namespace old"));
     let map = OutcomeMap::Namespace(NamespaceRename { from: &["old"], to: &["n"] });
     let line = ["-std=c++20", args[0], &renamed];

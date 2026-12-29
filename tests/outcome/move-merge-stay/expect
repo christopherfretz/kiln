@@ -1,7 +1,8 @@
 # `legacy::f` finds one function after the move and `acme::f` three.
 move legacy -> acme
 stay f(char)
-unit equal
+# The declaration sequences differ.
+unit unknown
 equal legacy::f(char)
 equal legacy::f(int)
 equal legacy::f(unsigned char)

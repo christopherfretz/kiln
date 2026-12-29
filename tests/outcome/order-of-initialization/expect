@@ -1,6 +1,7 @@
 # Every row is equal; the order the unit starts its variables in is not.
+# The order of the declarations differs, so the unit is unknown.
 identity
-unit equal-in-core
+unit unknown
 init-order different
 equal one
 equal two

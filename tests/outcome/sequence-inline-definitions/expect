@@ -1,5 +1,4 @@
 # The IR is the same: each of these is emitted for its first use, which stands
-# after all definitions. The model writes the order of the definitions, since
-# one that follows a use is handed over where it stands, and says too much here.
+# after all definitions. The sequence holds the definitions, so it differs.
 identity
-unit different
+unit unknown

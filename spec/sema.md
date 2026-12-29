@@ -16535,12 +16535,13 @@ names. It does not say whether the functions it calls are emitted before it;
 `unit` does. *Different* means not shown equal.
 
 **The order of emission.** What a unit emits, and how, also depends on where
-its declarations stand. `order` holds that in two parts, and `compare` adds it
-to `unit`. If `sequence` is equal on both sides, nothing is emitted in another
-place, whatever leads from one entity to the next. If it differs, `effects`
-says whether the code can change; it is unknown (`order of declarations
-changed`) as soon as the unit has something whose place, or whose uses, it does
-not follow.
+its declarations stand. `order` holds that in two parts. If `sequence` is equal
+on both sides, nothing is emitted in another place, whatever leads from one
+entity to the next, and `compare` asks nothing more. If it differs, the unit is
+unknown, with the reason `order of declarations changed`. `effects` is a model
+of what the order changes. It is no part of a verdict: the tests hold it
+against `sequence`. The reason why one of the two is not known for a unit names
+the cause in that unit.
 
 `sequence` holds each declaration of a function, variable, class or enumeration
 that is written at namespace scope or in a class: the kind, the key under the
@@ -16560,8 +16561,16 @@ to what code generation asks about a place beside that:
   it names, names and that is not complete where the top-level block around it
   ends. The type of a function that returns such a class is written another way.
 
+When two or more entities have a local class that was made by instantiation and
+has a member that is `used`, `constructor` or `destructor`, `sequence` is
+unknown. These members are emitted in the order in which the classes were made,
+and no declaration shows that.
+
 So a namespace that is closed and opened again changes nothing, unless one of
 these changes with it.
+
+A use has the code model of the declaration that it names. So a variable whose
+declarations do not all have the `model` attribute of the first has no digest.
 
 `effects` follows one relation, from function to function. A function is
 `nounwind` when every function it calls is known not to throw, and for a callee
