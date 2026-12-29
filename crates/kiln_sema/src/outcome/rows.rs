@@ -286,12 +286,17 @@ pub(super) fn is_predeclared_tag(ast: &Ast, d: DeclId) -> bool {
 ///
 /// A friend that a class template defines has no pattern link, and neither
 /// has what is in its body: the function says that it stands in a dependent
-/// context.
+/// context. So does the closure of a lambda in the initializer of a variable
+/// template or in a default argument of a function template: its context is
+/// the namespace or class around the template. An instantiated closure does
+/// not say so.
 pub(super) fn is_pattern(ast: &Ast, at: DeclId) -> bool {
     let mut scope = Some(at);
     while let Some(d) = scope {
         let n = ast.decls.get(d);
-        if n.kind().is_function() && n.flags().contains(DeclFlags::DEPENDENT_CTX) {
+        if n.flags().contains(DeclFlags::DEPENDENT_CTX)
+            && (n.kind().is_function() || ast.closure_lambda(d).is_some())
+        {
             return true;
         }
         scope = n.ctx();

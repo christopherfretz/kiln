@@ -2606,6 +2606,59 @@ fn a_member_no_code_is_emitted_for_needs_no_row() {
     units_are(&cases, UnitVerdict::Equal);
 }
 
+/// A closure in the initializer of a variable template or in a default
+/// argument of a function template is created twice: once for the template,
+/// for which no code is emitted, and once for the instantiation, whose row
+/// defines it. Only the second is owed.
+#[test]
+fn a_closure_of_a_template_is_owed_for_its_instantiations_alone() {
+    let uses = [
+        "template<class T> inline int x = [] { BODY }(); int f() { return x<int>; }",
+        "template<class T> inline int x = [] { BODY }(); int f() { return x<int> + x<long>; }",
+        "template<class T> auto x = [] { BODY }; int f() { return x<int>(); }",
+        "template<class T> int g(int x = [] { BODY }()) { return x; } int f() { return g<int>(); }",
+        "template<class T> int g(int x = [] { BODY }()) { return x; }
+         int f() { return g<int>() + g<long>(); }",
+        "template<class T> struct S { template<class U> static inline int x = [] { BODY }(); };
+         int f() { return S<int>::x<int> + S<int>::x<long>; }",
+        "template<class T> struct S { template<class U> static int g(int x = [] { BODY }())
+         { return x; } }; int f() { return S<int>::g<int>() + S<long>::g<int>(); }",
+        "template<class T> struct S { static int g(int x = [] { BODY }()) { return x; } };
+         int f() { return S<int>::g(); }",
+        "template<class T> inline int x = [] { return [] { BODY }(); }(); int f() { return x<int>; }",
+    ];
+    let bodies = [
+        ("struct L { int v = 1; }; return L{}.v;", "v = 1", "v = 2"),
+        (
+            "struct L { __attribute__((used)) static int k() { return 1; } }; return 0;",
+            "return 1",
+            "return 2",
+        ),
+        ("struct L { virtual int k() { return 1; } }; L l; return l.k();", "return 1", "return 2"),
+        (
+            "struct L { static int k() { int a[2] = {1}; return a[0]; } }; return L::k();",
+            "{1}",
+            "{2}",
+        ),
+    ];
+    let texts: Vec<(String, String)> = uses
+        .iter()
+        .flat_map(|u| {
+            bodies.iter().map(move |(body, from, to)| {
+                (u.replace("BODY", body), u.replace("BODY", &body.replace(from, to)))
+            })
+        })
+        .collect();
+    let same: Vec<(&str, &str)> = texts.iter().map(|(b, _)| (&**b, &**b)).collect();
+    let edited: Vec<(&str, &str)> = texts.iter().map(|(b, a)| (&**b, &**a)).collect();
+    let mut wrong = String::new();
+    for std in ["-std=c++20", "-std=c++23", "-std=c++26"] {
+        wrong += &unit_verdicts(&[std], &same, UnitVerdict::Equal);
+        wrong += &unit_verdicts(&[std], &edited, UnitVerdict::Different);
+    }
+    assert!(wrong.is_empty(), "\n{wrong}");
+}
+
 /// Kiln accepts a non-static member without an object in an evaluated
 /// typeid operand today. If that becomes an error, this pair needs a
 /// different form. The walked glvalue has type P, and neither an object
