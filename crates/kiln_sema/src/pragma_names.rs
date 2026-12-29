@@ -241,14 +241,14 @@ impl Sema<'_, '_> {
                 }
             }
             Err(_) => {
-                if !self.ambient().extname_pending.iter().any(|e| e.old == old.0) {
+                if self.ambient().extname_pending.iter().any(|e| e.old == old.0) {
+                    self.ast.attrs.note_silent_pragma();
+                } else {
                     self.ambient_mut().extname_pending.push(ExtnamePending {
                         old: old.0,
                         new: new.0,
                         loc: new.1,
                     });
-                } else {
-                    self.ast.attrs.note_silent_pragma();
                 }
             }
         }

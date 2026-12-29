@@ -74,8 +74,8 @@ pub(super) fn entities(
     let mut all = BTreeMap::new();
     let referent = |s: RowState| s.unknown().and_then(UnknownReason::decl);
     let rows = out.rows.values().chain(&out.unkeyed);
-    let named = rows.flat_map(|r| [Some(r.decl), referent(r.state)]).chain([referent(out.unit)]);
-    for d in named.flatten() {
+    let decls = rows.flat_map(|r| [Some(r.decl), referent(r.state)]).chain([referent(out.unit)]);
+    for d in decls.flatten() {
         all.entry(d).or_insert_with(|| EntityInfo {
             name: name(&names, d),
             // An instantiation has the location of its pattern's name.

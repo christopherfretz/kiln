@@ -832,6 +832,7 @@ impl Printer<'_> {
         let mut stack = vec![Frame::Object { ty, at, depth }];
         while let Some(frame) = stack.pop() {
             if out.len() > self.opts.max_length {
+                self.lost();
                 return;
             }
             match frame {

@@ -177,10 +177,10 @@ fn a_populated_destination_needs_the_move_form() {
 /// code generation or the evaluator reads.
 #[test]
 fn an_option_that_code_generation_reads_separates_outcomes() {
-    let s = Scratch::new("outcome-config");
-    let text = "int f(int a) { return a + 1; }\n";
     // Both targets are named: the default one is the host's.
     const X86: &str = "--target=x86_64-unknown-linux-gnu";
+    let s = Scratch::new("outcome-config");
+    let text = "int f(int a) { return a + 1; }\n";
     let plain = of_text(&s, text, &[X86]);
     assert_eq!(compare(&plain, &plain).unit, UnitVerdict::Equal);
     for read in [
