@@ -8,6 +8,8 @@
 //! is left out. A name that cannot be read is compared as it is written:
 //! two sides can then differ that agree, and never the other way round.
 
+use std::fmt::Write as _;
+
 use super::fnv;
 
 /// The paths that the edit makes one of the other.
@@ -212,7 +214,7 @@ impl<'a> Reader<'a> {
                 0 | b'E' | b'.' => return Some(out),
                 b'Q' => {
                     self.at += 1;
-                    out.push_str(&format!("Q({})", self.expr()?));
+                    let _ = write!(out, "Q({})", self.expr()?);
                 }
                 _ => out.push_str(&self.ty()?),
             }
@@ -242,7 +244,8 @@ impl<'a> Reader<'a> {
                 format!("{name}{}", self.since(number))
             }
             b"GI" => {
-                let module = self.module(None)?;
+                let mut module = None;
+                self.module(&mut module)?;
                 format!("{module:?}")
             }
             b"GA" => self.encoding()?,
@@ -359,7 +362,7 @@ impl<'a> Reader<'a> {
             pending = true;
         }
         if !qualifiers.is_empty() {
-            path.push_str(&format!("[{qualifiers}]"));
+            let _ = write!(path, "[{qualifiers}]");
         }
         Some(path)
     }
@@ -402,7 +405,7 @@ impl<'a> Reader<'a> {
             below(&scope, "'s")
         } else {
             if self.eat("d") {
-                scope.push_str(&format!("[d{}]", self.digits()));
+                let _ = write!(scope, "[d{}]", self.digits());
                 self.need("_")?;
             }
             self.name(&scope)?
@@ -419,27 +422,29 @@ impl<'a> Reader<'a> {
     }
 
     /// `[W <source-name>]+`, after `module`; every prefix is a substitution.
-    fn module(&mut self, mut module: Option<String>) -> Option<Option<String>> {
+    fn module(&mut self, module: &mut Option<String>) -> Option<()> {
         while self.eat("W") {
             let separator = if self.eat("P") { ":" } else { "." };
             let part = self.source_name()?;
-            let name = module.map_or_else(|| part.clone(), |m| format!("{m}{separator}{part}"));
+            let name =
+                module.take().map_or_else(|| part.clone(), |m| format!("{m}{separator}{part}"));
             self.push(&name, What::Module);
-            module = Some(name);
+            *module = Some(name);
         }
-        Some(module)
+        Some(())
     }
 
     /// One component of a path. What marks it (internal, a friend, its
     /// module, its tags) follows its name in brackets, and what is not an
     /// identifier starts with `'`.
-    fn unqualified(&mut self, module: Option<String>) -> Option<String> {
+    fn unqualified(&mut self, mut module: Option<String>) -> Option<String> {
         let mut marks = String::new();
         if self.eat("L") {
             marks.push_str("[L]");
         }
-        if let Some(module) = self.module(module)? {
-            marks.push_str(&format!("[W{module}]"));
+        self.module(&mut module)?;
+        if let Some(module) = module {
+            let _ = write!(marks, "[W{module}]");
         }
         if self.eat("F") {
             marks.push_str("[F]");
@@ -471,7 +476,7 @@ impl<'a> Reader<'a> {
         };
         name.push_str(&marks);
         while self.eat("B") {
-            name.push_str(&format!("[B{}]", self.source_name()?));
+            let _ = write!(name, "[B{}]", self.source_name()?);
         }
         Some(name)
     }
@@ -504,7 +509,7 @@ impl<'a> Reader<'a> {
             out.push_str(&self.param_decl()?);
         }
         if self.eat("Q") {
-            out.push_str(&format!("Q({})", self.expr()?));
+            let _ = write!(out, "Q({})", self.expr()?);
         }
         let types = self.list(Self::ty)?;
         let number = self.digits();
@@ -717,14 +722,14 @@ impl<'a> Reader<'a> {
             }
             (b'T', _) => {
                 let param = self.template_param()?;
-                return self.with_args(Sub { text: param, what: What::Type }, true);
+                return self.with_args(&Sub { text: param, what: What::Type }, true);
             }
             (b'S', _) => {
                 let sub = self.substitution()?;
                 if sub.what == What::Module {
                     return self.named(Some(sub.text));
                 }
-                return self.with_args(sub, false);
+                return self.with_args(&sub, false);
             }
             (b'u', _) => {
                 self.at += 1;
@@ -770,12 +775,12 @@ impl<'a> Reader<'a> {
 
     /// `sub`, which becomes a substitution when it is `new`, and with
     /// arguments the specialization.
-    fn with_args(&mut self, sub: Sub, new: bool) -> Option<String> {
+    fn with_args(&mut self, sub: &Sub, new: bool) -> Option<String> {
         if new {
             self.subs.push(sub.clone());
         }
         if self.peek(0) != b'I' || !self.args_follow {
-            return Some(self.whole(&sub));
+            return Some(self.whole(sub));
         }
         let text = format!("{}{}", sub.text, self.args()?);
         let sub = Sub { text, what: sub.what };
@@ -805,7 +810,7 @@ impl<'a> Reader<'a> {
         let name = self.source_name()?;
         let mut head = format!("U({name})");
         if name == "AS" && self.eat("I") {
-            head.push_str(&format!("({})", self.expr()?));
+            let _ = write!(head, "({})", self.expr()?);
             self.need("E")?;
         } else if self.peek(0) == b'I' {
             head.push_str(&self.args()?);
@@ -902,7 +907,7 @@ impl<'a> Reader<'a> {
             b'T' => return self.template_param(),
             b'0'..=b'9' => {
                 let name = self.source_name()?;
-                return self.id_args(name);
+                return self.id_args(&name);
             }
             b'v' if self.peek(1).is_ascii_digit() => {
                 let operands = usize::from(self.peek(1) - b'0');
@@ -934,7 +939,7 @@ impl<'a> Reader<'a> {
             "sr" => self.unresolved()?,
             "on" => {
                 let name = format!("on({})", self.operator()?);
-                return self.id_args(name);
+                return self.id_args(&name);
             }
             "dn" if !self.peek(0).is_ascii_digit() => self.ty()?,
             "cv" => {
@@ -986,7 +991,7 @@ impl<'a> Reader<'a> {
         Some(short(format!("{code}({})", operands?.join(","))))
     }
 
-    fn id_args(&mut self, name: String) -> Option<String> {
+    fn id_args(&mut self, name: &str) -> Option<String> {
         let args = if self.peek(0) == b'I' { self.args()? } else { String::new() };
         Some(format!("{name}{args}"))
     }
@@ -1020,7 +1025,7 @@ impl<'a> Reader<'a> {
 
     fn level(&mut self) -> Option<String> {
         let name = self.source_name()?;
-        self.id_args(name)
+        self.id_args(&name)
     }
 
     fn new_expr(&mut self) -> Option<String> {
@@ -1049,7 +1054,7 @@ impl<'a> Reader<'a> {
                     out.push('N');
                 }
                 if self.eat("R") {
-                    out.push_str(&format!("R{}", self.path()?));
+                    let _ = write!(out, "R{}", self.path()?);
                 }
                 out
             }

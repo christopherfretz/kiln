@@ -891,7 +891,7 @@ fn ir_difference(before: &str, after: &str, map: &Map) -> String {
             }
         }
     };
-    let (before, after) = (ir::items(&before, &names), ir::items(&after, &names));
+    let (before, after) = (ir::items(&before, &names), ir::items(after, &names));
     let mut out = String::new();
     for (side, items) in [("before", &before), ("after", &after)] {
         let mut by_name: BTreeMap<&str, &str> = BTreeMap::new();
