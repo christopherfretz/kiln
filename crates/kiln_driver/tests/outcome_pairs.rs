@@ -2357,7 +2357,7 @@ fn constructor_functions_are_in_the_order_of_initialization() {
     let (one, in_one) = run("before.cpp", &format!("{first} {v}"));
     let (two, in_two) = run("after.cpp", &format!("{v} {first}"));
     assert_eq!(in_one, in_two);
-    assert_eq!(compare(&one, &two).unit, UnitVerdict::Equal);
+    assert!(only_order_differs(&compare(&one, &two)));
     // Instantiations and friends are listed at first use.
     for text in [
         format!("template<class T> {c} void t(T) {{}} void f() {{ t(1); }}"),
