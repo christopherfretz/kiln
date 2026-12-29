@@ -15,6 +15,7 @@ use super::{
     IdentityTarget, NamespaceRename, decl_identity_target, encode, encode_overload_signature,
     encode_type_mapped, identity_parent, namespace_path, valid_rename,
 };
+use crate::outcome::{Ordinals, OutcomeMap};
 
 /// A block declaration can occupy an identity without introducing a
 /// binding into its target namespace. Index those names for this check only.
@@ -716,9 +717,10 @@ impl<'a> DeclIdentityMove<'a> {
         let kind = |d| ast.decls.get(d).kind();
         let typedef = |d| matches!(kind(d), DeclKind::Typedef | DeclKind::TypeAlias);
         if typedef(a) && typedef(b) {
+            let ordinals = Ordinals::default();
             let ty = |d| {
                 let ty = ast.decls.get(d).ty()?;
-                encode_type_mapped(ast, ty, None, Some(self)).ok()
+                encode_type_mapped(ast, ty, OutcomeMap::Move(self), &ordinals).ok()
             };
             return Ok(ty(a).is_some_and(|a| ty(b) == Some(a)));
         }
