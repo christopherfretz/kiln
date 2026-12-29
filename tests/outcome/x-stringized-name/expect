@@ -1,9 +1,11 @@
 # A qualified name the edit rewrites inside the operand of `#`, alone and as
-# one piece of a literal. A written string is no site.
+# one piece of a literal. A written string is no site, and with the literal
+# table neither is a pasted number.
 rename old -> app
 unit different
 equal-in-core use spelled_text
 equal-in-core pieces spelled_text
-equal-in-core pasted spelled_text
+plain equal-in-core pasted spelled_text
+table different pasted
 different written
 unknown NotCovered(declared) log

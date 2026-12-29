@@ -1,0 +1,76 @@
+# What the literal table says of a token: which place it is made of and how, or
+# that it is text, or neither. The way it is made is in the core.
+identity
+unit different
+equal-in-core prefixed_line spelled_text
+plain equal-in-core line_or_prefixed spelled_text
+table different line_or_prefixed
+equal-in-core prefixed_level spelled_text
+equal-in-core prefixed_in_va_opt spelled_text
+plain equal-in-core file_or_text spelled_text
+table different file_or_text
+plain equal-in-core once_or_twice spelled_text
+table different once_or_twice
+plain equal-in-core text_or_wide_text spelled_text
+table different text_or_wide_text
+plain equal-in-core one_file_or_two spelled_text
+table different one_file_or_two
+plain equal-in-core two_lines_or_one spelled_text
+table different two_lines_or_one
+plain equal-in-core wide_line spelled_text
+table equal-in-core wide_line position
+different other_prefix
+equal-in-core prefixed_operand spelled_text
+plain equal-in-core prefixed_written spelled_text
+table different prefixed_written
+plain equal-in-core pasted_digits spelled_text
+table different pasted_digits
+plain equal-in-core pasted_to_line spelled_text
+table different pasted_to_line
+plain equal-in-core pasted_and_moved spelled_text
+table different pasted_and_moved
+plain equal-in-core line_to_line spelled_text
+table different line_to_line
+plain equal-in-core hexadecimal_line spelled_text
+table different hexadecimal_line
+different line_with_suffix
+plain equal-in-core pasted_name spelled_text
+table equal-in-core pasted_name position
+different pasted_identifier
+plain equal-in-core user_defined_number spelled_text
+table different user_defined_number
+plain equal-in-core user_defined_string spelled_text
+table different user_defined_string
+equal-in-core beside_and_moved spelled_text
+plain equal-in-core timestamp spelled_text
+table different timestamp
+plain equal-in-core evaluation_method spelled_text
+table different evaluation_method
+plain equal-in-core pasted_evaluation_method spelled_text
+table different pasted_evaluation_method
+plain different evaluation_method_or_its_value
+table equal evaluation_method_or_its_value
+equal through_an_argument
+equal through_a_macro
+equal argument_twice
+plain equal-in-core argument_twice_or_once spelled_text
+table different argument_twice_or_once
+different text_in_a_macro
+different raw_text
+different encoding
+plain equal-in-core va_opt_line spelled_text
+table equal-in-core va_opt_line position
+equal-in-core va_opt_operands spelled_text
+plain equal-in-core last_comma spelled_text
+table equal-in-core last_comma position
+different array_bound
+different case_label
+plain equal-in-core feature_query spelled_text
+table different feature_query
+plain equal-in-core line_directive spelled_text
+table equal-in-core line_directive position
+different Member::Member
+unknown NotCovered(class) Member
+unknown NotCovered(declared) v
+unknown NotCovered(declared) operator""_km
+unknown NotCovered(declared) operator""_s

@@ -6,7 +6,7 @@
 use kiln_abi::mangle::Structor;
 use kiln_abi::unit_symbols::{Compiler, Role, Subject, unit_symbols};
 use kiln_ast::attr::AttrKind;
-use kiln_ast::builtin_literals::BuiltinMacro;
+use kiln_ast::builtin_literals::{PlaceMacro, Shape, TokenClass};
 use kiln_ast::consts::{PtrBase, Scalar};
 use kiln_ast::expr::{
     ExprKind, ExprNode, PredefinedKind, SourceLocValues, SrcLocRole, StringMaker, UnaryOp,
@@ -40,8 +40,9 @@ pub(super) enum Site {
     Contract,
     /// `__func__` and the like.
     Predefined(PredefinedKind),
-    /// A literal from a builtin macro whose value is a place.
-    Macro(BuiltinMacro),
+    /// A token whose bytes are a function of one place macro's value, and
+    /// which function.
+    Place(PlaceMacro, Shape),
     /// Another literal the preprocessor made.
     Spelled,
     /// The file and line that code generation writes beside an `annotate`
@@ -55,9 +56,9 @@ pub(super) enum Site {
     Call,
 }
 
-/// Adjacent pieces of a string literal that one kind of site made, or that
-/// are in the core (`site` is `None`), as one: the code units they give the
-/// string.
+/// The code units that a place's piece of a string literal gives the string,
+/// or that adjacent pieces of spelled text do, or adjacent ones that are in
+/// the core (`site` is `None`).
 #[derive(Debug)]
 struct Run {
     site: Option<Site>,
@@ -82,7 +83,7 @@ impl Site {
             Self::SourceLoc(r) => (3, r as u8),
             Self::Contract => (4, 0),
             Self::Predefined(k) => (5, k as u8),
-            Self::Macro(b) => (6, b as u8),
+            Self::Place(k, shape) => (6, (k as u8) << 2 | shape as u8),
             Self::Spelled => (7, 0),
             Self::Annotation => (8, 0),
             Self::Asm => (9, 0),
@@ -98,7 +99,7 @@ impl Site {
             | Self::Column
             | Self::Location
             | Self::SourceLoc(SrcLocRole::File | SrcLocRole::FileName)
-            | Self::Macro(_)
+            | Self::Place(_, _)
             | Self::Annotation
             | Self::Asm
             | Self::ContractPlace
@@ -196,33 +197,21 @@ impl<'a> Sites<'a> {
         loc.is_macro() && self.sm.is_written_in_scratch_space(self.sm.spelling_loc(loc))
     }
 
-    /// The site of the literal token at `loc`, if the preprocessor made it.
-    /// With the table it is a place when one place is all that is in it. A
-    /// token with something else beside a place is spelled by its operands.
-    fn token(&self, loc: Loc) -> Option<Site> {
-        if self.literal_table
-            && let Some(t) = self.ast.builtin_literals.token(loc)
-        {
-            let mut place = None;
-            for b in t.iter() {
-                match b {
-                    BuiltinMacro::Line
-                    | BuiltinMacro::File
-                    | BuiltinMacro::FileName
-                    | BuiltinMacro::BaseFile
-                    | BuiltinMacro::IncludeLevel => place = Some(Site::Macro(b)),
-                    // State, the clock and the target: no place, and the
-                    // whole token is in the core.
-                    BuiltinMacro::Counter
-                    | BuiltinMacro::Date
-                    | BuiltinMacro::Time
-                    | BuiltinMacro::Timestamp
-                    | BuiltinMacro::FltEvalMethod => return None,
-                }
-            }
-            return if t.is_whole() { place } else { Some(Site::Spelled) };
+    /// The site of the token at `loc` of a literal node of kind `node`;
+    /// `None` when it is in the core. With the table that is every token
+    /// but the recorded ones that are a place or spelled text: one that the
+    /// preprocessor made and did not record is in the core.
+    fn token(&self, loc: Loc, node: ExprKind) -> Option<Site> {
+        if !self.literal_table {
+            return self.in_scratch(loc).then_some(Site::Spelled);
         }
-        self.in_scratch(loc).then_some(Site::Spelled)
+        match self.ast.builtin_literals.token(loc)?.class() {
+            TokenClass::Place(k, shape) => fits(node, k, shape).then_some(Site::Place(k, shape)),
+            TokenClass::Text => (node == ExprKind::StringLiteral
+                || node == ExprKind::CharacterLiteral)
+                .then_some(Site::Spelled),
+            TokenClass::Core => None,
+        }
     }
 
     /// The string `lit` that literal `e` made, as runs; `None` when all of
@@ -250,16 +239,20 @@ impl<'a> Sites<'a> {
     /// when the pieces do not give the string that is stored, as one with a
     /// trigraph does: then no piece is known to be the made one.
     fn runs(&self, e: ExprId, lit: StringLitId) -> Option<Vec<Run>> {
-        if !self.ast.string_token_locs(e).any(|l| self.token(l).is_some()) {
+        let token = |l| self.token(l, ExprKind::StringLiteral);
+        if !self.ast.string_token_locs(e).any(|l| token(l).is_some()) {
             return None;
         }
         let (encoding, stored) = self.ast.strings.get(lit);
         let mut runs: Vec<Run> = Vec::new();
         for loc in self.ast.string_token_locs(e) {
             let bytes = self.piece(loc, encoding)?;
-            let site = self.token(loc);
+            let site = token(loc);
+            // How text is split is spelling. How many places there are is
+            // not.
+            let joins = site.is_none_or(|s| s == Site::Spelled);
             match runs.last_mut() {
-                Some(last) if last.site == site => last.bytes.extend(bytes),
+                Some(last) if joins && last.site == site => last.bytes.extend(bytes),
                 Some(_) | None => runs.push(Run { site, bytes }),
             }
         }
@@ -317,6 +310,23 @@ impl<'a> Sites<'a> {
     fn symbol(&mut self, name: &[u8]) -> Option<Symbol> {
         let ast = self.ast;
         *self.symbols.get_or_insert_with(|| symbols(ast)).get(name)?
+    }
+}
+
+/// Whether a token of this shape of place `k` can be one of a literal node of
+/// kind `node`: a number is only a place's own value, every other shape is a
+/// string.
+fn fits(node: ExprKind, k: PlaceMacro, shape: Shape) -> bool {
+    let number = match k {
+        PlaceMacro::Line | PlaceMacro::IncludeLevel => true,
+        PlaceMacro::File | PlaceMacro::FileName | PlaceMacro::BaseFile => false,
+    };
+    match shape {
+        Shape::Raw if number => node == ExprKind::IntegerLiteral,
+        Shape::PrefixRaw if number => false,
+        Shape::Raw | Shape::Str | Shape::PrefixRaw | Shape::PrefixStr => {
+            node == ExprKind::StringLiteral
+        }
     }
 }
 
@@ -429,7 +439,7 @@ impl Walker<'_, '_> {
     /// A literal token. Its type stays in the core, except a string's: the
     /// array type holds the length.
     pub(super) fn literal(&mut self, e: ExprId, n: &ExprNode) -> Written {
-        match self.names.sites.token(n.loc()) {
+        match self.names.sites.token(n.loc(), n.kind()) {
             Some(site) => {
                 self.header(e, n)?;
                 self.masked(site, |w| w.node_words(n))

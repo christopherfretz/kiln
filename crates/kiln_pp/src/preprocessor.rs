@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use kiln_diag::{Diag, DiagEngine, DiagId, SCRATCH_BUFFER_NAME};
 use kiln_lex::{Interner, LexOptions, Lexer, Punct, Symbol, TokFlags, TokKind, Token};
-use kiln_source::{FileId, Loc, SourceManager, Span};
+use kiln_source::{ExpansionKind, FileId, Loc, SourceManager, Span};
 
 use crate::builtin::{FeatureQueries, NoFeatures};
 use crate::callbacks::{
@@ -834,9 +834,9 @@ pub struct Preprocessor<'a, 'd> {
     pub(crate) rec_import_at: Loc,
     pub(crate) rec_hu: u32,
     /// The builtin-macro literal table ([`PpOptions::builtin_literals`],
-    /// WP-2821): the macro location of each token a builtin macro made
-    /// (or `##` or `#` made from one), with the builtins in it. `None` when
-    /// off.
+    /// WP-2821): the macro location of each token that a recorded builtin
+    /// macro or `#` made, or `##` from one of those, with what it is made
+    /// of. `None` when off.
     pub(crate) builtin_lits: Option<Box<FxHashMap<Loc, crate::BuiltinToken>>>,
     /// Shadow preprocessing's state ([`PpOptions::shadow`]; `None` when
     /// off).
@@ -1421,11 +1421,13 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
     /// token's spelling chain, so a result substituted for a macro
     /// parameter is found too.
     pub fn builtin_literal_of(&self, loc: Loc) -> Option<crate::Builtin> {
-        self.builtin_token_of(loc).map(|t| t.first)
+        self.builtin_token_of(loc).and_then(crate::BuiltinToken::first)
     }
 
-    /// Every recorded builtin in the token at `loc`, and whether anything
-    /// else is in it; found as [`Self::builtin_literal_of`] finds the first.
+    /// What the builtin-macro literal table has of the token at `loc` (a
+    /// location as the token was delivered): the recorded builtins in it
+    /// and its class. The spelling chain is followed through macro
+    /// arguments only: there the token is the one that was recorded.
     pub fn builtin_token_of(&self, loc: Loc) -> Option<crate::BuiltinToken> {
         let t = self.builtin_lits.as_deref()?;
         if t.is_empty() {
@@ -1436,11 +1438,10 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
             if let Some(&b) = t.get(&loc) {
                 return Some(b);
             }
-            let next = self.sm.immediate_spelling_loc(loc);
-            if next == loc {
-                break;
+            match self.sm.expansion_info(loc)?.kind {
+                ExpansionKind::MacroArg => loc = self.sm.immediate_spelling_loc(loc),
+                ExpansionKind::Macro { name: _ } | ExpansionKind::Embed => return None,
             }
-            loc = next;
         }
         None
     }
@@ -1451,19 +1452,15 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
         self.builtin_lits.as_deref().map_or(0, FxHashMap::len)
     }
 
-    /// Enters `made`, a token made from operands `ops` (by `##` or `#`),
-    /// in the builtin-macro literal table when one of them is in it. The
-    /// token is whole when its one operand is.
-    pub(crate) fn inherit_builtin_literal(&mut self, made: Loc, ops: &[Loc]) {
-        if self.builtin_lits.is_none() || !made.is_macro() {
-            return;
-        }
-        let of = ops.iter().filter_map(|&l| self.builtin_token_of(l));
-        if let Some(mut b) = of.reduce(crate::BuiltinToken::with)
-            && let Some(t) = self.builtin_lits.as_deref_mut()
+    /// Enters the token at `made`, which the preprocessor made, in the
+    /// builtin-macro literal table, if that is kept and `token` says what
+    /// the token is made of.
+    pub(crate) fn record_made(&mut self, made: Loc, token: Option<crate::BuiltinToken>) {
+        if let Some(t) = self.builtin_lits.as_deref_mut()
+            && let Some(token) = token
+            && made.is_macro()
         {
-            b.whole &= ops.len() == 1;
-            t.insert(made, b);
+            t.insert(made, token);
         }
     }
 
@@ -1985,7 +1982,7 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
             }
             budget -= 1;
             let Some(info) = sm.expansion_info(l) else { continue };
-            if info.kind == kiln_source::ExpansionKind::MacroArg {
+            if info.kind == ExpansionKind::MacroArg {
                 stack.push(sm.immediate_spelling_loc(l));
             }
             if info.expansion.lo.is_valid() {

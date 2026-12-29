@@ -11,7 +11,7 @@ classes.cpp errors=0
 --- fn_names.dump 71a460ffb25627bf 55
 --- odr cd81ab7b7885600e 1162
 --- odr.dump 2a0c713f9499585f 592
---- builtins 7ccd6e1aff0cb852 108
+--- builtins 00d7063bd128dc0d 120
 --- splits 09612b07b5ecb5a5 2
 --- rparens 09612b07b5ecb5a5 2
 --- ambient 40194b36a3b29fc1 1943
@@ -74,7 +74,7 @@ macros.cpp errors=0
 --- fn_names.dump cbf29ce484222325 0
 --- odr 2a77788108f98d78 572
 --- odr.dump e6472417ad4a5390 114
---- builtins 35ad7e5679d89b68 110
+--- builtins 831a74c47d3c9d33 122
 --- splits 09612b07b5ecb5a5 2
 --- rparens 09612b07b5ecb5a5 2
 --- ambient 1488eabbffd5a956 991

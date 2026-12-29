@@ -1,9 +1,10 @@
-# The core holds which builtin macro made a literal, and a made number's
-# type.
+# The core holds which builtin macro made a literal, a made number's type, and
+# with the literal table the value of a pasted number.
 identity
 unit different
 plain equal-in-core which spelled_text
 table different which
 different type
-equal-in-core value spelled_text
+plain equal-in-core value spelled_text
+table different value
 unknown NotCovered(declared) v

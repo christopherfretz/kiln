@@ -502,10 +502,12 @@ space, which is the test `DefHasher::in_scratch` uses
 (`crates/kiln_abi/src/odr_def/expr.rs`). That test does not tell `__LINE__`
 from the result of `#` or `##`. So without the table every scratch-space
 literal goes to `spelled_text`, and `position` holds only the builtin sites.
-With the table each token goes by its own origin: the result of a place
-macro and nothing else is `position`, a token with a counter or the clock in
-it is `core`, any other made token is `spelled_text`, a place macro pasted or
-stringized together with other text too. The outcome records which of the two
+With the table each token goes by its own record: it is `position` only when
+every byte of it is a function of one place value, and `core` holds which
+function. That is the result of a place macro, the same as the only operand
+of one `#`, or either with an encoding prefix pasted on. Any other token of
+`#` is `spelled_text`, unless a counter, the clock or a value of the target is
+in it; every other made token is `core`. The outcome records which of the two
 modes it was computed in, and outcomes of different modes are not comparable
 (the mode is part of `config`).
 
@@ -551,9 +553,12 @@ that happens to spell the name is `core`.
 
 ### 4.4 Spelled text
 
-A string or number literal whose spelling is in the scratch space and that
-the literal table does not list as a builtin macro: the result of `#` or
-`##`. The usual source is an assertion macro's `#cond`. Under a move that
+With the literal table: a token that `#` made and that is not a place (4.1),
+with no counter, clock or value of the target in it. What `##` made is
+`core`, because no record says which bytes came from where. Without the
+table: every literal whose spelling is in the scratch space, the result of a
+builtin macro, `#` or `##`. The usual source is an assertion macro's `#cond`.
+Under a move that
 rewrites a qualified name inside the condition, the string changes; a client
 that accepts that ignores this component.
 

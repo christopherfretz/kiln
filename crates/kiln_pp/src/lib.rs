@@ -54,7 +54,7 @@ mod tok;
 
 pub use builtin::{
     Builtin, BuiltinPositionClass, BuiltinToken, CoordinateBuiltinKind, FeatureQueries, NoFeatures,
-    StatefulBuiltinKind, TargetQuery,
+    Shape, StatefulBuiltinKind, TargetQuery, TokenClass,
 };
 pub use callbacks::{
     FileChange, ModuleFileRead, NoCallbacks, PpCallbacks, PragmaInfo, PragmaIntroducer,
