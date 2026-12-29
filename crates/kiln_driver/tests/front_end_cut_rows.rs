@@ -183,7 +183,9 @@ fn all_text(fe: &FrontEnd<'_, '_>) -> String {
 /// four (+27 bytes in `refs.lines` on each), and WP-6865's
 /// `AdlSet::unsearched`, empty on every set (+28 bytes in `refs.lines` for
 /// each of the two sets of `templates.cpp` and of `errors.cpp`; the other
-/// two units have none).
+/// two units have none). Re-taken for WP-6897 in the `builtins` lines only:
+/// the literal table's `tokens` map (+63, +12, +12 and +64 bytes; 12 is the
+/// empty map).
 /// `KILN_CUT_ROWS_BLESS=1` rewrites the file. The target is pinned: the
 /// tables' debug text holds
 /// declaration ids, which follow the target's predeclared entities, so the

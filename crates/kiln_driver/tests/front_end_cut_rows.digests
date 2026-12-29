@@ -11,7 +11,7 @@ classes.cpp errors=0
 --- fn_names.dump 71a460ffb25627bf 55
 --- odr cd81ab7b7885600e 1162
 --- odr.dump 2a0c713f9499585f 592
---- builtins c49dde8049e15e4a 45
+--- builtins 7ccd6e1aff0cb852 108
 --- splits 09612b07b5ecb5a5 2
 --- rparens 09612b07b5ecb5a5 2
 --- ambient 40194b36a3b29fc1 1943
@@ -32,7 +32,7 @@ templates.cpp errors=0
 --- fn_names.dump cbf29ce484222325 0
 --- odr 93c4e50e832b33e4 1959
 --- odr.dump 68d9299372b6759a 1271
---- builtins ae56345f71107e8e 27
+--- builtins 8c0683f5599921c6 39
 --- splits 3a51f93f9ad567da 20
 --- rparens 23596685f9caa49b 10
 --- ambient ea2cbc1c00736f96 1105
@@ -53,7 +53,7 @@ errors.cpp errors=3
 --- fn_names.dump cbf29ce484222325 0
 --- odr 9154fc579924cd0c 499
 --- odr.dump eccad885ecb1ea69 165
---- builtins ae56345f71107e8e 27
+--- builtins 8c0683f5599921c6 39
 --- splits 09612b07b5ecb5a5 2
 --- rparens 09612b07b5ecb5a5 2
 --- ambient 8acd5393fdddb518 994
@@ -74,7 +74,7 @@ macros.cpp errors=0
 --- fn_names.dump cbf29ce484222325 0
 --- odr 2a77788108f98d78 572
 --- odr.dump e6472417ad4a5390 114
---- builtins facc698836c6df25 46
+--- builtins 35ad7e5679d89b68 110
 --- splits 09612b07b5ecb5a5 2
 --- rparens 09612b07b5ecb5a5 2
 --- ambient 1488eabbffd5a956 991

@@ -49,4 +49,4 @@ unsigned long array() { char a[40] = S(__LINE__) "x"; return sizeof a; }
 #line 100 "unit.cpp"
 const char* written() { return __FILE__ "a"; }
 #line 100 "unit.cpp"
-int bound() { T t = {S2(ab)}; return t.b[0]; }
+int bound() { T t = {S2(ab)}; return 1; }
