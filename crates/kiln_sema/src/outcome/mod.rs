@@ -12,14 +12,17 @@
 //! nothing, looks nothing up and writes nothing to the [`Ast`]. No hash
 //! map order and no arena id reaches a stream.
 
+mod bytes;
 mod compare;
 mod expr;
 mod local;
 pub(crate) use local::Ordinals;
 mod names;
+mod place;
 mod rows;
 mod stmt;
 mod stream;
+mod trace;
 mod value;
 
 use std::collections::BTreeMap;
@@ -34,7 +37,12 @@ use kiln_source::SourceManager;
 
 use crate::{DeclIdentityMove, NamespaceRename, UnkeyableReason};
 
+pub use bytes::OutcomeBytesError;
 pub use compare::{Comparison, Components, RowPair, RowVerdict, UnitVerdict, compare};
+pub use place::{EntityInfo, Place};
+pub use trace::{
+    NoRowStream, NodeInfo, NodeKind, RowStream, StreamDifference, StreamNode, first_difference,
+};
 
 /// The name of the stream format. Digests are comparable only between
 /// outcomes of one kiln build with the same scheme.
@@ -61,10 +69,12 @@ pub struct OutcomeConfig {
     pub literal_table: bool,
 }
 
-/// The digests of one unit under one name map.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// The digests of one unit under one name map. Owned data: it outlives the
+/// parse, and [`Self::to_bytes`] carries it to another process.
+#[derive(Clone, Debug, PartialEq, Eq, kiln_snap::Snap)]
 pub struct UnitOutcome {
     /// The stream format, [`SCHEME`].
+    #[snap(with = "bytes::constant")]
     pub scheme: &'static str,
     /// A digest of the settings the outcome depends on.
     pub config: u128,
@@ -77,10 +87,22 @@ pub struct UnitOutcome {
     pub rows: BTreeMap<u128, Row>,
     /// The rows of entities that have no key, in declaration order.
     pub unkeyed: Vec<Row>,
+    /// What every declaration named in a row or its reason is, as plain
+    /// data. Never compared by [`compare`].
+    pub entities: BTreeMap<DeclId, EntityInfo>,
+}
+
+impl UnitOutcome {
+    /// The entity of a row, of a [`RowPair`]'s side or of an
+    /// [`UnknownReason`] of this outcome.
+    #[must_use]
+    pub fn entity(&self, d: DeclId) -> Option<&EntityInfo> {
+        self.entities.get(&d)
+    }
 }
 
 /// One entity's row.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, kiln_snap::Snap)]
 pub struct Row {
     /// What the row describes.
     pub kind: RowKind,
@@ -95,7 +117,7 @@ pub struct Row {
 }
 
 /// What a row describes.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, kiln_snap::Snap)]
 #[repr(u8)]
 pub enum RowKind {
     /// A function definition that is not a pattern.
@@ -126,7 +148,7 @@ impl fmt::Display for RowKind {
 }
 
 /// A row's digest, or the reason it has none.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, kiln_snap::Snap)]
 pub enum RowState {
     /// The whole stream was written.
     Digest(Digest),
@@ -134,10 +156,21 @@ pub enum RowState {
     Unknown(UnknownReason),
 }
 
+impl RowState {
+    /// The reason, if there is no digest.
+    #[must_use]
+    pub const fn unknown(self) -> Option<UnknownReason> {
+        match self {
+            Self::Digest(_) => None,
+            Self::Unknown(r) => Some(r),
+        }
+    }
+}
+
 /// The four components of a digest. `position`, `name_text` and
 /// `spelled_text` are 0 until their sites are masked; every such site is
 /// hashed into `core`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, kiln_snap::Snap)]
 pub struct Digest {
     /// Everything but the masked sites.
     pub core: u128,
@@ -151,7 +184,7 @@ pub struct Digest {
 
 /// Why a unit or a row has no digest. The list is closed: every path that
 /// cannot continue returns one of these.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, kiln_snap::Snap)]
 pub enum UnknownReason {
     /// Unit: the parse reported an error (set by the caller that parsed).
     UnitHasErrors,
@@ -184,6 +217,28 @@ pub enum UnknownReason {
     NotCovered(Uncovered),
 }
 
+impl UnknownReason {
+    /// The declaration the reason names.
+    #[must_use]
+    pub const fn decl(self) -> Option<DeclId> {
+        match self {
+            Self::RefersToUnkeyable(d, _) => Some(d),
+            Self::UnitHasErrors
+            | Self::UnitCutShort
+            | Self::UnitImportsModule
+            | Self::CMode
+            | Self::ReservedNamespace
+            | Self::MapRejected(_)
+            | Self::Unkeyable(_)
+            | Self::DuplicateKey
+            | Self::Reflection
+            | Self::ErrorNode
+            | Self::SymbolNameString
+            | Self::NotCovered(_) => None,
+        }
+    }
+}
+
 impl fmt::Display for UnknownReason {
     /// Without the declaration of [`Self::RefersToUnkeyable`], which has
     /// no meaning outside its parse.
@@ -207,7 +262,7 @@ impl fmt::Display for UnknownReason {
 }
 
 /// What [`UnknownReason::NotCovered`] met.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, kiln_snap::Snap)]
 pub enum Uncovered {
     /// A row of this kind.
     Row(RowKind),
@@ -220,7 +275,7 @@ pub enum Uncovered {
     /// An attribute of this kind.
     Attr(AttrKind),
     /// A stored value, a side record or another fact, by its name.
-    Fact(&'static str),
+    Fact(#[snap(with = "bytes::constant")] &'static str),
 }
 
 impl fmt::Display for Uncovered {
@@ -248,5 +303,23 @@ pub fn unit_outcome(
     cfg: &OutcomeConfig,
     map: OutcomeMap<'_>,
 ) -> UnitOutcome {
-    rows::unit(ast, sm, *cfg, map)
+    let mut out = rows::unit(ast, sm, *cfg, map);
+    out.entities = place::entities(ast, sm, &out);
+    out
+}
+
+/// The stream of the row `key` of the unit `ast` under `map`, written
+/// again with the node of each byte, for [`first_difference`].
+///
+/// # Errors
+///
+/// [`NoRowStream`] when the unit or the row is unknown, or there is no
+/// such row.
+pub fn row_stream(
+    ast: &Ast,
+    sm: &SourceManager,
+    map: OutcomeMap<'_>,
+    key: u128,
+) -> Result<RowStream, NoRowStream> {
+    rows::stream(ast, map, key).map(|side| RowStream::new(ast, sm, side))
 }

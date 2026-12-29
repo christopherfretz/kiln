@@ -16305,12 +16305,18 @@ Nothing in the compiler calls it; it is for a tooling client.
   target are not in it: the caller compares only parses with the same ones.
   Digests are comparable only within one build of kiln and are never stored;
 - `unknown`, a reason that covers the whole unit. Then there are no rows;
-- `unit`, the items that have no entity. A unit with a file-scope `asm` or a
-  `#pragma comment(lib)` is unknown here; ordered pragmas are not in the
-  `Ast`, and the caller compares them;
+- `unit`, a digest of the items that have no entity: file-scope `asm`, the
+  aliases of `#pragma weak` and `#pragma comment(lib)`, each in the order of
+  the unit. Ordered pragmas are not in the `Ast`, and the caller adds them;
 - `rows`, from a row key (the hash of the row's kind and the identity key of
   its entity under `map`, spec/ast.md §18.12.10) to a row, and `unkeyed`, the
-  rows of the entities that have no key, in declaration order.
+  rows of the entities that have no key, in declaration order;
+- `entities`, the printed name and the place of every declaration a row or
+  its reason names. `compare` does not read it.
+
+`to_bytes` and `from_bytes` carry an outcome to another process of the same
+build. `row_stream` writes one row again and keeps its bytes with the node of
+each, and `first_difference` finds where two such streams part.
 
 `map` is the identity, a namespace rename, or a move of some declarations of
 a namespace (`DeclIdentityMove`). The parse before the edit takes the edit's
@@ -16380,6 +16386,7 @@ list with its length:
 | 37, 38 | an unnamed object a value points into, at its first appearance and after it | its index and what it is; its index |
 | 39 | a default argument or default member initializer whose tree the uses share | the digest of the tree as a stream of its own |
 | 40 | one written at its use | whether sema rebuilt it, the tree |
+| 128, 129, 130 | in `unit` only: file-scope `asm`, an alias, a library | its text; its name and target; its text |
 
 - Header words are written by their role in `kiln_ast::roles`: an operand is
   walked, an entity or type is its key, a string its bytes, a location is

@@ -5,23 +5,25 @@ use std::collections::BTreeMap;
 use std::collections::btree_map::Entry;
 
 use kiln_abi::emission::{EmissionOpts, EmissionQuery};
-use kiln_ast::attr::AttrNode;
+use kiln_ast::attr::{AttrKind, AttrNode, AttrSyntax};
 use kiln_ast::decl::{
     CtorInit, CtorInitKind, DeclFlags, DeclKind as K, FieldData, FnSpec, FunctionData,
 };
+use kiln_ast::expr::ExprKind;
+use kiln_ast::ids::StringLitId;
 use kiln_ast::types::ExcSpec;
 use kiln_ast::types::NoexceptValue;
 use kiln_ast::visibility::{VisibilityOptions, VisibilityQuery};
-use kiln_ast::{Ast, DeclId, QualType};
+use kiln_ast::{Ast, AttrId, DeclId, QualType};
 use kiln_source::SourceManager;
 use kiln_source::fx::FxHashSet;
 
 use super::local::in_function;
 use super::names::Names;
-use super::stream::{Stream, Walker, Work, Written, fact, id, not_covered, tag};
+use super::stream::{SideIndex, Stream, Walker, Work, Written, fact, id, not_covered, tag};
 use super::{
-    Digest, OutcomeConfig, OutcomeMap, Row, RowKind, RowState, SCHEME, Uncovered, UnitOutcome,
-    UnknownReason,
+    Digest, NoRowStream, OutcomeConfig, OutcomeMap, Row, RowKind, RowState, SCHEME, Uncovered,
+    UnitOutcome, UnknownReason,
 };
 
 /// The outcome of one unit.
@@ -38,6 +40,7 @@ pub(super) fn unit(
         unit: unit_items(ast),
         rows: BTreeMap::new(),
         unkeyed: Vec::new(),
+        entities: BTreeMap::new(),
     };
     if out.unknown.is_some() {
         return out;
@@ -57,7 +60,7 @@ pub(super) fn unit(
             match w.function(d, &visibility) {
                 Ok(()) => {
                     refs.append(&mut w.refs);
-                    RowState::Digest(core_only(w.out))
+                    RowState::Digest(core_only(&w.out))
                 }
                 Err(r) => RowState::Unknown(r),
             }
@@ -86,12 +89,7 @@ pub(super) fn unit(
 
 fn add(out: &mut UnitOutcome, names: &mut Names<'_>, mut row: Row) {
     let key = match names.decl_key(row.decl) {
-        Ok(k) => {
-            let mut s = Stream::new();
-            s.byte(row.kind as u8);
-            s.u128(k);
-            s.finish()
-        }
+        Ok(k) => row_key(row.kind, k),
         Err(r) => {
             row.state = RowState::Unknown(UnknownReason::Unkeyable(r));
             out.unkeyed.push(row);
@@ -109,8 +107,56 @@ fn add(out: &mut UnitOutcome, names: &mut Names<'_>, mut row: Row) {
 }
 
 /// A digest without masked sites.
-const fn core_only(s: Stream) -> Digest {
+const fn core_only(s: &Stream) -> Digest {
     Digest { core: s.finish(), position: 0, name_text: 0, spelled_text: 0 }
+}
+
+fn row_key(kind: RowKind, entity: u128) -> u128 {
+    let mut s = Stream::new();
+    s.byte(kind as u8);
+    s.u128(entity);
+    s.finish()
+}
+
+/// The side index of the row `key`, walked again.
+pub(super) fn stream(ast: &Ast, map: OutcomeMap<'_>, key: u128) -> Result<SideIndex, NoRowStream> {
+    if let Some(r) = unit_unknown(ast, map) {
+        return Err(NoRowStream::Unknown(r));
+    }
+    let mut names = Names::new(ast, map);
+    let mut found = ast.decls.ids().filter_map(|d| {
+        if d != ast.first(d) || is_predeclared_tag(ast, d) {
+            return None;
+        }
+        let kind = row_kind(ast, d)?;
+        (row_key(kind, names.decl_key(d).ok()?) == key).then_some((kind, d))
+    });
+    let (Some((kind, d)), second) = (found.next(), found.next()) else {
+        drop(found);
+        return Err(names
+            .rejected
+            .map_or(NoRowStream::NoRow, |r| NoRowStream::Unknown(UnknownReason::MapRejected(r))));
+    };
+    drop(found);
+    if let Some(r) = names.rejected {
+        return Err(NoRowStream::Unknown(UnknownReason::MapRejected(r)));
+    }
+    if second.is_some() {
+        return Err(NoRowStream::Unknown(UnknownReason::DuplicateKey));
+    }
+    match kind {
+        RowKind::Function => {
+            let visibility = VisibilityQuery::new(ast, VisibilityOptions::default());
+            let mut w = Walker::new(ast, &mut names, d).indexed();
+            w.function(d, &visibility).map_err(NoRowStream::Unknown)?;
+            Ok(w.out.into_side())
+        }
+        RowKind::Variable
+        | RowKind::MemberInit
+        | RowKind::Class
+        | RowKind::Enumeration
+        | RowKind::Declared => Err(NoRowStream::Unknown(not_covered(Uncovered::Row(kind)))),
+    }
 }
 
 /// The settings the [`Ast`] holds. The rest of the command line and the
@@ -140,15 +186,52 @@ fn unit_unknown(ast: &Ast, map: OutcomeMap<'_>) -> Option<UnknownReason> {
         .then_some(UnknownReason::ReservedNamespace)
 }
 
-/// The items of the unit that have no entity.
+/// The items of the unit that have no entity: file-scope `asm`, what the
+/// pragmas that name a symbol did, and `#pragma comment(lib)`, each in the
+/// order of the unit.
 fn unit_items(ast: &Ast) -> RowState {
-    if ast.decls.ids().any(|d| ast.decls.get(d).kind() == K::FileScopeAsm) {
-        return RowState::Unknown(not_covered(Uncovered::Decl(K::FileScopeAsm)));
+    let mut s = Stream::new();
+    for d in ast.decls.ids() {
+        if ast.decls.get(d).kind() == K::FileScopeAsm {
+            let text = ast
+                .file_scope_asm_string(d)
+                .filter(|&e| ast.exprs.get(e).kind() == ExprKind::StringLiteral);
+            let Some(text) = text else { return RowState::Unknown(UnknownReason::ErrorNode) };
+            s.byte(tag::UNIT_ASM);
+            literal(&mut s, ast, ast.exprs.string_lit(text));
+        }
+        for a in ast.lists.iter::<AttrId>(ast.attrs.of_decl(d)) {
+            // Location: the pragma's. The flags say that it is implicit.
+            let AttrNode { kind, syntax, flags: _, loc: _, a, b: _ } = *ast.attrs.get(a);
+            if syntax != AttrSyntax::Pragma {
+                continue;
+            }
+            // `#pragma weak` declares an alias, which no row describes.
+            // The other pragmas change a declaration that has a row.
+            if kind == AttrKind::ALIAS {
+                s.byte(tag::UNIT_ALIAS);
+                match ast.decls.get(d).name().as_ident() {
+                    Some(name) => s.text(ast.symbols().as_str(name).as_bytes()),
+                    None => return RowState::Unknown(UnknownReason::ErrorNode),
+                }
+                match id(a) {
+                    Ok(target) => literal(&mut s, ast, target),
+                    Err(r) => return RowState::Unknown(r),
+                }
+            }
+        }
     }
-    if !ast.dependent_libraries.is_empty() {
-        return RowState::Unknown(fact("#pragma comment(lib)"));
+    for &lib in &ast.dependent_libraries {
+        s.byte(tag::UNIT_LIBRARY);
+        literal(&mut s, ast, lib);
     }
-    RowState::Digest(core_only(Stream::new()))
+    RowState::Digest(core_only(&s))
+}
+
+fn literal(s: &mut Stream, ast: &Ast, text: StringLitId) {
+    let (encoding, bytes) = ast.strings.get(text);
+    s.byte(encoding as u8);
+    s.text(bytes);
 }
 
 /// Whether the definition of `d` is one the compiler itself predeclares
