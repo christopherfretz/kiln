@@ -18,6 +18,7 @@ use kiln_ast::{Ast, AttrId, DeclId, ExprId, QualType, StmtId};
 use kiln_source::fx::{FxHashMap, FxHashSet};
 
 use super::stream::{Walker, Work, Written, fact, id, tag};
+use super::value::Objects;
 use super::{Row, RowKind, RowState, Uncovered, UnitOutcome, UnknownReason};
 use crate::UnkeyableReason;
 
@@ -29,6 +30,8 @@ pub(super) struct Locals {
     index: FxHashMap<DeclId, u32>,
     labels: FxHashMap<DeclId, u32>,
     opaque: FxHashMap<ExprId, u32>,
+    /// The objects without a name that stored values point into.
+    pub(super) objects: Objects,
 }
 
 impl Locals {
@@ -128,13 +131,12 @@ impl Walker<'_, '_> {
             | K::BuiltinTemplate
             | K::ImplicitConceptSpecialization
             | K::RequiresExprBody
-            | K::LifetimeExtendedTemporary
-            | K::TemplateParamObject
             | K::StaticAssert
             | K::ConstevalBlock => Err(UnknownReason::RefersToUnkeyable(
                 self.ast.first(d),
                 UnkeyableReason::Unsupported,
             )),
+            K::LifetimeExtendedTemporary | K::TemplateParamObject => self.unnamed_object(d),
         }
     }
 
@@ -161,7 +163,7 @@ impl Walker<'_, '_> {
     }
 
     /// The key of the entity `d` names, or the row's failure.
-    fn key(&mut self, d: DeclId) -> Result<u128, UnknownReason> {
+    pub(super) fn key(&mut self, d: DeclId) -> Result<u128, UnknownReason> {
         self.names.decl_key(d).map_err(|r| UnknownReason::RefersToUnkeyable(self.ast.first(d), r))
     }
 
@@ -177,7 +179,37 @@ impl Walker<'_, '_> {
         }
         self.out.byte(tag::ENTITY);
         self.out.u128(k);
+        self.parameter_facts(d);
         Ok(())
+    }
+
+    /// What a call reads from the parameters of the declaration `d` that it
+    /// names, and from no other declaration of the function:
+    /// `pass_object_size`, which adds an argument, and `maybe_undef`.
+    /// Nothing for a variable.
+    pub(super) fn parameter_facts(&mut self, d: DeclId) {
+        let ast = self.ast;
+        let mut facts = Vec::new();
+        for (i, kind, dynamic) in ast.pass_object_size_params(d) {
+            facts.push((i, [1, kind, u32::from(dynamic)]));
+        }
+        if ast.attrs.has_kind(AttrKind::MAYBE_UNDEF)
+            && let Some(f) = ast.decls.function(d)
+        {
+            for (i, p) in ast.lists.iter::<DeclId>(f.params).enumerate() {
+                let mut attrs = ast.lists.iter::<AttrId>(ast.attrs.of_decl(p));
+                if attrs.any(|a| ast.attrs.get(a).kind == AttrKind::MAYBE_UNDEF) {
+                    facts.push((i, [2, 0, 0]));
+                }
+            }
+        }
+        self.count(facts.len());
+        for (i, words) in facts {
+            self.out.u64(i as u64);
+            for w in words {
+                self.out.u32(w);
+            }
+        }
     }
 
     /// A field: its key holds its class and its name. An unnamed one has
@@ -324,9 +356,9 @@ impl Walker<'_, '_> {
         self.attrs(d)
     }
 
-    /// A variable of the function's body: its facts, then its initializer,
-    /// then what its structured bindings hold.
-    fn variable(&mut self, d: DeclId) -> Written {
+    /// A variable of the function's body, or that of a compound literal: its
+    /// facts, then its initializer, then what its structured bindings hold.
+    pub(super) fn variable(&mut self, d: DeclId) -> Written {
         let ast = self.ast;
         let Some(v) = ast.decls.var(d) else { return Err(UnknownReason::ErrorNode) };
         // Identity: the redeclaration and template links, the index among
@@ -401,6 +433,12 @@ impl Walker<'_, '_> {
 
     /// The attributes of `decls`, without those that have a bit of `skip`.
     pub(super) fn attrs_of(&mut self, decls: &[DeclId], skip: u8) -> Written {
+        self.attrs_where(decls, |a| a.flags & skip == 0)
+    }
+
+    /// The alignment operands of `decls` and those of their attributes that
+    /// `counts` says yes to.
+    fn attrs_where(&mut self, decls: &[DeclId], counts: impl Fn(&AttrNode) -> bool) -> Written {
         let ast = self.ast;
         let mut list = Vec::new();
         for &d in decls {
@@ -413,7 +451,7 @@ impl Walker<'_, '_> {
             list.extend(
                 ast.lists
                     .iter::<AttrId>(ast.attrs.of_decl(d))
-                    .filter(|&a| ast.attrs.get(a).flags & skip == 0),
+                    .filter(|&a| counts(ast.attrs.get(a))),
             );
         }
         self.count(list.len());
@@ -423,11 +461,29 @@ impl Walker<'_, '_> {
         Ok(())
     }
 
+    /// Declaration `d` under an `alignof`: which it is, its type and the
+    /// alignment attributes it has, its own and those of the declarations
+    /// before it. A later one's do not count, so the entity alone does not
+    /// say them.
+    pub(super) fn declared_alignment(&mut self, d: DeclId) -> Written {
+        let ast = self.ast;
+        self.decl_ref(d)?;
+        // With the alignment that a typedef-name gives it.
+        self.opt_ty(ast.decls.get(d).ty())?;
+        let decls: Vec<DeclId> = ast.attr_self_and_prev(d).collect();
+        self.attrs_where(&decls, |a| a.kind == AttrKind::ALIGNED)
+    }
+
     /// One attribute: its kind, the flags of its kind, its words.
     pub(super) fn attr(&mut self, a: AttrId) -> Written {
+        self.attr_node(*self.ast.attrs.get(a))
+    }
+
+    /// [`Self::attr`] by its node.
+    pub(super) fn attr_node(&mut self, n: AttrNode) -> Written {
         // Spelling: the syntax. Location: the token's. Flags outside the
         // kind's own say where the attribute came from.
-        let AttrNode { kind, syntax: _, flags, loc: _, a, b } = *self.ast.attrs.get(a);
+        let AttrNode { kind, syntax: _, flags, loc: _, a, b } = n;
         if kind == AttrKind::ALIAS || kind == AttrKind::IFUNC || kind == AttrKind::WEAKREF {
             return Err(UnknownReason::SymbolNameString);
         }
@@ -980,7 +1036,12 @@ fn type_declarations(ast: &Ast, owner: DeclId) -> FxHashMap<DeclId, u32> {
                     declaration_children(ast, s, &mut todo);
                 }
             }
-            Work::OptStmt(None) | Work::OptLocal(None) | Work::OptExpr(None) | Work::Ref(_) => {}
+            Work::OptStmt(None)
+            | Work::OptLocal(None)
+            | Work::OptExpr(None)
+            | Work::Ref(_)
+            | Work::EndUse(_)
+            | Work::EndShared => {}
         }
         todo[mark..].reverse();
     }

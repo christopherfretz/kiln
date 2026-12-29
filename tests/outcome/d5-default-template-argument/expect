@@ -1,8 +1,9 @@
 # `Unit<>` is `Unit<int>`, then `Unit<double>`; another constructor of `Box`.
 move old -> app: Unit, build
 unit different
-# Different once a braced list is covered.
-unknown NotCovered(InitListExpr) old::build
+different old::build
+removed Box::Box(int, int)
+added Box::Box(double, int)
 removed old::Unit<int>
 added app::Unit<double>
 unknown NotCovered(class) Box

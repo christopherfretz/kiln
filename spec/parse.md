@@ -1109,6 +1109,10 @@ the first lex in a skipped group and at a split `>>`).
   gated): `kiln_driver/tests/front_end_cut_rows.rs`.
 
 ## 3. Parser core (`parser.rs`)
+
+The read-only spelling query `kiln_parse::fixed_names::classify` and
+its table iterators are specified in spec/ast.md §18.15.7. The query
+uses the same initial keyword table as the parser.
 - **Token access:**
   - `tok`, `peek`, `bump`, `at(p)`, `at_kw(k)`, `eat`, `eat_kw`
   - `ident()` returns a non-keyword identifier.

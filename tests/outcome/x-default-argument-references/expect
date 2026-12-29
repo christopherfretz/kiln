@@ -1,0 +1,9 @@
+# The default argument alone names `named`. The first user has no digest, so
+# the row of `named` is there because the second one, which finds the default
+# argument already written, refers to it too.
+identity
+args -std=c++26 -freflection
+unit unknown
+unknown Reflection first
+equal second
+unknown NotCovered(declared) named

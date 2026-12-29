@@ -17,6 +17,7 @@ mod expr;
 mod local;
 pub(crate) use local::Ordinals;
 mod names;
+mod order;
 mod rows;
 mod stmt;
 mod stream;

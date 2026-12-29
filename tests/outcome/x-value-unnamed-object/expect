@@ -1,0 +1,10 @@
+# A constant pointer to a template parameter object with another value.
+identity
+unit different
+different at
+different use
+unknown NotCovered(class) Key
+removed Of<Key{1}>
+removed Of<Key{1}>::get()
+added Of<Key{2}>
+added Of<Key{2}>::get()

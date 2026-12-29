@@ -1,0 +1,8 @@
+# A stored value that points into a static compound literal.
+identity
+args -Wno-everything
+unit unknown
+unknown RefersToUnkeyable(UnnamedClass) use
+unknown Unkeyable(UnnamedClass)
+unknown NotCovered(class) Pointer
+unknown NotCovered(member-initializer) Pointer::p
