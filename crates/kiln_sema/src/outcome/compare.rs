@@ -30,7 +30,8 @@ pub enum UnitVerdict {
     Equal,
     /// The same, with some pairs equal in core.
     EqualInCore,
-    /// Nothing live is known to be unequal, and something is not known. The reason is the unit's own, if it has one.
+    /// Nothing live is known to be unequal, and something is not known. The
+    /// reason is the unit's own, if it has one.
     Unknown(Option<UnknownReason>),
     /// Not shown equal.
     Different,

@@ -290,7 +290,9 @@ pub(super) fn row_kind(ast: &Ast, d: DeclId) -> Option<RowKind> {
         K::Var | K::VarTemplateSpecialization => {
             let defines =
                 |r| ast.is_var_definition(r) || ast.decls.var(r).is_some_and(|v| v.init.is_some());
-            if in_function(ast, d) || !ast.redecls_of(d).any(defines) {
+            // `alias` defines a variable that is only declared.
+            let has_row = ast.redecls_of(d).any(defines) || ast.alias_definition(d).is_some();
+            if in_function(ast, d) || !has_row {
                 return None;
             }
             RowKind::Variable
