@@ -1149,3 +1149,6 @@ static_assert(legacy::fget(acme::FT<int>{{}}, 1) == 1);
         });
     }
 }
+
+#[path = "decl_identity_move/friend_grid.rs"]
+mod friend_grid;

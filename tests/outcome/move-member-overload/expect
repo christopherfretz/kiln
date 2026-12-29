@@ -1,0 +1,5 @@
+move old -> app: f
+stay f(char)
+unit equal
+equal old::f(char)
+equal old::f(int)

@@ -2,10 +2,11 @@
 
 use std::fmt;
 
-use kiln_ast::decl::{DeclKind, FriendKind, PayloadClass};
+use kiln_ast::decl::{DeclFlags, DeclKind, Defaulted, FriendKind, PayloadClass};
 use kiln_ast::linkage::LanguageLinkage;
 use kiln_ast::lookup::{LookupKind, NsLookupResult};
-use kiln_ast::names::DeclName;
+use kiln_ast::names::{DeclName, DeclNameView};
+use kiln_ast::templates::SpecKind;
 use kiln_ast::{Ast, DeclId};
 use kiln_source::SourceManager;
 use kiln_source::fx::{FxHashMap, FxHashSet};
@@ -27,7 +28,7 @@ pub enum DeclIdentityMoveError {
     InvalidNamespacePath,
     /// This declaration cannot be selected in the source namespace.
     InvalidSelection(DeclId),
-    /// The stay is not a namespace-level entity of a selected namespace.
+    /// The stay is not a member of a selected namespace.
     InvalidStay(DeclId),
     /// Stays cannot single out an unnamed namespace or an entity in one.
     StayInUnnamedNamespace(DeclId),
@@ -83,7 +84,11 @@ impl DeclIdentityMoveError {
 /// its entire subtree except for entities passed to [`Self::with_stays`].
 /// Unnamed and inline namespaces inherit the move without individual
 /// selections. Selecting an entity moves all its redeclarations,
-/// nested declarations and specializations. A listed retained specialization
+/// nested declarations and specializations. A structured binding or an
+/// injected member of an anonymous union selects its whole declaration.
+/// Guides and friends defined inside a template or produced by instantiation
+/// have no placement of their own. Other defined friends follow their class
+/// unless listed separately. A listed retained specialization
 /// and its members keep their original placement. Independently named
 /// entities in signatures and template arguments use their own placement.
 pub struct DeclIdentityMove<'a> {
@@ -128,7 +133,9 @@ impl<'a> Selection<'a> {
             if !namespace_level(ast, id) {
                 return Err(DeclIdentityMoveError::InvalidSelection(d));
             }
-            sel.moved.insert(id);
+            if let Some(entry) = listed(ast, id)? {
+                sel.moved.insert(entry);
+            }
         }
         for &d in retained_specializations {
             let id = sel
@@ -159,7 +166,8 @@ impl<'a> Selection<'a> {
             return Err(DeclIdentityMoveError::InvalidStay(d));
         }
         let id = canonical_selection(ast, d);
-        if self.moved.contains(&id) {
+        let entry = listed(ast, id)?;
+        if entry.is_some_and(|e| self.moved.contains(&e)) {
             return Err(DeclIdentityMoveError::ConflictingSelection(d));
         }
         if ast.is_anonymous_namespace(id) || ast.in_anonymous_namespace(id) {
@@ -170,10 +178,10 @@ impl<'a> Selection<'a> {
         }
         // Only a selected namespace permits exceptions. A selected class
         // or function cannot be split by listing one of its members.
-        if !namespace_level(ast, id) || !under_namespace(ast, id, &self.moved)? {
+        if !under_namespace(ast, id, &self.moved)? {
             return Err(DeclIdentityMoveError::InvalidStay(d));
         }
-        self.retained.insert(id);
+        self.retained.extend(entry);
         Ok(())
     }
 
@@ -191,6 +199,21 @@ impl<'a> Selection<'a> {
 }
 
 impl<'a> DeclIdentityMove<'a> {
+    /// The entry used when comparing names in move and stay lists.
+    /// Parts of a declaration share one entry. A deduction guide or a
+    /// friend bound to its class has no independent entry. This does
+    /// not check whether the name lies in the source namespace.
+    ///
+    /// # Errors
+    ///
+    /// Rejects an invalid declaration or an excessively deep chain of parts.
+    pub fn selection_entry(ast: &Ast, d: DeclId) -> Result<Option<DeclId>, DeclIdentityMoveError> {
+        if d.index() as usize > ast.decls.len() {
+            return Err(DeclIdentityMoveError::InvalidSelection(d));
+        }
+        listed(ast, canonical_selection(ast, d))
+    }
+
     /// Validate the selection and check for competing destination identities
     /// before making keys. The destination namespace may already contain
     /// distinct overloads. Unmatched prefix components describe new namespaces.
@@ -218,7 +241,7 @@ impl<'a> DeclIdentityMove<'a> {
     ///
     /// In addition to [`Self::new`]'s checks, each stay must be a namespace
     /// member beneath a selected namespace, outside unnamed namespaces,
-    /// and must not itself be selected.
+    /// and cannot also be selected to move.
     pub fn with_stays(
         ast: &'a Ast,
         _sm: &'a SourceManager,
@@ -232,7 +255,7 @@ impl<'a> DeclIdentityMove<'a> {
             sel.add_stay(d)?;
         }
         for &d in moved {
-            let id = canonical_selection(ast, d);
+            let Some(id) = Self::selection_entry(ast, d)? else { continue };
             if !stays.is_empty() && under_namespace(ast, id, &sel.retained)? {
                 return Err(DeclIdentityMoveError::ConflictingSelection(d));
             }
@@ -435,7 +458,7 @@ impl<'a> DeclIdentityMove<'a> {
             }
             // A selected namespace must land at an unoccupied path. Its
             // descendants then cannot compete with a pre-image name there.
-            // A defined friend can instead land beside its selected class.
+            // A defined friend or guide can arrive with its selected owner.
             if !namespace_level(self.ast, d)
                 || canonical_selection(ast, d) != d
                 || ast.spec_info(d).is_some()
@@ -443,11 +466,15 @@ impl<'a> DeclIdentityMove<'a> {
             {
                 continue;
             }
-            if !self.moved.contains(&d) {
-                let Some(owner) = defined_friend_owner(ast, d) else { continue };
-                if !self.is_moved(owner).ok_or(DeclIdentityMoveError::Unkeyable(d))? {
-                    continue;
-                }
+            if !self.moved.contains(&d)
+                && (follows(ast, d).is_none()
+                    || !self.is_moved(d).ok_or(DeclIdentityMoveError::Unkeyable(d))?)
+            {
+                continue;
+            }
+            // No named destination path passes through an unnamed namespace.
+            if ast.in_anonymous_namespace(d) {
+                continue;
             }
             incoming.push(d);
         }
@@ -754,47 +781,209 @@ fn specialization_owner(ast: &Ast, d: DeclId) -> Option<DeclId> {
 }
 
 fn placement_parent(ast: &Ast, d: DeclId) -> Option<DeclId> {
-    if let Some(owner) = specialization_owner(ast, d) {
-        return Some(owner);
-    }
-    let parent = identity_parent(ast, d)?;
-    if matches!(ast.decls.get(parent).kind(), DeclKind::Namespace | DeclKind::TranslationUnit)
-        && let Some(owner) = defined_friend_owner(ast, d)
-    {
-        return Some(owner);
-    }
-    Some(parent)
+    follows(ast, d).map(|(owner, _)| owner).or_else(|| identity_parent(ast, d))
 }
 
-fn defined_friend_owner(ast: &Ast, d: DeclId) -> Option<DeclId> {
+#[derive(Clone, Copy)]
+enum Tie {
+    Part,    // A name or object of the same declaration.
+    Bound,   // Only the owner's placement matters.
+    Carried, // Follow the owner unless explicitly listed.
+    Member,  // Not a namespace-level selection.
+}
+
+// Normalize before consulting either set. A guide or a friend of a
+// templated class has no entry. Specializations retain their own checks.
+fn listed(ast: &Ast, mut d: DeclId) -> Result<Option<DeclId>, DeclIdentityMoveError> {
+    for _ in 0..MAX_DEPTH {
+        match follows(ast, d) {
+            Some((owner, Tie::Part)) => d = canonical_selection(ast, owner),
+            Some((_, Tie::Bound)) if specialization_owner(ast, d).is_none() => return Ok(None),
+            _ => return Ok(Some(d)),
+        }
+    }
+    Err(DeclIdentityMoveError::Unkeyable(d))
+}
+
+/// An entity that fixes this declaration's placement more narrowly than
+/// the enclosing namespace. Canonical selection already unites a template
+/// and its pattern, redeclarations, and a linkage typedef and its tag.
+fn follows(ast: &Ast, d: DeclId) -> Option<(DeclId, Tie)> {
+    use DeclKind as K;
+    if let Some(owner) = specialization_owner(ast, d) {
+        return Some((owner, Tie::Bound));
+    }
+    // Even a definition written outside the class has the class as its
+    // semantic parent. A block extern instead targets a namespace. Its
+    // (possibly several) hosts are checked together in place_block_externs.
+    let nested = || {
+        identity_parent(ast, d)
+            .filter(|&p| !is_ns(ast.decls.get(p).kind()))
+            .map(|p| (p, Tie::Member))
+    };
+    match ast.decls.get(d).kind() {
+        K::Function | K::FunctionTemplate | K::CXXDeductionGuide => {
+            let pattern = ast.template_info(d).and_then(|t| t.pattern).unwrap_or(d);
+            if let DeclNameView::DeductionGuide(template) =
+                ast.names.view(ast.decls.get(pattern).name())
+            {
+                return Some((template, Tie::Bound));
+            }
+            nested().or_else(|| defined_friend_owner(ast, d))
+        }
+        K::Binding => ast.decls.binding_decomp(d).map(|p| (p, Tie::Part)),
+        K::IndirectField => ast.lists.at(ast.indirect_field_chain(d), 0).map(|p| (p, Tie::Part)),
+        K::Var => nested().or_else(|| {
+            let n = ast.decls.get(d);
+            if !n.flags().contains(DeclFlags::IMPLICIT) {
+                return None;
+            }
+            if n.name().is_empty() {
+                let record = ast.types.as_record(n.ty()?)?;
+                return (ast.is_anonymous_record(record)
+                    && ast.semantic_parent(record) == ast.semantic_parent(d))
+                .then_some((record, Tie::Part));
+            }
+            // A tuple-like binding's hidden variable has the binding's
+            // name. Only implicit namespace variables need this lookup.
+            let binding = ast.decls.holding_binding(d)?;
+            ast.decls.binding_decomp(binding).map(|p| (p, Tie::Part))
+        }),
+        K::UsingShadow | K::ConstructorUsingShadow => ast.shadow_using(d).map(|p| (p, Tie::Part)),
+        K::ClassTemplate
+        | K::CXXRecord
+        | K::Field
+        | K::EnumConstant
+        | K::CXXMethod
+        | K::CXXConstructor
+        | K::CXXDestructor
+        | K::CXXConversion
+        | K::AccessSpec
+        | K::Friend
+        | K::FriendTemplate
+        | K::ParmVar
+        | K::ImplicitParam
+        | K::TemplateTypeParm
+        | K::NonTypeTemplateParm
+        | K::TemplateTemplateParm
+        | K::ClassTemplateSpecialization
+        | K::ClassTemplatePartialSpecialization
+        | K::VarTemplateSpecialization
+        | K::VarTemplatePartialSpecialization
+        | K::VarTemplate
+        | K::Enum
+        | K::Typedef
+        | K::TypeAlias
+        | K::TypeAliasTemplate
+        | K::Using
+        | K::UsingEnum
+        | K::UsingPack
+        | K::UnresolvedUsingValue
+        | K::UnresolvedUsingTypename
+        | K::UnresolvedUsingIfExists => nested(),
+        K::TranslationUnit
+        | K::Namespace
+        | K::NamespaceAlias
+        | K::LinkageSpec
+        | K::Export
+        | K::Empty
+        | K::FileScopeAsm
+        | K::UsingDirective
+        | K::Concept
+        | K::BuiltinTemplate
+        | K::ImplicitConceptSpecialization
+        | K::RequiresExprBody
+        | K::LifetimeExtendedTemporary
+        | K::TemplateParamObject
+        | K::StaticAssert
+        | K::Label
+        | K::ContractResultName
+        | K::ConstevalBlock => None,
+    }
+}
+
+// [dcl.fct.def.general] A defaulted definition need not have a synthesized
+// body yet. A deleted definition never needs one.
+fn written_definition(ast: &Ast, d: DeclId) -> bool {
+    ast.decls.function(d).is_some_and(|f| {
+        f.body.is_some() || f.spec.defaulted() == Defaulted::Explicit || f.spec.is_deleted()
+    })
+}
+
+fn defined_friend_owner(ast: &Ast, d: DeclId) -> Option<(DeclId, Tie)> {
     let ordinary = ast.pattern_friend_declared(d).unwrap_or(d);
     let pattern = ast.template_info(ordinary).and_then(|t| t.pattern).unwrap_or(ordinary);
     let definition = ast.definition(pattern).unwrap_or(pattern);
-    ast.decls
-        .function(definition)
-        .filter(|f| f.body.is_some())
-        .and_then(|_| ast.decls.lexical_ctx(definition))
-        .filter(|&owner| ast.decls.get(owner).kind().payload() == PayloadClass::Record)
-        .or_else(|| instantiated_friend_definition(ast, d).map(|(owner, _)| owner))
+    let owner = written_definition(ast, definition)
+        .then(|| ast.decls.lexical_ctx(definition))
+        .flatten()
+        .filter(|&owner| ast.decls.get(owner).kind().payload() == PayloadClass::Record);
+    let Some(owner) = owner else {
+        return instantiated_friend_definition(ast, d).map(|(p, _)| (p, Tie::Bound));
+    };
+    let mut class = owner;
+    for _ in 0..MAX_DEPTH {
+        if ast.decls.get(class).kind().payload() != PayloadClass::Record {
+            break;
+        }
+        let first = ast.first(class);
+        let def = ast.definition(class).unwrap_or(class);
+        // [temp.pre] A template or a partial specialization binds the
+        // friend wherever the template itself was defined.
+        if ast.described_template(first).is_some() || ast.partial_spec_info(first).is_some() {
+            return Some((owner, Tie::Bound));
+        }
+        let kind = ast
+            .spec_info(first)
+            .map(|(_, s)| s.kind)
+            .or_else(|| ast.member_spec_info(first).map(|(_, s)| s.kind));
+        let next = match kind {
+            // A member of a template can be defined out of line.
+            None => ast.semantic_parent(def),
+            // [temp.expl.spec] An explicit specialization can itself
+            // be written inside a template. Follow its definition.
+            Some(SpecKind::ExplicitSpecialization) => ast.decls.lexical_ctx(def),
+            Some(
+                SpecKind::Undeclared
+                | SpecKind::ImplicitInstantiation
+                | SpecKind::ExplicitInstantiationDeclaration
+                | SpecKind::ExplicitInstantiationDefinition,
+            ) => {
+                // A member first produced by instantiation can still
+                // have a written definition at namespace scope.
+                if ast.has_written_out_of_class_member_def(first) {
+                    break;
+                }
+                return Some((owner, Tie::Bound));
+            }
+        };
+        let Some(parent) = next else { break };
+        class = parent;
+    }
+    Some((owner, Tie::Carried))
 }
 
-// [temp.friend] Instantiating a class declares a new namespace template,
+// [temp.friend] Instantiating a class declares a namespace function or template,
 // leaving its body on the source pattern until a specialization needs it.
 // Check the written friend itself: a separate namespace definition does
 // not make a friend *declaration* move with the class.
 fn instantiated_friend_definition(ast: &Ast, d: DeclId) -> Option<(DeclId, DeclId)> {
     let template = ast.described_template(d).unwrap_or(d);
-    if ast.decls.get(template).kind() != DeclKind::FunctionTemplate {
+    if !matches!(ast.decls.get(template).kind(), DeclKind::FunctionTemplate | DeclKind::Function) {
         return None;
     }
     // A namespace redeclaration can be first in the chain.
     ast.redecls_of(template).find_map(|member| {
         let written = ast.instantiated_from(member)?;
-        let pattern = ast.template_info(written)?.pattern?;
+        // An unused non-template friend also keeps its body on the
+        // written declaration until the first call.
+        let pattern = ast.template_info(written).and_then(|t| t.pattern).unwrap_or(written);
         if ast.decls.get(pattern).misc().friend() == FriendKind::None {
             return None;
         }
-        ast.decls.function(pattern)?.body?;
+        if !written_definition(ast, pattern) {
+            return None;
+        }
         let owner = ast.decls.lexical_ctx(member)?;
         (ast.decls.get(owner).kind().payload() == PayloadClass::Record).then_some((owner, written))
     })

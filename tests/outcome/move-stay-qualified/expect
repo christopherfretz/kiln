@@ -2,3 +2,6 @@ move old -> app
 stay f(char)
 unit equal
 equal calls
+equal old::f(char)
+equal old::f(unsigned char)
+equal old::f(int)

@@ -19031,9 +19031,52 @@ meaning as in `NamespaceRename`. The declaration IDs are pre-edit IDs.
 Selecting a namespace moves its entire subtree. Selecting a declaration
 selects its canonical entity, including all redeclarations, nested
 members, and specializations. Selecting a typedef that names an anonymous
-tag for linkage or selecting that tag moves both together. A friend defined
-in a moved class follows
-the class's placement through its entity anchor (§4.4, [temp.friend]).
+tag for linkage or selecting that tag moves both together. A member
+defined outside its class follows the class through its semantic parent.
+A structured binding selects its declaration, including all other
+bindings and any tuple holding variables ([dcl.struct.bind]). Selecting
+an injected member of a namespace-scope anonymous union selects the
+union, its object and all its members ([class.union.anon]). For example,
+listing `b` in `auto [a,b] = source;` also checks the destination of `a`.
+
+A deduction guide follows the template it names ([temp.deduct.guide]).
+A friend function or function template defined by a class has no
+independent placement when its definition lies inside a declaration
+with template parameters, at any depth ([temp.pre], [temp.friend]).
+A class template, a partial specialization and a member template have
+parameters. An explicit specialization's `template<>` has none.
+Every friend declaration produced by instantiating a class also follows
+the class. A list entry for such a friend or a guide is accepted and
+has no effect. Otherwise a defined friend follows its class unless
+listed separately. A body,
+`= default` and `= delete` each define a function ([dcl.fct.def.general]).
+Selecting `S` alone in
+`struct S { int x; friend bool operator==(const S&, const S&) = default; friend int del(S) = delete; };`
+moves both friends, with or without a call to the comparison.
+
+A full explicit specialization has its own definition ([temp.expl.spec]).
+For `template<> struct W<int> { friend int g(W) { return 1; } };`
+in `legacy`, moving just `g` gives the key of `acme::g(legacy::W<int>)`.
+Moving the namespace with a stay for `g` gives `legacy::g(acme::W<int>)`.
+The same holds for a friend defined in `template<> struct W<int>::In`
+at namespace scope. In contrast, in
+`template<class T> struct C { template<class U> struct M {}; template<> struct M<int> { friend int g(M) { return 1; } }; };`
+listing `g` alone leaves every key unchanged. Its definition lies inside
+`C`. In `template<class T> struct W { friend int g(W) { return 1; } }; template struct W<int>;`
+listing the generated `g(W<int>)` alone also leaves every key unchanged.
+
+`DeclIdentityMove::selection_entry` gives the shared entry of a declaration
+and its parts, or no entry for a guide or a friend bound to its class.
+
+In `namespace legacy { struct S { friend int get(S) { extern int counter; return counter; } }; }`,
+moving only `get` to `acme` gives the keys of `acme::get(legacy::S)` and
+`acme::counter`. Moving the namespace but listing `get` as a stay gives
+`legacy::get(acme::S)` and `legacy::counter`. In both cases the keys
+match an independent parse with the function defined outside the class.
+The list is taken literally. In `move-stay-friend-violated` the map
+keeps `get` in `legacy` but the edit moves it with `S`. The comparison
+reports both `get` and `counter` removed and added.
+
 A partial or other specialization listed as retained keeps its
 pre-edit placement, as do its members and the instances of a retained
 partial specialization ([temp.spec]). Selecting a specialization to move
@@ -19047,11 +19090,20 @@ It keeps its placement, including its nested declarations and its own
 specializations. For example, moving `old::pkg` can leave
 `old::pkg::detail::Keep` and its members behind. An unnamed namespace
 inside `pkg` follows the move, even though it has no selectable path.
+A declaration in an unnamed namespace has no namespace path to check
+at the destination. In
+`namespace legacy { namespace { struct X { friend int g(X) { return 1; } }; } }`
+moving `legacy` to `acme` gives every declaration the key found in the
+edited parse. The friend has no key on either side. The same holds
+with a block `extern` and a lambda in the body, a deleted friend, a
+defaulted comparison used or unused, a friend template, a called
+friend of a class template and a friend in a nested class.
 Likewise, retaining `f(char)` leaves `f(int)` and `f(unsigned char)`
 moving. This changes placement only, not which declarations admit keys.
 
 A stay outside a selected namespace or of a class member alone gives
-`InvalidStay`. An unnamed namespace or a declaration inside one gives
+`InvalidStay`. A friend declared in the class and defined in the namespace may stay
+independently. An unnamed namespace or a declaration inside one gives
 `StayInUnnamedNamespace`. Selecting the same entity to move and stay,
 including through redeclarations, or moving part of a staying namespace
 gives `ConflictingSelection`. Individual specializations belong in
