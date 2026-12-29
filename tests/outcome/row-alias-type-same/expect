@@ -1,0 +1,5 @@
+# The neighbour of `row-alias-type`: the same type under another name.
+identity
+unit equal
+equal y
+equal f

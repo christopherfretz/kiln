@@ -433,6 +433,9 @@ pub(super) fn is_alias(emit: Emit<'_>, d: DeclId) -> bool {
 pub(super) fn emitted_variable(emit: Emit<'_>, d: DeclId) -> Option<DeclId> {
     let ast = emit.ast();
     ast.redecls_of(d).find(|&r| {
+        // Without this an instantiation that is only declared would have the
+        // declared row, which holds the same facts: a change that defines it
+        // would read as one row removed and one added.
         let instantiated = ast.spec_info(r).is_some_and(|(_, s)| {
             s.kind == SpecKind::ImplicitInstantiation
                 || s.kind == SpecKind::ExplicitInstantiationDefinition
@@ -609,6 +612,12 @@ impl Walker<'_, '_> {
     /// instantiation has some from its pattern.
     fn other_declarations(&mut self, first: DeclId, def: DeclId) -> Written {
         let ast = self.ast;
+        // The row holds the definition's type too, so this one is a margin.
+        // The canonical types of the two are the same, and code generation
+        // lowers a signature by canonical types; sema gives a redeclaration
+        // the exception specification of an earlier one or rejects it. Only
+        // a fact of the type as written (`may_alias`, `aligned`) differs
+        // here, and none was found to change the IR.
         self.function_type(ast.decls.get(first).ty())?;
         self.parameter_facts(first);
         let mut chain: Vec<DeclId> = ast.redecls_of(def).collect();

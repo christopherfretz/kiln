@@ -1,0 +1,6 @@
+# An alias of another kind is a variable without an initializer, and not a
+# definition either: only its attribute gives it a row.
+identity
+unit different
+different y
+equal f

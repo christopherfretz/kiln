@@ -1,0 +1,6 @@
+# The specialization has no initializer before the change: that it is
+# instantiated gives it a row on both sides.
+identity
+unit different
+different v<int>
+equal g

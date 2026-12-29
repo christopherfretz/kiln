@@ -1,0 +1,4 @@
+# The neighbour of `row-abi-tag`: the symbol holds the tags in sorted order.
+identity
+unit equal
+equal f

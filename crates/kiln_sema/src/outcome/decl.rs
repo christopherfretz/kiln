@@ -2,8 +2,8 @@
 
 use kiln_ast::attr::AttrNode;
 use kiln_ast::decl::{
-    DeclKind as K, FieldData, FunctionData, ParamData, TemplLinkKind, VarData, VarPlaceholder,
-    VarSpec, VarStorage,
+    DeclKind as K, FieldData, FunctionData, ParamData, PayloadClass, TemplLinkKind, VarData,
+    VarPlaceholder, VarSpec, VarStorage,
 };
 use kiln_ast::expr::ExprNode;
 use kiln_ast::fp::FpOverride;
@@ -81,10 +81,24 @@ impl Walker<'_, '_> {
         }
         let phase = emit.start_phase(holder);
         self.out.text(format!("{kind:?} {elsewhere:?} {phase:?}").as_bytes());
+        // A constant that only its class declares is `available_externally`,
+        // one that the unit defines is not. The definition of a member
+        // template's specialization can be a declaration of the template
+        // outside the class (`Cg::available_externally`), which adds none to
+        // the specialization itself.
+        let outside = ast.spec_info(ast.first(d)).is_some_and(|(_, s)| {
+            ast.redecls_of(s.from).any(|r| {
+                ast.decls
+                    .lexical_ctx(r)
+                    .is_some_and(|c| ast.decls.get(c).kind().payload() != PayloadClass::Record)
+            })
+        });
         self.out.bytes(&[
             u8::from(emit.discardable_var(holder)),
             u8::from(emit.var_is_inline(d)),
             u8::from(kiln_abi::mangle::is_internal_symbol(ast, d)),
+            u8::from(ast.redecls_of(d).any(|r| ast.is_var_definition(r))),
+            u8::from(outside),
         ]);
         self.labels_and_attributes(&chain)
     }
