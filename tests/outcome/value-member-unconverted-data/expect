@@ -1,0 +1,5 @@
+# The pointer to y needs no adjustment for the layout of S.
+identity
+args -std=c++23
+unit equal
+not-live S

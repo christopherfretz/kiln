@@ -1,0 +1,5 @@
+# The closure in S does not make the unchanged unit unknown.
+identity
+args -std=c++23
+unit equal
+not-live S

@@ -1,0 +1,5 @@
+# Naming B::y through D still gives a pointer to a member of B.
+identity
+args -std=c++23
+unit equal
+not-live B
