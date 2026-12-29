@@ -1132,12 +1132,19 @@ fn a_base_path_does_not_hold_the_place_of_its_bases() {
             let equal = equal_rows(rows, str::to_owned);
             let classes: Vec<&str> = classes.iter().copied().chain(["A", "X", y]).collect();
             wrong += &cast_pair(&last, &first, &format!("unit unknown{equal}"), &classes);
-            // The same edit, and the classes move to another namespace.
+            // The same edit, and the namespace has another name or its
+            // declarations move to another one.
             let moved = |ns: &str, text: &str| format!("namespace {ns} {{\n{a}\n{text}\n}}");
             let (before, after) = (
                 format!("{}\n{others}", moved("legacy", text)),
                 format!("{others}\n{}", moved("acme", text)),
             );
+            let declared = classes.iter().filter(|c| !matches!(**c, "X" | "Y" | "Y<int>"));
+            let names: Vec<&str> = declared
+                .chain(rows.iter().filter(|r| !r.contains("::")))
+                .map(|n| n.trim_end_matches("<int>"))
+                .collect();
+            let names = names.join(", ");
             let name = |n: &&str| match *n {
                 "X" | "Y" | "Y<int>" => (*n).to_owned(),
                 n => format!("legacy::{n}"),
@@ -1145,8 +1152,10 @@ fn a_base_path_does_not_hold_the_place_of_its_bases() {
             let equal = equal_rows(rows, |r| name(&r));
             let classes: Vec<String> = classes.iter().map(name).collect();
             let classes: Vec<&str> = classes.iter().map(String::as_str).collect();
-            let expect = format!("rename legacy -> acme\nunit unknown{equal}");
-            wrong += &cast_pair(&before, &after, &expect, &classes);
+            for map in ["rename legacy -> acme", &format!("move legacy -> acme: {names}")] {
+                let expect = format!("{map}\nunit unknown{equal}");
+                wrong += &cast_pair(&before, &after, &expect, &classes);
+            }
         }
     }
     assert!(wrong.is_empty(), "\n{wrong}");
