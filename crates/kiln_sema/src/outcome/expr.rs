@@ -2,25 +2,65 @@
 
 use kiln_abi::emission::EmissionOpts;
 use kiln_abi::{CallSpellingContext, call_spelling_uses_dependent_lookup_in};
-use kiln_ast::ExprId;
-use kiln_ast::expr::{DeclRefExtra, ExprKind as K, ExprNode, TraitKind, TypeidOperand};
+use kiln_ast::expr::{
+    CoawaitParts, CompoundAssignExtra, DeclRefExtra, ExprKind as K, ExprNode, InitListExtra,
+    NewExtra, OffsetofStep, SourceLocKind, SourceLocValues, StringMaker, TraitKind, TypeidOperand,
+};
+use kiln_ast::fp::FpOverride;
+use kiln_ast::ids::ListId;
 use kiln_ast::roles::{ExprFlagRoles, Words, expr_roles};
+use kiln_ast::{DeclId, ExprId};
+use kiln_source::fx::FxHashMap;
 
-use super::local::closure;
-use super::stream::{Walker, Work, Written, fact, id, not_covered, tag};
-use super::{Uncovered, UnknownReason};
+use super::UnknownReason;
+use super::local::{Locals, closure};
+use super::stream::{Stream, Walker, Work, Written, fact, id, tag};
 
 /// A pattern of kinds that are written the same way.
 macro_rules! kinds {
     ($first:ident $($kind:ident)*) => { K::$first $(| K::$kind)* };
 }
 
+/// The digests of the default arguments and default member initializers
+/// written in one run, by the tree their uses share. A digest depends on
+/// nothing of the row that uses it.
+#[derive(Debug, Default)]
+pub(super) struct Defaults(FxHashMap<ExprId, Shared>);
+
+#[derive(Debug)]
+struct Shared {
+    digest: u128,
+    /// The functions and variables its stream names.
+    refs: Box<[DeclId]>,
+}
+
+/// The default arguments and default member initializers a walk is inside
+/// of.
+#[derive(Debug, Default)]
+pub(super) struct Uses {
+    /// The outermost use that has source-location values: every
+    /// source-location builtin and immediate call inside it takes its value
+    /// there.
+    located: Option<ExprId>,
+    /// The trees being written, outermost first.
+    active: Vec<ExprId>,
+    /// The streams that wait for the end of a shared tree.
+    outer: Vec<Outer>,
+}
+
+#[derive(Debug)]
+struct Outer {
+    out: Stream,
+    locals: Locals,
+    /// How many references the walk had.
+    refs: usize,
+}
+
 impl Walker<'_, '_> {
     /// Writes expression `e`; its operands are deferred.
     ///
     /// A kind whose operands are all header words is written by
-    /// [`Self::node`]. One that is not covered has an arm of its own, so
-    /// that covering it touches no other.
+    /// [`Self::node`]. The others have an arm each.
     pub(super) fn expr(&mut self, e: ExprId) -> Written {
         let x = &self.ast.exprs;
         let n = *x.get(e);
@@ -45,7 +85,7 @@ impl Walker<'_, '_> {
                 MaterializeTemporaryExpr CXXBindTemporaryExpr ExprWithCleanups
                 CXXDeleteExpr CXXPseudoDestructorExpr CXXThrowExpr VAArgExpr
                 AtomicExpr ShuffleVectorExpr ConvertVectorExpr
-                ExtVectorElementExpr
+                ExtVectorElementExpr FloatingLiteral StmtExpr AddrLabelExpr
             ] => self.node(e, &n),
             K::CallExpr => self.call(e, &n),
             K::IntegerLiteral => self.integer_literal(e, &n),
@@ -58,6 +98,11 @@ impl Walker<'_, '_> {
                 ParenListExpr DesignatedInitExpr PackExpansionExpr CXXFoldExpr
                 CXXUnresolvedConstructExpr DependentCoawaitExpr RecoveryExpr
                 CXXExpansionSelectExpr IntegerPackExpr
+                // Substitution puts the length and the element in their place.
+                SizeOfPackExpr PackIndexingExpr
+                // No tree holds one: a call and a list of literals stand
+                // for them.
+                UserDefinedLiteral EmbedExpr
             ] => Err(UnknownReason::ErrorNode),
             K::SubstNonTypeTemplateParmExpr => {
                 self.through(x.subst_replacement(e));
@@ -81,36 +126,34 @@ impl Walker<'_, '_> {
             K::LambdaExpr => closure(self, e),
             K::ConstantExpr => self.constant_expr(e, &n),
             K::CXXReflectExpr | K::CXXSpliceExpr => Err(UnknownReason::Reflection),
-            // Not covered yet, an arm each.
-            K::FloatingLiteral => Err(not_covered(Uncovered::Expr(K::FloatingLiteral))),
-            K::StringLiteral => Err(not_covered(Uncovered::Expr(K::StringLiteral))),
-            K::UserDefinedLiteral => Err(not_covered(Uncovered::Expr(K::UserDefinedLiteral))),
-            K::EmbedExpr => Err(not_covered(Uncovered::Expr(K::EmbedExpr))),
-            K::PredefinedExpr => Err(not_covered(Uncovered::Expr(K::PredefinedExpr))),
-            K::SourceLocExpr => Err(not_covered(Uncovered::Expr(K::SourceLocExpr))),
-            K::CompoundAssignOperator => {
-                Err(not_covered(Uncovered::Expr(K::CompoundAssignOperator)))
-            }
-            K::ConditionalOperator => Err(not_covered(Uncovered::Expr(K::ConditionalOperator))),
+            K::StringLiteral => self.string_literal(e, &n),
+            K::PredefinedExpr => self.predefined(e, &n),
+            K::SourceLocExpr => self.source_loc(e, &n),
+            K::CompoundAssignOperator => self.compound_assign(e, &n),
+            K::ConditionalOperator => self.conditional(e, &n),
             K::CXXRewrittenBinaryOperator => {
-                Err(not_covered(Uncovered::Expr(K::CXXRewrittenBinaryOperator)))
+                // Spelling: the operator and the operands as written. The
+                // semantic form holds the selected call.
+                self.header(e, &n)?;
+                self.through(x.rewritten_semantic(e));
+                Ok(())
             }
-            K::InitListExpr => Err(not_covered(Uncovered::Expr(K::InitListExpr))),
-            K::CXXDefaultArgExpr => Err(not_covered(Uncovered::Expr(K::CXXDefaultArgExpr))),
-            K::CXXDefaultInitExpr => Err(not_covered(Uncovered::Expr(K::CXXDefaultInitExpr))),
-            K::CXXParenListInitExpr => Err(not_covered(Uncovered::Expr(K::CXXParenListInitExpr))),
-            K::CompoundLiteralExpr => Err(not_covered(Uncovered::Expr(K::CompoundLiteralExpr))),
-            K::CXXNewExpr => Err(not_covered(Uncovered::Expr(K::CXXNewExpr))),
-            K::OffsetOfExpr => Err(not_covered(Uncovered::Expr(K::OffsetOfExpr))),
-            K::SizeOfPackExpr => Err(not_covered(Uncovered::Expr(K::SizeOfPackExpr))),
-            K::PackIndexingExpr => Err(not_covered(Uncovered::Expr(K::PackIndexingExpr))),
-            K::CoawaitExpr => Err(not_covered(Uncovered::Expr(K::CoawaitExpr))),
-            K::CoyieldExpr => Err(not_covered(Uncovered::Expr(K::CoyieldExpr))),
-            K::StmtExpr => Err(not_covered(Uncovered::Expr(K::StmtExpr))),
-            K::AddrLabelExpr => Err(not_covered(Uncovered::Expr(K::AddrLabelExpr))),
-            K::ChooseExpr => Err(not_covered(Uncovered::Expr(K::ChooseExpr))),
-            K::PseudoObjectExpr => Err(not_covered(Uncovered::Expr(K::PseudoObjectExpr))),
-            K::GenericSelectionExpr => Err(not_covered(Uncovered::Expr(K::GenericSelectionExpr))),
+            K::InitListExpr => self.init_list(e, &n),
+            K::CXXParenListInitExpr => self.paren_list(e, &n),
+            K::CXXDefaultArgExpr => {
+                let fp = self.ast.default_arg_fp(x.default_arg_param(e));
+                self.default_use(e, &n, self.ast.default_arg_expr(e), fp)
+            }
+            K::CXXDefaultInitExpr => {
+                let fp = self.ast.init_fp(x.default_init_field(e));
+                self.default_use(e, &n, self.ast.default_init_expr(e), fp)
+            }
+            K::CompoundLiteralExpr => self.compound_literal(e, &n),
+            K::CXXNewExpr => self.new_expr(e, &n),
+            K::OffsetOfExpr => self.offsetof(e, &n),
+            K::CoawaitExpr | K::CoyieldExpr => self.suspension(e, &n),
+            K::ChooseExpr | K::GenericSelectionExpr => self.selection(e, &n),
+            K::PseudoObjectExpr => self.pseudo_object(e, &n),
         }
     }
 
@@ -144,7 +187,12 @@ impl Walker<'_, '_> {
         {
             return 0;
         }
-        // `DESIGNATED` of an `InitListExpr` has no query.
+        // `DESIGNATED`, the one flag of its mask, has no query: only the
+        // extent as written reads it. The list holds what each designator
+        // chose.
+        if n.kind() == K::InitListExpr {
+            return 0;
+        }
         n.raw_bits() & mask
     }
 
@@ -186,26 +234,28 @@ impl Walker<'_, '_> {
     }
 
     /// `sizeof`, `alignof` and the like: the trait, the operand's type and
-    /// the alignment an `alignof` of a declaration keeps.
+    /// the alignment an `alignof` of a declaration keeps. The operand of an
+    /// `alignof` without one is also written as the declaration it names,
+    /// whose alignment its type does not have.
     fn unary_trait(&mut self, e: ExprId, n: &ExprNode) -> Written {
         let x = &self.ast.exprs;
         let fixed = x.fixed_alignof(e);
-        let operand = if let Some(t) = x.trait_type_arg(e) {
-            t
-        } else {
-            // An `alignas` of the variable or field the operand names
-            // counts, and its type does not have it.
-            let kind = x.trait_kind(e);
-            if fixed.is_none()
-                && (kind == TraitKind::AlignOf || kind == TraitKind::PreferredAlignOf)
-            {
-                return Err(fact("alignment of an expression"));
-            }
+        let operand = match x.trait_type_arg(e) {
+            Some(t) => t,
             // `operand()` does not take this kind.
-            x.get(id(n.a())?).ty()
+            None => x.get(id(n.a())?).ty(),
         };
         self.result(e, n, fixed.unwrap_or(0))?;
-        self.ty(operand)
+        self.ty(operand)?;
+        let kind = x.trait_kind(e);
+        if fixed.is_some() || (kind != TraitKind::AlignOf && kind != TraitKind::PreferredAlignOf) {
+            return Ok(());
+        }
+        if let Some(d) = kiln_oven::alignof_operand_decl(self.ast, e) {
+            return self.declared_alignment(d);
+        }
+        self.none();
+        Ok(())
     }
 
     /// `typeid`: the operand when it is evaluated, else its type.
@@ -255,11 +305,24 @@ impl Walker<'_, '_> {
         Ok(())
     }
 
+    /// The stored value, then the operand. An immediate call in a default
+    /// argument or default member initializer has its value at the use.
     fn constant_expr(&mut self, e: ExprId, n: &ExprNode) -> Written {
-        if self.ast.exprs.default_immediate_value(e).is_some() {
-            return Err(fact("value of an immediate call in a default argument"));
+        self.node(e, n)?;
+        let x = &self.ast.exprs;
+        if x.constant_value(e).is_some() {
+            return Ok(());
         }
-        self.node(e, n)
+        let at_use = match self.uses.located {
+            Some(u) => x.use_immediate(u, e),
+            None => x.default_immediate_value(e),
+        };
+        if let Some(v) = at_use {
+            self.value(v)
+        } else {
+            self.none();
+            Ok(())
+        }
     }
 
     /// GNU `a ?: b`: the common operand is written once.
@@ -279,15 +342,337 @@ impl Walker<'_, '_> {
     /// A value computed once and named by several nodes: walked through at
     /// its first appearance, its index afterwards.
     fn opaque(&mut self, e: ExprId) -> Written {
-        let Some(source) = self.ast.exprs.opaque_source(e) else {
-            return Err(not_covered(Uncovered::Expr(K::OpaqueValueExpr)));
-        };
-        let (index, first) = self.locals.opaque(source);
+        let x = &self.ast.exprs;
+        let source = x.opaque_source(e);
+        let (index, first) = self.locals.opaque(source.unwrap_or(e));
         self.out.byte(if first { tag::OPAQUE } else { tag::OPAQUE_AGAIN });
         self.out.u32(index);
-        if first {
-            self.through(source);
+        if !first {
+            return Ok(());
         }
+        if let Some(source) = source {
+            self.through(source);
+            return Ok(());
+        }
+        // The exception object a handler's variable is initialized from.
+        self.header(e, x.get(e))?;
+        self.none();
+        Ok(())
+    }
+
+    /// A reference to `d`, or nothing.
+    fn opt_ref(&mut self, d: Option<DeclId>) -> Written {
+        if let Some(d) = d {
+            self.decl_ref(d)
+        } else {
+            self.none();
+            Ok(())
+        }
+    }
+
+    /// Defers the expressions of `list`, after its length; `after` follows
+    /// them.
+    fn exprs(&mut self, list: ListId, after: &[Work]) {
+        let ast = self.ast;
+        self.count(ast.lists.len(list));
+        let mut items: Vec<Work> = ast.lists.iter::<ExprId>(list).map(Work::Expr).collect();
+        items.extend(after);
+        self.defer(&items);
+    }
+
+    fn string_literal(&mut self, e: ExprId, n: &ExprNode) -> Written {
+        self.made_string(e)?;
+        self.node(e, n)
+    }
+
+    /// Fails for a string a reflection query made.
+    pub(super) fn made_string(&self, e: ExprId) -> Written {
+        match self.ast.exprs.string_maker(e) {
+            Some(StringMaker::Reflection) => Err(UnknownReason::Reflection),
+            // The string itself is written: who made it changes nothing.
+            None
+            | Some(StringMaker::SourceLoc { role: _, decl: _ } | StringMaker::ContractSite) => {
+                Ok(())
+            }
+        }
+    }
+
+    /// `__func__` and the like: the kind and the string. The function it
+    /// names is the one whose row this is.
+    fn predefined(&mut self, e: ExprId, n: &ExprNode) -> Written {
+        let Some(name) = self.ast.exprs.predefined_name(e) else {
+            return Err(UnknownReason::ErrorNode);
+        };
+        self.header(e, n)?;
+        self.out.byte(n.aux());
+        self.through(name);
+        Ok(())
+    }
+
+    /// A source-location builtin: its kind and its value here, or at the
+    /// use of the default argument or default member initializer it is
+    /// written in. It has none in the initializer itself.
+    fn source_loc(&mut self, e: ExprId, n: &ExprNode) -> Written {
+        let x = &self.ast.exprs;
+        self.header(e, n)?;
+        self.out.byte(n.aux());
+        let Some(values) = x.source_loc_values(self.uses.located.unwrap_or(e)) else {
+            self.none();
+            return Ok(());
+        };
+        // Location: where the values are for. The context decided the
+        // function's name and nothing else.
+        let SourceLocValues { file, file_name, function, line, column, location, at: _, ctx: _ } =
+            *values;
+        let value = match x.source_loc_kind(e) {
+            SourceLocKind::Line => {
+                self.out.byte(tag::WORD);
+                self.out.u32(line);
+                return Ok(());
+            }
+            SourceLocKind::Column => {
+                self.out.byte(tag::WORD);
+                self.out.u32(column);
+                return Ok(());
+            }
+            SourceLocKind::File => Some(file),
+            SourceLocKind::FileName => Some(file_name),
+            SourceLocKind::Function => Some(function),
+            SourceLocKind::SourceLocStruct => location,
+        };
+        match value {
+            Some(v) => self.value(v),
+            None => Err(UnknownReason::ErrorNode),
+        }
+    }
+
+    /// `a op= b`: the operator, the types it converts to and computes in.
+    fn compound_assign(&mut self, e: ExprId, n: &ExprNode) -> Written {
+        let CompoundAssignExtra { rhs, lhs_ty, result_ty } = *self.ast.exprs.compound_assign(e);
+        self.header(e, n)?;
+        self.out.byte(n.aux());
+        self.ty(lhs_ty)?;
+        self.ty(result_ty)?;
+        self.defer(&[Work::Expr(id(n.a())?), Work::Expr(rhs)]);
+        Ok(())
+    }
+
+    fn conditional(&mut self, e: ExprId, n: &ExprNode) -> Written {
+        let [yes, no] = self.ast.exprs.cond_arms(e);
+        self.header(e, n)?;
+        self.defer(&[Work::Expr(id(n.a())?), Work::Expr(yes), Work::Expr(no)]);
+        Ok(())
+    }
+
+    /// The semantic form of a braced list: the member of a union it
+    /// initializes, the initializers, the one of the elements after them.
+    fn init_list(&mut self, e: ExprId, n: &ExprNode) -> Written {
+        // Location: the closing brace.
+        let InitListExtra { array_filler, union_field, rbrace: _ } = *self.ast.exprs.init_list(e);
+        self.header(e, n)?;
+        self.opt_ref(union_field)?;
+        self.exprs(id(n.a())?, &[Work::OptExpr(array_filler)]);
+        Ok(())
+    }
+
+    /// `T(a, b)` of an aggregate, as a braced list.
+    fn paren_list(&mut self, e: ExprId, n: &ExprNode) -> Written {
+        let x = &self.ast.exprs;
+        self.header(e, n)?;
+        self.opt_ref(x.paren_list_union_field(e))?;
+        self.exprs(x.paren_list_inits(e), &[Work::OptExpr(x.paren_list_filler(e))]);
+        Ok(())
+    }
+
+    /// A default argument or default member initializer, written where it
+    /// is used.
+    ///
+    /// The tree the uses share is written once in a run, as a stream of its
+    /// own whose digest stands at each use. A tree sema rebuilt for one use
+    /// can name the variable that extends a temporary, and one with
+    /// source-location values has other values at each use: both are written
+    /// in place.
+    fn default_use(
+        &mut self,
+        e: ExprId,
+        n: &ExprNode,
+        tree: Option<ExprId>,
+        fp: FpOverride,
+    ) -> Written {
+        let x = &self.ast.exprs;
+        let Some(tree) = tree else { return Err(UnknownReason::ErrorNode) };
+        if fp != FpOverride::NONE {
+            return Err(fact("floating-point pragma"));
+        }
+        self.header(e, n)?;
+        let rebuilt = x.default_arg_rewritten(e).is_some();
+        let outer = self.uses.located;
+        let located = outer.or_else(|| x.source_loc_values(e).map(|_| e));
+        if !rebuilt
+            && located.is_none()
+            && let Some(Shared { digest, refs }) = self.names.defaults.0.get(&tree)
+        {
+            self.refs.extend(refs);
+            self.out.byte(tag::SHARED);
+            self.out.u128(*digest);
+            return Ok(());
+        }
+        if self.uses.active.contains(&tree) {
+            return Err(fact("default initializer that contains itself"));
+        }
+        self.uses.active.push(tree);
+        if rebuilt || located.is_some() {
+            self.uses.located = located;
+            self.out.bytes(&[tag::AT_USE, u8::from(rebuilt)]);
+            self.defer(&[Work::Expr(tree), Work::EndUse(outer)]);
+        } else {
+            let out = std::mem::replace(&mut self.out, Stream::new());
+            let locals = std::mem::take(&mut self.locals);
+            self.uses.outer.push(Outer { out, locals, refs: self.refs.len() });
+            self.defer(&[Work::Expr(tree), Work::EndShared]);
+        }
+        Ok(())
+    }
+
+    /// The tree of a use written in place is whole.
+    pub(super) fn end_use(&mut self, located: Option<ExprId>) {
+        self.uses.active.pop();
+        self.uses.located = located;
+    }
+
+    /// The tree the uses share is whole: its digest goes to the stream that
+    /// waited for it.
+    pub(super) fn end_shared(&mut self) {
+        let (Some(tree), Some(o)) = (self.uses.active.pop(), self.uses.outer.pop()) else {
+            unreachable!("invariant: `default_use` pushes both before it defers the end")
+        };
+        let Outer { out, locals, refs } = o;
+        let digest = std::mem::replace(&mut self.out, out).finish();
+        self.locals = locals;
+        let mut named = self.refs.split_off(refs);
+        named.sort_unstable_by_key(|d| d.index());
+        named.dedup();
+        self.refs.extend(&named);
+        self.out.byte(tag::SHARED);
+        self.out.u128(digest);
+        self.names.defaults.0.insert(tree, Shared { digest, refs: named.into() });
+    }
+
+    /// `(T){...}`: the initializer. An array literal of a default argument
+    /// or default member initializer is a static variable without a name.
+    /// No row could be paired for it: its facts and its initializer are
+    /// written here.
+    fn compound_literal(&mut self, e: ExprId, n: &ExprNode) -> Written {
+        self.header(e, n)?;
+        self.out.byte(n.aux());
+        let x = &self.ast.exprs;
+        if let Some(d) = x.compound_literal_var(e) {
+            return self.variable(d);
+        }
+        self.through(x.compound_literal_init(e));
+        Ok(())
+    }
+
+    /// `new`: the created type, the selected functions, then the placement
+    /// arguments, the bound and the initializer.
+    fn new_expr(&mut self, e: ExprId, n: &ExprNode) -> Written {
+        // Location: the type's.
+        let NewExtra {
+            allocated_ty,
+            array_size,
+            init,
+            placement,
+            operator_new,
+            operator_delete,
+            type_loc: _,
+        } = *self.ast.exprs.new_extra(e);
+        self.header(e, n)?;
+        self.out.byte(n.aux());
+        self.ty(allocated_ty)?;
+        self.opt_ref(operator_new)?;
+        self.opt_ref(operator_delete)?;
+        let after = [Work::OptExpr(array_size), Work::OptExpr(init)];
+        if let Some(list) = placement {
+            self.exprs(list, &after);
+        } else {
+            self.none();
+            self.defer(&after);
+        }
+        Ok(())
+    }
+
+    /// `offsetof`: the offset, or the steps that compute it when an index
+    /// is not constant.
+    fn offsetof(&mut self, e: ExprId, n: &ExprNode) -> Written {
+        let x = &self.ast.exprs;
+        let Some(steps) = x.offsetof_layout(e) else {
+            return self.result(e, n, x.offsetof_value(e));
+        };
+        self.header(e, n)?;
+        self.out.byte(n.aux());
+        self.count(steps.len());
+        let mut indices = Vec::new();
+        for step in steps {
+            match *step {
+                OffsetofStep::Offset(bytes) => {
+                    self.out.byte(0);
+                    self.out.u64(bytes);
+                }
+                OffsetofStep::Index { index, elem_size } => {
+                    self.out.byte(1);
+                    self.out.u64(elem_size);
+                    indices.push(Work::Expr(index));
+                }
+            }
+        }
+        self.defer(&indices);
+        Ok(())
+    }
+
+    /// `co_await` and `co_yield`: how it suspends, the awaiter, and the
+    /// three calls on it.
+    fn suspension(&mut self, e: ExprId, n: &ExprNode) -> Written {
+        let ast = self.ast;
+        let Some(parts) = ast.exprs.coawait_parts(e, &ast.lists) else {
+            return Err(UnknownReason::ErrorNode);
+        };
+        // Spelling: the operand as written; the awaiter is made from it.
+        // The opaque value stands for the awaiter in the calls.
+        let CoawaitParts { operand: _, common, ready, suspend, resume, opaque: _ } = parts;
+        self.header(e, n)?;
+        self.out.byte(n.aux());
+        self.locals.opaque(common);
+        self.defer(&[
+            Work::Expr(common),
+            Work::Expr(ready),
+            Work::Expr(suspend),
+            Work::Expr(resume),
+        ]);
+        Ok(())
+    }
+
+    /// `__builtin_choose_expr` and `_Generic`: the selected operand. The
+    /// others are not evaluated.
+    fn selection(&mut self, e: ExprId, n: &ExprNode) -> Written {
+        let Some(selected) = self.ast.exprs.selected_operand(e) else {
+            return Err(UnknownReason::ErrorNode);
+        };
+        self.header(e, n)?;
+        self.through(selected);
+        Ok(())
+    }
+
+    /// The semantic expressions in the order of their evaluation, and
+    /// which of them is the value. The first of the list is the form as
+    /// written.
+    fn pseudo_object(&mut self, e: ExprId, n: &ExprNode) -> Written {
+        let ast = self.ast;
+        let semantic = ast.exprs.pseudo_semantics(e, &ast.lists);
+        self.header(e, n)?;
+        self.out.u32(n.b());
+        self.count(semantic.len());
+        let items: Vec<Work> = semantic.into_iter().map(Work::Expr).collect();
+        self.defer(&items);
         Ok(())
     }
 }

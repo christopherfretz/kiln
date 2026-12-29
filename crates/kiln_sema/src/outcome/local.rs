@@ -2,25 +2,37 @@
 //! body: locals, parameters and labels by the index of their first
 //! appearance.
 
+use std::cell::RefCell;
+
 use kiln_ast::attr::{AttrKind, AttrNode};
-use kiln_ast::decl::builtin as id;
-use kiln_ast::decl::{DeclKind as K, ParamData, VarData, VarEvalState, VarSpec};
+use kiln_ast::decl::{
+    BaseSpec, CtorInit, CtorInitKind, DeclFlags, DeclKind as K, EnumData, EnumeratorData,
+    FieldData, FunctionData, ParamData, RecordData, VarData, VarEvalState, VarSpec, builtin,
+};
+use kiln_ast::expr::ExprKind;
 use kiln_ast::fp::FpOverride;
 use kiln_ast::ids::{RawId as _, StringLitId};
-use kiln_ast::roles::{Words, attr_roles};
-use kiln_ast::types::TypeKind;
-use kiln_ast::{AttrId, DeclId, ExprId, QualType};
-use kiln_source::fx::FxHashMap;
+use kiln_ast::lambda::{CaptureKind, LambdaCapture, LambdaData};
+use kiln_ast::roles::{Words, attr_roles, expr_roles};
+use kiln_ast::types::{ExcSpec, TypeKind};
+use kiln_ast::{Ast, AttrId, DeclId, ExprId, QualType, StmtId};
+use kiln_source::fx::{FxHashMap, FxHashSet};
 
-use super::stream::{Walker, Work, Written, fact, not_covered, tag};
-use super::{Uncovered, UnknownReason};
+use super::stream::{Walker, Work, Written, fact, id, tag};
+use super::value::Objects;
+use super::{Row, RowKind, RowState, Uncovered, UnitOutcome, UnknownReason};
+use crate::UnkeyableReason;
 
 /// The indices given to the declarations of one row.
 #[derive(Debug, Default)]
 pub(super) struct Locals {
+    numbered: FxHashSet<DeclId>,
+    defined: FxHashSet<DeclId>,
     index: FxHashMap<DeclId, u32>,
     labels: FxHashMap<DeclId, u32>,
     opaque: FxHashMap<ExprId, u32>,
+    /// The objects without a name that stored values point into.
+    pub(super) objects: Objects,
 }
 
 impl Locals {
@@ -120,10 +132,12 @@ impl Walker<'_, '_> {
             | K::BuiltinTemplate
             | K::ImplicitConceptSpecialization
             | K::RequiresExprBody
-            | K::LifetimeExtendedTemporary
-            | K::TemplateParamObject
             | K::StaticAssert
-            | K::ConstevalBlock => Err(not_covered(Uncovered::Decl(kind))),
+            | K::ConstevalBlock => Err(UnknownReason::RefersToUnkeyable(
+                self.ast.first(d),
+                UnkeyableReason::Unsupported,
+            )),
+            K::LifetimeExtendedTemporary | K::TemplateParamObject => self.unnamed_object(d),
         }
     }
 
@@ -155,8 +169,9 @@ impl Walker<'_, '_> {
     }
 
     fn entity(&mut self, d: DeclId) -> Written {
-        // A call of one names the function it stands for (`Self::call`).
-        if let Some(id::OPERATOR_NEW | id::OPERATOR_DELETE) = self.ast.decls.builtin_id(d) {
+        // Code generation looks these two up in the global scope by name.
+        if let Some(builtin::OPERATOR_NEW | builtin::OPERATOR_DELETE) = self.ast.decls.builtin_id(d)
+        {
             return Err(fact("builtin allocation call"));
         }
         self.reach(d);
@@ -168,13 +183,62 @@ impl Walker<'_, '_> {
         let k = self.key(d)?;
         self.out.byte(tag::ENTITY);
         self.out.u128(k);
+        self.parameter_facts(d);
         Ok(())
+    }
+
+    /// What a call reads from the parameters of the declaration `d` that it
+    /// names, and from no other declaration of the function:
+    /// `pass_object_size`, which adds an argument, and `maybe_undef`.
+    /// Nothing for a variable.
+    pub(super) fn parameter_facts(&mut self, d: DeclId) {
+        let ast = self.ast;
+        let mut facts = Vec::new();
+        for (i, kind, dynamic) in ast.pass_object_size_params(d) {
+            facts.push((i, [1, kind, u32::from(dynamic)]));
+        }
+        if ast.attrs.has_kind(AttrKind::MAYBE_UNDEF)
+            && let Some(f) = ast.decls.function(d)
+        {
+            for (i, p) in ast.lists.iter::<DeclId>(f.params).enumerate() {
+                let mut attrs = ast.lists.iter::<AttrId>(ast.attrs.of_decl(p));
+                if attrs.any(|a| ast.attrs.get(a).kind == AttrKind::MAYBE_UNDEF) {
+                    facts.push((i, [2, 0, 0]));
+                }
+            }
+        }
+        self.count(facts.len());
+        for (i, words) in facts {
+            self.out.u64(i as u64);
+            for w in words {
+                self.out.u32(w);
+            }
+        }
     }
 
     /// A field: its key holds its class and its name. An unnamed one and a
     /// member of an anonymous class are written by where they are.
     fn field(&mut self, d: DeclId) -> Written {
         self.reach_field(d);
+        if self.ast.decls.get(d).name().as_ident().is_none() {
+            if let Some(owner) = self.ast.semantic_parent(d)
+                && let Some(lambda) = self.ast.closure_lambda(owner)
+                && let Some(pos) = self
+                    .ast
+                    .exprs
+                    .lambdas
+                    .get(lambda)
+                    .captures
+                    .iter()
+                    .position(|c| c.field == Some(d))
+            {
+                let key = self.key(owner)?;
+                self.out.byte(CAPTURE_FIELD);
+                self.out.u128(key);
+                self.out.u32(pos as u32);
+                return Ok(());
+            }
+        }
         if let Some((class, path)) = self.field_path(d)? {
             self.out.byte(tag::FIELD);
             return self.path(class, &path);
@@ -223,7 +287,12 @@ impl Walker<'_, '_> {
                 self.none();
                 Ok(())
             }
-            K::Using
+            K::Field => self.local_field(d),
+            K::CXXMethod | K::CXXConstructor | K::CXXDestructor | K::CXXConversion => {
+                self.local_method(d)
+            }
+            K::AccessSpec
+            | K::Using
             | K::UsingDirective
             | K::UsingEnum
             | K::UsingShadow
@@ -247,15 +316,9 @@ impl Walker<'_, '_> {
             | K::EnumConstant
             | K::ClassTemplateSpecialization
             | K::ClassTemplatePartialSpecialization
-            | K::Field
             | K::IndirectField
-            | K::AccessSpec
             | K::Friend
             | K::FriendTemplate
-            | K::CXXMethod
-            | K::CXXConstructor
-            | K::CXXDestructor
-            | K::CXXConversion
             | K::CXXDeductionGuide
             | K::ParmVar
             | K::ImplicitParam
@@ -277,7 +340,7 @@ impl Walker<'_, '_> {
             | K::TemplateParamObject
             | K::Label
             | K::ContractResultName
-            | K::ConstevalBlock => Err(not_covered(Uncovered::Decl(kind))),
+            | K::ConstevalBlock => Err(UnknownReason::Unkeyable(UnkeyableReason::Unsupported)),
         }
     }
 
@@ -302,9 +365,9 @@ impl Walker<'_, '_> {
         self.attrs(d)
     }
 
-    /// A variable of the function's body: its facts, then its initializer,
-    /// then what its structured bindings hold.
-    fn variable(&mut self, d: DeclId) -> Written {
+    /// A variable of the function's body, or that of a compound literal: its
+    /// facts, then its initializer, then what its structured bindings hold.
+    pub(super) fn variable(&mut self, d: DeclId) -> Written {
         let ast = self.ast;
         let Some(v) = ast.decls.var(d) else { return Err(UnknownReason::ErrorNode) };
         // Identity: the redeclaration and template links, the index among
@@ -379,6 +442,12 @@ impl Walker<'_, '_> {
 
     /// The attributes of `decls`, without those that have a bit of `skip`.
     pub(super) fn attrs_of(&mut self, decls: &[DeclId], skip: u8) -> Written {
+        self.attrs_where(decls, |a| a.flags & skip == 0)
+    }
+
+    /// The alignment operands of `decls` and those of their attributes that
+    /// `counts` says yes to.
+    fn attrs_where(&mut self, decls: &[DeclId], counts: impl Fn(&AttrNode) -> bool) -> Written {
         let ast = self.ast;
         let mut list = Vec::new();
         for &d in decls {
@@ -391,7 +460,7 @@ impl Walker<'_, '_> {
             list.extend(
                 ast.lists
                     .iter::<AttrId>(ast.attrs.of_decl(d))
-                    .filter(|&a| ast.attrs.get(a).flags & skip == 0),
+                    .filter(|&a| counts(ast.attrs.get(a))),
             );
         }
         self.count(list.len());
@@ -401,11 +470,29 @@ impl Walker<'_, '_> {
         Ok(())
     }
 
+    /// Declaration `d` under an `alignof`: which it is, its type and the
+    /// alignment attributes it has, its own and those of the declarations
+    /// before it. A later one's do not count, so the entity alone does not
+    /// say them.
+    pub(super) fn declared_alignment(&mut self, d: DeclId) -> Written {
+        let ast = self.ast;
+        self.decl_ref(d)?;
+        // With the alignment that a typedef-name gives it.
+        self.opt_ty(ast.decls.get(d).ty())?;
+        let decls: Vec<DeclId> = ast.attr_self_and_prev(d).collect();
+        self.attrs_where(&decls, |a| a.kind == AttrKind::ALIGNED)
+    }
+
     /// One attribute: its kind, the flags of its kind, its words.
     pub(super) fn attr(&mut self, a: AttrId) -> Written {
+        self.attr_node(*self.ast.attrs.get(a))
+    }
+
+    /// [`Self::attr`] by its node.
+    pub(super) fn attr_node(&mut self, n: AttrNode) -> Written {
         // Spelling: the syntax. Location: the token's. Flags outside the
         // kind's own say where the attribute came from.
-        let AttrNode { kind, syntax: _, flags, loc: _, a, b } = *self.ast.attrs.get(a);
+        let AttrNode { kind, syntax: _, flags, loc: _, a, b } = n;
         // `weakref` holds the target only until an `alias` beside it does.
         if (kind == AttrKind::ALIAS || kind == AttrKind::IFUNC || kind == AttrKind::WEAKREF)
             && let Some(target) = StringLitId::from_raw(a)
@@ -416,7 +503,7 @@ impl Walker<'_, '_> {
             return self.symbol_name(target);
         }
         let Some(roles) = attr_roles(kind) else {
-            return Err(not_covered(Uncovered::Attr(kind)));
+            return Err(UnknownReason::NotCovered(Uncovered::Attr(kind)));
         };
         let own = roles.flags.iter().fold(0, |m, f| m | f.mask() as u8);
         self.out.byte(tag::ATTR);
@@ -426,23 +513,426 @@ impl Walker<'_, '_> {
     }
 }
 
+/// Default arguments have no stream of their own. A class or enumeration
+/// in one can emit code even when no call uses the default. A plain closure
+/// alone has no such obligation. Follow lexical closure owners, since the
+/// semantic parent of the outermost closure can be the translation unit.
+pub(super) fn check_defaults(ast: &Ast, names: &super::names::Names<'_>, out: &mut UnitOutcome) {
+    let mut missing = FxHashMap::default();
+    for &d in &names.unheld {
+        missing.insert(d, fact("unwritten default-argument type"));
+    }
+    for d in ast.decls.ids() {
+        let kind = ast.decls.get(d).kind();
+        if matches!(kind, K::CXXRecord | K::Enum) {
+            if let Some(l) = ast.closure_lambda(d) {
+                let op = ast.exprs.lambdas.get(l).call_op;
+                if op.is_none_or(|f| ast.lists.is_empty(ast.attrs.of_decl(f))) {
+                    continue;
+                }
+            }
+            default_functions(ast, d, |f| {
+                missing.insert(f, fact("unwritten default-argument definition"));
+            });
+        } else if kind.is_function()
+            && forced(ast, d)
+            && unnumbered_closure(ast, &names.ordinals, d)
+        {
+            // A signature, alias or template parameter can contain a
+            // lambda outside every numbered body or initializer.
+            missing.insert(ast.first(d), fact("emitted member outside a numbered scope"));
+        }
+    }
+    if missing.is_empty() {
+        return;
+    }
+    for row in out.rows.values_mut().chain(&mut out.unkeyed) {
+        if let Some(reason) = missing.remove(&row.decl) {
+            row.state = RowState::Unknown(reason);
+        }
+    }
+    // No row for an unused declaration, a block declaration or a lambda's
+    // own call operator. Report the function itself in declaration order.
+    for d in ast.decls.ids() {
+        if let Some(reason) = missing.remove(&d) {
+            out.unkeyed.push(Row {
+                kind: RowKind::Function,
+                decl: d,
+                live: true,
+                state: RowState::Unknown(reason),
+            });
+        }
+    }
+}
+
+/// A lambda's own default can itself be inside a default argument.
+/// Both functions then enclose the definition.
+fn default_functions(ast: &Ast, mut d: DeclId, mut visit: impl FnMut(DeclId)) {
+    while let Some(owner) = ast.closure_owner(d).or_else(|| ast.semantic_parent(d)) {
+        if ast.decls.param(owner).is_some_and(|p| p.default_arg.is_some())
+            && let Some(f) = ast.decls.get(owner).ctx()
+            && ast.decls.function(f).is_some()
+        {
+            visit(ast.first(f));
+        }
+        d = owner;
+    }
+}
+
+fn forced(ast: &Ast, d: DeclId) -> bool {
+    ast.lists.iter::<AttrId>(ast.attrs.of_decl(d)).any(|a| {
+        let kind = ast.attrs.get(a).kind;
+        matches!(kind, AttrKind::USED | AttrKind::CONSTRUCTOR | AttrKind::DESTRUCTOR)
+    })
+}
+
+fn unnumbered_closure(ast: &Ast, ordinals: &Ordinals, mut d: DeclId) -> bool {
+    while let Some(parent) = ast.semantic_parent(d) {
+        if let Some(owner) = ast.closure_owner(parent) {
+            if ast.decls.param(owner).is_some_and(|p| p.default_arg.is_some()) {
+                return false;
+            }
+            let mut cache = ordinals.owners.borrow_mut();
+            let index = cache.entry(owner).or_insert_with(|| type_declarations(ast, owner));
+            if !index.contains_key(&ast.first(parent)) {
+                return true;
+            }
+            d = owner;
+        } else {
+            d = parent;
+        }
+    }
+    false
+}
+
+/// A local type and the members reached through it live in one stream.
+/// A block-scope extern still refers to an entity at namespace scope.
+pub(super) fn embedded(ast: &Ast, d: DeclId) -> bool {
+    if ast.is_block_scope_extern(ast.first(d)) {
+        return false;
+    }
+    let mut cur = Some(d);
+    while let Some(c) = cur {
+        if ast.closure_lambda(c).is_some() {
+            return true;
+        }
+        cur = ast.semantic_parent(c);
+        if cur.is_some_and(|p| ast.decls.get(p).kind().is_function()) {
+            return true;
+        }
+    }
+    false
+}
+
+/// Include tags declared by the decl-specifiers of a variable. Instantiated
+/// statements without a lexical side list have just their own declarations.
+pub(super) fn declarations(ast: &Ast, s: StmtId) -> Vec<Work> {
+    if let Ok(decls) = ast.stmt_lexical_decls(s) {
+        decls.map(Work::Local).collect()
+    } else {
+        ast.lists.iter::<DeclId>(ast.stmts.decl_stmt_decls(s)).map(Work::Local).collect()
+    }
+}
+
+// Local item tags (spec/sema.md, block-scope entities).
+const CLOSURE: u8 = 112;
+const CLASS: u8 = 113;
+const ENUM: u8 = 114;
+const MEMBER: u8 = 115;
+const SEEN: u8 = 116;
+const CAPTURE_FIELD: u8 = 117;
+
 /// Writes the closure of a lambda expression.
-pub(super) fn closure(_: &mut Walker<'_, '_>, _: ExprId) -> Written {
-    Err(fact("closure"))
+pub(super) fn closure(w: &mut Walker<'_, '_>, e: ExprId) -> Written {
+    let ast = w.ast;
+    // Location and syntactic flags do not enter the stream. The call
+    // operator owns the body. Mangling is replaced by lexical identity.
+    let LambdaData {
+        closure,
+        call_op,
+        default,
+        default_loc: _,
+        captures,
+        inits,
+        body: _,
+        lbracket: _,
+        rbracket: _,
+        explicit_params: _,
+        explicit_result: _,
+        mutable,
+        mangling: _,
+    } = ast.exprs.lambda(e);
+    let key = w.names.decl_key(*closure).map_err(UnknownReason::Unkeyable)?;
+    let n = ast.exprs.get(e);
+    let roles = expr_roles(n.kind()).flag_roles;
+    w.expr_header(n.kind(), n.raw_bits() & (roles.semantic | roles.conditional_abi), n.ty())?;
+    if !w.first_definition(*closure, CLOSURE, key) {
+        return Ok(());
+    }
+    w.out.bytes(&[*default as u8, u8::from(*mutable)]);
+    w.count(captures.len());
+    for c in captures {
+        w.capture(c)?;
+    }
+    let mut items = Vec::new();
+    if let Some(list) = *inits {
+        items.extend(ast.lists.iter::<ExprId>(list).map(Work::Expr));
+    }
+    if items.len() != captures.len() {
+        return Err(UnknownReason::ErrorNode);
+    }
+    let op = call_op.ok_or(UnknownReason::ErrorNode)?;
+    if let Some(t) = ast.described_template(op) {
+        w.out.byte(1);
+        let mut specs = Vec::new();
+        for &d in ast.templates.specs_of(ast.first(t)) {
+            let def = ast.definition(d).unwrap_or(d);
+            if ast.decls.function(def).is_some_and(|f| f.body.is_some()) {
+                let info = ast.spec_info(d).ok_or(UnknownReason::ErrorNode)?.1;
+                let hash = w.names.args_key(info.args).map_err(UnknownReason::Unkeyable)?;
+                specs.push((hash, ast.first(d)));
+            }
+        }
+        specs.sort_unstable_by_key(|&(hash, _)| hash);
+        if specs.windows(2).any(|s| s[0].0 == s[1].0) {
+            return Err(UnknownReason::DuplicateKey);
+        }
+        w.count(specs.len());
+        for (hash, d) in specs {
+            w.out.u128(hash);
+            items.push(Work::Local(d));
+        }
+    } else {
+        w.out.byte(0);
+        items.push(Work::Local(op));
+    }
+    w.defer(&items);
+    Ok(())
+}
+
+impl Walker<'_, '_> {
+    /// Include an entire lexical scope, even operands whose result alone
+    /// enters the stream. Looking only at key requests would miss cache
+    /// hits and would charge a caller for types defined by another row.
+    fn number_scope(&mut self, owner: DeclId) {
+        let mut cache = self.names.ordinals.owners.borrow_mut();
+        let index = cache.entry(owner).or_insert_with(|| type_declarations(self.ast, owner));
+        self.locals.numbered.extend(index.keys().copied());
+    }
+
+    /// Only commit a digest after all deferred bodies have been written.
+    pub(super) fn check_definitions(&mut self) -> Written {
+        self.number_scope(self.owner);
+        if !self.names.named_defaults.is_subset(&self.locals.defined) {
+            // Keep collecting references as before. Changing this row's
+            // verdict must not drop a declared row reached only here.
+            self.names.unheld.insert(self.owner);
+        }
+        if self.locals.numbered.is_subset(&self.locals.defined) {
+            Ok(())
+        } else {
+            Err(fact("unwritten block-scope definition"))
+        }
+    }
+
+    fn first_definition(&mut self, d: DeclId, tag: u8, key: u128) -> bool {
+        let fresh = self.locals.defined.insert(self.ast.first(d));
+        self.out.byte(if fresh { tag } else { SEEN });
+        self.out.u128(key);
+        fresh
+    }
+
+    fn capture(&mut self, c: &LambdaCapture) -> Written {
+        // Locations and spelling (explicit or implicit, expansion syntax).
+        let LambdaCapture { kind, var, field, loc: _, ellipsis: _, implicit: _, init } = *c;
+        // Other bytes separate these cases too: the member's type a copy
+        // from a reference and `this` from `*this`, the variable captured an
+        // init-capture from a plain one. No source attributes the member. Of
+        // the closure's own two, `mutable` is also the `const` of the call
+        // operator's type, and the default shows in the captures it led to.
+        self.out.bytes(&[kind as u8, u8::from(init)]);
+        let field = field.ok_or(UnknownReason::ErrorNode)?;
+        self.opt_ty(self.ast.decls.get(field).ty())?;
+        self.attrs(field)?;
+        match kind {
+            CaptureKind::This | CaptureKind::StarThis | CaptureKind::VlaBound => self.none(),
+            CaptureKind::ByCopy | CaptureKind::ByRef => {
+                let v = var.ok_or(UnknownReason::ErrorNode)?;
+                if init {
+                    self.locals.declare(v);
+                }
+                self.decl_ref(v)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn local_name(&mut self, d: DeclId) {
+        if let Some(name) = self.ast.decls.get(d).name().as_ident() {
+            self.symbol(name);
+        } else {
+            self.none();
+        }
+    }
+
+    fn local_field(&mut self, d: DeclId) -> Written {
+        let data = self.ast.decls.field(d).ok_or(UnknownReason::ErrorNode)?;
+        let FieldData { bit_width, init, flags } = *data;
+        if init.is_some() {
+            self.number_scope(d);
+        }
+        self.out.byte(MEMBER);
+        self.local_name(d);
+        self.opt_ty(self.ast.decls.get(d).ty())?;
+        self.out.u32(flags);
+        self.attrs(d)?;
+        self.defer(&[Work::OptExpr(bit_width), Work::OptExpr(init)]);
+        Ok(())
+    }
+
+    /// Schedule the body rather than re-entering the row's work loop.
+    fn local_method(&mut self, d: DeclId) -> Written {
+        let ast = self.ast;
+        let def = ast.definition(d).unwrap_or(d);
+        let f = ast.decls.function(def).ok_or(UnknownReason::ErrorNode)?;
+        // Identity links are accounted for by the member key.
+        let FunctionData { redecl: _, params, body, spec, templ: _ } = *f;
+        let key = self.key(d)?;
+        if !self.first_definition(d, tag::FUNCTION, key) {
+            return Ok(());
+        }
+        self.number_scope(d);
+        self.out.byte(ast.decls.get(def).kind() as u8);
+        // An implicit declaration with no definition can still have a
+        // deferred exception specification. Its signature is in the key.
+        let node = ast.decls.get(def);
+        if body.is_none()
+            && node.flags().contains(DeclFlags::IMPLICIT)
+            && let Some(proto) = node.ty().and_then(|ty| ast.types.proto(ty))
+            && let ExcSpec::Deferred(_) = ast.types.exc_spec(proto)
+        {
+            self.none();
+        } else {
+            self.function_type(node.ty())?;
+        }
+        self.out.u32(super::rows::meaning(spec).bits());
+        if spec.has_contracts() {
+            return Err(fact("function contracts"));
+        }
+        self.attrs(def)?;
+        self.count(ast.overridden_methods(def).len());
+        for base in ast.overridden_methods(def) {
+            self.decl_ref(base)?;
+        }
+        self.count(ast.lists.len(params));
+        for p in ast.lists.iter::<DeclId>(params) {
+            self.parameter(p)?;
+        }
+        let mut parts = Vec::new();
+        let first = ast.first(d);
+        if let Some(base) =
+            ast.decls.inherited_ctor(def).or_else(|| ast.decls.inherited_ctor(first))
+        {
+            self.decl_ref(base)?;
+        } else {
+            self.none();
+        }
+        self.count(ast.ctor_inits(def).len());
+        for &i in ast.ctor_inits(def) {
+            // Location and spelling. The list is in initialization order.
+            let CtorInit { target, kind, written_index: _, init, loc: _ } = i;
+            self.out.bytes(&[tag::CTOR_INIT, kind as u8]);
+            match kind {
+                CtorInitKind::Base | CtorInitKind::VirtualBase => {
+                    self.ty(QualType::unqual(id(target)?))?;
+                }
+                CtorInitKind::Field | CtorInitKind::IndirectField => {
+                    self.decl_ref(id(target)?)?;
+                }
+                CtorInitKind::Delegating => {}
+            }
+            parts.push(Work::Expr(init));
+        }
+        let cold = &ast.decls.cold;
+        if let Some(&op) = cold.dtor_delete.get(def).or_else(|| cold.dtor_delete.get(first)) {
+            self.decl_ref(op)?;
+        } else {
+            self.none();
+        }
+        let this = cold.dtor_delete_this.get(def).or_else(|| cold.dtor_delete_this.get(first));
+        parts.extend([Work::OptExpr(this.copied()), Work::OptStmt(body)]);
+        self.defer(&parts);
+        Ok(())
+    }
 }
 
 /// Writes a class of the function's body.
-fn local_class(_: &mut Walker<'_, '_>, _: DeclId) -> Written {
-    Err(fact("local class"))
+fn local_class(w: &mut Walker<'_, '_>, d: DeclId) -> Written {
+    let ast = w.ast;
+    let key = w.names.decl_key(d).map_err(UnknownReason::Unkeyable)?;
+    if !w.first_definition(d, CLASS, key) {
+        return Ok(());
+    }
+    let def = ast.definition(d).unwrap_or(d);
+    let data = ast.decls.record(def).ok_or(UnknownReason::ErrorNode)?;
+    // Redeclaration and template links are identity. The member and base
+    // lists use their iterators. Closures are written at the expression.
+    let RecordData { redecl: _, members: _, bases: _, defn, templ: _, lambda: _, tag } = *data;
+    w.local_name(def);
+    w.out.byte(tag as u8);
+    w.out.u64(defn.bits());
+    w.out.u32(u32::from(ast.decls.cold.record_pack.get(def).copied().unwrap_or(0)));
+    w.attrs(def)?;
+    w.count(ast.decls.bases(def, &ast.lists).count());
+    for &base in ast.decls.bases(def, &ast.lists) {
+        // Location of the base specifier.
+        let BaseSpec { ty, loc: _, is_virtual, access, pack_expansion } = base;
+        w.ty(ty)?;
+        w.out.bytes(&[u8::from(is_virtual), access as u8, u8::from(pack_expansion)]);
+    }
+    let mut items = Vec::new();
+    for m in ast.members(def) {
+        let n = ast.decls.get(m);
+        if n.flags().contains(DeclFlags::INJECTED) || ast.closure_lambda(m).is_some() {
+            continue;
+        }
+        items.push(Work::Local(m));
+    }
+    w.count(items.len());
+    w.defer(&items);
+    Ok(())
 }
 
 /// Writes an enumeration of the function's body.
-fn local_enumeration(_: &mut Walker<'_, '_>, _: DeclId) -> Written {
-    Err(fact("local enumeration"))
+fn local_enumeration(w: &mut Walker<'_, '_>, d: DeclId) -> Written {
+    let ast = w.ast;
+    let key = w.names.decl_key(d).map_err(UnknownReason::Unkeyable)?;
+    if !w.first_definition(d, ENUM, key) {
+        return Ok(());
+    }
+    let def = ast.definition(d).unwrap_or(d);
+    let data = ast.decls.enumeration(def).ok_or(UnknownReason::ErrorNode)?;
+    // Identity links and the list walked below.
+    let EnumData { redecl: _, members: _, int_type, promotion_type, flags, templ: _ } = *data;
+    w.local_name(def);
+    w.opt_ty(int_type)?;
+    w.opt_ty(promotion_type)?;
+    w.out.u32(flags & !EnumData::SCOPED_STRUCT);
+    w.attrs(def)?;
+    w.count(ast.members(def).count());
+    for m in ast.members(def) {
+        let item = ast.decls.enumerator(m).ok_or(UnknownReason::ErrorNode)?;
+        // The value subsumes the spelling of the initializer.
+        let EnumeratorData { value, init: _ } = *item;
+        w.local_name(m);
+        w.attrs(m)?;
+        w.value(value.ok_or(UnknownReason::ErrorNode)?)?;
+    }
+    Ok(())
 }
 
 /// Whether a function encloses `d`.
-pub(super) fn in_function(ast: &kiln_ast::Ast, d: DeclId) -> bool {
+pub(super) fn in_function(ast: &Ast, d: DeclId) -> bool {
     let mut c = ast.decls.get(d).ctx();
     while let Some(x) = c {
         let n = ast.decls.get(x);
@@ -452,4 +942,324 @@ pub(super) fn in_function(ast: &kiln_ast::Ast, d: DeclId) -> bool {
         c = n.ctx();
     }
     false
+}
+
+/// Lexical declaration order, independent of which row first mentions the
+/// type. The two key caches share this index for the duration of one run.
+#[derive(Default, Debug)]
+pub(crate) struct Ordinals {
+    defaults: RefCell<Vec<DeclId>>,
+    owners: RefCell<FxHashMap<DeclId, FxHashMap<DeclId, u32>>>,
+}
+
+type LocalId = (DeclId, u32, u32);
+
+impl Ordinals {
+    /// Parameter-owned types reached during the last key encoding.
+    pub(super) fn take_defaults(&mut self) -> Box<[DeclId]> {
+        std::mem::take(self.defaults.get_mut()).into_boxed_slice()
+    }
+
+    /// The encoder expands the owner on its own work stack. In particular
+    /// a lambda in a local method names that method through its local class.
+    pub(crate) fn get(&self, ast: &Ast, d: DeclId) -> Option<Result<LocalId, UnkeyableReason>> {
+        let node = ast.decls.get(d);
+        if !matches!(node.kind(), K::CXXRecord | K::Enum) {
+            return None;
+        }
+        let owner = if let Some(lexical) = ast.closure_owner(d) {
+            lexical
+        } else {
+            ast.semantic_parent(d).filter(|&c| ast.decls.get(c).kind().is_function())?
+        };
+        let mut cache = self.owners.borrow_mut();
+        let index = cache.entry(owner).or_insert_with(|| type_declarations(ast, owner));
+        let Some(&ordinal) = index.get(&ast.first(d)) else {
+            return Some(Err(UnkeyableReason::Local));
+        };
+        // A parameter's default is a separate stream. Zero denotes the
+        // ordinary body or initializer, 1 + i denotes parameter i.
+        if ast.decls.get(owner).kind() == K::ParmVar {
+            let Some(f) = ast.decls.get(owner).ctx() else {
+                return Some(Err(UnkeyableReason::Local));
+            };
+            let Some(slot) = ast
+                .decls
+                .function(f)
+                .and_then(|fun| ast.lists.iter::<DeclId>(fun.params).position(|p| p == owner))
+            else {
+                return Some(Err(UnkeyableReason::Local));
+            };
+            self.defaults.borrow_mut().push(ast.first(d));
+            return Some(Ok((f, slot as u32 + 1, ordinal)));
+        }
+        Some(Ok((owner, 0, ordinal)))
+    }
+}
+
+/// Count type declarations only, never references. A nested body has its
+/// own owner. Expression children include capture initializers but exclude
+/// shared default arguments and default member initializers.
+fn type_declarations(ast: &Ast, owner: DeclId) -> FxHashMap<DeclId, u32> {
+    let mut index = FxHashMap::default();
+    let mut todo = Vec::new();
+    let def = ast.definition(owner).unwrap_or(owner);
+    if let Some(f) = ast.decls.function(def) {
+        todo.extend(ast.ctor_inits(def).map(|i| Work::Expr(i.init)));
+        todo.push(Work::OptStmt(f.body));
+    } else if let Some(p) = ast.decls.param(owner) {
+        todo.push(Work::OptExpr(p.default_arg));
+    } else if let Some(field) = ast.decls.field(owner) {
+        todo.push(Work::OptExpr(field.init));
+    } else if let Some(v) = ast.decls.var(def) {
+        todo.push(Work::OptExpr(v.init));
+    }
+    todo.reverse();
+    let mut seen = FxHashSet::default();
+    let mut statements = FxHashSet::default();
+    let mut children = Vec::new();
+    while let Some(item) = todo.pop() {
+        let mark = todo.len();
+        let mut declare = |d| {
+            let next = index.len() as u32;
+            index.entry(ast.first(d)).or_insert(next);
+        };
+        match item {
+            Work::Local(d) | Work::OptLocal(Some(d)) => {
+                if matches!(ast.decls.get(d).kind(), K::CXXRecord | K::Enum) {
+                    declare(d);
+                } else if let Some(v) = ast.decls.var(d) {
+                    todo.push(Work::OptExpr(v.init));
+                }
+            }
+            Work::Expr(e) | Work::OptExpr(Some(e)) => {
+                if !seen.insert(e) {
+                    continue;
+                }
+                let x = &ast.exprs;
+                if x.get(e).kind() == ExprKind::LambdaExpr {
+                    declare(x.lambda(e).closure);
+                }
+                if x.get(e).kind() == ExprKind::StmtExpr {
+                    todo.push(Work::Stmt(x.stmt_expr_body(e)));
+                }
+                x.children_into(e, &ast.lists, &mut children);
+                todo.extend(children.drain(..).map(Work::Expr));
+            }
+            Work::Stmt(s) | Work::OptStmt(Some(s)) => {
+                if statements.insert(s) {
+                    declaration_children(ast, s, &mut todo);
+                }
+            }
+            Work::OptStmt(None)
+            | Work::OptLocal(None)
+            | Work::OptExpr(None)
+            | Work::Ref(_)
+            | Work::EndUse(_)
+            | Work::EndShared
+            | Work::Discarded
+            | Work::Emitted => {}
+        }
+        todo[mark..].reverse();
+    }
+    index
+}
+
+/// Statement children in lexical order. Only expressions, declarations
+/// and statements can introduce types. Other facts are written by stmt.rs.
+fn declaration_children(ast: &Ast, s: StmtId, todo: &mut Vec<Work>) {
+    use kiln_ast::stmt::{
+        AsmOperand, CaseData, IfData, LoopData, RangeForData, StmtKind as S, SwitchData,
+    };
+    let a = &ast.stmts;
+    match a.get(s).kind() {
+        S::CompoundStmt => {
+            todo.extend(ast.lists.iter::<StmtId>(a.compound_body(s)).map(Work::Stmt));
+        }
+        S::DeclStmt => {
+            todo.extend(declarations(ast, s));
+        }
+        S::ExprStmt => todo.push(Work::Expr(a.expr_stmt_expr(s))),
+        S::ReturnStmt => todo.push(Work::OptExpr(a.return_value(s))),
+        S::IfStmt => {
+            let IfData { init, cond_var, cond, then, els } = *a.if_data(s);
+            todo.extend([
+                Work::OptStmt(init),
+                Work::OptLocal(cond_var),
+                Work::OptExpr(cond),
+                Work::OptStmt(then),
+                Work::OptStmt(els),
+            ]);
+        }
+        S::SwitchStmt => {
+            // Derived list of cases, visited in the body.
+            let SwitchData { init, cond_var, cond, body, cases: _ } = *a.switch_data(s);
+            todo.extend([
+                Work::OptStmt(init),
+                Work::OptLocal(cond_var),
+                Work::Expr(cond),
+                Work::Stmt(body),
+            ]);
+        }
+        S::CaseStmt => {
+            let CaseData { lhs, rhs, sub } = *a.case_data(s);
+            todo.extend([Work::Expr(lhs), Work::OptExpr(rhs), Work::Stmt(sub)]);
+        }
+        S::DefaultStmt => todo.push(Work::Stmt(a.default_sub(s))),
+        S::DoStmt => {
+            // A do-statement has no init, condition variable or increment.
+            let LoopData { init: _, cond_var: _, cond, inc: _, body } = *a.loop_data(s);
+            todo.extend([Work::OptStmt(body), Work::OptExpr(cond)]);
+        }
+        S::WhileStmt | S::ForStmt => {
+            let LoopData { init, cond_var, cond, inc, body } = *a.loop_data(s);
+            todo.extend([
+                Work::OptStmt(init),
+                Work::OptLocal(cond_var),
+                Work::OptExpr(cond),
+                Work::OptExpr(inc),
+                Work::OptStmt(body),
+            ]);
+        }
+        S::CXXForRangeStmt => {
+            // Location of the colon.
+            let RangeForData { init, range, begin, end, cond, inc, loop_var, body, colon: _ } =
+                *a.range_for_data(s);
+            todo.extend([
+                Work::OptStmt(init),
+                Work::Local(range),
+                Work::OptLocal(begin),
+                Work::OptLocal(end),
+                Work::OptExpr(cond),
+                Work::OptExpr(inc),
+                Work::Local(loop_var),
+                Work::Stmt(body),
+            ]);
+        }
+        S::CXXExpansionStmt => expansion_children(a.expansion_data(s), todo, ast),
+        S::CXXTryStmt => {
+            todo.push(Work::Stmt(a.try_block(s)));
+            todo.extend(ast.lists.iter::<StmtId>(a.try_handlers(s)).map(Work::Stmt));
+        }
+        S::CXXCatchStmt => todo.push(Work::Stmt(a.catch_block(s))),
+        S::LabelStmt | S::AttributedStmt => todo.push(Work::Stmt(a.sub_stmt(s))),
+        S::IndirectGotoStmt => todo.push(Work::Expr(a.indirect_goto_target(s))),
+        S::CoreturnStmt => todo.push(Work::OptExpr(a.coreturn_operand(s))),
+        S::CoroutineBodyStmt => todo.push(Work::Stmt(written_body(a.coroutine_body(s)))),
+        S::ContractAssertStmt => todo.push(Work::Expr(a.contract_cond(s))),
+        S::GCCAsmStmt => {
+            for &op in a.asm_operands(s) {
+                // Operand metadata and location contain no declarations.
+                let AsmOperand { name: _, constraint: _, constraint_loc: _, expr } = op;
+                todo.push(Work::Expr(expr));
+            }
+        }
+        S::NullStmt | S::BreakStmt | S::ContinueStmt | S::GotoStmt => {}
+    }
+}
+
+fn expansion_children(data: &kiln_ast::stmt::ExpansionData, todo: &mut Vec<Work>, ast: &Ast) {
+    use kiln_ast::stmt::ExpansionData;
+
+    // Skip pattern, counting probes and location. Walk the copies.
+    let ExpansionData {
+        init,
+        prelude,
+        expansions,
+        decl: _,
+        exprs: _,
+        range_init: _,
+        body: _,
+        count: _,
+        count_form: _,
+        colon: _,
+    } = *data;
+    todo.push(Work::OptStmt(init));
+    for list in [prelude, expansions] {
+        todo.extend(ast.lists.iter::<StmtId>(list).map(Work::Stmt));
+    }
+}
+
+fn written_body(data: &kiln_ast::stmt::CoroutineBodyData) -> StmtId {
+    use kiln_ast::stmt::CoroutineBodyData;
+
+    // The remaining parts are synthesized around the written body.
+    let CoroutineBodyData {
+        body,
+        promise: _,
+        promise_stmt: _,
+        init_suspend: _,
+        final_suspend: _,
+        on_exception: _,
+        on_fallthrough: _,
+        allocate: _,
+        deallocate: _,
+        return_value: _,
+        result_decl: _,
+        return_stmt: _,
+        return_on_alloc_failure: _,
+        param_moves: _,
+    } = *data;
+    body
+}
+
+#[test]
+fn cached_default_types_are_local_to_the_row_that_names_them() {
+    use std::sync::Arc;
+
+    use kiln_ast::DeclHead;
+    use kiln_ast::decl::{FnSpec, TagKind};
+    use kiln_ast::names::DeclName;
+    use kiln_ast::types::{FuncInfo, TypeContext};
+    use kiln_source::symbol::Interner;
+    use kiln_source::{Loc, SourceManager};
+
+    use super::names::Names;
+    use super::{Digest, OutcomeConfig, OutcomeMap};
+    use crate::target::target_of;
+
+    let mut ast = Ast::new(Arc::new(Interner::new()), TypeContext::default());
+    let name = DeclName::ident(ast.symbols().intern("f"));
+    let head = DeclHead::new(ast.tu, name, Loc::INVALID);
+    let ty =
+        ast.types.function(QualType::VOID, &[QualType::INT], FuncInfo::default(), ExcSpec::None);
+    let f = ast.builder().function(head, K::Function, ty, FnSpec::new(), None);
+    let p = ast.builder().param(f, DeclName::EMPTY, Loc::INVALID, QualType::INT, 0, 0);
+    ast.builder().set_params(f, &[p]).unwrap();
+    let h = DeclHead::new(ast.tu, DeclName::EMPTY, Loc::INVALID);
+    let c = ast.builder().record(h, TagKind::Class, None);
+    let l = ast.exprs.lambdas.push(LambdaData::new(c, Loc::INVALID));
+    ast.decls.set_closure(c, l);
+    ast.set_closure_owner(c, p);
+    let ty = ast.decls.get(c).ty().unwrap();
+    let e = ast.builder().lambda_expr(l, ty, false, Loc::INVALID, Loc::INVALID);
+    ast.decls.set_default_arg(p, e).unwrap();
+
+    let target = target_of(&ast);
+    let mut names = Names::new(&ast, &target, OutcomeMap::Identity);
+    for _ in 0..2 {
+        names.begin_row(f);
+        assert!(names.named_defaults.is_empty());
+        names.type_key(ty).unwrap();
+        assert!(names.named_defaults.contains(&c));
+        names.begin_row(f);
+        assert!(names.named_defaults.is_empty());
+        names.decl_key(c).unwrap();
+        assert!(names.named_defaults.contains(&c));
+    }
+
+    // The next row names no default type and the default has no local
+    // class or attributed call operator. No diagnostic is owed.
+    names.begin_row(f);
+    let mut out = super::rows::unit(
+        &ast,
+        &SourceManager::new(),
+        OutcomeConfig::default(),
+        OutcomeMap::Identity,
+    );
+    let state = RowState::Digest(Digest { core: 1, position: 2, name_text: 3, spelled_text: 4 });
+    out.rows.insert(1, Row { kind: RowKind::Function, decl: f, live: true, state });
+    let before = out.clone();
+    check_defaults(&ast, &names, &mut out);
+    assert_eq!(out, before);
 }

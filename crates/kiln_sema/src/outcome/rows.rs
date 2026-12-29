@@ -4,13 +4,17 @@
 use std::collections::BTreeMap;
 use std::collections::btree_map::Entry;
 
-use kiln_abi::emission::{EmissionOpts, EmissionQuery};
+use kiln_abi::emission::{EmissionOpts, Emit};
+use kiln_ast::attr::{AttrKind, AttrNode};
 use kiln_ast::decl::{
-    CtorInit, CtorInitKind, DeclFlags, DeclKind as K, FieldData, FnSpec, FunctionData,
+    ConstexprKind, CtorInit, CtorInitKind, DeclFlags, DeclKind as K, EnumData, FieldData, FnSpec,
+    FunctionData,
 };
+use kiln_ast::multiversion::MvKind;
+use kiln_ast::templates::SpecKind;
 use kiln_ast::types::ExcSpec;
 use kiln_ast::types::NoexceptValue;
-use kiln_ast::visibility::{VisibilityOptions, VisibilityQuery};
+use kiln_ast::visibility::{Visibility, VisibilityOptions, VisibilityQuery};
 use kiln_ast::{Ast, DeclId, QualType};
 use kiln_source::SourceManager;
 
@@ -18,6 +22,7 @@ use super::class::named_class;
 use super::live::{Live, init_order};
 use super::local::in_function;
 use super::names::Names;
+use super::order::{Emitted, Place, order};
 use super::stream::{Stream, Walker, Work, Written, fact, id, not_covered, tag};
 use super::{
     Digest, OutcomeConfig, OutcomeMap, Row, RowKind, RowState, SCHEME, Uncovered, UnitOutcome,
@@ -47,25 +52,42 @@ pub(super) fn unit(
     }
     let target = target_of(ast);
     let mut names = Names::new(ast, &target, map);
-    let visibility = VisibilityQuery::new(ast, VisibilityOptions::default());
+    let options = Options::new(ast);
+    let mut emitted = Vec::new();
     // A row is written when a root or a live row first leads to it: what
     // the unit's code cannot depend on is only listed.
     let mut live = Live::new(ast);
     while let Some((d, kind)) = live.next() {
+        names.begin_row(d);
         let mut w = Walker::new(ast, &mut names, d);
-        let written = write(&mut w, kind, d, &visibility);
+        let written = write(&mut w, kind, d, &options).and_then(|()| w.check_definitions());
         live.reach(&w.refs);
+        let refs = (kind == RowKind::Function && written.is_ok()).then_some(w.refs);
         let state = match written {
             Ok(()) => RowState::Digest(core_only(w.out)),
             Err(r) => RowState::Unknown(r),
         };
-        add(&mut out, &mut names, Row { kind, decl: d, live: true, state });
+        let key = add(&mut out, &mut names, Row { kind, decl: d, live: true, state });
+        if let (Some(key), Some(refs)) = (key, refs) {
+            let place = Place::of(ast, d, &options.emission);
+            let def = options.emission[0].fn_body(d).unwrap_or(d);
+            let nothrow = ast.decls.get(d).ty().is_some_and(|t| does_not_throw(ast, t));
+            emitted.push(Emitted { first: d, def, key, refs, place, nothrow });
+        }
+    }
+    if let RowState::Digest(_) = out.unit {
+        let mut s = Stream::new();
+        out.unit = match order(ast, &emitted, &mut s) {
+            Ok(()) => RowState::Digest(core_only(s)),
+            Err(r) => RowState::Unknown(r),
+        };
     }
     for (d, kind) in live.rest() {
         let state = RowState::NotLive;
         add(&mut out, &mut names, Row { kind, decl: d, live: false, state });
     }
     out.init_order = init_order(ast, &mut names);
+    super::local::check_defaults(ast, &names, &mut out);
     if let Some(r) = names.rejected {
         out.unknown = Some(UnknownReason::MapRejected(r));
         out.rows.clear();
@@ -74,10 +96,43 @@ pub(super) fn unit(
     out
 }
 
+/// The queries whose answer depends on the command line, once for each
+/// setting that an [`Ast`] does not hold: two units that differ under one
+/// of them are different, whichever the caller used for both.
+#[derive(Debug)]
+struct Options<'a> {
+    visibility: Vec<VisibilityQuery<'a>>,
+    emission: [Emit<'a>; 2],
+}
+
+impl<'a> Options<'a> {
+    fn new(ast: &'a Ast) -> Self {
+        use Visibility::{Default as Shown, Hidden, Protected};
+        let mut visibility = Vec::new();
+        for clang_compat in [22, 21] {
+            for (value, ty, inlines_hidden) in [
+                (Shown, Shown, false),
+                (Shown, Shown, true),
+                (Hidden, Hidden, false),
+                (Hidden, Shown, false),
+                (Protected, Protected, false),
+            ] {
+                let o = VisibilityOptions { value, ty, inlines_hidden, clang_compat };
+                visibility.push(VisibilityQuery::new(ast, o));
+            }
+        }
+        let emission = [22, 21].map(|clang_compat| {
+            Emit::new(ast, EmissionOpts { clang_compat, c: false, gnu89_inline: false })
+        });
+        Self { visibility, emission }
+    }
+}
+
 /// Writes the row of `d`.
-fn write(w: &mut Walker<'_, '_>, kind: RowKind, d: DeclId, vis: &VisibilityQuery<'_>) -> Written {
+fn write(w: &mut Walker<'_, '_>, kind: RowKind, d: DeclId, options: &Options<'_>) -> Written {
+    let vis = &options.visibility[0];
     match kind {
-        RowKind::Function => w.function(d, vis),
+        RowKind::Function => w.function(d, options),
         RowKind::Variable => w.variable_row(d, vis),
         RowKind::MemberInit => w.member_init_row(d),
         RowKind::Class => w.class_row(d, vis),
@@ -86,13 +141,14 @@ fn write(w: &mut Walker<'_, '_>, kind: RowKind, d: DeclId, vis: &VisibilityQuery
     }
 }
 
-fn add(out: &mut UnitOutcome, names: &mut Names<'_>, mut row: Row) {
+/// Adds the row; its key, when it has one.
+fn add(out: &mut UnitOutcome, names: &mut Names<'_>, mut row: Row) -> Option<u128> {
     let key = match row_key(names, row.kind, row.decl) {
         Ok(k) => k,
         Err(r) => {
             row.state = RowState::Unknown(UnknownReason::Unkeyable(r));
             out.unkeyed.push(row);
-            return;
+            return None;
         }
     };
     match out.rows.entry(key) {
@@ -105,6 +161,7 @@ fn add(out: &mut UnitOutcome, names: &mut Names<'_>, mut row: Row) {
             first.state = RowState::Unknown(UnknownReason::DuplicateKey);
         }
     }
+    Some(key)
 }
 
 /// The key of a row.
@@ -192,18 +249,55 @@ fn is_pattern(ast: &Ast, at: DeclId) -> bool {
     kiln_abi::odr::is_templated(ast, at)
 }
 
+/// The declaration that makes code generation emit function `d`: the one
+/// with the body it emits (`emit_global_fn`), or `d` itself when it emits
+/// something without one, the resolver of a `cpu_dispatch` function and an
+/// `alias` or `ifunc`.
+fn emitted_function(ast: &Ast, d: DeclId) -> Option<DeclId> {
+    Emit::new(ast, EmissionOpts::default()).fn_body(d).or_else(|| {
+        let bodiless = ast.mv_kind(d) == MvKind::CpuDispatch || is_alias(ast, d);
+        bodiless.then_some(d)
+    })
+}
+
+/// Whether a declaration of function or variable `d` has the attribute.
+pub(super) fn has_attr(ast: &Ast, d: DeclId, kind: AttrKind) -> bool {
+    ast.attrs.has_kind(kind) && Emit::new(ast, EmissionOpts::default()).has_fn_attr(d, kind)
+}
+
+fn is_alias(ast: &Ast, d: DeclId) -> bool {
+    [AttrKind::ALIAS, AttrKind::IFUNC].into_iter().any(|k| has_attr(ast, d, k))
+}
+
+/// The declaration that makes code generation emit variable `d`: a
+/// definition, with or without an initializer (`emit_global_var`), an
+/// instantiation of a variable template (`instantiated_var_def`,
+/// `emit_explicit_inst_var`), or the initializer in the class of a constant
+/// member that is defined elsewhere, which a use can fold.
+fn emitted_variable(ast: &Ast, d: DeclId) -> Option<DeclId> {
+    ast.redecls_of(d).find(|&r| {
+        let instantiated = ast.spec_info(r).is_some_and(|(_, s)| {
+            s.kind == SpecKind::ImplicitInstantiation
+                || s.kind == SpecKind::ExplicitInstantiationDefinition
+        });
+        let initialized = ast.decls.var(r).is_some_and(|v| v.init.is_some());
+        !in_function(ast, r)
+            && !is_pattern(ast, r)
+            && (ast.is_var_definition(r) || instantiated || initialized || is_alias(ast, r))
+    })
+}
+
 /// The kind of the row entity `d` (a first declaration) has: `None` for a
-/// declaration without a definition, a pattern, and what is written inside
+/// declaration that defines nothing, a pattern, and what is written inside
 /// another row. All declarations of `d` decide it: the first can be one in
-/// a block.
+/// a block. Whether something is defined is what code generation asks.
 pub(super) fn row_kind(ast: &Ast, d: DeclId) -> Option<RowKind> {
+    if super::local::embedded(ast, d) {
+        return None;
+    }
     let (kind, at) = match ast.decls.get(d).kind() {
         K::Function | K::CXXMethod | K::CXXConstructor | K::CXXDestructor | K::CXXConversion => {
-            // `alias` and `ifunc` define a function without a body.
-            if ast.alias_definition(d).is_none() {
-                ast.decls.function(ast.definition(d)?)?.body?;
-            }
-            (RowKind::Function, ast.definition(d).unwrap_or(d))
+            (RowKind::Function, emitted_function(ast, d)?)
         }
         K::CXXRecord | K::ClassTemplateSpecialization => {
             let def = ast.definition(d)?;
@@ -213,24 +307,18 @@ pub(super) fn row_kind(ast: &Ast, d: DeclId) -> Option<RowKind> {
             }
             (RowKind::Class, def)
         }
-        K::Enum => (RowKind::Enumeration, ast.definition(d)?),
+        // One with a fixed underlying type is complete without a `}`.
+        K::Enum => {
+            let EnumData { redecl: _, members: _, int_type, promotion_type: _, flags: _, templ: _ } =
+                *ast.decls.enumeration(d)?;
+            (RowKind::Enumeration, ast.definition(d).or(int_type.map(|_| d))?)
+        }
         K::Field => {
             let FieldData { bit_width: _, init, flags: _ } = *ast.decls.field(d)?;
             init?;
             (RowKind::MemberInit, d)
         }
-        K::Var | K::VarTemplateSpecialization => {
-            let defines = |&r: &DeclId| {
-                ast.is_var_definition(r) || ast.decls.var(r).is_some_and(|v| v.init.is_some())
-            };
-            let def = ast.definition(d).or_else(|| ast.redecls_of(d).find(defines));
-            // `alias` defines a variable that is only declared.
-            let def = def.or_else(|| ast.alias_definition(d).map(|_| d))?;
-            if in_function(ast, def) {
-                return None;
-            }
-            (RowKind::Variable, def)
-        }
+        K::Var | K::VarTemplateSpecialization => (RowKind::Variable, emitted_variable(ast, d)?),
         K::TranslationUnit
         | K::Namespace
         | K::NamespaceAlias
@@ -281,11 +369,25 @@ pub(super) fn row_kind(ast: &Ast, d: DeclId) -> Option<RowKind> {
     (!is_pattern(ast, at)).then_some(kind)
 }
 
+/// The attributes that code generation takes from the pattern of an
+/// instantiation when the instantiation has none (`Ast::inherited_attr`).
+const PATTERN_ATTRS: [AttrKind; 5] = [
+    AttrKind::RETURNS_TWICE,
+    AttrKind::ERROR,
+    AttrKind::USED,
+    AttrKind::RETAIN,
+    AttrKind::CODE_MODEL,
+];
+
 impl Walker<'_, '_> {
     /// The row of the function whose first declaration is `d`.
-    fn function(&mut self, d: DeclId, visibility: &VisibilityQuery<'_>) -> Written {
+    fn function(&mut self, d: DeclId, options: &Options<'_>) -> Written {
         let ast = self.ast;
-        let def = ast.definition(d).unwrap_or(d);
+        let def = if ast.alias_definition(d).is_some() {
+            ast.definition(d).unwrap_or(d)
+        } else {
+            options.emission[0].fn_body(d).ok_or_else(|| fact("function emitted without a body"))?
+        };
         let Some(f) = ast.decls.function(def) else { return Err(UnknownReason::ErrorNode) };
         // Identity: the redeclaration link and the template link's target.
         // How the specialization came to be is written by `origin`.
@@ -295,20 +397,19 @@ impl Walker<'_, '_> {
         self.out.bytes(&[tag::FUNCTION, node.kind() as u8]);
         self.function_type(node.ty())?;
         self.out.u32(meaning(spec).bits());
-        self.out.byte(visibility.visibility(def) as u8);
-        if spec.has_contracts() {
-            return Err(fact("function contracts"));
+        for query in &options.visibility {
+            let lv = query.lv(def);
+            self.out.bytes(&[lv.vis as u8, u8::from(lv.explicit)]);
         }
         // Strong, weak or on use: how a template's instantiation came to be
         // and what every declaration says of `inline` decide it.
-        let emission = ast.fn_emission(d, EmissionOpts::default());
-        self.out.text(format!("{emission:?}").as_bytes());
+        for rules in &options.emission {
+            self.out.text(format!("{:?}", rules.function(d)).as_bytes());
+        }
         self.origin(d);
-        // Every declaration can add an attribute or an `asm` label; one
-        // copied from an earlier declaration is there too.
-        let chain = self.declarations(def);
-        self.labels_and_attributes(&chain)?;
-        self.library_identity(&chain)?;
+        self.linkage_name(d)?;
+        self.other_declarations(d, def)?;
+        self.library_identity(&self.declarations(def))?;
         self.count(ast.lists.len(params));
         for p in ast.lists.iter::<DeclId>(params) {
             self.parameter(p)?;
@@ -317,6 +418,73 @@ impl Walker<'_, '_> {
         self.special_member(d, def)?;
         self.defer(&[Work::OptStmt(body)]);
         self.run()
+    }
+
+    /// What the function's symbol says and no key does. Only a unit with an
+    /// `abi_tag`, or one before C++17, has such a name.
+    fn linkage_name(&mut self, d: DeclId) -> Written {
+        let ast = self.ast;
+        let noexcept_in_type = ast.types.options().noexcept_in_type;
+        if noexcept_in_type && !ast.attrs.has_kind(AttrKind::ABI_TAG) {
+            self.count(0);
+            return Ok(());
+        }
+        let facts = kiln_abi::mangle::name_facts(ast, d);
+        if facts.exception_spec && !noexcept_in_type {
+            return Err(fact("exception specification in a linkage name"));
+        }
+        self.count(facts.abi_tags.len());
+        for (at, tag) in &facts.abi_tags {
+            self.out.u32(*at);
+            self.out.text(tag.as_bytes());
+        }
+        Ok(())
+    }
+
+    /// What code generation reads from another declaration of the function
+    /// than its definition `def`: the first one gives the signature and the
+    /// label, any of them attributes, contracts and `inline`, and an
+    /// instantiation has some from its pattern.
+    fn other_declarations(&mut self, first: DeclId, def: DeclId) -> Written {
+        let ast = self.ast;
+        self.function_type(ast.decls.get(first).ty())?;
+        self.parameter_facts(first);
+        let mut chain: Vec<DeclId> = ast.redecls_of(def).collect();
+        chain.reverse();
+        let spec = |r: DeclId| ast.decls.function(r).map(|f| f.spec).unwrap_or_default();
+        if ast.function_contracts(def).is_some() || chain.iter().any(|&r| spec(r).has_contracts()) {
+            return Err(fact("function contracts"));
+        }
+        let pattern = ast.instantiated_from(first);
+        let inline = |d: DeclId| ast.redecls_of(d).any(|r| spec(r).is_inline());
+        let inlined = ast.redecls_of(first).any(|r| {
+            let s = spec(r);
+            s.is_inline() || s.implicit_inline() || s.constexpr_kind() != ConstexprKind::None
+        });
+        self.out.bytes(&[
+            u8::from(inline(first)),
+            u8::from(inlined),
+            u8::from(pattern.is_some_and(inline)),
+            spec(first).defaulted() as u8,
+        ]);
+        // A declaration can add an attribute; one copied from an earlier
+        // declaration is there too. Some count only up to the definition.
+        let after = chain.iter().position(|&r| r == def).map_or(chain.len(), |i| i + 1);
+        let (before, after) = chain.split_at(after);
+        self.attrs_of(before, AttrNode::INHERITED)?;
+        self.attrs_of(after, AttrNode::INHERITED)?;
+        for kind in PATTERN_ATTRS {
+            match ast.inherited_attr(def, kind) {
+                Some(n) => self.attr_node(n)?,
+                None => self.none(),
+            }
+        }
+        // Sema keeps the label at the first declaration, whichever has it.
+        match ast.decls.cold.asm_label.get(first) {
+            Some(&label) => self.string(label),
+            None => self.none(),
+        }
+        Ok(())
     }
 
     /// How the specialization `d` came to be, and the explicit
@@ -334,27 +502,14 @@ impl Walker<'_, '_> {
 
     /// The function's type, and whether it can throw: the canonical type
     /// of a language year before C++17 does not say.
-    fn function_type(&mut self, ty: Option<QualType>) -> Written {
+    pub(super) fn function_type(&mut self, ty: Option<QualType>) -> Written {
         let ast = self.ast;
         self.opt_ty(ty)?;
-        let Some(proto) = ty.and_then(|t| ast.types.proto(t)) else {
-            return Err(UnknownReason::ErrorNode);
+        let throws = match ty.and_then(|t| ast.types.proto(t)) {
+            Some(proto) => throws(ast.types.exc_spec(proto))?,
+            None => return Err(UnknownReason::ErrorNode),
         };
-        let throws = match ast.types.exc_spec(proto) {
-            ExcSpec::None | ExcSpec::NoexceptExpr { expr: _, value: NoexceptValue::False } => 0,
-            ExcSpec::Nothrow
-            | ExcSpec::DynamicNone
-            | ExcSpec::NothrowAttr
-            | ExcSpec::BasicNoexcept
-            | ExcSpec::NoexceptExpr { expr: _, value: NoexceptValue::True } => 1,
-            ExcSpec::Dynamic(_) => return Err(fact("dynamic exception specification")),
-            ExcSpec::DependentNoexcept(_)
-            | ExcSpec::NoexceptExpr { expr: _, value: NoexceptValue::Dependent(_) } => {
-                return Err(UnknownReason::ErrorNode);
-            }
-            ExcSpec::Deferred(_) => return Err(fact("exception specification not computed")),
-        };
-        self.out.byte(throws);
+        self.out.byte(u8::from(!throws));
         Ok(())
     }
 
@@ -400,11 +555,36 @@ impl Walker<'_, '_> {
 }
 
 /// `spec` without the bits that record how the declaration was spelled or
-/// when sema computed a fact that the function's type holds.
+/// when sema computed a fact that the function's type holds, and without
+/// `inline`, which any declaration can say (`other_declarations`).
 pub(super) fn meaning(spec: FnSpec) -> FnSpec {
-    spec.with_virtual_written(false)
+    spec.with_inline(false)
+        .with_implicit_inline(false)
+        .with_virtual_written(false)
         .with_storage_inherited(false)
         .with_written_attrs(false)
         .with_other_written_attrs(false)
         .with_exc_spec_computed(false)
+}
+
+/// Whether a function with this exception specification can throw.
+fn throws(spec: ExcSpec) -> Result<bool, UnknownReason> {
+    match spec {
+        ExcSpec::None | ExcSpec::NoexceptExpr { expr: _, value: NoexceptValue::False } => Ok(true),
+        ExcSpec::Nothrow
+        | ExcSpec::DynamicNone
+        | ExcSpec::NothrowAttr
+        | ExcSpec::BasicNoexcept
+        | ExcSpec::NoexceptExpr { expr: _, value: NoexceptValue::True } => Ok(false),
+        ExcSpec::Dynamic(_) => Err(fact("dynamic exception specification")),
+        ExcSpec::DependentNoexcept(_)
+        | ExcSpec::NoexceptExpr { expr: _, value: NoexceptValue::Dependent(_) } => {
+            Err(UnknownReason::ErrorNode)
+        }
+        ExcSpec::Deferred(_) => Err(fact("exception specification not computed")),
+    }
+}
+
+fn does_not_throw(ast: &Ast, ty: QualType) -> bool {
+    ast.types.proto(ty).is_some_and(|p| throws(ast.types.exc_spec(p)) == Ok(false))
 }

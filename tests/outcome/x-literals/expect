@@ -1,0 +1,8 @@
+# Floating-point and string literals, `__func__`.
+identity
+unit different
+different real
+different zero
+different text
+different wide
+different own

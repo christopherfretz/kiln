@@ -1,0 +1,6 @@
+# An immediate call in a default argument with source-location values: another value at the same place.
+identity
+unit different
+different line
+different use
+unknown NotCovered(declared) at(int)

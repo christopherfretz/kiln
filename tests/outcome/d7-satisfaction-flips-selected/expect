@@ -9,4 +9,4 @@ added geo::addHash<geo::Point>
 live-on-one-side hashing::Builder
 live-on-one-side hashing::Builder::h
 equal model::Point
-unknown NotCovered(CXXDefaultInitExpr) hashing::Builder::Builder()
+live-on-one-side hashing::Builder::Builder()

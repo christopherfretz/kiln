@@ -1,0 +1,4 @@
+# The unused enumerator is still part of the definition.
+identity
+unit different
+different f

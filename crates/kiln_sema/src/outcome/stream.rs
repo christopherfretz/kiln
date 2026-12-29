@@ -11,6 +11,7 @@ use kiln_ast::{Ast, DeclId, ExprId, QualType, StmtId};
 use kiln_source::fx::FxHashSet;
 use kiln_source::symbol::Symbol;
 
+use super::expr::Uses;
 use super::local::Locals;
 use super::names::Names;
 use super::{Uncovered, UnknownReason};
@@ -41,6 +42,17 @@ pub(super) mod tag {
     pub(in crate::outcome) const OPAQUE_AGAIN: u8 = 20;
     pub(in crate::outcome) const WORD: u8 = 21;
     pub(in crate::outcome) const EVALUATION: u8 = 22;
+    // Stored values.
+    pub(in crate::outcome) const FLOAT: u8 = 32;
+    pub(in crate::outcome) const NULL: u8 = 33;
+    pub(in crate::outcome) const POINTER: u8 = 34;
+    pub(in crate::outcome) const MEMBER_POINTER: u8 = 35;
+    pub(in crate::outcome) const AGGREGATE: u8 = 36;
+    pub(in crate::outcome) const OBJECT: u8 = 37;
+    pub(in crate::outcome) const OBJECT_AGAIN: u8 = 38;
+    // Default arguments and default member initializers.
+    pub(in crate::outcome) const SHARED: u8 = 39;
+    pub(in crate::outcome) const AT_USE: u8 = 40;
     pub(in crate::outcome) const CLASS: u8 = 64;
     pub(in crate::outcome) const MEMBER_FIELD: u8 = 65;
     pub(in crate::outcome) const MEMBER_FUNCTION: u8 = 66;
@@ -141,6 +153,11 @@ pub(super) enum Work {
     /// written, and what it names is not live by it.
     Discarded,
     Emitted,
+    /// The end of a default argument or default member initializer written
+    /// at its use, and the use with source-location values around it.
+    EndUse(Option<ExprId>),
+    /// The end of one that is a stream of its own.
+    EndShared,
 }
 
 /// The walk over one row's definition.
@@ -159,6 +176,7 @@ pub(super) struct Walker<'a, 'n> {
     /// The types whose classes are in `refs`, and whether a discarded
     /// statement named them.
     pub(super) reached_types: FxHashSet<(QualType, bool)>,
+    pub(super) uses: Uses,
     stack: Vec<Work>,
 }
 
@@ -173,6 +191,7 @@ impl<'a, 'n> Walker<'a, 'n> {
             refs: Vec::new(),
             discarded: 0,
             reached_types: FxHashSet::default(),
+            uses: Uses::default(),
             stack: Vec::new(),
         }
     }
@@ -200,6 +219,8 @@ impl<'a, 'n> Walker<'a, 'n> {
                 Work::Ref(d) => self.decl_ref(d)?,
                 Work::Discarded => self.discarded += 1,
                 Work::Emitted => self.discarded -= 1,
+                Work::EndUse(located) => self.end_use(located),
+                Work::EndShared => self.end_shared(),
                 Work::OptExpr(None) | Work::OptStmt(None) | Work::OptLocal(None) => self.none(),
             }
         }
@@ -234,7 +255,7 @@ impl<'a, 'n> Walker<'a, 'n> {
 
     /// The row makes `d`'s entity live.
     pub(super) fn reach(&mut self, d: DeclId) {
-        if !self.is_discarded() {
+        if !self.is_discarded() && !super::local::embedded(self.ast, d) {
             self.refs.push(self.ast.first(d));
         }
     }

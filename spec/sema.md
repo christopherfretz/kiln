@@ -16306,8 +16306,9 @@ Nothing in the compiler calls it; it is for a tooling client.
   target are not in it: the caller compares only parses with the same ones.
   Digests are comparable only within one build of kiln and are never stored;
 - `unknown`, a reason that covers the whole unit. Then there are no rows;
-- `unit`, the items that have no entity. A unit with a file-scope `asm` or a
-  `#pragma comment(lib)` is unknown here; ordered pragmas are not in the
+- `unit`, the items that have no entity, and the order in which functions are
+  emitted where code depends on it (below). A unit with a file-scope `asm` or
+  a `#pragma comment(lib)` is unknown here; ordered pragmas are not in the
   `Ast`, and the caller compares them;
 - `rows`, from a row key (the hash of the row's kind and the identity key of
   its entity under `map`, spec/ast.md §18.12.10) to a row, and `unkeyed`, the
@@ -16330,21 +16331,35 @@ A digest has the components `core`, `position`, `name_text` and
 `spelled_text`; the last three are 0 today, and what they will hold is in
 `core`.
 
-**Rows.** An entity has one row, at its first declaration, and all its
-declarations decide whether it has one: a variable first declared by a
-block-scope `extern` and defined in a namespace has a row. A template pattern
+**Rows.** An entity has one row, at its first declaration, when code
+generation can emit something for it. All its declarations decide that, by
+the query that code generation asks: a variable first declared by a
+block-scope `extern` and defined in a namespace has a row, and so has one
+that is defined without an initializer. A template pattern
 has none, with all that is in it: the definition or a scope around it is
 templated (`kiln_abi::odr::is_templated`) or is a function in a dependent
 context (a friend that a class template defines). Nor has a class or
 enumeration whose definition the compiler predeclares for the target (implicit and
 without a source location: `__va_list_tag` on x86-64, `std::__va_list` on
-AArch64). There is a row for each function
-with a body (written, instantiated, implicit or defaulted), complete class,
-complete enumeration, variable outside functions that has a definition or an
-initializer, field with a default member initializer, and for each entity
-that a live row refers to and that has none of these (`declared`). An
-anonymous struct or union in a class has no row: its fields are in the row of
-that class.
+AArch64). There is a row for each
+
+- function with a body (`kiln_abi` `Emit::fn_body`: written, instantiated,
+  implicit or defaulted), and each function that is emitted without one: a
+  `cpu_dispatch` function (its resolver), an `alias`, an `ifunc`. The row of
+  such a one is unknown;
+- variable that a declaration outside functions defines
+  (`Ast::is_var_definition`, with an initializer or without) or initializes,
+  or that is an instantiation of a variable template or an `alias`;
+- complete class, and complete enumeration; one with a fixed underlying type
+  is complete where it is declared;
+- field with a default member initializer;
+- function or variable that a written function row names and that has none of
+  these (`declared`).
+
+Closures, local classes and local enumerations have none: section 9a.
+
+An anonymous struct or union in a class has no row. Its fields are in the
+row of that class.
 
 **Live rows.** The unit's code depends on the live rows alone. A row is live
 when it is a root or a live row refers to it. Roots are
@@ -16416,7 +16431,28 @@ or another `scheme` or `config`, makes the unit unknown.
 
 Only *equal* and *equal in core* claim something, and an equal row claims it
 for that function alone: it is the same function of the entities and types it
-names. *Different* means not shown equal.
+names. It does not say whether the functions it calls are emitted before it;
+`unit` does. *Different* means not shown equal.
+
+**The order of emission.** A function is `nounwind` when every function it
+calls is known not to throw, and for a callee whose type does not say so its
+body does, once it has been emitted. A strong, `weak`, `used`, `constructor` or
+`destructor` function is emitted where it is defined; one that is emitted on
+use comes after all of these, in the order of the first references. So `unit`
+holds, over the functions that have a digest:
+
+- for each call or other reference between two functions emitted where they are
+  defined, whether the one named is defined first. Nothing is written when its
+  type says that it does not throw;
+- for each set of functions emitted on use that name each other, the order of
+  its members and of the functions that name one of them;
+- the order of the `constructor`, of the `destructor`, and of the `used` or
+  `retain` functions, for two or more.
+
+Where the place is not known here (an explicit instantiation stands at its
+directive, an instantiation that is `used` at the end) and one of these would
+have to be written, `unit` is unknown. Moving a function above or below one
+that it has no such relation to changes nothing.
 
 **The stream.** A digest is the 128-bit FNV-1a hash of the bytes a walk over
 the definition writes. The walk has a work stack of its own and does not
@@ -16429,7 +16465,7 @@ list with its length:
 | 1 | expression | kind, flags, type, operands |
 | 2 | statement | kind, operands |
 | 3 | type | the key of the canonical type; 0, or 1 and the digest of what only the type as written holds |
-| 4 | function or variable outside the row | its key |
+| 4 | function or variable outside the row | its key; of the declaration that is named, which parameters have `pass_object_size` (with its argument and whether it is the dynamic one) or `maybe_undef` |
 | 5 | local variable, parameter or structured binding | its index by first appearance in the row |
 | 6 | label | its index by first appearance, then its attributes at the first |
 | 7 | field | its key (class and name) |
@@ -16438,12 +16474,19 @@ list with its length:
 | 10 | text | its length, its bytes |
 | 11, 12 | integer, boolean value | signedness and type and bits; the value and type |
 | 13 | attribute | kind, the flags of its kind, operands |
-| 14, 15, 16 | local variable, parameter, function | its facts |
+| 14, 15, 16 | local variable or variable of a static compound literal, parameter, function | its facts |
 | 17 | constructor initializer | kind, target, initializer |
 | 18 | the result of an unevaluated expression | the value |
 | 19, 20 | an opaque value at its first use, and after it | its index; the expression at the first use |
 | 21 | a header word | an enumerator's number, a count, a boolean |
 | 22 | a variable's evaluation state | the state, the stored value |
+| 32, 33 | floating-point value, null pointer value | its kind, type and bits; its kind and type |
+| 34 | pointer value | past the end or not, type, offset, designated type, the union members its stored path names, what it points into |
+| 35 | member pointer value | its kind, whether the path goes to a derived class, type, member, the classes of the path |
+| 36 | aggregate value | type, bytes, padding, the active member of each union, the places of its pointers, then their values |
+| 37, 38 | an unnamed object a value points into, at its first appearance and after it | its index and what it holds; its index |
+| 39 | a default argument or default member initializer whose tree the uses share | the digest of the tree as a stream of its own |
+| 40 | one written at its use | whether sema rebuilt it, the tree |
 | 64 | class row | its facts |
 | 65, 66 | field, member function in a class row | its facts |
 | 67 | an anonymous struct or union as a type | its qualifiers, its path |
@@ -16464,13 +16507,15 @@ list with its length:
   `CallSpellingContext::NonSignature`: a body or an initializer adds nothing
   to a mangled signature, so the answer there is always no, and a call's row
   does not change with the number of candidates its lookup found. `DESIGNATED`
-  of an `InitListExpr` has no query (only the written extent reads it); the
-  kind is `NotCovered`, so no stream holds it.
+  of an `InitListExpr` has no query (only the written extent reads it) and is
+  not written: the list holds the initializers where the designators put
+  them.
 - A type is written as the key of its canonical type and, where they differ
   from the canonical type's, the facts that code generation, layout and the
   evaluator read from the type as it is written: the alignment
   (`Layouter::type_layout`, and `Layouter::typedef_align_attr` even when it
-  asks for the alignment the type has), `may_alias` (`Ast::type_may_alias`),
+  asks for the alignment the type has; both through `layout.rs`), `may_alias`
+  (`Ast::type_may_alias`),
   `align_value` of the first typedef-name (`Ast::typedef_align_value`), and
   before C++17 whether a function type can throw. The facts are those of the
   type and of every type it is made of (pointee, element, return type and
@@ -16486,18 +16531,77 @@ list with its length:
   written forms, qualifiers, the using-declaration a name was found through,
   and the candidates of an overload resolution. One qualifier counts: a
   member access to a virtual function writes whether its name was qualified,
-  since such a call does not dispatch ([class.virtual]/16).
+  since such a call does not dispatch ([class.virtual]/16). The
+  using-declaration counts under an `alignof` (below).
 - An unevaluated operand is not walked: `sizeof`, `alignof` and `typeid` of
   one write its type, `noexcept`, the type traits, a requires-expression and
-  a concept-id their stored result.
-- A function row writes the kind, type and exception specification, the
-  `FnSpec` bits that are not spelling, the visibility, how the definition is
-  emitted (`kiln_abi::emission`), how a specialization came to be (its own
-  `SpecKind` and the explicit instantiation that governs it), the attributes and `asm` label of all its
-  declarations, the parameters, an inherited constructor, the constructor
-  initializers in initialization order, the deallocation function of a
-  deleting destructor, the library function or builtin it is by the identity
-  sema stored, and the body.
+  a concept-id their stored result. `offsetof` writes its value, or with an
+  index that is not constant its steps: a number of bytes, or the size of an
+  element and the index expression.
+- `alignof` and `__alignof__` of an expression that names a declaration
+  (under parentheses, `__extension__` and the like;
+  `kiln_oven::alignof_operand_decl`) have the alignment of that declaration,
+  not only of its type (WP-6893). After the operand's type the stream has a
+  reference to the declaration, its type, then the operands of the alignment
+  attributes on it and on the declarations of the entity before it; a later
+  one's do not count.
+  Through a using-declaration it is the declaration the using-declaration
+  named. A member's packing and place are its class's. An `alignof` of an
+  opaque enumeration writes the value it keeps
+  (`ExprArena::fixed_alignof`) instead.
+- A default argument or default member initializer is written at each use, as
+  tag 39 or 40 after the header of the use (WP-6893). The tree that the uses
+  share is walked once in a run, as a stream with indices of its own, and
+  what it names counts as named by every row that uses it. A tree that sema
+  rebuilt for one use, and one with source-location values, are written in
+  place: source-location builtins and immediate calls in them have the values
+  they have at that use.
+- An immediate call writes its stored value and then the call. In a default
+  argument or default member initializer its value is the one recorded for
+  the uses, or for the one use with source-location values.
+- A compound literal writes its initializer. An array literal of a default
+  argument or default member initializer is a static variable without a name
+  (`file_scope_compound_literal`), whose own row has no key: its facts
+  and its initializer are written where the literal stands. A stored value
+  that points into such a variable makes the row unknown
+  (`RefersToUnkeyable`), unless the row has written the variable before it.
+- A stored value that points into a temporary with an extended lifetime, a
+  template parameter object or a constant the evaluator made has no name to
+  write: the object is written at its first appearance in the stream. A
+  temporary is its type, the variable that extends it, its number among that
+  variable's temporaries and its value; a template parameter object is its
+  type and value. Two values of a union with the same bytes and another
+  active member differ, and so do two pointers to different members of one
+  union.
+- Conversions and results that depend on operand facts the operands do not
+  show are written: the two types a compound assignment converts to and
+  computes in, the member a braced list initializes in a union, the
+  initializer of the array elements after the last written one. `co_await`
+  and `co_yield` write the awaiter and the three calls on it, a rewritten
+  comparison its semantic form, `_Generic` and `__builtin_choose_expr` the
+  selected operand.
+- A function row writes, from the definition, the kind, type and exception
+  specification, the `FnSpec` bits that are not spelling, the parameters, an
+  inherited constructor, the constructor initializers in initialization
+  order, the deallocation function of a deleting destructor, and the body.
+- From the other declarations it writes what code generation reads there: the
+  first one's type, exception specification, `pass_object_size` and
+  `maybe_undef` parameters and whether it is defaulted; whether any of them
+  says `inline`, and whether any makes the function inline; the attributes of
+  all, those up to the definition apart from the later ones; the `asm`
+  label, which sema keeps at the first declaration. Contracts on any of them
+  make the row unknown. An instantiation also has from its pattern whether
+  that says `inline` and the attributes of `Ast::inherited_attr`.
+- It writes the visibility and whether it is written in the source, since the
+  `Ast` does not hold the command line for five settings (default, default
+  with `-fvisibility-inlines-hidden`, hidden, hidden with default types,
+  protected), each with clang 21 and 22 compatibility; how the definition is
+  emitted (`kiln_abi::emission`) under both compatibilities; and how a
+  specialization came to be (its own `SpecKind` and the explicit instantiation
+  that governs it).
+- Its symbol holds facts that no key does: the ABI tags of the entities in it
+  are written (`kiln_abi::mangle::name_facts`), and before C++17 an exception
+  specification in it makes the row unknown.
 - A **class row** writes the class key, the visibility, how the vtable is
   emitted, the attributes and alignment of all its declarations, whether it is
   the class whose key function brings the type infos of the fundamental types
@@ -16621,20 +16725,18 @@ a kind is exhaustive, without a catch-all, and an arm that returns
 `value.rs`, `class.rs`, `decl.rs`; for header words `stream.rs`, for rows
 `rows.rs`). What was seen, as examples and not as a complete list:
 
-- Expressions: string and floating literals, `ConditionalOperator`,
-  `CompoundAssignOperator`, `InitListExpr`, default arguments and default
-  member initializers, `new`, closures, `co_await`, statement expressions.
-- Declarations: `LifetimeExtendedTemporary` (`const int &r = 1;`),
-  `TemplateParamObject` (a template parameter of class type), `Label` (GNU
-  `__label__`), `ConstevalBlock`, local classes and enumerations, a structured
-  binding or an anonymous union outside a class and outside a function.
-- Values other than integers and booleans; a constant of an immediate call in
-  a default argument.
+- `Label` (GNU `__label__`), `ConstevalBlock`.
 - Facts that the node alone does not hold: a typedef or a parameter type with
-  a run-time array bound, a variable of an enclosing function, `alignof` of an
-  expression, a floating-point pragma, function contracts, annotations, a
-  dynamic exception specification of a function that has a row, a library
-  function that the evaluator runs by a body made for it.
+  a run-time array bound, an unnamed field (a member of an anonymous union), a
+  variable of an enclosing function, a call of `__builtin_operator_new` or
+  `__builtin_operator_delete`, a floating-point pragma, a default initializer
+  that contains itself, function contracts, annotations (`[[=value]]`), a
+  dynamic exception specification.
+
+A reflection, as an expression or as a stored value, is the reason
+`Reflection`. A pack length or pack element, a user-defined literal and an
+`#embed` have no node of their own in an instantiated tree; one that is met is
+an `ErrorNode`.
 
 Measured: when the operators of an enumeration move into a namespace whose
 class template applies unary `&` to a dependent operand, every function row is
@@ -16685,6 +16787,116 @@ reported again, and a later use of it is an error without a diagnostic
 (clang marks it invalid). Deviation: clang reports again a use that
 begins an expression statement (a second `z = 3;`); kiln does not.
 Test: `tests/conformance/target.x86/general-regs-only-long-double.cpp`.
+
+## 9a. Outcome digest — block-scope entities (WP-6894)
+
+A closure, local class or local enumeration belongs to the stream of
+its enclosing definition. It has no separate row. This also holds for
+its members, including a closure's call operator. The first declaration
+in that stream writes the definition, subsequent mentions use its key.
+References to a member include the enclosing type's key and the member
+identity (name and, for a function, signature). A function that returns
+a local type by deduction can therefore have callers in other rows.
+
+A local type key encodes its kind, its owner's unit key, a slot and an
+ordinal. For a closure the owner is `Ast::closure_owner`. A lambda in a
+function body belongs to the function, one in a namespace-scope
+variable's initializer to the variable, one in a default member
+initializer to the field, and one in a default argument to the function
+with slot one plus the parameter's zero-based index. All other slots
+are zero. For a nested body the owner can itself be a member of a
+local class or a call operator. Its key includes its enclosing type,
+continuing up to a keyed declaration. A definition without a key is
+`Unkeyable`. A reference without a key gives `RefersToUnkeyable`.
+
+Within each body or initializer, number first declarations of local
+classes, enumerations and closures together from zero in lexical walk
+order. Count a lambda at its expression and visit its capture
+initializers in that scope. Its body has its own count. References and
+ordinary variables consume no numbers. The per-run index for an owner
+is built on first use, independently of which row makes that use.
+Inserting a type can change later ordinals and hence callers' digests.
+
+**Which entities get an ordinal.** The walk sees expressions, statements
+and the declarations of declaration statements. So a closure has an
+ordinal when its lambda-expression is an expression or an operand of one
+in the body or initializer, and a class or enumeration when a declaration
+statement declares it, by itself or in the decl-specifiers of another
+declaration. Numbering enters expression operands of `sizeof`,
+`__datasizeof` and `typeid`, even when the stream writes only their type.
+At the end of the row, every numbered type in its body and in the
+member bodies and field initializers it writes must have a definition
+in that stream. Otherwise the row is
+`NotCovered(unwritten block-scope definition)`.
+
+A parameter slot gives the identity of a type in a default argument.
+The function's parameter stream omits the default. A function row
+that names such a type in any key, including its own, must write its
+definition or give `NotCovered(unwritten default-argument type)`.
+A cached key reports the same types as a fresh encoding.
+
+A class or enumeration in a default argument, or an attribute on a
+closure's call operator there, makes the function's row
+`NotCovered(unwritten default-argument definition)`. This includes
+declarations without a definition and defaults nested inside defaults.
+A plain closure alone does not have this effect. A function that would
+have no row gets a live unkeyed row naming it. For a member marked
+`used`, `constructor` or `destructor` inside a closure outside the
+numbered scopes, the member itself gets a diagnostic row with
+`NotCovered(emitted member outside a numbered scope)`.
+
+In `void g(int x = []{return 1;}()) {}` with two callers using the
+default, changing `1` to `2` leaves `g` equal. Both callers give
+`NotCovered(CXXDefaultArgExpr)`. In a default argument
+`h([a=1]{return a;})`, changing `1` to `1L` leaves a specialization
+`h<T>(T t)` returning `sizeof(t)` with an unwritten default-argument
+type. The closure's position is the same on both sides.
+
+The ordinal walk skips the requirements of a requires-expression.
+Only its answer is written, so a closure there needs no ordinal.
+The walk does not enter types,
+and it does not list the declarations an expression, a condition or a
+class body introduces into the enclosing block. An entity that appears
+only there has no ordinal and no key, and what names it is unknown. The
+pattern of an expansion statement is not walked either, only its copies:
+a copy's own types have ordinals, but the key of a member function names
+the member of the pattern it was instantiated from.
+
+Measured examples (`f` compared with itself):
+
+| in the body of `f` | row of `f` |
+|---|---|
+| `decltype([] { return 1; }) x; return x();` | `RefersToUnkeyable(Local)` |
+| `struct C : decltype([] { return 1; }) {}; C c; return c();` | `RefersToUnkeyable(Local)` |
+| `return t<[] { return 1; }>();`, `t` a template with an `auto` parameter | `RefersToUnkeyable(Local)` |
+| `return static_cast<struct Tag *>(p) == 0;` | `RefersToUnkeyable(Local)` |
+| `if (struct T *q = 0) return 1; return 0;` | `RefersToUnkeyable(Local)` |
+| a class with a member function in the body of a `template for`, and a call of it | `RefersToUnkeyable(Local)` |
+| a local class with the member `friend struct D;` | `Unkeyable(Local)` |
+| a local class with an anonymous union member | `Unkeyable(UnnamedClass)` |
+| `return sizeof([] { return 1; });` | `NotCovered(unwritten block-scope definition)` |
+| `return requires { [] { return 1; }(); };` | equal |
+| a lambda-expression or an enumeration in the body of a `template for` | equal |
+
+Local item tags are 112 for a closure, 113 for a class, 114 for an
+enumeration, 115 for a field definition, 116 for an already written
+definition and 117 for a reference to a capture field: the closure's key
+and the position of the capture. A member splice can name the field
+directly. In `typeid([:m:])` with a capture of polymorphic class type,
+kiln walks the glvalue and its type names the captured class alone.
+The body of a lambda names the captured variable. A member function of a
+local class or closure is a function item, tag 16, as at namespace scope.
+A closure holds
+the capture default and mutability, then captures in member order with
+their kind (copy, reference, `this`, `*this` or array bound), init-capture
+flag, member type, attributes and binding where present. An init-capture
+introduces a binding. Capture initializers precede the call-operator
+bodies. For a generic lambda include each specialization with a body in
+ascending order of the 128-bit hash of its mapped canonical template
+arguments. Equal hashes give `DuplicateKey`. A class includes bases,
+fields, nested types and member functions with their bodies. An
+enumeration includes underlying and promotion types and enumerator
+names and values.
 
 ## 10. To be implemented (M3+)
 - **Classes:** special members and construction (WP-067), virtual

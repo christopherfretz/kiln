@@ -131,7 +131,9 @@ For one parsed unit and one name map, the *unit outcome*:
   layout, the fold modes, `-fno-builtin` lists, exceptions and RTTI
   switches). Two outcomes with different `config` are not comparable.
 - `unit`: one digest of the unit's items that have no entity: file-scope
-  `asm` strings and the ordered pragmas, in order.
+  `asm` strings and the ordered pragmas, in order; and the order in which
+  functions are emitted, as far as code depends on it (a callee's inferred
+  `nounwind`, the start-up lists, `llvm.used`; spec/sema.md 8c).
 - `rows`: a map from *row key* to *row*.
 - or, in place of all rows, one *unit-level unknown* with its reason.
 
@@ -147,10 +149,10 @@ or an unknown with a reason. The kinds:
 | kind | one row per | what its digest covers |
 |---|---|---|
 | function | function definition that is not a template pattern: written, instantiated, or defined by sema (implicit and defaulted members) | declarator facts, constructor initializers, the body, the closures and local classes inside it |
-| variable | variable definition that is not a pattern: namespace scope, static data member, variable template specialization | type, storage facts, the initializer tree, the stored evaluation state and value |
+| variable | variable definition that is not a pattern, with an initializer or without: namespace scope, static data member, variable template specialization | type, storage facts, the initializer tree, the stored evaluation state and value |
 | member initializer | field with a default member initializer in a class that is not a pattern | the initializer tree |
 | class | complete class that is not a pattern | bases, fields, the class's definition bits, the facts of its member functions that class-level code reads, the selected destructor, the override lists |
-| enumeration | complete enumeration | underlying type, enumerators and values |
+| enumeration | complete enumeration, one with a fixed underlying type also where it is only declared | underlying type, enumerators and values |
 | declared | entity that a live row refers to and that has no definition row | the declaration facts a user of the entity reads: type, exception specification as stored, attributes, builtin identity |
 
 A **digest** has four components:
@@ -683,7 +685,7 @@ its inputs are in the rows. This is the list, from a reading pass over
 | `operator delete` of a delete-expression | the node (`operator_delete`) | read | the row |
 | `operator delete` of a deleting destructor | `ColdDeclData::dtor_delete`, `dtor_delete_this`, filled by sema's `check_destructor_delete` | read | the destructor's row |
 | constructor initializers, default member initializers, inherited-constructor calls | `Ast::ctor_inits`, `Ast::default_init_expr`, `inherited_ctor_info` | read | the constructor's row |
-| default arguments | `Ast::default_arg_expr` | read | the row of the caller |
+| default arguments | `Ast::default_arg_expr` | read | the caller at a use, subject to the checks in 6.4 |
 | coroutine promise, awaiters, allocation, deallocation | `CoroutineBodyData`, `coawait_parts` | read | the row |
 | range-for helpers, structured bindings, `cleanup` attribute function | nodes and side records | read | the row |
 | lifetime extension, named return value optimization | `temporary_storage`, `lifetime_extended_temporary`, `is_nrvo`, `return_nrvo` | read | the row |
@@ -703,6 +705,12 @@ its inputs are in the rows. This is the list, from a reading pass over
 | guards, thread-local wrappers | linkage and storage | derived from declaration facts | the variable's row |
 | multiversion resolver | `multiversion.rs`, from `Ast::mv_versions` sorted by feature priority | derived from the versions' attributes | their rows |
 | evaluator: destructor, `delete`, trivial members, virtual dispatch | `kiln_oven` `compile/class.rs` `dtor_of`; `vm/virt.rs` `resolve` through `SemaBridge::final_overrider` | as code generation | as code generation |
+
+A default argument can contain a local class whose member is emitted
+even when no call uses the argument. In
+`void g(int x = [] { struct L { __attribute__((used)) static int k() { return 1; } }; return L::k(); }());`
+changing the return value of `k` changes its code. There is no caller
+to hold the definition. The unit is unknown (6.4).
 
 Two properties make the "derived" rows safe. Code generation holds the tree
 read-only while it emits (`Cg` holds `&Ast`; the only writes are the fold
@@ -774,7 +782,8 @@ without errors:
 1. unit verdict **equal** implies that the item sets are equal after the
    substitution (for *shift* and *rename*: the whole text);
 2. for every function row that is **equal** and whose references are all
-   equal rows: the item of that function is equal after the substitution;
+   equal rows, in units whose `unit` is equal: the item of that function is
+   equal after the substitution;
 3. the reverse sanity check: for *shift* and *rename* pairs the verdict must
    be equal or equal in core. A different or unknown verdict there is a
    reported miss (an unstable ordinal, a fact hashed that should not be). The
@@ -837,8 +846,8 @@ so the trees would be there; the builtin-literal table would not (spec/ast.md
 
 ### 6.4 Lambdas, local classes and other block-scope entities
 
-A block-scope entity has no key and needs none where it is only used inside
-its owner: the owner's stream holds it. A closure, local class or local
+A block-scope entity needs no separate key for uses within a stream
+that writes its definition. A closure, local class or local
 enumeration is written where its declaration appears, once, with its members'
 bodies, and is referred to afterwards by its ordinal among the block-scope
 types of the row. All call-operator specializations of a generic lambda that
@@ -851,9 +860,19 @@ of it). A reference from another row is then (the owner's key, the ordinal
 of the type inside the owner, the member's name and signature). The ordinal
 is taken from a walk of the owner's body that only counts type declarations,
 cached per owner. If the owner's body changed so that the ordinals shift, the
-owner's row differs, and rows that refer into it may differ spuriously; no
-row can be falsely equal, because an ordinal names a type only together with
-the owner's stream, which is compared too.
+owner's row differs, and rows that refer into it may differ spuriously.
+An ordinal identifies a type. Comparing its definition requires a stream
+that wrote that definition. The lexical owner alone gives no such evidence.
+
+For a type numbered in a parameter's default argument, a function row
+that names the type in its key or stream and does not write its definition
+is `NotCovered(unwritten default-argument type)`. A function whose default
+contains a local class, an enumeration or a closure with an attribute on
+its call operator is `NotCovered(unwritten default-argument definition)`.
+A plain closure alone does not trigger this second check. When the
+function has no row, it gets a live unkeyed diagnostic row. A member
+marked for emission inside an unnumbered closure, for example in a
+type alias, gives `NotCovered(emitted member outside a numbered scope)`.
 
 The owner is the lexical one (`Ast::closure_owner`), up to the first entity
 with a key: a function, a variable (a lambda in a namespace-scope
@@ -940,14 +959,15 @@ for this closed list of kinds:
 
 | kind | written |
 |---|---|
-| `UnaryExprOrTypeTraitExpr` (`sizeof`, `alignof`) | the trait and the operand's *type* (section 2: with the alignment that a typedef-name carries). The number is computed from the type and the class's layout, which is the class row's. |
+| `UnaryExprOrTypeTraitExpr` (`sizeof`, `alignof`) | the trait and the operand's *type* (section 2: with the alignment that a typedef-name carries). The number is computed from the type and the class's layout, which is the class row's. `alignof` and `__alignof__` of an expression that names a variable or a member have that declaration's alignment, which the type does not show: then also a reference to the declaration, its type, and the alignment attributes on it and on the declarations of the entity before it. |
 | `CXXNoexceptExpr` | the stored boolean (`noexcept_value`) |
 | `RequiresExpr`, `ConceptSpecializationExpr` | the stored satisfaction (`ExprArena::satisfied`). Not the concept's arguments, not the requirement bodies. |
 | `TypeTraitExpr`, `ArrayTypeTraitExpr` | the stored result |
 | `CXXTypeidExpr` with an unevaluated operand | the operand's type |
 | `decltype` | nothing: the type it names is written with its written facts (section 2), its operand is not |
 
-A reference inside such an operand is no reference for the live set.
+A reference inside such an operand is no reference for the live set. The
+declaration that an `alignof` names is one: its alignment is the value.
 
 A `static_assert` stores no result (`StaticAssertData`,
 `crates/kiln_ast/src/decl.rs`) and has no row: when it fails the unit has an
