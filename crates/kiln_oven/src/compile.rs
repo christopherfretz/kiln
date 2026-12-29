@@ -438,6 +438,30 @@ pub(crate) fn skip_parens(ast: &kiln_ast::Ast, mut e: ExprId) -> ExprId {
     e
 }
 
+/// The declaration whose alignment `alignof` expression `e` has: the operand
+/// (under parentheses) is a `DeclRefExpr` or `MemberExpr`. `None` for a type
+/// operand and for any other expression, which have their type's alignment.
+#[must_use]
+pub fn alignof_operand_decl(ast: &kiln_ast::Ast, e: ExprId) -> Option<DeclId> {
+    if ast.exprs.trait_type_arg(e).is_some() {
+        return None;
+    }
+    let op = skip_parens(ast, ExprId::new(ast.exprs.get(e).a()));
+    match ast.exprs.get(op).kind() {
+        ExprKind::DeclRefExpr | ExprKind::MemberExpr => {
+            let d = ast.exprs.decl(op);
+            // The alignment of the declaration a using-declaration
+            // named, not one a later redeclaration adds: clang never
+            // counts that one, GCC not in every context (WP-5941,
+            // docs/status/deviations.md).
+            let found = ast.exprs.decl_ref_extra(op).and_then(|x| x.found_decl);
+            let named = found.map(|f| ast.strip_shadow(f));
+            Some(named.filter(|&n| ast.first(n) == ast.first(d)).unwrap_or(d))
+        }
+        _ => None,
+    }
+}
+
 /// The holding variables of decomposition `d`'s tuple-like bindings
 /// ([dcl.struct.bind]/4), in order; empty for any other declaration.
 pub(crate) fn holding_vars(ast: &kiln_ast::Ast, d: DeclId) -> Vec<DeclId> {
@@ -5230,7 +5254,7 @@ impl Compiler<'_> {
         // declaration's alignment (clang `GetAlignOfExpr`): an `alignas`
         // on it counts.
         if matches!(kind, TraitKind::AlignOf | TraitKind::PreferredAlignOf)
-            && let Some(d) = self.trait_operand_decl(e)
+            && let Some(d) = alignof_operand_decl(self.ast(), e)
         {
             let v = self.b.alignof_decl(d);
             if v != 0 {
@@ -5323,29 +5347,6 @@ impl Compiler<'_> {
             cur = next;
         }
         ReflAlign::encode_levels(&lanes)
-    }
-
-    /// The declaration an `alignof e` operand names: `e` (under
-    /// parentheses) is a `DeclRefExpr` or `MemberExpr`.
-    fn trait_operand_decl(&self, e: ExprId) -> Option<DeclId> {
-        let ast = self.ast();
-        if ast.exprs.trait_type_arg(e).is_some() {
-            return None;
-        }
-        let op = skip_parens(ast, ExprId::new(ast.exprs.get(e).a()));
-        match ast.exprs.get(op).kind() {
-            ExprKind::DeclRefExpr | ExprKind::MemberExpr => {
-                let d = ast.exprs.decl(op);
-                // The alignment of the declaration a using-declaration
-                // named, not one a later redeclaration adds: clang never
-                // counts that one, GCC not in every context (WP-5941,
-                // docs/status/deviations.md).
-                let found = ast.exprs.decl_ref_extra(op).and_then(|x| x.found_decl);
-                let named = found.map(|f| ast.strip_shadow(f));
-                Some(named.filter(|&n| ast.first(n) == ast.first(d)).unwrap_or(d))
-            }
-            _ => None,
-        }
     }
 
     fn unary(&mut self, e: ExprId, dst: u32, ty: OTy) {

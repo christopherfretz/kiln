@@ -1,0 +1,6 @@
+# An attribute that says nothing about the alignment is not in an `alignof`.
+identity
+args -Wno-everything
+unit different
+equal use
+different a

@@ -1,0 +1,8 @@
+# The operand of a `typeid` that is evaluated.
+identity
+args -Wno-everything
+unit different
+different use
+equal Base
+removed one()
+added two()

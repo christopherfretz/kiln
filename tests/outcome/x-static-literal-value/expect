@@ -1,0 +1,9 @@
+# A stored value that points into a static compound literal.
+identity
+args -Wno-everything
+unit unknown
+init-order unknown RefersToUnkeyable(UnnamedClass)
+unknown RefersToUnkeyable(UnnamedClass) use
+unknown Unkeyable(UnnamedClass)
+equal Pointer
+not-live Pointer::p

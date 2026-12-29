@@ -329,9 +329,9 @@ impl Walker<'_, '_> {
         self.attrs(d)
     }
 
-    /// A variable of the function's body: its facts, then its initializer,
-    /// then what its structured bindings hold.
-    fn variable(&mut self, d: DeclId) -> Written {
+    /// A variable of the function's body, or that of a compound literal: its
+    /// facts, then its initializer, then what its structured bindings hold.
+    pub(super) fn variable(&mut self, d: DeclId) -> Written {
         let ast = self.ast;
         let Some(v) = ast.decls.var(d) else { return Err(UnknownReason::ErrorNode) };
         // Identity: the redeclaration and template links, the index among
@@ -406,6 +406,12 @@ impl Walker<'_, '_> {
 
     /// The attributes of `decls`, without those that have a bit of `skip`.
     pub(super) fn attrs_of(&mut self, decls: &[DeclId], skip: u8) -> Written {
+        self.attrs_where(decls, |a| a.flags & skip == 0)
+    }
+
+    /// The alignment operands of `decls` and those of their attributes that
+    /// `counts` says yes to.
+    fn attrs_where(&mut self, decls: &[DeclId], counts: impl Fn(&AttrNode) -> bool) -> Written {
         let ast = self.ast;
         let mut list = Vec::new();
         for &d in decls {
@@ -418,7 +424,7 @@ impl Walker<'_, '_> {
             list.extend(
                 ast.lists
                     .iter::<AttrId>(ast.attrs.of_decl(d))
-                    .filter(|&a| ast.attrs.get(a).flags & skip == 0),
+                    .filter(|&a| counts(ast.attrs.get(a))),
             );
         }
         self.count(list.len());
@@ -426,6 +432,19 @@ impl Walker<'_, '_> {
             self.attr(a)?;
         }
         Ok(())
+    }
+
+    /// Declaration `d` under an `alignof`: which it is, its type and the
+    /// alignment attributes it has, its own and those of the declarations
+    /// before it. A later one's do not count, so the entity alone does not
+    /// say them.
+    pub(super) fn declared_alignment(&mut self, d: DeclId) -> Written {
+        let ast = self.ast;
+        self.decl_ref(d)?;
+        // With the alignment that a typedef-name gives it.
+        self.opt_ty(ast.decls.get(d).ty())?;
+        let decls: Vec<DeclId> = ast.attr_self_and_prev(d).collect();
+        self.attrs_where(&decls, |a| a.kind == AttrKind::ALIGNED)
     }
 
     /// One attribute: its kind, the flags of its kind, its words.
