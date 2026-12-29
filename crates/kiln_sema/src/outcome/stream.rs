@@ -3,10 +3,10 @@
 //! `kiln_ast::roles`.
 
 use kiln_ast::expr::ExprKind;
-use kiln_ast::ids::{ListId, StringLitId};
+use kiln_ast::ids::{ListId, RawId, StringLitId};
 use kiln_ast::roles::{Role, Words};
 use kiln_ast::stmt::StmtKind;
-use kiln_ast::{Ast, AttrId, ConstValueId, DeclId, ExprId, QualType, StmtId};
+use kiln_ast::{Ast, DeclId, ExprId, QualType, StmtId};
 use kiln_source::symbol::Symbol;
 
 use super::expr::Uses;
@@ -64,6 +64,12 @@ pub(super) const fn not_covered(what: Uncovered) -> UnknownReason {
 /// The reason for a named fact the walker does not cover.
 pub(super) const fn fact(what: &'static str) -> UnknownReason {
     UnknownReason::NotCovered(Uncovered::Fact(what))
+}
+
+/// The id a word that must hold one names. An id is never 0, and making
+/// one of 0 would panic.
+pub(super) fn id<T: RawId>(word: u32) -> Result<T, UnknownReason> {
+    T::from_raw(word).ok_or(UnknownReason::ErrorNode)
 }
 
 /// 128-bit FNV-1a over the stream's bytes.
@@ -272,10 +278,10 @@ impl<'a, 'n> Walker<'a, 'n> {
         match *role.resolve(n) {
             // Nothing is stored, or a location.
             Role::Zero | Role::Loc => {}
-            Role::Expr => kids.push(Work::Expr(ExprId::new(w))),
-            Role::Stmt => kids.push(Work::Stmt(StmtId::new(w))),
-            Role::Decl => self.decl_ref(DeclId::new(w))?,
-            Role::Attr => self.attr(AttrId::new(w))?,
+            Role::Expr => kids.push(Work::Expr(id(w)?)),
+            Role::Stmt => kids.push(Work::Stmt(id(w)?)),
+            Role::Decl => self.decl_ref(id(w)?)?,
+            Role::Attr => self.attr(id(w)?)?,
             Role::Type => match QualType::from_raw(w) {
                 Some(q) => self.ty(q)?,
                 None => return Err(UnknownReason::ErrorNode),
@@ -287,8 +293,8 @@ impl<'a, 'n> Walker<'a, 'n> {
             Role::TemplateName => return Err(fact("TemplateName word")),
             Role::Symbol => self.symbol(Symbol::from_index(w)),
             Role::DeclName => return Err(fact("DeclName word")),
-            Role::StringLit => self.string(StringLitId::new(w)),
-            Role::ConstValue => self.value(ConstValueId::new(w))?,
+            Role::StringLit => self.string(id(w)?),
+            Role::ConstValue => self.value(id(w)?)?,
             Role::Reflection => return Err(UnknownReason::Reflection),
             Role::Lambda => return Err(fact("Lambda word")),
             Role::Annotation => return Err(fact("Annotation word")),
@@ -306,7 +312,7 @@ impl<'a, 'n> Walker<'a, 'n> {
             }
             Role::List(inner) => {
                 let ast = self.ast;
-                let list = ast.lists.get(ListId::new(w));
+                let list = ast.lists.get(id(w)?);
                 self.count(list.len());
                 for &x in list {
                     self.word(inner, n, x, kids)?;

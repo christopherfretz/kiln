@@ -2,7 +2,7 @@
 
 use kiln_ast::expr::{
     CoawaitParts, CompoundAssignExtra, DeclRefExtra, ExprDeps, ExprKind as K, ExprNode,
-    InitListExtra, NewExtra, OffsetofStep, SourceLocKind, SourceLocValues, StringMaker,
+    InitListExtra, NewExtra, OffsetofStep, SourceLocKind, SourceLocValues, StringMaker, TraitKind,
     TypeidOperand,
 };
 use kiln_ast::fp::FpOverride;
@@ -13,7 +13,7 @@ use kiln_source::fx::FxHashMap;
 
 use super::UnknownReason;
 use super::local::{Locals, closure};
-use super::stream::{Stream, Walker, Work, Written, fact, tag};
+use super::stream::{Stream, Walker, Work, Written, fact, id, tag};
 
 /// A pattern of kinds that are written the same way.
 macro_rules! kinds {
@@ -199,11 +199,22 @@ impl Walker<'_, '_> {
     /// the alignment an `alignof` of a declaration keeps.
     fn unary_trait(&mut self, e: ExprId, n: &ExprNode) -> Written {
         let x = &self.ast.exprs;
-        let operand = match x.trait_type_arg(e) {
-            Some(t) => t,
-            None => x.get(ExprId::new(n.a())).ty(),
+        let fixed = x.fixed_alignof(e);
+        let operand = if let Some(t) = x.trait_type_arg(e) {
+            t
+        } else {
+            // An `alignas` of the variable or field the operand names
+            // counts, and its type does not have it.
+            let kind = x.trait_kind(e);
+            if fixed.is_none()
+                && (kind == TraitKind::AlignOf || kind == TraitKind::PreferredAlignOf)
+            {
+                return Err(fact("alignment of an expression"));
+            }
+            // `operand()` does not take this kind.
+            x.get(id(n.a())?).ty()
         };
-        self.result(n, x.fixed_alignof(e).unwrap_or(0))?;
+        self.result(n, fixed.unwrap_or(0))?;
         self.ty(operand)
     }
 
@@ -250,7 +261,7 @@ impl Walker<'_, '_> {
         let is_virtual = self.ast.decls.function(d).is_some_and(|f| f.spec.is_virtual());
         self.out.bytes(&[n.aux(), u8::from(qualified && is_virtual)]);
         self.decl_ref(d)?;
-        self.through(ExprId::new(n.a()));
+        self.through(id(n.a())?);
         Ok(())
     }
 
@@ -276,7 +287,7 @@ impl Walker<'_, '_> {
 
     /// GNU `a ?: b`: the common operand is written once.
     fn binary_conditional(&mut self, _: ExprId, n: &ExprNode) -> Written {
-        if let Some(common) = self.ast.lists.at::<ExprId>(ListId::new(n.a()), 0) {
+        if let Some(common) = self.ast.lists.at::<ExprId>(id(n.a())?, 0) {
             self.locals.opaque(common);
         }
         self.node(n)
@@ -284,7 +295,7 @@ impl Walker<'_, '_> {
 
     /// The array being copied is written once.
     fn array_init_loop(&mut self, _: ExprId, n: &ExprNode) -> Written {
-        self.locals.opaque(ExprId::new(n.a()));
+        self.locals.opaque(id(n.a())?);
         self.node(n)
     }
 
@@ -402,14 +413,14 @@ impl Walker<'_, '_> {
         self.out.byte(n.aux());
         self.ty(lhs_ty)?;
         self.ty(result_ty)?;
-        self.defer(&[Work::Expr(ExprId::new(n.a())), Work::Expr(rhs)]);
+        self.defer(&[Work::Expr(id(n.a())?), Work::Expr(rhs)]);
         Ok(())
     }
 
     fn conditional(&mut self, e: ExprId, n: &ExprNode) -> Written {
         let [yes, no] = self.ast.exprs.cond_arms(e);
         self.header(n)?;
-        self.defer(&[Work::Expr(ExprId::new(n.a())), Work::Expr(yes), Work::Expr(no)]);
+        self.defer(&[Work::Expr(id(n.a())?), Work::Expr(yes), Work::Expr(no)]);
         Ok(())
     }
 
@@ -420,7 +431,7 @@ impl Walker<'_, '_> {
         let InitListExtra { array_filler, union_field, rbrace: _ } = *self.ast.exprs.init_list(e);
         self.header(n)?;
         self.opt_ref(union_field)?;
-        self.exprs(ListId::new(n.a()), &[Work::OptExpr(array_filler)]);
+        self.exprs(id(n.a())?, &[Work::OptExpr(array_filler)]);
         Ok(())
     }
 

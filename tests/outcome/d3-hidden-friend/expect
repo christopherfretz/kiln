@@ -1,5 +1,8 @@
-# A hidden friend loses to a moved function.
+# The moved `rank(Id, int)` is a better match than the hidden friend.
 move tools -> lib: rank(lib::Id, int)
 unit different
 different app::order<lib::Id>
 unknown NotCovered(class) lib::Id
+equal lib::rank(lib::Id, long)
+equal tools::rank
+equal use

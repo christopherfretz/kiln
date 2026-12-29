@@ -1,0 +1,10 @@
+# `Unit<>` is `Unit<int>`, then `Unit<double>`; another constructor of `Box`.
+move old -> app: Unit, build
+unit different
+different old::build
+removed Box::Box(int, int)
+added Box::Box(double, int)
+removed old::Unit<int>
+added app::Unit<double>
+unknown NotCovered(class) Box
+equal use

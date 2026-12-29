@@ -1,8 +1,8 @@
-# Another conversion function initializes the local.
+# The unqualified `Scalar` in the moved text names another type.
 move units -> calc: read
 unit different
 different units::read<Reading>
 different use
-unknown NotCovered(class) Reading
-added Reading::operator double() const
 removed Reading::operator int() const
+added Reading::operator double() const
+unknown NotCovered(class) Reading
