@@ -446,15 +446,26 @@ fn a_prefixed_qualifier_on_a_known_object_is_in_the_pattern_only() {
 
 #[test]
 fn a_known_scalar_has_neither_qualifier_entry() {
-    let src = "template<class T> void a(int& i) { i.T::~T(); }
-         void u(int& i) { a<int>(i); }";
-    with_callees(src, "a", |ast, _, _, pattern, instance| {
-        for e in [pattern, instance.expect("instantiated call")] {
-            assert_eq!(ast.exprs.get(e).kind(), CXXPseudoDestructorExpr);
-            assert_eq!(ast.templates.pseudo_dtor_first.get(e), None);
-            assert_eq!(ast.templates.expr_nns.get(e), None);
-        }
-    });
+    for src in [
+        "template<class T> void a(int& i) { i.T::~T(); }
+         void u(int& i) { a<int>(i); }",
+        "template<class T> void a(int* p) { p->T::~T(); }
+         void u(int* p) { a<int>(p); }",
+        "extern int gi;
+         template<class T> void a() { gi.T::~T(); }
+         void u() { a<int>(); }",
+        "template<class T> void a() { int i = 0; i.T::~T(); }
+         void u() { a<int>(); }",
+    ] {
+        with_callees(src, "a", |ast, _, _, pattern, instance| {
+            for e in [pattern, instance.expect("instantiated call")] {
+                assert_eq!(ast.exprs.get(e).kind(), CXXPseudoDestructorExpr, "{src}");
+                assert_eq!(ast.templates.pseudo_dtor_first.get(e), None, "{src}");
+                assert_eq!(ast.templates.expr_nns.get(e), None, "{src}");
+                assert_eq!(ast.templates.expr_begin.get(e), None, "{src}");
+            }
+        });
+    }
 }
 
 #[test]

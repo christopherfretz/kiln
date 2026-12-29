@@ -814,6 +814,20 @@ int main() { return g(user::C{}); }
     });
 }
 
+#[test]
+fn closures_nested_in_a_lambda_type_parameter_default() {
+    for (expr, places) in [
+        ("[]{ return []{}; }()", "(anonymous)@1:86,(anonymous)@1:75"),
+        ("[x = []{}]{ return x; }()", "(anonymous)@1:80"),
+        ("[](decltype([]{}) x) { return x; }({})", "al@1:11"),
+    ] {
+        let outer = format!("[]<class U = decltype({expr})>() {{ return U{{}}; }}()");
+        let named = parameter_overload("", &outer);
+        let suffix = format!("+incomplete:unsearched unsearched=lib@3:11,user@2:11,{places}");
+        check_closure_call(&named, |row| row.ends_with(&suffix));
+    }
+}
+
 /// A closure in a parameter type can be left out as a template's by
 /// the concrete walk. The named walk brings both namespaces, without
 /// adding the outer closure to the list (WP-6876).
