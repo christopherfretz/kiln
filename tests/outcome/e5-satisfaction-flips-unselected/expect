@@ -1,8 +1,8 @@
 # The constrained overload becomes viable and loses on the second argument.
 move model -> geo: Point
-unit unknown
-unknown NotCovered(class) hashing::Builder
-unknown NotCovered(member-initializer) hashing::Builder::h
-unknown NotCovered(class) model::Point
+unit equal
+not-live hashing::Builder
+not-live hashing::Builder::h
+equal model::Point
 equal hashing::cost<model::Point>
 equal use

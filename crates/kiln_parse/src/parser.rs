@@ -566,26 +566,15 @@ impl<'a, 'sm> Parser<'a, 'sm> {
         s.lex_opts = Some(lex_opts);
         s.ast.placement_lex_options = Some(lex_opts);
         let std = lex_opts.std;
-        let cxx11 = std >= Std::Cxx11;
-        // `contract_assert` is a keyword from C++26 on, unless
-        // `-fno-contracts` turned contracts off (spec/contracts.md §2).
-        let cxx26 = std >= Std::Cxx26 && s.contracts != Some(false);
-        let mut kw = Keywords::with_std(s.ast.symbols(), s.gnu, cxx11, cxx26, s.clang_compat);
-        if !lit_opts.char8() {
-            kw.remove(s.ast.symbols(), "char8_t");
+        let mut kw = crate::keywords::KeywordMode {
+            std,
+            c: lex_opts.c,
+            gnu: s.gnu,
+            compat: s.clang_compat,
+            contracts: s.contracts.unwrap_or(std >= Std::Cxx26),
+            char8: lit_opts.char8(),
         }
-        if std < Std::Cxx20 {
-            for k in crate::keywords::CXX20_KEYWORDS {
-                kw.remove(s.ast.symbols(), k);
-            }
-        }
-        if let Some(c) = lex_opts.c {
-            kw.for_c(s.ast.symbols(), c, s.gnu);
-        } else if !cxx11 {
-            for k in crate::keywords::CXX11_KEYWORDS {
-                kw.remove(s.ast.symbols(), k);
-            }
-        }
+        .table(s.ast.symbols());
         // A restored snapshot's reverted trait keywords stay identifiers
         // (WP-1721).
         for &t in s.reverted_traits() {

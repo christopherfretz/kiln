@@ -417,7 +417,7 @@ impl Walker<'_, '_> {
                 Ok(())
             })?;
         }
-        self.node(e, n)
+        self.call_node(e, n)
     }
 
     /// The digest of what is written so far.

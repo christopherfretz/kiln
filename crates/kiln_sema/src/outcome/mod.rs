@@ -12,14 +12,21 @@
 //! nothing, looks nothing up and writes nothing to the [`Ast`]. No hash
 //! map order and no arena id reaches a stream.
 
+mod class;
 mod compare;
+mod decl;
 mod expr;
+mod live;
 mod local;
 mod masks;
+pub(crate) use local::Ordinals;
 mod names;
+mod order;
 mod rows;
 mod stmt;
 mod stream;
+#[cfg(test)]
+mod tables;
 mod value;
 mod written;
 
@@ -82,8 +89,32 @@ pub struct UnitOutcome {
     /// The rows by row key: a hash of the row kind and the identity key of
     /// its entity under the map.
     pub rows: BTreeMap<u128, Row>,
-    /// The rows of entities that have no key, in declaration order.
+    /// The rows of entities that have no key, the live ones first.
     pub unkeyed: Vec<Row>,
+    /// The variables that need code at the start of the program, in the
+    /// order the unit starts them, by row key, and the functions with a
+    /// `constructor` or `destructor` attribute with their priorities, in
+    /// the order they are defined; unknown when one of them is not emitted
+    /// at its definition. In no row, and compared apart from the unit's
+    /// items.
+    pub init_order: RowState,
+}
+
+impl UnitOutcome {
+    /// How many live rows have no digest, with a key or without. While
+    /// there is one the unit is never equal, and what that row would have
+    /// made live is missing from the live rows.
+    #[must_use]
+    pub fn live_unknown(&self) -> usize {
+        let unknown = |r: &&Row| {
+            r.live
+                && match r.state {
+                    RowState::Unknown(_) => true,
+                    RowState::Digest(_) | RowState::NotLive => false,
+                }
+        };
+        self.rows.values().chain(&self.unkeyed).filter(unknown).count()
+    }
 }
 
 /// One entity's row.
@@ -94,8 +125,8 @@ pub struct Row {
     /// The entity's first declaration in this parse, for the caller's own
     /// reports. Never compared.
     pub decl: DeclId,
-    /// The unit's emitted code can depend on the row. True for every row
-    /// until reachability is computed.
+    /// The unit's emitted code can depend on the row: the unit emits the
+    /// entity, or a live row refers to it.
     pub live: bool,
     /// The digest, or why there is none.
     pub state: RowState,
@@ -139,6 +170,8 @@ pub enum RowState {
     Digest(Digest),
     /// It was not.
     Unknown(UnknownReason),
+    /// The row is not live, and nothing was written.
+    NotLive,
 }
 
 /// The four components of a digest. A masked site has a marker of its kind

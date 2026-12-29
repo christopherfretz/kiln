@@ -149,6 +149,7 @@ impl Check<'_> {
                     && ast.lists.get(ListId::new(w)).iter().all(|&e| self.fits(inner, e, cx))
             }
             Role::Enum { max, .. } => w <= max,
+            Role::BaseSpec => (w as usize) < ast.decls.base_spec_count(),
             Role::Bool => w <= 1,
             Role::Bits(fs) => {
                 let all = fs.iter().fold(0, |m, f| m | f.mask());

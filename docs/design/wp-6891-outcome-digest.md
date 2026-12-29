@@ -34,7 +34,7 @@ using Word = int;
 namespace app { using Word = long; }
 namespace old {
 struct Frame { Word w; };                         // moves into app
-inline int size() { return sizeof(Frame); }       // moves into app
+int size() { return sizeof(Frame); }              // moves into app
 }
 ```
 
@@ -93,6 +93,7 @@ int norm(Box<num::Val> b, long);
 }
 namespace num {
 inline int twice(Val v) { return norm(v, 0) * 2; }
+int use(Val v) { return twice(v); }
 }
 ```
 
@@ -130,7 +131,9 @@ For one parsed unit and one name map, the *unit outcome*:
   layout, the fold modes, `-fno-builtin` lists, exceptions and RTTI
   switches). Two outcomes with different `config` are not comparable.
 - `unit`: one digest of the unit's items that have no entity: file-scope
-  `asm` strings and the ordered pragmas, in order.
+  `asm` strings and the ordered pragmas, in order; and the order in which
+  functions are emitted, as far as code depends on it (a callee's inferred
+  `nounwind`, the start-up lists, `llvm.used`; spec/sema.md 8c).
 - `rows`: a map from *row key* to *row*.
 - or, in place of all rows, one *unit-level unknown* with its reason.
 
@@ -146,10 +149,10 @@ or an unknown with a reason. The kinds:
 | kind | one row per | what its digest covers |
 |---|---|---|
 | function | function definition that is not a template pattern: written, instantiated, or defined by sema (implicit and defaulted members) | declarator facts, constructor initializers, the body, the closures and local classes inside it |
-| variable | variable definition that is not a pattern: namespace scope, static data member, variable template specialization | type, storage facts, the initializer tree, the stored evaluation state and value |
+| variable | variable definition that is not a pattern, with an initializer or without: namespace scope, static data member, variable template specialization | type, storage facts, the initializer tree, the stored evaluation state and value |
 | member initializer | field with a default member initializer in a class that is not a pattern | the initializer tree |
 | class | complete class that is not a pattern | bases, fields, the class's definition bits, the facts of its member functions that class-level code reads, the selected destructor, the override lists |
-| enumeration | complete enumeration | underlying type, enumerators and values |
+| enumeration | complete enumeration, one with a fixed underlying type also where it is only declared | underlying type, enumerators and values |
 | declared | entity that a live row refers to and that has no definition row | the declaration facts a user of the entity reads: type, exception specification as stored, attributes, builtin identity |
 
 A **digest** has four components:
@@ -180,7 +183,11 @@ identity map:
      component differs (the pair lists which),
    - **different** when `core` differs or the kinds differ,
    - **unknown** when either side is an unknown (the pair carries the
-     reason).
+     reason),
+   - **live on one side** when only one side is live: the other has no
+     digest, and nothing is known of the entity itself. For the unit
+     verdict the live keys are then not the same set,
+   - **not compared** when neither side is live.
    A row with no partner is **removed** (only in P) or **added** (only in
    P').
 3. The unit verdict looks only at live rows and at `unit`:
@@ -191,7 +198,10 @@ identity map:
      least one is unknown;
    - **different** otherwise.
 
-Rows that are not live are reported and do not enter the unit verdict.
+Rows that are not live are reported and do not enter the unit verdict; the
+comparison gives the number of those that are added, removed or of another
+kind. The component `init_order` (section 10.2) is compared apart: when it
+alone differs, the unit is equal in core.
 
 Only "equal" and "equal in core" claim anything. "Different" means "not shown
 equal": the digest over-approximates (it hashes facts that code generation
@@ -221,7 +231,7 @@ about those.
 
 Not claimed by any verdict (section 10 argues each): which written token
 caused a difference and what an edit *would* do before it is applied; the
-order of dynamic initialization of moved definitions; instantiation order
+order of dynamic initialization between units; instantiation order
 under stateful metaprogramming; the symbol names of the moved entities
 themselves; what other translation units see; warnings; debug information.
 
@@ -230,20 +240,38 @@ themselves; what other translation units see; warnings; debug information.
 A row is live when it is a root or a live row refers to it. Roots are the
 rows for which `kiln_abi::emission` answers `Emit::Always` or
 `Emit::Unknown` for the entity (`crates/kiln_abi/src/emission.rs`; code
-generation's own emission decisions are matches over the same answer), and
-every class row whose vtable the unit must emit (`Emit::vtable`). References
-are:
+generation's own emission decisions are matches over the same answer), but
+not a function whose declaration is invalid (a candidate that a failed
+substitution left: it has no code), and
+every class row whose vtable the unit must emit (`Emit::vtable`). Also every
+variable that `alias` defines, which code generation emits whatever its
+linkage, and a function without a body that emission answers so for (a
+`cpu_dispatch` declaration), as a declared row. References are:
 
 - from a function, variable or member-initializer row: every entity and
   every class or enumeration type its stream names, outside unevaluated
   operands;
-- from a class row: its bases, the classes of its fields, its virtual member
-  functions, its selected destructor and that destructor's deallocation
-  function. Not its other member functions.
-- from a declared row: nothing.
+- from the row of a member function that is not static, with a body: its
+  class. `this` points to an object of it, a constructor and a destructor
+  store its vtables. The declared row of one without a body does not refer to
+  its class: what refers to it refers to the class too, by the type of the
+  object or of the pointer to member;
+- from a class row: its bases, the classes its fields hold by value, every
+  virtual member function, its selected destructor and that destructor's
+  deallocation function. Not its other member functions: what calls one
+  names it.
+- from a declared row: every class and enumeration in its type, for a
+  function its return type and its parameter types. A call passes and
+  returns objects of them.
 
-This is a superset of what code generation's own reference walk reaches
-(section 5.3 argues it). A larger live set only makes the verdict stricter.
+What a row writes, it also refers to. The places that write only a key are
+listed in `outcome/tables.rs` with the reason, which says what refers to the
+entity instead; a test compares the list with the source.
+
+The live rows are meant to hold every entity that code generation declares,
+defines or lays out. That is not proved from these rules: the differential
+test over the corpus (5.5) checks it. A larger live set only makes the
+verdict stricter.
 
 ### 1.5 The closed list of unknown reasons
 
@@ -592,7 +620,7 @@ typedef-name with written facts (section 2) keeps its type in `core`.
   of the unit makes the row `SymbolNameString`.
 - Such a declaration emits a symbol without a body, so it has a function row.
   So has one with `cpu_dispatch`, and the alias that `#pragma weak a = b`
-  declares. A variable defined by `alias` belongs to the variable rows.
+  declares. A variable defined by `alias` belongs to the variable rows. These definitions are roots.
 - The text of an `asm` statement and of file-scope `asm` is in `core` raw. A
   symbol named inside assembly text is not followed (section 10.4).
 
@@ -662,17 +690,19 @@ exist. The walker uses them as data:
 - header words and flags are handled by role (section 2), so there is no
   hand-written list of words per kind to keep complete;
 - a table `OUTCOME_COLD` gives every entry of `COLD_MAPS` one policy:
-  `Hashed` (with the function that writes it), `Location`, `Spelling`,
-  `LookupProvenance`, or `ReadAtUse` (hashed where a node leads to it). A
-  test asserts that `OUTCOME_COLD` and `COLD_MAPS` have the same keys. A new
+  `Hashed` (with the function that writes it), `Unknown` (with the function
+  that returns the reason), `Location`, `Spelling`, `LookupProvenance`,
+  `ReadAtUse` (hashed where a node leads to it), `Pattern` (only a pattern or
+  a dependent node has an entry), `SymbolName` (read for symbol names alone,
+  section 10.4), `FrontEnd` (diagnostics and queries), `Derived` or `Setting`
+  (the caller's command line). A test asserts that `OUTCOME_COLD` and `COLD_MAPS` have the same keys. A new
   cold map fails `roles`' own test until it is listed there, and then fails
   this one until it has a policy.
-- the same for the fields of the `Ast` that are tables keyed by a
-  declaration, expression or statement and are not in `COLD_MAPS` (the
-  attribute and annotation arenas, `virtuals`, `vtables`, `layouts`,
-  `static_init_facts` and the rest): a table `OUTCOME_TABLES` with a policy
-  each, and a test that destructures `Ast` exhaustively so that a new field
-  fails to compile there. `layouts`, `virtuals` and `vtables` have the policy
+- the same for the fields of the `Ast` (the attribute and annotation arenas,
+  `virtuals`, `vtables`, `layouts`, `static_init_facts` and the rest): a table
+  `OUTCOME_TABLES` with a policy each, compared by a test with
+  `kiln_ast::AST_FIELDS`, whose definition destructures `Ast` exhaustively so
+  that a new field fails to compile there. `layouts`, `virtuals` and `vtables` have the policy
   `Derived`: they are computed from what the class row holds.
 
 **(3) A source lint.** `xtask/src/outcome_lint.rs`, a test-side textual lint
@@ -699,7 +729,7 @@ its inputs are in the rows. This is the list, from a reading pass over
 | `operator delete` of a delete-expression | the node (`operator_delete`) | read | the row |
 | `operator delete` of a deleting destructor | `ColdDeclData::dtor_delete`, `dtor_delete_this`, filled by sema's `check_destructor_delete` | read | the destructor's row |
 | constructor initializers, default member initializers, inherited-constructor calls | `Ast::ctor_inits`, `Ast::default_init_expr`, `inherited_ctor_info` | read | the constructor's row |
-| default arguments | `Ast::default_arg_expr` | read | the row of the caller |
+| default arguments | `Ast::default_arg_expr` | read | the caller at a use, subject to the checks in 6.4 |
 | coroutine promise, awaiters, allocation, deallocation | `CoroutineBodyData`, `coawait_parts` | read | the row |
 | range-for helpers, structured bindings, `cleanup` attribute function | nodes and side records | read | the row |
 | lifetime extension, named return value optimization | `temporary_storage`, `lifetime_extended_temporary`, `is_nrvo`, `return_nrvo` | read | the row |
@@ -720,6 +750,12 @@ its inputs are in the rows. This is the list, from a reading pass over
 | multiversion resolver | `multiversion.rs`, from `Ast::mv_versions` sorted by feature priority | derived from the versions' attributes | their rows |
 | evaluator: destructor, `delete`, trivial members, virtual dispatch | `kiln_oven` `compile/class.rs` `dtor_of`; `vm/virt.rs` `resolve` through `SemaBridge::final_overrider` | as code generation | as code generation |
 
+A default argument can contain a local class whose member is emitted
+even when no call uses the argument. In
+`void g(int x = [] { struct L { __attribute__((used)) static int k() { return 1; } }; return L::k(); }());`
+changing the return value of `k` changes its code. There is no caller
+to hold the definition. The unit is unknown (6.4).
+
 Two properties make the "derived" rows safe. Code generation holds the tree
 read-only while it emits (`Cg` holds `&Ast`; the only writes are the fold
 prepass before, which stores what it computed from the tree), and its bridge
@@ -733,21 +769,22 @@ Whether the evaluator's memo state can change a folding result between two
 runs over equal trees was **not read**. The design assumes it cannot (a
 constant evaluation is deterministic in its inputs).
 
-The live-set rule of 1.4 follows from this table: code generation reaches a
-function through a node of an emitted body, or through a class (destructor,
-virtual members, the destructor's deallocation function), and section 1.4
-has an edge for each.
+The references of 1.4 are meant to lead to every entity that code generation
+declares, defines or lays out. The table is where they come from, and no
+proof of that: the differential test over the corpus (5.5) checks it.
 
 ### 5.4 Choices by name and by lookup
 
-Three places decide by a name or a lookup that is not on any node. Each has
+These places decide by a name or a lookup that is not on any node. Each has
 a rule.
 
 | place | what it does | rule |
 |---|---|---|
 | `crates/kiln_codegen/src/builtins.rs`, `is_std_builtin` | treats a call of `std::move`, `forward`, `addressof` and four more as a builtin when the callee is that function in `std` | a map that moves anything into or out of `std` is `ReservedNamespace`. The evaluator's hooks on `std` names (`std_allocator_elem`, `global_alloc_form`, `construct_at`) fall under the same rule. |
-| same file, the `__builtin_operator_new` and `__builtin_operator_delete` arm | `ast.lookup_local(ast.tu, ..)` for the global allocation function whose type equals the callee's; the only direct name lookup in code generation | the selection moves to a function in `kiln_ast` that both code generation and the walker call; the walker writes the selected entity at such a call |
-| the library-function and returns-twice recognition | by builtin identity stored on the declaration (`ColdDeclData::builtin_id`, `lib_builtin`, `gnu_lib_twin`); the returns-twice test by name (its scope **not read**) | the stored identities are declaration facts and are in the declared row; the returns-twice test is read in the unit that implements declared rows and is either shown to follow from those facts or added to this table |
+| same file, the `__builtin_operator_new` and `__builtin_operator_delete` arm | the global allocation function whose type equals the callee's; the only direct name lookup in code generation | the selection is `Ast::builtin_allocation_function` (`crates/kiln_ast/src/alloc_fn.rs`), which both code generation and the walker call; the walker writes the selected entity at such a call |
+| the library-function recognition | by builtin identity stored on the declaration (`ColdDeclData::builtin_id`, `lib_builtin`, `gnu_lib_twin`) | the stored identities are declaration facts and are in the function and declared rows |
+| same file, `returns_twice` | the `returns_twice` attribute, or for an `extern "C"` function its name (`setjmp`, `vfork` and five more) | the attribute is in the row; language linkage and name are in the identity key, and a namespace map changes neither |
+| `crates/kiln_codegen/src/vtable.rs` | with the key function of `__cxxabiv1::__fundamental_type_info`, the type infos of the fundamental types are emitted | the test of the name is `Ast::is_cxxabi_fundamental_type_info` (`crates/kiln_ast/src/alloc_fn.rs`), which both code generation and the walker call; the class row writes the answer |
 
 Mangling of dependent expressions also looks names up
 (`crates/kiln_abi/src/mangle/dep.rs`); that affects symbol names only
@@ -789,7 +826,8 @@ without errors:
 1. unit verdict **equal** implies that the item sets are equal after the
    substitution (for *shift* and *rename*: the whole text);
 2. for every function row that is **equal** and whose references are all
-   equal rows: the item of that function is equal after the substitution;
+   equal rows, in units whose `unit` is equal: the item of that function is
+   equal after the substitution;
 3. the reverse sanity check: for *shift* and *rename* pairs the verdict must
    be equal or equal in core. A different or unknown verdict there is a
    reported miss (an unstable ordinal, a fact hashed that should not be). The
@@ -852,8 +890,8 @@ so the trees would be there; the builtin-literal table would not (spec/ast.md
 
 ### 6.4 Lambdas, local classes and other block-scope entities
 
-A block-scope entity has no key and needs none where it is only used inside
-its owner: the owner's stream holds it. A closure, local class or local
+A block-scope entity needs no separate key for uses within a stream
+that writes its definition. A closure, local class or local
 enumeration is written where its declaration appears, once, with its members'
 bodies, and is referred to afterwards by its ordinal among the block-scope
 types of the row. All call-operator specializations of a generic lambda that
@@ -866,9 +904,19 @@ of it). A reference from another row is then (the owner's key, the ordinal
 of the type inside the owner, the member's name and signature). The ordinal
 is taken from a walk of the owner's body that only counts type declarations,
 cached per owner. If the owner's body changed so that the ordinals shift, the
-owner's row differs, and rows that refer into it may differ spuriously; no
-row can be falsely equal, because an ordinal names a type only together with
-the owner's stream, which is compared too.
+owner's row differs, and rows that refer into it may differ spuriously.
+An ordinal identifies a type. Comparing its definition requires a stream
+that wrote that definition. The lexical owner alone gives no such evidence.
+
+For a type numbered in a parameter's default argument, a function row
+that names the type in its key or stream and does not write its definition
+is `NotCovered(unwritten default-argument type)`. A function whose default
+contains a local class, an enumeration or a closure with an attribute on
+its call operator is `NotCovered(unwritten default-argument definition)`.
+A plain closure alone does not trigger this second check. When the
+function has no row, it gets a live unkeyed diagnostic row. A member
+marked for emission inside an unnumbered closure, for example in a
+type alias, gives `NotCovered(emitted member outside a numbered scope)`.
 
 The owner is the lexical one (`Ast::closure_owner`), up to the first entity
 with a key: a function, a variable (a lambda in a namespace-scope
@@ -935,10 +983,17 @@ row. Its facts are hashed as they are stored, including a state such as "the
 exception specification is not instantiated yet": code generation cannot
 instantiate, so the stored state is what it reads.
 
-A class row does not hash the lazily completed facts of members that
-class-level code does not read (exception specification, deduced return
-type). Otherwise a dropped candidate that made sema complete one of them in
-P' only would change a class row for nothing.
+A class row does not hash the lazily completed facts of its members: no
+exception specification, of a special member or a virtual function neither,
+and the deduced return type only of a virtual function. Otherwise a dropped
+candidate that made sema complete one of them in P' only would change a
+class row for nothing. A call reads the exception specification of the
+function it names, and that function's own row, a function row or a declared
+row, holds it as it is stored.
+
+The limit: a class that is complete in one parse only, or a function whose
+exception specification is computed in one parse only and which a live row
+refers to, is still a difference, although no code depends on it.
 
 ### 7.3 Unevaluated operands
 
@@ -966,13 +1021,14 @@ error.
 
 The branch of an `if constexpr` that is not taken is not instantiated in an
 instantiated body, and in a non-template body it is a tree that produces no
-code. How kiln stores the discarded branch of a non-template `if constexpr`
-was **not read**. The rule: the condition's stored value is written; the
-taken branch is walked; a discarded branch that is present in the tree is
-walked too (it is cheap and never wrong to include), and references inside
-it count for the live set only if code generation's own walk emits them,
-which the unit that implements statements reads in
-`crates/kiln_codegen/src/stmt.rs` first.
+code: `emit_if` in `crates/kiln_codegen/src/stmt.rs` emits only the branch
+that the folded condition takes, also when the other one holds a label. The
+rule: the condition's stored value is written; the taken branch is walked; a
+discarded branch that is present in the tree is walked too (it is cheap and
+never wrong to include), and references inside it do not count for the live
+set. Both branches of a plain `if` and of an `if consteval` count: the dead
+branch of the first is emitted when it holds a label, and the evaluator can
+run the branch of the second that code generation leaves out.
 
 ## 8. Cost
 
@@ -1078,9 +1134,9 @@ are added as further directories with no change to the harness.
 In every program below, "before" is as written, and "after" is the text with
 the stated declarations moved and the qualified names in the rest of the
 file rewritten to match. All were reduced from real code by reading. E1, E2,
-E3, E5, D1 to D7 and program 0.2 are pairs of the harness and behave as
-described, as far as their rows are covered (each `expect` file says which
-are not). E4, E6, D8 and D9 were not run: a program that does not behave as
+E3, E4, E5, D1 to D9 and programs 0.1 and 0.2 are pairs of the harness and
+behave as described, as far as their rows are covered (each `expect` file
+says which are not). E6 was not run: a program that does not behave as
 described is corrected here before its pair is trusted.
 
 Where the text below says "rename `old` to `app`" and `app` exists already,
@@ -1353,10 +1409,12 @@ constexpr int bytes() { return sizeof(Word); }
 inline constexpr int kBytes = bytes() * 2;
 struct Frame { char pad[kBytes]; };
 int size() { return sizeof(Frame); }
+const int* limit() { return &kBytes; }
 }
 ```
 
-Rename `old` to `app`. The row of `bytes` is different (the operand type).
+Rename `old` to `app`. `limit` makes `kBytes` and `bytes` live: an array bound
+is a number in the field's type and refers to nothing. The row of `bytes` is different (the operand type).
 The row of `kBytes` has the same initializer tree and is different by its
 stored value alone: this pair is why stored values are in the stream. The
 class row of `Frame` is different (the field's type). The row of `size` is
@@ -1371,12 +1429,13 @@ namespace old {
 struct Base { virtual int id(long) { return 0; } };
 struct Derived : Base { int id(Arg) { return 1; } };
 int call(Base& b) { return b.id(0L); }
+int run() { Derived d; return call(d); }
 }
 ```
 
 Rename `old` to `app`. Before, `Derived::id(long)` overrides; after,
 `Derived::id(int)` hides. The class row of `Derived` is different (the
-member's key and its override list). The row of `call` is equal.
+member's key and its override list). The rows of `call` and `run` are equal.
 
 ### 9.3 What else the harness checks
 
@@ -1395,15 +1454,32 @@ edit caused it, and it says nothing about an edit that was not applied: it
 needs P'. The written-reference records answer the first question for the
 places they cover; they stay.
 
-**10.2 The order of dynamic initialization.** Rows are a set. Moving a
-namespace-scope variable with a dynamic initializer to another place in the
-file changes when it is initialized, relative to the others, and no row
-shows it. Covering it is cheap once variable rows exist (a unit-level
-component that hashes the keys of the dynamically initialized variables in
-definition order) but needs to know which initializations are dynamic, which
-sema computes only on request (`ParsedUnit::static_init_facts`). It is left
-out of the first units and named here so that a client moving such variables
-knows.
+**10.2 The order of dynamic initialization between units.** Rows are a set,
+and no row shows that a variable moved past another. Within the unit the
+component `init_order` does: the keys of the variables that need code at the
+start of the program, in the order the unit starts them, and then every
+function with a body that has a `constructor` or `destructor` attribute, in
+the order of the definitions, each with its kind and priority. That is the
+order they run in only if code generation emits each of them at its
+definition, which the emission query answers (`Emit::emitted_at_definition`,
+spec/abi.md "Emission query"). With one for which it does not say so,
+`init_order` is unknown: the place in the list can then follow the uses, and
+no row holds the order of those. An example is a friend that is defined in its
+class. With
+
+```cpp
+struct T {
+  __attribute__((constructor)) friend void fa(T *) {}
+  __attribute__((constructor)) friend void fb(T *) {}
+};
+void f(T *t) { fa(t); }
+void k(T *t) { fb(t); }
+```
+
+`llvm.global_ctors` lists `fa` first, and `fb` first when the lines of `f` and
+`k` change places. Which variables need code
+is read from the tree and errs on the side of code. The order in which the
+variables of several units start is the linker's and is not claimed.
 
 **10.3 Stateful metaprogramming.** A program whose meaning depends on the
 order of instantiations (friend injection that later lookups observe, a
@@ -1433,10 +1509,9 @@ outcomes can warn differently.
 ## 11. Not read, and open measurements
 
 Not read, each named where it matters: the scope of code
-generation's returns-twice name test (5.4); whether the evaluator's memo
-state can affect a result (5.3); how a discarded branch of a non-template
-`if constexpr` is stored and whether code generation references into it
-(7.4); the covariant-return details of `kiln_abi`'s vtable builder; the
+generation's returns-twice name test (5.4); the `PtrBase` and record of a
+source-location object in a stored constant (4.1); whether the evaluator's
+memo state can affect a result (5.3); the covariant-return details of `kiln_abi`'s vtable builder; the
 bodies of most of `kiln_abi::odr_def` beyond its dispatch, naming and
 variable paths; `kiln_abi::unit_symbols` beyond its existence; the driver's
 linkage-name code; `exact_map_equiv.rs`; how the ordered pragmas reach

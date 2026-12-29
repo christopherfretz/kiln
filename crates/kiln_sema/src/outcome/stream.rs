@@ -2,11 +2,13 @@
 //! writes it: an explicit work stack, header words by their role in
 //! `kiln_ast::roles`.
 
+use kiln_ast::decl::BaseSpec;
 use kiln_ast::expr::ExprKind;
 use kiln_ast::ids::{ListId, RawId, StringLitId};
 use kiln_ast::roles::{Role, Words};
 use kiln_ast::stmt::StmtKind;
 use kiln_ast::{Ast, DeclId, ExprId, QualType, StmtId};
+use kiln_source::fx::FxHashSet;
 use kiln_source::symbol::Symbol;
 
 use super::expr::Uses;
@@ -54,6 +56,16 @@ pub(super) mod tag {
     pub(in crate::outcome) const AT_USE: u8 = 40;
     /// In place of a value that is in a component beside the core.
     pub(in crate::outcome) const MASK: u8 = 41;
+    pub(in crate::outcome) const CLASS: u8 = 64;
+    pub(in crate::outcome) const MEMBER_FIELD: u8 = 65;
+    pub(in crate::outcome) const MEMBER_FUNCTION: u8 = 66;
+    pub(in crate::outcome) const ANONYMOUS: u8 = 67;
+    pub(in crate::outcome) const PATH: u8 = 68;
+    pub(in crate::outcome) const ENUMERATION: u8 = 69;
+    pub(in crate::outcome) const VARIABLE_ROW: u8 = 70;
+    pub(in crate::outcome) const MEMBER_INIT: u8 = 71;
+    pub(in crate::outcome) const DECLARED: u8 = 72;
+    pub(in crate::outcome) const ALLOCATION: u8 = 73;
 }
 
 /// Either the item was written whole, or the row is unknown.
@@ -140,6 +152,10 @@ pub(super) enum Work {
     OptLocal(Option<DeclId>),
     /// A reference to a declaration.
     Ref(DeclId),
+    /// What follows up to [`Work::Emitted`] is never emitted: it is
+    /// written, and what it names is not live by it.
+    Discarded,
+    Emitted,
     /// The end of a default argument or default member initializer written
     /// at its use, and the use with source-location values around it.
     EndUse(Option<ExprId>),
@@ -159,8 +175,13 @@ pub(super) struct Walker<'a, 'n> {
     pub(super) locals: Locals,
     /// The row's own entity.
     pub(super) owner: DeclId,
-    /// Functions and variables the stream names.
+    /// The entities the row makes live, by first declaration.
     pub(super) refs: Vec<DeclId>,
+    /// How many discarded statements are open.
+    discarded: u32,
+    /// The types whose classes are in `refs`, and whether a discarded
+    /// statement named them.
+    pub(super) reached_types: FxHashSet<(QualType, bool)>,
     pub(super) uses: Uses,
     /// The string that the last array-to-pointer conversion written applies
     /// to (`Walker::string_under`).
@@ -178,6 +199,8 @@ impl<'a, 'n> Walker<'a, 'n> {
             locals: Locals::default(),
             owner,
             refs: Vec::new(),
+            discarded: 0,
+            reached_types: FxHashSet::default(),
             uses: Uses::default(),
             decayed: None,
             stack: Vec::new(),
@@ -205,6 +228,8 @@ impl<'a, 'n> Walker<'a, 'n> {
                 Work::Stmt(s) | Work::OptStmt(Some(s)) => self.stmt(s)?,
                 Work::Local(d) | Work::OptLocal(Some(d)) => self.local_decl(d)?,
                 Work::Ref(d) => self.decl_ref(d)?,
+                Work::Discarded => self.discarded += 1,
+                Work::Emitted => self.discarded -= 1,
                 Work::EndUse(located) => self.end_use(located),
                 Work::EndShared => self.end_shared(),
                 Work::OptExpr(None) | Work::OptStmt(None) | Work::OptLocal(None) => self.none(),
@@ -235,9 +260,32 @@ impl<'a, 'n> Walker<'a, 'n> {
         self.out.bytes(&[tag::STMT, kind as u8]);
     }
 
+    pub(super) const fn is_discarded(&self) -> bool {
+        self.discarded != 0
+    }
+
+    /// The row makes `d`'s entity live.
+    pub(super) fn reach(&mut self, d: DeclId) {
+        if !self.is_discarded() && !super::local::embedded(self.ast, d) {
+            self.refs.push(self.ast.first(d));
+        }
+    }
+
     /// A type, by the key of its canonical type and what only the type as
-    /// written holds.
+    /// written holds. The classes and enumerations in it are live.
     pub(super) fn ty(&mut self, q: QualType) -> Written {
+        self.reach_type(q);
+        self.name_type(q)
+    }
+
+    /// The same, and nothing in it is live. An anonymous class has no key, and is
+    /// written by where it is.
+    pub(super) fn name_type(&mut self, q: QualType) -> Written {
+        if let Some(inner) = self.anonymous_class(q) {
+            let (class, path) = self.anonymous_path(inner)?;
+            self.out.bytes(&[tag::ANONYMOUS, self.ast.types.canonical(q).quals_bits()]);
+            return self.path(class, &path);
+        }
         match self.names.type_key(q) {
             Ok(k) => {
                 let facts = self.names.written_facts(q)?;
@@ -312,6 +360,13 @@ impl<'a, 'n> Walker<'a, 'n> {
             Role::DeclName => return Err(fact("DeclName word")),
             Role::StringLit => self.string(id(w)?),
             Role::ConstValue => self.value(id(w)?)?,
+            // A step of a cast's path: the base, not its number. The other
+            // facts are in the row of the class that has the base.
+            Role::BaseSpec => {
+                let BaseSpec { ty, loc: _, is_virtual: _, access: _, pack_expansion: _ } =
+                    *self.ast.decls.base_spec(w);
+                self.ty(ty)?;
+            }
             Role::Reflection => return Err(UnknownReason::Reflection),
             Role::Lambda => return Err(fact("Lambda word")),
             Role::Annotation => return Err(fact("Annotation word")),

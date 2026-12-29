@@ -48,11 +48,6 @@ impl Cg<'_> {
         self.ast.global_alloc_fn(d)
     }
 
-    pub(crate) fn decl_named(&self, d: DeclId, name: &str) -> bool {
-        let ast = self.ast;
-        ast.decls.get(d).name().as_ident().is_some_and(|s| ast.symbols().as_str(s) == name)
-    }
-
     /// `d` is named `name` and declared in namespace `std` (clang
     /// `isInStdNamespace`: through inline namespaces).
     pub(crate) fn in_std(&self, d: DeclId, name: &str) -> bool {

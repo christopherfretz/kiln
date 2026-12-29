@@ -1,0 +1,8 @@
+# `Box<Val>` is made complete for a candidate that loses.
+move wide -> num: Box, norm
+unit equal
+non-live-unequal 1
+equal num::twice
+equal num::use
+added num::Box<num::Val>
+not-live num::Box<num::Val>

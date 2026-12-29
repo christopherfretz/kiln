@@ -1,0 +1,9 @@
+# The strings name the same entities under their new names.
+rename old -> app
+unit equal
+equal v
+equal g
+equal h
+equal old::a
+equal old::f
+equal old::choose

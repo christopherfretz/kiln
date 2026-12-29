@@ -6,5 +6,7 @@ removed Box::Box(int, int)
 added Box::Box(double, int)
 removed old::Unit<int>
 added app::Unit<double>
-unknown NotCovered(class) Box
+equal Box
+removed Box::Box(int, int)
+added Box::Box(double, int)
 equal use

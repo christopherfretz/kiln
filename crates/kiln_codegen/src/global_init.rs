@@ -15,8 +15,8 @@
 //! globals ([class.temporary]/6).
 
 use kiln_abi::mangle::{self, Structor};
-use kiln_abi::startup::{self, StartPhase, Started};
-use kiln_ast::attr::{AttrKind as AstAttr, AttrNode};
+use kiln_abi::startup::{self, StartPhase, Started, ctor_dtor_priority};
+use kiln_ast::attr::AttrKind as AstAttr;
 use kiln_ast::decl::DeclKind;
 use kiln_ast::expr::{CastKind, ExprFlags, ExprKind};
 use kiln_ast::{DeclId, ExprId, QualType};
@@ -359,26 +359,11 @@ impl Cg<'_> {
         self.em().init_priority(d)
     }
 
-    /// The priority of GNU attribute `k` (`CONSTRUCTOR` / `DESTRUCTOR`)
-    /// on function `d`: `d`'s own first, then an earlier declaration's
-    /// (clang `getAttr` on the merged declaration).
-    pub(crate) fn ctor_dtor_priority(&self, d: DeclId, k: AstAttr) -> Option<u32> {
-        let ast = self.ast;
-        let of = |r: DeclId| {
-            ast.lists
-                .iter::<kiln_ast::AttrId>(ast.attrs.of_decl(r))
-                .map(|a| ast.attrs.get(a))
-                .find(|a| a.kind == k && a.flags & AttrNode::PRIORITY_DEPENDENT == 0)
-                .map(|a| a.a)
-        };
-        of(d).or_else(|| ast.redecls_of(d).find_map(of))
-    }
-
     /// Whether function `d` is a GNU `constructor` or `destructor`, which
     /// clang's `DeclMustBeEmitted` emits even when unused.
     pub(crate) fn is_ctor_dtor_fn(&self, d: DeclId) -> bool {
-        self.ctor_dtor_priority(d, AstAttr::CONSTRUCTOR).is_some()
-            || self.ctor_dtor_priority(d, AstAttr::DESTRUCTOR).is_some()
+        ctor_dtor_priority(self.ast, d, AstAttr::CONSTRUCTOR).is_some()
+            || ctor_dtor_priority(self.ast, d, AstAttr::DESTRUCTOR).is_some()
     }
 
     /// clang `EmitGlobalFunctionDefinition`: the `@llvm.global_ctors` /
@@ -386,10 +371,10 @@ impl Cg<'_> {
     /// function `d`, defined as `f` (`AttrDocs` "constructor, destructor";
     /// WP-807).
     pub(crate) fn add_ctor_dtor_entries(&mut self, d: DeclId, f: FuncId) {
-        if let Some(p) = self.ctor_dtor_priority(d, AstAttr::CONSTRUCTOR) {
+        if let Some(p) = ctor_dtor_priority(self.ast, d, AstAttr::CONSTRUCTOR) {
             self.gi.ctors.push((DONE, p, f, None));
         }
-        if let Some(p) = self.ctor_dtor_priority(d, AstAttr::DESTRUCTOR) {
+        if let Some(p) = ctor_dtor_priority(self.ast, d, AstAttr::DESTRUCTOR) {
             self.gi.dtors.push((p, f));
         }
     }

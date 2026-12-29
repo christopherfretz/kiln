@@ -5,4 +5,4 @@ different units::read<Reading>
 different use
 removed Reading::operator int() const
 added Reading::operator double() const
-unknown NotCovered(class) Reading
+equal Reading

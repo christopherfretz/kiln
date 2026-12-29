@@ -4,9 +4,9 @@
 //! generation and the visibility query (spec/ast.md §29.3; WP-3851).
 
 use crate::Ast;
-use crate::decl::DeclKind;
-use crate::ids::{DeclId, QualType, TypeId};
-use crate::names::OverloadedOperator;
+use crate::decl::{DeclKind, builtin};
+use crate::ids::{DeclId, ExprId, QualType, TypeId};
+use crate::names::{DeclName, OverloadedOperator};
 use crate::types::TypeView;
 
 /// What clang knows about a global allocation or deallocation function.
@@ -43,6 +43,28 @@ impl Ast {
         }
     }
 
+    /// Whether class `d` is `::__cxxabiv1::__fundamental_type_info`: it is
+    /// named so, its context is a namespace `__cxxabiv1` and that
+    /// namespace's context is the translation unit itself (clang 22's test:
+    /// not through an inline namespace, a linkage specification or an
+    /// export declaration). Where its vtable is defined, code generation
+    /// defines the `type_info` objects of the fundamental types.
+    pub fn is_cxxabi_fundamental_type_info(&self, d: DeclId) -> bool {
+        let named = |x: DeclId, n: &str| {
+            self.decls.get(x).name().as_ident().is_some_and(|s| self.symbols().as_str(s) == n)
+        };
+        named(d, "__fundamental_type_info")
+            && self.decls.get(d).ctx().is_some_and(|ns| {
+                self.decls.get(ns).kind() == DeclKind::Namespace
+                    && named(ns, "__cxxabiv1")
+                    && self
+                        .decls
+                        .get(ns)
+                        .ctx()
+                        .is_some_and(|tu| self.decls.get(tu).kind() == DeclKind::TranslationUnit)
+            })
+    }
+
     /// Whether `d` is named `name` and declared in namespace `std`
     /// (through inline namespaces), that namespace being declared at the
     /// translation unit directly or through linkage specifications (clang
@@ -65,6 +87,24 @@ impl Ast {
             self.decls.get(n).kind() == DeclKind::Namespace
                 && named(n, "std")
                 && self.decls.get(n).ctx().is_some_and(|c| self.is_tu_level_ctx(c))
+        })
+    }
+
+    /// The function that `call`, a call of `__builtin_operator_new` or
+    /// `__builtin_operator_delete`, calls: the global allocation or
+    /// deallocation function of the type sema gave the callee. `None` for
+    /// any other call, and when the unit declares no such function.
+    pub fn builtin_allocation_function(&self, call: ExprId) -> Option<DeclId> {
+        let op = match self.decls.builtin_id(crate::side_effects::callee_decl(self, call)?)? {
+            builtin::OPERATOR_NEW => OverloadedOperator::New,
+            builtin::OPERATOR_DELETE => OverloadedOperator::Delete,
+            _ => return None,
+        };
+        let ty = self.exprs.get(self.exprs.callee(call)).ty();
+        let ty = self.types.canonical(self.types.pointee(ty).unwrap_or(ty));
+        self.lookup_local(self.tu, DeclName::operator(op)).iter().find(|&f| {
+            let n = self.decls.get(f);
+            n.kind() == DeclKind::Function && n.ty().is_some_and(|t| self.types.canonical(t) == ty)
         })
     }
 

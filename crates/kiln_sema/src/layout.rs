@@ -43,6 +43,31 @@ pub(crate) fn cached_record_layout_for_decode(ast: &Ast, def: DeclId) -> Option<
     ast.layouts.get(ast.first(def))
 }
 
+/// The alignments that types of a finished unit have as they are written
+/// (`crate::outcome`): what code generation asks of
+/// [`kiln_abi::layout::Layouter`]. No semantic answer depends on one, so
+/// there is no reader to fold it into. Kept inside the sealed layout module
+/// so no other file in `kiln_sema` lays out a type.
+#[derive(Debug)]
+pub(crate) struct WrittenLayouts<'a>(kiln_abi::layout::Layouter<'a>);
+
+impl<'a> WrittenLayouts<'a> {
+    pub(crate) fn new(ast: &'a Ast, target: &'a Target) -> Self {
+        Self(kiln_abi::layout::Layouter::new(ast, target))
+    }
+
+    /// The alignment of `q`.
+    pub(crate) fn align(&mut self, q: QualType) -> u64 {
+        self.0.type_layout(q).align
+    }
+
+    /// The alignment that the typedef-names of `q` ask for, also when the
+    /// type has it anyway.
+    pub(crate) fn typedef_align(&mut self, q: QualType) -> Option<u64> {
+        self.0.typedef_align_attr(q)
+    }
+}
+
 /// Private wrapper around [`kiln_abi::LayoutCache`] so only this module can
 /// access the cached layouts.
 ///

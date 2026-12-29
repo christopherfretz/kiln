@@ -1,0 +1,3 @@
+# Discovery order of the same two call-operator specializations is immaterial.
+identity
+unit equal
