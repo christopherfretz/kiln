@@ -1,0 +1,8 @@
+# A constant pointer to another member of a union: the same type and offset.
+# Neither is the first member, which is no part of a stored path.
+identity
+unit different
+different at
+different use
+unknown NotCovered(class) Word
+unknown NotCovered(declared) w

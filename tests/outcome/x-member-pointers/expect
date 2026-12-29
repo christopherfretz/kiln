@@ -1,0 +1,15 @@
+# Pointers to members, typeid, dynamic_cast.
+identity
+unit different
+different data
+different function
+different derived
+different of
+different cast
+different qualified
+unknown NotCovered(class) A
+unknown NotCovered(declared) A::f()
+unknown NotCovered(declared) A::g()
+unknown NotCovered(class) B
+added B::h()
+unknown NotCovered(class) std::type_info

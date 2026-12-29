@@ -620,3 +620,43 @@ pub const ALTERNATIVE_TOKENS: [(&str, kiln_lex::Punct); 11] = {
 pub fn alternative_token(s: &str) -> Option<kiln_lex::Punct> {
     ALTERNATIVE_TOKENS.iter().find(|(a, _)| *a == s).map(|&(_, p)| p)
 }
+
+/// The switches that determine the initial keyword table, before any
+/// declaration in a particular unit reverts a trait keyword.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct KeywordMode {
+    pub std: kiln_lex::Std,
+    pub c: Option<kiln_lex::CStd>,
+    pub gnu: bool,
+    pub compat: u32,
+    pub contracts: bool,
+    pub char8: bool,
+}
+
+impl KeywordMode {
+    pub(crate) fn table(self, symbols: &Interner) -> Keywords {
+        use kiln_lex::Std;
+        let std = self.std;
+        let cxx11 = std >= Std::Cxx11;
+        // `contract_assert` is a keyword from C++26 on, unless
+        // `-fno-contracts` turned contracts off (spec/contracts.md §2).
+        let cxx26 = std >= Std::Cxx26 && self.contracts;
+        let mut kw = Keywords::with_std(symbols, self.gnu, cxx11, cxx26, self.compat);
+        if !self.char8 {
+            kw.remove(symbols, "char8_t");
+        }
+        if std < Std::Cxx20 {
+            for k in CXX20_KEYWORDS {
+                kw.remove(symbols, k);
+            }
+        }
+        if let Some(c) = self.c {
+            kw.for_c(symbols, c, self.gnu);
+        } else if !cxx11 {
+            for k in CXX11_KEYWORDS {
+                kw.remove(symbols, k);
+            }
+        }
+        kw
+    }
+}

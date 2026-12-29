@@ -3,13 +3,13 @@
 //! typedef-names carry, and before C++17 whether a function type can
 //! throw. Each fact is asked of the function that code generation asks.
 
-use kiln_abi::layout::Layouter;
 use kiln_ast::attr::AttrNode;
 use kiln_ast::{Ast, QualType, TypeId};
 use kiln_source::fx::FxHashMap;
 
 use super::UnknownReason;
 use super::stream::{Stream, fact};
+use crate::layout::WrittenLayouts;
 use crate::target::Target;
 
 /// The digest of a type's written facts, `None` when its canonical type
@@ -20,14 +20,14 @@ type Facts = Option<u128>;
 #[derive(Debug)]
 pub(super) struct WrittenTypes<'a> {
     ast: &'a Ast,
-    layouts: Layouter<'a>,
+    layouts: WrittenLayouts<'a>,
     /// Per type as written. Qualifiers are in the canonical type.
     memo: FxHashMap<TypeId, Facts>,
 }
 
 impl<'a> WrittenTypes<'a> {
     pub(super) fn new(ast: &'a Ast, target: &'a Target) -> Self {
-        Self { ast, layouts: Layouter::new(ast, target), memo: FxHashMap::default() }
+        Self { ast, layouts: WrittenLayouts::new(ast, target), memo: FxHashMap::default() }
     }
 
     /// The facts of `q` and of every type it is made of.
@@ -73,12 +73,12 @@ impl<'a> WrittenTypes<'a> {
         if ast.layout_attributed_typedef(q) || parts.iter().any(Option::is_some) {
             // The size follows: an array's is a multiple of the alignment of
             // its element, which is a part.
-            let own = self.layouts.type_layout(q).align;
-            if own != self.layouts.type_layout(canonical).align {
+            let own = self.layouts.align(q);
+            if own != self.layouts.align(canonical) {
                 add(1, u128::from(own));
             }
             // Also when it asks for the alignment the type has.
-            if let Some(align) = self.layouts.typedef_align_attr(q) {
+            if let Some(align) = self.layouts.typedef_align(q) {
                 add(2, u128::from(align));
             }
         }

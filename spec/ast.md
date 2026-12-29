@@ -28033,6 +28033,23 @@ for the failed template or specialization just like `SpecRef` (§18.9.3).
 
 #### 18.15.2 Roles and causes
 
+`kiln_parse::fixed_names::roles()` pairs each role with the possible
+names of its direct selection. `role_names(role)` returns that slice.
+A range-for's `RangeNe` can use `!=` or a rewritten `==`. A
+`TypeQuery` can carry operator lookups from a trait probe (§18.16.7).
+A constructor (including a conditional arm's class copy), destructor
+or conversion function has no fixed identifier. `BuiltinConversion`
+does no lookup, and `DeclInit`, `LambdaCapture`, `DecltypeScope`,
+`ReturnInit`, `ThrowInit` and `NewInit` hold attempts without naming
+a direct target. A built-in fallback can select no declaration even
+when the table lists a name. The exhaustive match in
+`every_role_has_the_expected_kind_of_target` guards these categories.
+`exact_operator_set_of_each_role` checks each role's full operator set.
+For synthesized operators with no selection row see §18.15.7.
+`every_identifier_has_a_selected_declaration` checks the names against
+the selections in `token-less-range-for`, `token-less-struct-bind` and
+`token-less-coroutines` under `tests/conformance/written_refs`.
+
 Each role's `cause` is the single AST node that owns the implicit
 selection so a client holding an expression, statement, or declaration
 can query `Ast::token_less_for(cause)` directly:
@@ -28255,6 +28272,162 @@ defaulted-comparison routes, WP-3957: `token-less-holders`,
 `token-less-cmp-template`, `token-less-cmp-template-out-of-line`; values of
 enumerators, WP-5944: `token-less-enum-value-holder`; and the PCH
 pair `token-less-pch` / `token-less-pch-include`).
+
+#### 18.15.7 Fixed spellings (WP-6890)
+
+Before a rename, a tool can ask about both the old and new spellings
+without parsing another unit. In `kiln_parse::fixed_names`,
+`classify(spelling, options)` takes an exact, case-sensitive spelling
+and a `&ParseOptions` (the driver's `FrontEnd::parse_options`). It
+returns a set of `NameClass` values. An empty set means kiln supplies
+no lookup or fixed meaning for that spelling in these tables. A hit
+indicates a possible use, even if no such use occurred in the unit.
+For example, `get` names both a structured-binding role and the member
+used by an invocation probe. Operators use the spelling after
+`operator`, such as `new[]` or `co_await`.
+
+Besides `roles()` (§18.15.2), the query reads two tables.
+
+- `lookups()` gives the spelling, class and source site relative to
+  `crates/`. `LookedUp` distinguishes global, unqualified (including
+  ADL), member, a candidate's namespace (`Namespace`), `std`, `std::meta`
+  and `std::ranges` searches. A spelling can have both a lookup scope
+  and a token-less role. `SpecialDeclaration`
+  means kiln recognizes the declaration by name, as with `main` or
+  `destroying_delete_t`. Different sites may share a spelling.
+- `meanings(options)` yields spelling and class. The initial parser
+  table determines keywords and builtin traits, before any local
+  reversion of a trait. C++ alternative tokens, contextual keywords
+  such as `final` and `pre`, predefined identifiers, builtin and
+  recognized library functions, and predefined macros have distinct
+  classes. The lookup, builtin-function, implicit-type and macro
+  inventories take the union over supported targets and switches.
+  For example, a hit for `__AVX2__` does not say that the macro is
+  defined for this target. `kiln_ast::sve::builtin_names()` supplies
+  the SVE and SME alias targets for both compatibility levels.
+
+**Lookups without a selection row.** A fixed lookup can occur without
+a token-less written-reference row. An iterating expansion statement
+([stmt.expand]) forms `begin + i` and `begin - begin` and can form
+`end - begin`. These operators can use member or non-member lookup,
+including ADL. Assignment traits and implicit special-member checks
+can look up a member `operator=`. These lookups have no selection row
+of their own. The query reports their spellings through `lookups()`.
+For example, in C++26 kiln accepts this unit.
+
+```cpp
+namespace n {
+  struct It { const int* p; };
+  constexpr It& operator++(It& i) { ++i.p; return i; }
+  constexpr bool operator!=(It a, It b) { return a.p != b.p; }
+  constexpr const int& operator*(It i) { return *i.p; }
+  constexpr It operator+(It i, long d) { return {i.p + d}; }
+  constexpr long operator-(It a, It b) { return a.p - b.p; }
+  inline constexpr int d[3] = {1, 2, 3};
+  struct R {};
+  constexpr It begin(R) { return {d}; }
+  constexpr It end(R) { return {d + 3}; }
+}
+constexpr int f() {
+  int s = 0;
+  template for (constexpr int x : n::R{}) s += x;
+  return s;
+}
+static_assert(f() == 6);
+struct A { A& operator=(int); };
+static_assert(__is_assignable(A&, int));
+```
+
+Removing either iterator arithmetic overload gives invalid operands
+at the expansion. Removing the assignment overload makes the last
+assertion fail. The written-reference dump of the accepted unit gives
+no token-less row for any of these three overloads.
+
+Invocation traits and `__builtin_invoke` can select a member `operator()`
+without a selection row. In C++26 kiln accepts
+`struct F { int operator()(int) const; }; static_assert(__is_invocable(F, int));`.
+Changing `operator()` to `call` fails the assertion. Synthesized calls
+can also use callable data members. With `struct Cursor { int* operator()()
+const; }; struct Range { Cursor begin, end; };`, a range-for over a
+`Range` records the two fields for `RangeBegin` and `RangeEnd`, with no
+separate selection for `Cursor::operator()`. A C++26 static assertion
+message can likewise have callable `size` and `data` fields.
+
+The pointer template-argument and object reconstruction paths can look up unary
+`operator&` without a selection row. For example, kiln diagnoses a
+deleted `S::operator&` when rebuilding `P` in the following unit, even
+though the argument used the builtin.
+
+```cpp
+struct S { int v; S* operator&() = delete; };
+S s;
+template<S* P> int f() { S* q = P; return q->v; }
+int g() { return f<__builtin_addressof(s)>(); }
+```
+
+**Operator audit.** The lookup table includes the comparisons synthesized
+by defaulted bodies and traits, range operations, promise and frame
+operations, matching deallocation and deleting-destructor lookup.
+Structured bindings call the named `get<I>` template (§18.15.2).
+Rewriting can search for `==` at `!=`, for `<=>` at a relational operator,
+and for a corresponding `!=` in the class or namespace of an equality
+candidate. Kiln also accepts an unscoped enum result of the rewritten
+`==` with a warning, so the synthesized negation can find a non-member
+`operator!`.
+
+For the following token-driven paths, the written-reference row names
+the selection when recorded (§18.13). A written use alone does not put
+its spelling in the fixed tables.
+
+| Written operation | Row |
+| --- | --- |
+| Unary and binary operators, including rebuilt `&`, folds and assignments | `RefRole::Operator` at the operator token |
+| Comparisons with rewritten candidates and comparison against zero | `RefRole::Operator` at the written comparison, including rewrite flags |
+| Call or subscript on a class object | `RefRole::Operator` at `(` or `[`, subject to the dependent-call limit of §18.13 |
+| Member access through an `operator->` chain | `RefRole::Operator` per link at `->` |
+| Explicit `new`, `delete` and `co_await` | `RefRole::Operator` at the keyword, with the corresponding token-less roles in §18.15.2 |
+
+`operator_lookup_sites` pins counts by file and callee for the audited
+sema entry points, including shared dispatchers and construction of
+operator names. It checks the fixed spellings and scopes in
+`tests/fixed_names/operator_sites.txt` against `lookups()`. The counts
+also include uses that cannot select an overload, such as indexing
+an array with a generated integer or dividing two sizes. A change to
+the arguments alone or a new entry point needs review by reading.
+
+**Declaration names.** For example, code generation recognizes the
+replacement `handle_contract_violation` by its mangled name. The
+inventory includes `std`, `contracts` and `contract_violation` in its
+signature and the separate `invoke_default_contract_violation_handler`.
+Defining the virtual destructor of
+`::__cxxabiv1::__fundamental_type_info` out of line can cause emission
+of fundamental-type RTTI descriptors. Both name components have
+`SpecialDeclaration` entries. The runtime entries are the named symbols
+in `fixed_names/lookups.rs` identified by reading calls of `rt_fn`,
+`runtime_fn`, `get_function` and `get_global` and their arguments at
+`a9b809e12c38`. They include `__asan_handle_no_return` and a prefix
+row for `__ubsan_handle_` (`FixedLookup::is_prefix()`). The query
+conservatively classes any spelling starting with this prefix, including
+abort variants, whether or not kiln emits a handler with that suffix.
+
+The tests in `kiln_parse/tests/fixed_names.rs` check mode changes,
+overlapping classes and the names in `resource/predefines`.
+`literal_name_sites_are_accounted_for` scans direct literal interning,
+lookup and declaration-name helpers and selected spelling comparisons in
+sema, the Oven, code generation and the ABI crate. It checks the **source
+file and spelling** against `lookups()`, including calls split over lines.
+The test lists exceptions with their reasons. A spelling known only as a
+builtin or a role name does not account for a new site.
+This scan is a tripwire for those patterns. Indirect arguments, mangled
+constants and other comparisons require review by reading (audited at
+`114f54b2201c`).
+Contextual grammar and driver macro deltas also require review
+(audited at `48b428408f81`). When adding a site, update the corresponding
+group in `fixed_names/lookups.rs`, `meanings.rs` or `predefines.txt` and add
+a query example. This is a spelling inventory. It does not decide
+whether a rename is safe, check reserved-identifier patterns, account
+for command-line or source macros, or infer meanings given solely by
+library headers.
 
 ### 18.16 Lookup routes (WP-3885, WP-4142)
 

@@ -1,0 +1,7 @@
+# A call that differs in a defaulted argument alone.
+identity
+unit different
+different use
+different twice
+unknown NotCovered(declared) keep(int, int)
+unknown NotCovered(declared) put(int, int)

@@ -1,0 +1,32 @@
+# The functions a coroutine selects.
+identity
+unit different
+different awaits
+different yields
+unknown NotCovered(class) Always
+unknown NotCovered(declared) Always::await_ready()
+unknown NotCovered(declared) Always::await_resume()
+unknown NotCovered(declared) Always::await_suspend(std::coroutine_handle<void>)
+unknown NotCovered(class) Maybe
+unknown NotCovered(declared) Maybe::await_ready()
+unknown NotCovered(declared) Maybe::await_resume()
+unknown NotCovered(declared) Maybe::await_suspend(std::coroutine_handle<void>)
+unknown NotCovered(class) Task
+unknown NotCovered(class) Task::promise_type
+unknown NotCovered(declared) Task::promise_type::final_suspend()
+unknown NotCovered(declared) Task::promise_type::get_return_object()
+unknown NotCovered(declared) Task::promise_type::initial_suspend()
+unknown NotCovered(declared) Task::promise_type::return_value(int)
+unknown NotCovered(declared) Task::promise_type::unhandled_exception()
+unknown NotCovered(declared) Task::promise_type::yield_value(int)
+added Task::promise_type::yield_value(long)
+unknown NotCovered(declared) __builtin_coro_frame()
+unknown NotCovered(declared) __builtin_coro_free(void *)
+unknown NotCovered(declared) __builtin_coro_size()
+unknown NotCovered(declared) operator delete(void *, unsigned long)
+unknown NotCovered(declared) operator new(unsigned long)
+unknown NotCovered(class) std::coroutine_handle<Task::promise_type>
+unknown NotCovered(declared) std::coroutine_handle<Task::promise_type>::from_address(void *)
+unknown NotCovered(class) std::coroutine_handle<void>
+unknown NotCovered(declared) std::coroutine_handle<void>::coroutine_handle<Task::promise_type>(std::coroutine_handle<Task::promise_type>)
+unknown NotCovered(class) std::coroutine_traits<Task>

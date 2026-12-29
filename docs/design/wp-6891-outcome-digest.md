@@ -130,7 +130,9 @@ For one parsed unit and one name map, the *unit outcome*:
   layout, the fold modes, `-fno-builtin` lists, exceptions and RTTI
   switches). Two outcomes with different `config` are not comparable.
 - `unit`: one digest of the unit's items that have no entity: file-scope
-  `asm` strings and the ordered pragmas, in order.
+  `asm` strings and the ordered pragmas, in order; and the order in which
+  functions are emitted, as far as code depends on it (a callee's inferred
+  `nounwind`, the start-up lists, `llvm.used`; spec/sema.md 8c).
 - `rows`: a map from *row key* to *row*.
 - or, in place of all rows, one *unit-level unknown* with its reason.
 
@@ -146,10 +148,10 @@ or an unknown with a reason. The kinds:
 | kind | one row per | what its digest covers |
 |---|---|---|
 | function | function definition that is not a template pattern: written, instantiated, or defined by sema (implicit and defaulted members) | declarator facts, constructor initializers, the body, the closures and local classes inside it |
-| variable | variable definition that is not a pattern: namespace scope, static data member, variable template specialization | type, storage facts, the initializer tree, the stored evaluation state and value |
+| variable | variable definition that is not a pattern, with an initializer or without: namespace scope, static data member, variable template specialization | type, storage facts, the initializer tree, the stored evaluation state and value |
 | member initializer | field with a default member initializer in a class that is not a pattern | the initializer tree |
 | class | complete class that is not a pattern | bases, fields, the class's definition bits, the facts of its member functions that class-level code reads, the selected destructor, the override lists |
-| enumeration | complete enumeration | underlying type, enumerators and values |
+| enumeration | complete enumeration, one with a fixed underlying type also where it is only declared | underlying type, enumerators and values |
 | declared | entity that a live row refers to and that has no definition row | the declaration facts a user of the entity reads: type, exception specification as stored, attributes, builtin identity |
 
 A **digest** has four components:
@@ -750,7 +752,8 @@ without errors:
 1. unit verdict **equal** implies that the item sets are equal after the
    substitution (for *shift* and *rename*: the whole text);
 2. for every function row that is **equal** and whose references are all
-   equal rows: the item of that function is equal after the substitution;
+   equal rows, in units whose `unit` is equal: the item of that function is
+   equal after the substitution;
 3. the reverse sanity check: for *shift* and *rename* pairs the verdict must
    be equal or equal in core. A different or unknown verdict there is a
    reported miss (an unstable ordinal, a fact hashed that should not be). The
@@ -919,14 +922,15 @@ for this closed list of kinds:
 
 | kind | written |
 |---|---|
-| `UnaryExprOrTypeTraitExpr` (`sizeof`, `alignof`) | the trait and the operand's *type* (section 2: with the alignment that a typedef-name carries). The number is computed from the type and the class's layout, which is the class row's. |
+| `UnaryExprOrTypeTraitExpr` (`sizeof`, `alignof`) | the trait and the operand's *type* (section 2: with the alignment that a typedef-name carries). The number is computed from the type and the class's layout, which is the class row's. `alignof` and `__alignof__` of an expression that names a variable or a member have that declaration's alignment, which the type does not show: then also a reference to the declaration, its type, and the alignment attributes on it and on the declarations of the entity before it. |
 | `CXXNoexceptExpr` | the stored boolean (`noexcept_value`) |
 | `RequiresExpr`, `ConceptSpecializationExpr` | the stored satisfaction (`ExprArena::satisfied`). Not the concept's arguments, not the requirement bodies. |
 | `TypeTraitExpr`, `ArrayTypeTraitExpr` | the stored result |
 | `CXXTypeidExpr` with an unevaluated operand | the operand's type |
 | `decltype` | nothing: the type it names is written with its written facts (section 2), its operand is not |
 
-A reference inside such an operand is no reference for the live set.
+A reference inside such an operand is no reference for the live set. The
+declaration that an `alignof` names is one: its alignment is the value.
 
 A `static_assert` stores no result (`StaticAssertData`,
 `crates/kiln_ast/src/decl.rs`) and has no row: when it fails the unit has an

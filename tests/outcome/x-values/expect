@@ -1,0 +1,16 @@
+# Stored values: pointers, member pointers, arrays, a union, floats.
+identity
+unit different
+different pointer
+different function
+different floating
+different active
+different text
+different past
+unknown NotCovered(class) H
+unknown NotCovered(class) P
+unknown NotCovered(class) U
+unknown NotCovered(declared) g
+unknown NotCovered(declared) h
+unknown NotCovered(declared) one()
+unknown NotCovered(declared) two()

@@ -1,0 +1,53 @@
+bmi_image.rs | operator:2
+bmi_image/depusing.rs | operator:1
+bmi_image/refs.rs | operator:2
+bmi_image/scope.rs | operator:2
+builtins.rs | global_op_lookup:1 operator:1 | global new delete
+class/compare/analyze.rs | oper_set:1 visit_binary:3 | member == != <=> < > <= >= | unqualified == != <=> < > <= >=
+class/compare/default.rs | lookup_operator_name:1 lookup_operator_name_provenance:1 operator:5 rewritten_of:1 | unqualified == != <=> < > <= >=
+class/compare/synth.rs | binary_operator:2 oper_set:1 | member == != <=> < > <= >= | unqualified == != <=> < > <= >=
+class/compare/three_way.rs | binary_operator:3 | member == < | unqualified == <
+class/member_expr.rs | act_on_call:1 arrow_base:1
+class/special/declare.rs | operator:1
+class/special/define.rs | act_on_call:1 operator:1 | member =
+class/special/deletion.rs | operator:1 | member =
+class/special/eligible.rs | operator:1 | member =
+class/special/implicit.rs | operator:2 | member =
+coroutine.rs | act_on_call:6 act_on_unary:2 alloc_fns:2 coro_find_new:5 coro_type_aware_ignored:2 lookup_operator_name:1 note_dependent_oper:2 operator:4 operator_coawait_with_ord:4 try_overloaded_operator:1 | member () co_await new delete | unqualified co_await | global new delete
+decl.rs | act_on_call:1 operator:4 | member ()
+declspec.rs | operator:1
+designator.rs | operator:2
+expansion.rs | act_on_binary:10 act_on_unary:2 | member + - != == ++ * | unqualified + - != == ++ *
+expr.rs | act_on_call:1 act_on_subscript:2 act_on_unary:1 arrow_base:1 binary_operator:2 member_arrow_base:1 note_dependent_oper:2 operator:1 try_overloaded_operator:5
+forms.rs | act_on_binary:1 binary_operator:1
+lambda/mod.rs | operator:1
+literal_op.rs | act_on_call:2
+meta/gcc_names/requires.rs | binary_operator:2
+meta/iterate.rs | act_on_call:2 | member ()
+meta/member.rs | operator:1
+new_delete.rs | alloc_fns:5 cleanup_delete_lookup:1 declare_global_op:3 find_global_op:1 global_op_redecl_candidates:2 operator:2 | global new new[] delete delete[] | member delete delete[]
+overload/address.rs | act_on_unary:1
+overload/alloc.rs | global_op_lookup:1 operator:1 | global new new[] delete delete[] | member new new[] delete delete[]
+overload/arrow.rs | add_member_opers:1 declares_arrow:1 operator:1 overloaded_arrow:1 overloaded_arrow_in:2 overloaded_arrow_set:1
+overload/diag.rs | operator:1
+overload/oper.rs | act_on_binary:2 act_on_unary:1 add_member_opers:4 lookup_operator_name:2 lookup_operator_name_provenance:2 oper_lookup_names:1 oper_set_inner:2 operator:15 overloaded_operator:1 rewritten_of:2 should_add_reversed_eqeq:1 | member == != <=> < > <= >= | unqualified == <=> < > <= >= ! | namespace !=
+overload/surrogate.rs | act_on_call:1
+qualified_decl.rs | operator:2
+range_for.rs | act_on_binary:2 act_on_call:2 act_on_unary:3 | member () != == ++ * | unqualified != == ++ *
+splice.rs | act_on_unary:1 member_arrow_base:2
+splice_object.rs | act_on_subscript:1 act_on_unary:2 | member & | unqualified &
+struct_bind.rs | act_on_call:2
+templ/actions.rs | note_dependent_oper:1
+templ/builtins/traits.rs | binary_operator:1 | member =
+templ/builtins/traits/cxx26.rs | binary_operator:1 | member < > <= >= <=> | unqualified < > <= >= <=>
+templ/builtins/traits/invocable.rs | act_on_binary:2 act_on_call:5 act_on_unary:2 | member () * | unqualified *
+templ/builtins/traits/special.rs | binary_operator:1 operator:1 | member == = | unqualified ==
+templ/funcs.rs | operator:1
+templ/nttp.rs | act_on_unary:1 | member & | unqualified &
+templ/pack.rs | act_on_binary:1
+templ/subst/exprs.rs | act_on_binary:3 act_on_call:2 act_on_subscript:1 act_on_subscript_args:1 act_on_unary:2 member_arrow_base:1 operator_coawait:1 rebuild_operator_arrow:1
+vla.rs | act_on_binary:1
+written_candidates.rs | operator:3
+written_refs.rs | lookup_operator_name_provenance:1 operator:2 rewritten_of:1
+written_refs_oper.rs | lookup_operator_name:1 lookup_operator_name_provenance:1 oper_lookup_names:8 operator:19 | unqualified == co_await | member == != | namespace !=
+written_refs_tokenless.rs | lookup_operator_name:2 lookup_operator_name_provenance:3 oper_lookup_names:10 oper_set:1 operator:8 rewritten_of:1 | unqualified != == ++ * | member != == ++ *

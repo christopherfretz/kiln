@@ -1,0 +1,8 @@
+# Immediate calls with another value: here, in a default argument, at a use.
+identity
+unit different
+different direct
+different use
+different located
+unknown NotCovered(declared) at(int)
+unknown NotCovered(declared) put(int)
