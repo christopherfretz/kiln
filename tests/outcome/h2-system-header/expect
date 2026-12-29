@@ -1,0 +1,4 @@
+# The same with a header of the host's standard library, whose classes and
+# enumerations have no digest yet.
+rename old app
+unit unknown

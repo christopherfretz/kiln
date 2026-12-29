@@ -11,6 +11,7 @@ use kiln_source::symbol::Symbol;
 
 use super::local::Locals;
 use super::names::Names;
+use super::trace::StreamNode;
 use super::{Uncovered, UnknownReason};
 
 /// Item tags: the first byte of every item (spec/sema.md "Outcome digest",
@@ -39,6 +40,10 @@ pub(super) mod tag {
     pub(in crate::outcome) const OPAQUE_AGAIN: u8 = 20;
     pub(in crate::outcome) const WORD: u8 = 21;
     pub(in crate::outcome) const EVALUATION: u8 = 22;
+    // Items of the unit, never in a row's stream.
+    pub(in crate::outcome) const UNIT_ASM: u8 = 128;
+    pub(in crate::outcome) const UNIT_ALIAS: u8 = 129;
+    pub(in crate::outcome) const UNIT_LIBRARY: u8 = 130;
 }
 
 /// Either the item was written whole, or the row is unknown.
@@ -55,20 +60,63 @@ pub(super) const fn fact(what: &'static str) -> UnknownReason {
 }
 
 /// 128-bit FNV-1a over the stream's bytes.
+#[derive(Clone, Debug)]
+pub(super) struct Stream {
+    hash: u128,
+    /// The bytes themselves and the nodes that wrote them, for the first
+    /// difference of two rows. Off for a digest; no byte depends on it.
+    side: Option<Box<SideIndex>>,
+}
+
+/// What an indexed [`Stream`] keeps.
+#[derive(Clone, Debug, Default)]
+pub(super) struct SideIndex {
+    pub(super) bytes: Vec<u8>,
+    /// The nodes in the order of their first byte.
+    pub(super) nodes: Vec<IndexedNode>,
+}
+
+/// A node whose first byte is at `offset`.
 #[derive(Clone, Copy, Debug)]
-pub(super) struct Stream(u128);
+pub(super) struct IndexedNode {
+    pub(super) offset: usize,
+    /// The items deferred when the node was taken up. Every item written
+    /// for the node sees at least as many, the next one after it fewer.
+    pub(super) depth: usize,
+    pub(super) node: StreamNode,
+}
 
 impl Stream {
     const OFFSET: u128 = 0x6c62_272e_07bb_0142_62b8_2175_6295_c58d;
     const PRIME: u128 = 0x0000_0000_0100_0000_0000_0000_0000_013b;
 
     pub(super) const fn new() -> Self {
-        Self(Self::OFFSET)
+        Self { hash: Self::OFFSET, side: None }
+    }
+
+    /// A stream that keeps its bytes and its nodes.
+    pub(super) fn indexed() -> Self {
+        Self { hash: Self::OFFSET, side: Some(Box::default()) }
+    }
+
+    /// `node` writes the next byte.
+    fn at(&mut self, node: StreamNode, depth: usize) {
+        if let Some(side) = &mut self.side {
+            side.nodes.push(IndexedNode { offset: side.bytes.len(), depth, node });
+        }
+    }
+
+    /// The side index of an [`Stream::indexed`] stream.
+    pub(super) fn into_side(self) -> SideIndex {
+        self.side.map_or_else(SideIndex::default, |s| *s)
     }
 
     pub(super) fn bytes(&mut self, bytes: &[u8]) {
         for &b in bytes {
-            self.0 = (self.0 ^ u128::from(b)).wrapping_mul(Self::PRIME);
+            self.hash = (self.hash ^ u128::from(b)).wrapping_mul(Self::PRIME);
+        }
+        if let Some(side) = &mut self.side {
+            side.bytes.extend_from_slice(bytes);
         }
     }
 
@@ -95,8 +143,8 @@ impl Stream {
         self.bytes(bytes);
     }
 
-    pub(super) const fn finish(self) -> u128 {
-        self.0
+    pub(super) const fn finish(&self) -> u128 {
+        self.hash
     }
 }
 
@@ -119,6 +167,20 @@ pub(super) enum Work {
     OptLocal(Option<DeclId>),
     /// A reference to a declaration.
     Ref(DeclId),
+}
+
+impl Work {
+    /// The node the item writes.
+    fn node(self) -> Option<StreamNode> {
+        match self {
+            Self::Expr(e) => Some(StreamNode::Expr(e)),
+            Self::OptExpr(e) => e.map(StreamNode::Expr),
+            Self::Stmt(s) => Some(StreamNode::Stmt(s)),
+            Self::OptStmt(s) => s.map(StreamNode::Stmt),
+            Self::Local(d) | Self::Ref(d) => Some(StreamNode::Decl(d)),
+            Self::OptLocal(d) => d.map(StreamNode::Decl),
+        }
+    }
 }
 
 /// The walk over one row's definition.
@@ -148,6 +210,13 @@ impl<'a, 'n> Walker<'a, 'n> {
         }
     }
 
+    /// The walker over the same row that keeps the side index.
+    pub(super) fn indexed(mut self) -> Self {
+        self.out = Stream::indexed();
+        self.out.at(StreamNode::Decl(self.owner), 0);
+        self
+    }
+
     /// Defers `items`, the first to be written first, before everything
     /// deferred earlier.
     pub(super) fn defer(&mut self, items: &[Work]) {
@@ -164,6 +233,9 @@ impl<'a, 'n> Walker<'a, 'n> {
     /// Writes everything deferred.
     pub(super) fn run(&mut self) -> Written {
         while let Some(w) = self.stack.pop() {
+            if let Some(node) = w.node() {
+                self.out.at(node, self.stack.len());
+            }
             match w {
                 Work::Expr(e) | Work::OptExpr(Some(e)) => self.expr(e)?,
                 Work::Stmt(s) | Work::OptStmt(Some(s)) => self.stmt(s)?,

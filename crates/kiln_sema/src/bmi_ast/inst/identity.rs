@@ -87,7 +87,7 @@ pub struct NamespaceRename<'a> {
 /// the key needs rather than the declaration asked about: a member of a
 /// local class is `Local`, a function taking a class of an unnamed
 /// namespace by value is `UnnamedNamespace`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, kiln_snap::Snap)]
 pub enum UnkeyableReason {
     /// A block-scope entity or a function parameter, or a member of a
     /// local class ([basic.scope.block]).
