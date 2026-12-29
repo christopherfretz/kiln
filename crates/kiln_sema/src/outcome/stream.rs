@@ -220,10 +220,9 @@ impl Work {
             Self::OptStmt(s) => s.map(StreamNode::Stmt),
             Self::Local(d) | Self::Ref(d) => Some(StreamNode::Decl(d)),
             Self::OptLocal(d) => d.map(StreamNode::Decl),
-            // The end of a tree writes for the use around it.
-            Self::EndUse(_) | Self::EndShared => None,
-            // They write nothing.
-            Self::Discarded | Self::Emitted => None,
+            // The end of a tree writes for the use around it; the others
+            // write nothing.
+            Self::EndUse(_) | Self::EndShared | Self::Discarded | Self::Emitted => None,
         }
     }
 }

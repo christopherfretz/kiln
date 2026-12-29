@@ -15,6 +15,7 @@ use kiln_ast::{Ast, ConstValueId, DeclId, ExprId};
 use kiln_source::fx::{FxHashMap, FxHashSet};
 use kiln_source::{Loc, SourceManager};
 
+use super::expr::meaning_flags;
 use super::stream::{Stream, Walker, Written, tag};
 use super::{Digest, OutcomeConfig, UnknownReason};
 
@@ -305,7 +306,7 @@ impl Walker<'_, '_> {
     /// The expression `n` whose value is the string of literal `lit`: the
     /// header without the array type in the core.
     fn masked_string(&mut self, n: &ExprNode, site: Site, lit: ExprId) -> Written {
-        self.out.bytes(&[tag::EXPR, n.kind() as u8, self.meaning_flags(n), n.aux()]);
+        self.out.bytes(&[tag::EXPR, n.kind() as u8, meaning_flags(n), n.aux()]);
         let s = self.ast.exprs.string_lit(lit);
         self.masked(site, |w| w.string_object(s, lit))
     }
