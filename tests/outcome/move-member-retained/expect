@@ -1,6 +1,5 @@
 move old -> app: C, f
 stay C
-# The declaration sequences differ.
-unit unknown
+# A member named in both lists stays in old, including its partial specialization.
+unit equal
 equal old::f
-forward-only

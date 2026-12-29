@@ -137,7 +137,11 @@ impl Map {
                 Self::Move {
                     from: to.clone(),
                     to: from.clone(),
-                    names: names.clone(),
+                    // A listed member that stayed is absent from the source
+                    // of the inverse move.
+                    names: names.as_ref().map(|list| {
+                        list.iter().filter(|name| !stay.contains(name)).cloned().collect()
+                    }),
                     stay: Vec::new(),
                     there: before.target.clone(),
                 }
