@@ -155,19 +155,18 @@ impl Walker<'_, '_> {
     fn unary_trait(&mut self, e: ExprId, n: &ExprNode) -> Written {
         let x = &self.ast.exprs;
         let fixed = x.fixed_alignof(e);
-        let operand = match x.trait_type_arg(e) {
-            Some(t) => t,
-            None => {
-                // An `alignas` of the variable or field the operand names
-                // counts, and its type does not have it.
-                let kind = x.trait_kind(e);
-                if fixed.is_none()
-                    && (kind == TraitKind::AlignOf || kind == TraitKind::PreferredAlignOf)
-                {
-                    return Err(fact("alignment of an expression"));
-                }
-                x.get(ExprId::new(n.a())).ty()
+        let operand = if let Some(t) = x.trait_type_arg(e) {
+            t
+        } else {
+            // An `alignas` of the variable or field the operand names
+            // counts, and its type does not have it.
+            let kind = x.trait_kind(e);
+            if fixed.is_none()
+                && (kind == TraitKind::AlignOf || kind == TraitKind::PreferredAlignOf)
+            {
+                return Err(fact("alignment of an expression"));
             }
+            x.get(ExprId::new(n.a())).ty()
         };
         self.result(n, fixed.unwrap_or(0))?;
         self.ty(operand)
