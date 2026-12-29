@@ -429,6 +429,27 @@ fn edited(path: &Path) -> Result<Arc<[u8]>, String> {
     Ok(b.into())
 }
 
+/// One parse of `u`, then its outcome digest: the counts and the errors.
+fn parse_and_digest(
+    u: &Unit,
+    words: &[String],
+    opts: FrontEndOptions,
+) -> Result<(Counts, u32), String> {
+    let report = run_front_end(&u.argv0, words, opts, |fe| {
+        let start = Instant::now();
+        let o = unit_outcome(fe, OutcomeMap::Identity);
+        let ns = start.elapsed().as_nanos();
+        let mut c = counts(fe);
+        c.outcome = Some(OutcomeCounts { ns, ..OutcomeCounts::of(&o) });
+        c
+    })
+    .map_err(|e| e.to_string())?;
+    let c = report.value.ok_or_else(|| {
+        format!("{}: no parse: {:?}", u.name, report.first_error.map(|e| e.message))
+    })?;
+    Ok((c, report.errors))
+}
+
 /// `one`: parse the unit once with `row`'s options (twice for
 /// [`Row::AllTwoParse`]) and print what it recorded.
 fn one(args: &[String]) -> Result<(), String> {
@@ -483,21 +504,7 @@ fn one(args: &[String]) -> Result<(), String> {
             out.insert("fired", fired.load(Ordering::Relaxed).to_string());
             (r.0, r.1)
         }
-        Row::Outcome => {
-            let report = run_front_end(&u.argv0, &words, opts, |fe| {
-                let start = Instant::now();
-                let o = unit_outcome(fe, OutcomeMap::Identity);
-                let ns = start.elapsed().as_nanos();
-                let mut c = counts(fe);
-                c.outcome = Some(OutcomeCounts { ns, ..OutcomeCounts::of(&o) });
-                c
-            })
-            .map_err(|e| e.to_string())?;
-            let c = report.value.ok_or_else(|| {
-                format!("{}: no parse: {:?}", u.name, report.first_error.map(|e| e.message))
-            })?;
-            (c, report.errors)
-        }
+        Row::Outcome => parse_and_digest(u, &words, opts)?,
         _ => {
             let r = parse(u, &words, opts, false)?;
             (r.0, r.1)

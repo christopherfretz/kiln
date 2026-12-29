@@ -55,24 +55,29 @@ pub struct Difference {
 
 impl std::fmt::Display for Difference {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let (Some(b), Some(a)) = (&self.before, &self.after) else {
+        let (Some(before), Some(after)) = (&self.before, &self.after) else {
             let side = if self.before.is_some() { "before" } else { "after" };
-            return write!(f, "{} only {side} the edit", self.name);
+            let item = self.before.as_ref().or(self.after.as_ref());
+            let why = if item.is_some_and(|i| i.discardable) { ", held for its use" } else { "" };
+            return write!(f, "{} only {side} the edit{why}", self.name);
         };
         write!(f, "{}: ", self.name)?;
         // The lines of an item stay lines in what is compared.
-        let (mut left, mut right) = (b.compared.lines(), a.compared.lines());
+        let (mut left, mut right) = (before.compared.lines(), after.compared.lines());
         let same = std::iter::from_fn(|| match (left.next(), right.next()) {
-            (Some(x), Some(y)) if x == y => Some(()),
+            (Some(l), Some(r)) if l == r => Some(()),
             _ => None,
         });
         let at = same.count();
         let line = |i: &Item| i.text.lines().nth(at).unwrap_or("(end)").trim().to_owned();
-        let (x, y) = (line(b), line(a));
-        if x == y {
-            write!(f, "what `{x}` refers to differs")
+        let (was, is) = (line(before), line(after));
+        if was == is {
+            write!(f, "what `{was}` refers to differs")?;
+            let differ: Vec<&str> =
+                before.symbols.symmetric_difference(&after.symbols).map(String::as_str).collect();
+            if differ.is_empty() { Ok(()) } else { write!(f, ": {}", differ.join(" ")) }
         } else {
-            write!(f, "`{x}` became `{y}`")
+            write!(f, "`{was}` became `{is}`")
         }
     }
 }
@@ -151,11 +156,11 @@ pub fn only_attributes(before: &str, after: &str, names: &Names) -> Option<BTree
     let modules = (Module::new(&raw.0, names), Module::new(&raw.1, names));
     // Every place of every item: its compared name, the line in the item.
     let places = |raw: &[Raw], m: &Module<'_>, of: &[(String, usize, BTreeSet<String>)]| {
-        let named: HashMap<&str, String> =
+        let compared: HashMap<&str, String> =
             raw.iter().map(|r| (r.name.as_str(), m.name_of(r))).collect();
         let mut out: BTreeMap<(String, usize), BTreeSet<String>> = BTreeMap::new();
         for (item, line, set) in of {
-            let name = named.get(item.as_str()).cloned().unwrap_or_default();
+            let name = compared.get(item.as_str()).cloned().unwrap_or_default();
             out.entry((name, *line)).or_default().extend(set.iter().cloned());
         }
         out
@@ -543,9 +548,9 @@ impl<'a> Module<'a> {
                     let Some(&def) = self.by_name.get(full.as_str()) else {
                         // A local value, or a symbol of the back end's.
                         if s == '%' {
-                            out.push_str(&full)
+                            out.push_str(&full);
                         } else {
-                            out.push_str(&self.plain(&full))
+                            out.push_str(&self.plain(&full));
                         }
                         continue;
                     };

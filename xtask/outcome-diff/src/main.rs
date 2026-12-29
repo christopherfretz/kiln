@@ -254,15 +254,15 @@ fn pair(
     generator: Generator,
     edit: &Edit,
     label: &str,
-    b: &Side,
+    before: &Side,
     before_ir: &str,
 ) -> Result<(), String> {
     unit.write(&edit.text)?;
     let skipped = |why: &str| report(&[&["pair", label, why, "", "-", "0", "0"]]);
-    let Some(a) = unit.parse(false, |fe| side(fe, OutcomeMap::Identity))? else {
+    let Some(after) = unit.parse(false, |fe| side(fe, OutcomeMap::Identity))? else {
         return skipped("errors");
     };
-    let c = compare(&b.outcome, &a.outcome);
+    let c = compare(&before.outcome, &after.outcome);
     let Some(after_ir) = unit.ir() else { return skipped("no-ir") };
     let (names, before_ir) = match &edit.map {
         Map::Identity => (Names::Same, before_ir.to_owned()),
@@ -272,9 +272,10 @@ fn pair(
         }
         Map::Move { .. } => (Names::Without(vec![WRAPPER.to_owned()]), before_ir.to_owned()),
     };
-    let (x, y) = (ir::items(&before_ir, &names), ir::items(&after_ir, &names));
+    let (items, new_items) = (ir::items(&before_ir, &names), ir::items(&after_ir, &names));
     let whole = matches!(generator, Generator::Shift | Generator::Rename);
-    let found = if whole && before_ir == after_ir { None } else { ir::difference(&x, &y) };
+    let found =
+        if whole && before_ir == after_ir { None } else { ir::difference(&items, &new_items) };
     // For these two the whole text: also the order of the items.
     let differs = found.is_some() || whole && before_ir != after_ir;
     let mut violations = Vec::new();
@@ -286,7 +287,7 @@ fn pair(
         );
         violations.push([assertion.to_owned(), row, detail]);
     }
-    let f = functions(&c, b, &a, &edit.map, (&x, &y));
+    let f = functions(&c, before, &after, &edit.map, (&items, &new_items));
     violations.extend(f.wrong.into_iter().map(|(row, detail)| ["2".to_owned(), row, detail]));
     let (verdict, reasons) = verdict(&c);
     let ir = if differs { "differs" } else { "same" };
@@ -302,7 +303,7 @@ fn pair(
     }
     if whole && !matches!(c.unit, UnitVerdict::Equal | UnitVerdict::EqualInCore) {
         let mut line = vec!["unequal".to_owned(), label.to_owned()];
-        line.extend(unequal(&c, b, &a));
+        line.extend(unequal(&c, before, &after));
         report(&[&line.iter().map(String::as_str).collect::<Vec<_>>()])?;
     }
     Ok(())
@@ -346,7 +347,7 @@ const fn is_equal(p: &RowPair) -> bool {
 }
 
 /// The first live rows that are not equal.
-fn unequal(c: &Comparison, b: &Side, a: &Side) -> Vec<String> {
+fn unequal(c: &Comparison, before: &Side, after: &Side) -> Vec<String> {
     let mut rows: Vec<String> = c
         .rows
         .iter()
@@ -354,8 +355,8 @@ fn unequal(c: &Comparison, b: &Side, a: &Side) -> Vec<String> {
         .map(|p| {
             let e = p
                 .before
-                .and_then(|d| b.outcome.entity(d))
-                .or_else(|| p.after.and_then(|d| a.outcome.entity(d)));
+                .and_then(|d| before.outcome.entity(d))
+                .or_else(|| p.after.and_then(|d| after.outcome.entity(d)));
             let name = e.map_or("?", |e| e.name.as_str());
             let verdict = match p.verdict {
                 RowVerdict::Unknown(r) => format!("unknown {r}"),
@@ -386,10 +387,10 @@ struct Functions {
 /// not equal may be one of its references wherever it is.
 fn functions(
     c: &Comparison,
-    b: &Side,
-    a: &Side,
+    before: &Side,
+    after: &Side,
     map: &Map,
-    (x, y): (&[Item], &[Item]),
+    (items, new_items): (&[Item], &[Item]),
 ) -> Functions {
     // The IR of the first side has the new names already.
     let new_name = |s: &str| match map {
@@ -401,26 +402,26 @@ fn functions(
     let mut anywhere = false;
     let mut unequal: BTreeSet<String> = BTreeSet::new();
     for p in c.rows.iter().filter(|p| p.live && !is_equal(p)) {
-        let before = p.before.and_then(|d| b.facts.get(&d));
-        for f in before.into_iter().chain(p.after.and_then(|d| a.facts.get(&d))) {
+        let old = p.before.and_then(|d| before.facts.get(&d));
+        for f in old.into_iter().chain(p.after.and_then(|d| after.facts.get(&d))) {
             anywhere |= f.anywhere;
             unequal.extend(f.symbols.iter().map(|s| new_name(s)));
         }
         unequal.extend(
-            p.after.and_then(|d| a.facts.get(&d)).into_iter().flat_map(|f| f.symbols.clone()),
+            p.after.and_then(|d| after.facts.get(&d)).into_iter().flat_map(|f| f.symbols.clone()),
         );
     }
-    let by_symbol: HashMap<&str, &Item> = x.iter().map(|i| (i.name.as_str(), i)).collect();
-    let mut after: BTreeMap<&str, Vec<&Item>> = BTreeMap::new();
-    for i in y {
-        after.entry(&i.compared_name).or_default().push(i);
+    let by_symbol: HashMap<&str, &Item> = items.iter().map(|i| (i.name.as_str(), i)).collect();
+    let mut by_name: BTreeMap<&str, Vec<&Item>> = BTreeMap::new();
+    for i in new_items {
+        by_name.entry(&i.compared_name).or_default().push(i);
     }
     let mut out = Functions::default();
     for p in c.rows.iter().filter(|p| p.live && is_equal(p) && p.kind == RowKind::Function) {
-        let Some(f) = p.before.and_then(|d| b.facts.get(&d)) else { continue };
+        let Some(f) = p.before.and_then(|d| before.facts.get(&d)) else { continue };
         for s in &f.symbols {
             let Some(&item) = by_symbol.get(format!("@{}", new_name(s)).as_str()) else { continue };
-            let same = after.get(item.compared_name.as_str()).unwrap_or(&NONE);
+            let same = by_name.get(item.compared_name.as_str()).unwrap_or(&NONE);
             if same.iter().any(|a| a.compared == item.compared) {
                 out.checked += 1;
             } else if anywhere
