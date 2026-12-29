@@ -24,6 +24,7 @@ use crate::UnkeyableReason;
 /// The indices given to the declarations of one row.
 #[derive(Debug, Default)]
 pub(super) struct Locals {
+    numbered: FxHashSet<DeclId>,
     defined: FxHashSet<DeclId>,
     index: FxHashMap<DeclId, u32>,
     labels: FxHashMap<DeclId, u32>,
@@ -547,6 +548,25 @@ pub(super) fn closure(w: &mut Walker<'_, '_>, e: ExprId) -> Written {
 }
 
 impl Walker<'_, '_> {
+    /// Include an entire lexical scope, even operands whose result alone
+    /// enters the stream. Looking only at key requests would miss cache
+    /// hits and would charge a caller for types defined by another row.
+    fn number_scope(&mut self, owner: DeclId) {
+        let mut cache = self.names.ordinals.owners.borrow_mut();
+        let index = cache.entry(owner).or_insert_with(|| type_declarations(self.ast, owner));
+        self.locals.numbered.extend(index.keys().copied());
+    }
+
+    /// Only commit a digest after all deferred bodies have been written.
+    pub(super) fn check_definitions(&mut self) -> Written {
+        self.number_scope(self.owner);
+        if self.locals.numbered.is_subset(&self.locals.defined) {
+            Ok(())
+        } else {
+            Err(fact("unwritten block-scope definition"))
+        }
+    }
+
     fn first_definition(&mut self, d: DeclId, tag: u8, key: u128) -> bool {
         let fresh = self.locals.defined.insert(self.ast.first(d));
         self.out.byte(if fresh { tag } else { SEEN });
@@ -590,6 +610,9 @@ impl Walker<'_, '_> {
     fn local_field(&mut self, d: DeclId) -> Written {
         let data = self.ast.decls.field(d).ok_or(UnknownReason::ErrorNode)?;
         let FieldData { bit_width, init, flags } = *data;
+        if init.is_some() {
+            self.number_scope(d);
+        }
         self.out.byte(MEMBER);
         self.local_name(d);
         self.opt_ty(self.ast.decls.get(d).ty())?;
@@ -610,6 +633,7 @@ impl Walker<'_, '_> {
         if !self.first_definition(d, tag::FUNCTION, key) {
             return Ok(());
         }
+        self.number_scope(d);
         self.out.byte(ast.decls.get(def).kind() as u8);
         // An implicit declaration with no definition can still have a
         // deferred exception specification. Its signature is in the key.

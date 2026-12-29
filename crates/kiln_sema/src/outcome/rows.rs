@@ -56,7 +56,7 @@ pub(super) fn unit(
         let state = if kind == RowKind::Function {
             functions.insert(d);
             let mut w = Walker::new(ast, &mut names, d);
-            match w.function(d, &visibility) {
+            match w.function(d, &visibility).and_then(|()| w.check_definitions()) {
                 Ok(()) => {
                     refs.append(&mut w.refs);
                     RowState::Digest(core_only(w.out))

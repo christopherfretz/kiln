@@ -16544,7 +16544,14 @@ and the declarations of declaration statements. So a closure has an
 ordinal when its lambda-expression is an expression or an operand of one
 in the body or initializer, and a class or enumeration when a declaration
 statement declares it, by itself or in the decl-specifiers of another
-declaration. The operand of `sizeof` counts. The requirements of a
+declaration. Numbering enters expression operands of `sizeof`,
+`__datasizeof` and `typeid`, even when the stream writes only their type.
+At the end of the row, every numbered type in its body and in the
+member bodies and field initializers it writes must have a definition
+in that stream. Otherwise the row is
+`NotCovered(unwritten block-scope definition)`. A reference to a type
+from another row leaves this check to the defining row.
+The requirements of a
 requires-expression do not: only its answer is written, so a closure
 there needs no ordinal. The walk does not enter types,
 and it does not list the declarations an expression, a condition or a
@@ -16566,7 +16573,7 @@ Measured examples (`f` compared with itself):
 | a class with a member function in the body of a `template for`, and a call of it | `RefersToUnkeyable(Local)` |
 | a local class with the member `friend struct D;` | `Unkeyable(Local)` |
 | a local class with an anonymous union member | `Unkeyable(UnnamedClass)` |
-| `return sizeof([] { return 1; });` | equal |
+| `return sizeof([] { return 1; });` | `NotCovered(unwritten block-scope definition)` |
 | `return requires { [] { return 1; }(); };` | equal |
 | a lambda-expression or an enumeration in the body of a `template for` | equal |
 

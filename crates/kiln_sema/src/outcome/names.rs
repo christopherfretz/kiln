@@ -20,7 +20,7 @@ type Key = Result<u128, UnkeyableReason>;
 pub(super) struct Names<'a> {
     ast: &'a Ast,
     map: OutcomeMap<'a>,
-    ordinals: Ordinals,
+    pub(super) ordinals: Ordinals,
     decls: FxHashMap<DeclId, Key>,
     types: FxHashMap<QualType, Key>,
     written: WrittenTypes<'a>,

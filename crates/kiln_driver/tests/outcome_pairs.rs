@@ -1120,8 +1120,8 @@ fn a_pattern_has_no_row() {
     let s = side(&p, &[], &Map::Identity);
     let mut found: Vec<&str> = s.names.values().map(String::as_str).collect();
     found.sort_unstable();
-    // The class of a generic closure is complete.
-    assert_eq!(found, ["O", "a()", "a()::(lambda at a.cpp:16:29)"]);
+    // The complete generic closure belongs to the enclosing function.
+    assert_eq!(found, ["O", "a()"]);
 }
 
 /// The class facts of a local class: its tag, its definition bits, the
@@ -1291,8 +1291,8 @@ fn a_splice_of_a_capture_writes_its_position() {
 }
 
 /// What the walk that numbers block-scope types does not meet has no key
-/// (spec/sema.md, "Which entities get an ordinal"), and what it meets has
-/// one.
+/// (spec/sema.md, "Which entities get an ordinal"). A key alone does not
+/// replace the definition.
 #[test]
 fn a_block_scope_entity_without_an_ordinal_is_unknown() {
     const LOCAL: &str = "unknown RefersToUnkeyable(Local)";
@@ -1319,7 +1319,10 @@ fn a_block_scope_entity_without_an_ordinal_is_unknown() {
             "unknown Unkeyable(UnnamedClass)",
         ),
         ("bool f() { return requires { [] { return 1; }(); }; }", "equal"),
-        ("unsigned long f() { return sizeof([] { return 1; }); }", "equal"),
+        (
+            "unsigned long f() { return sizeof([] { return 1; }); }",
+            "unknown NotCovered(unwritten block-scope definition)",
+        ),
         (
             "int f() { int s = 0; template for (constexpr int v : {1, 2}) { \
              enum E { e = 1 }; s = s + e + [] { return 1; }(); } return s; }",
@@ -1330,4 +1333,58 @@ fn a_block_scope_entity_without_an_ordinal_is_unknown() {
         let v = row_verdicts("f", &["-std=c++26"], &[(text, text)]);
         assert_eq!(verdict_text(v[0]), wanted, "{text}");
     }
+}
+
+/// A type key alone says nothing about the definition in a skipped operand.
+#[test]
+fn an_unwritten_local_definition_prevents_equality() {
+    let cases = [
+        (
+            "int f() { int a = 1, b = 2; return sizeof([a] { return a; }) + b; }",
+            "int f() { int a = 1, b = 2; return sizeof([a,b] { return a+b; }) + b; }",
+        ),
+        (
+            "int f() { return sizeof([] { struct L { int a; }; return L{}; }()); }",
+            "int f() { return sizeof([] { struct L { int a; int b; }; return L{}; }()); }",
+        ),
+        (
+            "int f() { return sizeof([x=1] { return x; }); }",
+            "int f() { return sizeof([x=1L] { return x; }); }",
+        ),
+        (
+            "int f(int a) { return sizeof([a] { return a; }); }",
+            "int f(int a) { return sizeof([&a] { return a; }); }",
+        ),
+        (
+            "int f() { int a=1,b=2; return __datasizeof([a] { return a; }) + b; }",
+            "int f() { int a=1,b=2; return __datasizeof([a,b] { return a+b; }) + b; }",
+        ),
+        (
+            "int f() { return sizeof([] { enum E : char { x }; return x; }()); }",
+            "int f() { return sizeof([] { enum E : long { x }; return x; }()); }",
+        ),
+        (
+            "struct P { int p; }; struct Q { int p; }; namespace std { class type_info; }
+             const void *f() { return &typeid([] { struct L : P {}; return L{}; }()); }",
+            "struct P { int p; }; struct Q { int p; }; namespace std { class type_info; }
+             const void *f() { return &typeid([] { struct L : Q {}; return L{}; }()); }",
+        ),
+        (
+            "int f() { return [] { return sizeof([x=1] { return x; }); }(); }",
+            "int f() { return [] { return sizeof([x=1L] { return x; }); }(); }",
+        ),
+        (
+            "int f() { return sizeof(({ struct L { int i; }; L{}; })); }",
+            "int f() { return sizeof(({ struct L { long i; }; L{}; })); }",
+        ),
+        (
+            "int f() { return sizeof(({ enum E : char { x }; x; })); }",
+            "int f() { return sizeof(({ enum E : long { x }; x; })); }",
+        ),
+    ];
+    let missing = RowVerdict::Unknown(UnknownReason::NotCovered(
+        kiln_sema::outcome::Uncovered::Fact("unwritten block-scope definition"),
+    ));
+    all_are(&cases, missing);
+    all_are(&cases.map(|(a, b)| (b, a)), missing);
 }
