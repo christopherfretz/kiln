@@ -16967,17 +16967,26 @@ touched (spec/landed/codegen/WP-6909.md), each is
    with `DuplicateKey` (`shared`); or
 4. of a kind in `Exempt`, which is closed: a builtin function, a library
    function that the compiler knows by its name, a class that the compiler
-   declares for the target, the object of a class-type template argument
-   (its symbol is named by its value, which the rows that use it hold).
+   declares for the target, or the object of a class-type template argument
+   (its symbol is named by its value, which the rows that use it hold); or
+5. needed by an entity whose row is unknown (`masked`, counted by the reason
+   of that row).
+
+An unknown row refers only to what was written before its walk stopped, and
+its unit is never equal, so what is missing there hides no difference. The
+rule asks for the name of the entity whose code needed the touched one
+first. When that one is in no live row itself, the one that needed it is
+asked, and so on, up to the first with a live row. An entity that nothing is
+known to need is not masked, also in a unit with unknown rows. *Limit:* only
+the first need is recorded. When an unknown row's code needs an entity
+first, and a known row's code later, the second is not seen in that unit.
 
 Every other one is a `Fault`: what code generation did with the entity, its
 declaration kind and name, what is missing (`Gap`) and the entity whose code
 needed it first. The gaps are: no live row refers to its row, or to its
 declaration; the row that it is written in is not live; it is a template's
-pattern; the row of what needs it is unknown. The last one is told apart
-because an unknown row refers only to what was written before its walk
-stopped, and its unit is never equal: such a fault hides no difference. An
-outcome that is unknown as a whole has no rows, and nothing is checked.
+pattern. An outcome that is unknown as a whole has no rows, and nothing is
+checked.
 
 ## 10. To be implemented (M3+)
 - **Classes:** special members and construction (WP-067), virtual

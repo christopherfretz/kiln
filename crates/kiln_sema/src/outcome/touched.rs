@@ -91,11 +91,6 @@ pub enum Gap {
     HolderNotReached,
     /// It is a template's pattern, or inside one, and has no row.
     Pattern,
-    /// No live row refers to it, and the live row of the entity whose code
-    /// needs it, or whose code needs that one and so on, is unknown. Such a
-    /// row refers only to what was written before its walk stopped, and its
-    /// unit is never equal.
-    UserUnknown(UnknownReason),
 }
 
 impl fmt::Display for Gap {
@@ -105,12 +100,12 @@ impl fmt::Display for Gap {
             Self::NotDeclared => f.write_str("no live row refers to the declaration"),
             Self::HolderNotReached => f.write_str("the row it is written in is not live"),
             Self::Pattern => f.write_str("it is a pattern, which has no row"),
-            Self::UserUnknown(why) => write!(f, "the row of what needs it is unknown, {why}"),
         }
     }
 }
 
-/// A touched entity in no live row.
+/// A touched entity in no live row, and no unknown row is known to be the
+/// reason.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Fault {
     /// What code generation did with it.
@@ -139,7 +134,13 @@ pub struct TouchedReport {
     pub unknown_rows: usize,
     /// Those that need no row.
     pub exempt: BTreeMap<Exempt, usize>,
-    /// The others, those with an unknown row behind them last.
+    /// Those in no live row that an entity with an unknown row needs, by
+    /// the reason of that row: the entity whose code needed the touched one
+    /// first, or the one whose code needed that one, and so on up to the
+    /// first with a live row. An unknown row refers only to what was
+    /// written before its walk stopped, and its unit is never equal.
+    pub masked: BTreeMap<String, usize>,
+    /// The others.
     pub faults: Vec<Fault>,
 }
 
@@ -212,7 +213,10 @@ pub fn check_touched(
                 None => user = users.get(&u).copied(),
             }
         };
-        let gap = unknown.map_or(gap, Gap::UserUnknown);
+        if let Some(why) = unknown {
+            *report.masked.entry(why.to_string()).or_default() += 1;
+            continue;
+        }
         report.faults.push(Fault {
             what,
             kind: format!("{:?}", ast.decls.get(d).kind()),
@@ -221,7 +225,6 @@ pub fn check_touched(
             reader: reader.map(|r| name(&printed, r)),
         });
     }
-    report.faults.sort_by_key(|f| matches!(f.gap, Gap::UserUnknown(_)));
     report
 }
 

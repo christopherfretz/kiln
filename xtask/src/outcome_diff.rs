@@ -50,6 +50,8 @@ const DEFAULT_INPUT: &str = "tests/conformance";
 const KNOWN: &str = "xtask/outcome-diff-known.txt";
 const MISSES: &str = "xtask/outcome-diff-misses.txt";
 const TOUCHED: &str = "xtask/outcome-diff-touched.txt";
+/// What is wrong with an exception specification in that list.
+const DEFERRED: &str = "read while it is deferred";
 /// In place of a row in the known list: the worker does not end well on the
 /// file, which leaves out the pairs after the one that stopped it.
 const WORKER: &str = "(worker)";
@@ -516,24 +518,25 @@ fn judge(
         for (what, n) in &f.counts {
             *t.counts.entry(what.clone()).or_default() += n;
         }
-        for Fault { entity, gap, reader } in &f.faults {
-            let key = key(entity);
-            let listed = touched.contains_key(&key);
+        let deferred = f.deferred.iter().map(|function| Fault {
+            entity: format!("exception specification of {function}"),
+            gap: DEFERRED.to_owned(),
+            reader: String::new(),
+        });
+        t.deferred += f.deferred.len();
+        for Fault { entity, gap, reader } in f.faults.iter().cloned().chain(deferred) {
             // Two entities of a file can have one name.
-            if !unreached.insert(key) {
+            if !unreached.insert(key(&entity)) {
                 continue;
             }
             *t.faults.entry(gap.clone()).or_default() += 1;
-            t.known_faults += usize::from(listed);
-            if !listed {
-                let reader =
-                    if reader.is_empty() { String::new() } else { format!(", for {reader}") };
-                bad.push(format!("touched: {file} {generator} {entity} # {gap}{reader}"));
+            if let Some(cause) = touched.get(&key(&entity)) {
+                t.known_faults += 1;
+                notes.push(format!("known {file} {generator} {entity} # {cause}"));
+                continue;
             }
-        }
-        for function in &f.deferred {
-            t.deferred += 1;
-            notes.push(format!("deferred exception specification: {file} {function}"));
+            let reader = if reader.is_empty() { reader } else { format!(", for {reader}") };
+            bad.push(format!("touched: {file} {generator} {entity} # {gap}{reader}"));
         }
         if let Some(why) = &f.ended {
             t.ended += 1;
@@ -653,12 +656,12 @@ fn write_touched(text: &mut String, t: &Totals) {
         let _ = writeln!(text, "touched: {n} {what}");
     }
     for (gap, n) in &t.faults {
-        let _ = writeln!(text, "touched: {n} in no live row: {gap}");
+        let _ = writeln!(text, "touched: {n} faults: {gap}");
     }
     let _ = writeln!(
         text,
-        "touched: {} in no live row, {} of them known; {} exception specifications read while \
-         deferred; {} files whose worker did not end well",
+        "touched: {} faults, {} of them known; {} exception specifications read while deferred; \
+         {} files whose worker did not end well",
         t.faults.values().sum::<usize>(),
         t.known_faults,
         t.deferred,
@@ -832,7 +835,7 @@ fault\tvtable\tCXXRecord B\tno live row refers to its class row\t
         let r = judged_touched(TOUCHED_SAID, &format!("{one}{two}"));
         assert!(!r.failed, "{}", r.text);
         assert!(r.text.contains("touched: 7 in a live row"), "{}", r.text);
-        assert!(r.text.contains("touched: 2 in no live row, 2 of them known"), "{}", r.text);
+        assert!(r.text.contains("touched: 2 faults, 2 of them known"), "{}", r.text);
         let r = judged_touched(TOUCHED_SAID, two);
         let says = "touched: a.cpp touched layout CXXRecord A # no live row refers to its class \
                     row, for f()\n";
@@ -850,11 +853,23 @@ fault\tvtable\tCXXRecord B\tno live row refers to its class row\t
     }
 
     #[test]
-    fn a_deferred_exception_specification_is_printed() {
-        let r = judged_touched("deferred\tS::~S()\n", "");
+    fn a_deferred_exception_specification_outside_the_list_fails() {
+        let one = "a.cpp touched exception specification of S::~S() # a cause\n";
+        let r = judged_touched("deferred\tS::~S()\n", one);
         assert!(!r.failed, "{}", r.text);
-        let says = "deferred exception specification: a.cpp S::~S()";
-        assert!(r.text.contains(says), "{}", r.text);
+        assert!(r.text.contains("1 exception specifications read while deferred"), "{}", r.text);
+        let r = judged_touched("deferred\tS::~S()\ndeferred\tf()\n", one);
+        let says = "touched: a.cpp touched exception specification of f() # read while it is";
+        assert!(r.failed && r.text.contains(says), "{}", r.text);
+        assert!(judged_touched("", one).failed);
+    }
+
+    /// What an unknown row needs is a count.
+    #[test]
+    fn an_entity_that_an_unknown_row_needs_does_not_fail() {
+        let count = "in no live row, needed by an unknown one, ErrorNode";
+        let r = judged_touched(&format!("count\t{count}\t2\n"), "");
+        assert!(!r.failed && r.text.contains(&format!("touched: 2 {count}")), "{}", r.text);
     }
 
     #[test]

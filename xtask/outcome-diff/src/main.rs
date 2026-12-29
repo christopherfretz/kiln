@@ -291,7 +291,7 @@ fn touched(source: &Path, args: &[String]) -> Result<(), String> {
     for (kind, n) in &set.own {
         count(format!("symbol of no entity, {kind}"), *n);
     }
-    let TouchedReport { live, held, shared, unknown_rows, exempt, faults } = &set.report;
+    let TouchedReport { live, held, shared, unknown_rows, exempt, masked, faults } = &set.report;
     if let Some(why) = set.unknown {
         count(format!("unit without rows, {why}"), 1);
     } else {
@@ -302,6 +302,9 @@ fn touched(source: &Path, args: &[String]) -> Result<(), String> {
     }
     for (kind, n) in exempt {
         count(format!("exempt, {kind}"), *n);
+    }
+    for (why, n) in masked {
+        count(format!("in no live row, needed by an unknown one, {why}"), *n);
     }
     for f in faults {
         lines.push(vec![

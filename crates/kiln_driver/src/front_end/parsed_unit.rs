@@ -15,7 +15,7 @@ use kiln_source::{FileId, SourceManager};
 
 use super::{Consulted, FrontEnd, StartupRefusal, StaticInitFacts, UnitEnd};
 use crate::args::Args;
-use crate::outcome::{self, FrontEndSettings, OutcomeMap, TouchedSet};
+use crate::outcome::{self, FrontEndSettings, OutcomeMap, TouchedSet, UnitOutcome};
 use crate::toolchain::LangStd;
 
 /// A parsed unit, whole ([`run_front_end_unit`](super::run_front_end_unit)).
@@ -201,16 +201,21 @@ impl<'sm> ParsedUnit<'_, 'sm> {
     ///
     /// The message of code generation when it does not support the unit.
     pub fn touched_set(&mut self) -> Result<Option<TouchedSet>, String> {
+        let out = outcome::unit_outcome(&self.front_end(), OutcomeMap::Identity);
+        self.touched_set_against(&out)
+    }
+
+    /// [`Self::touched_set`], held against `out`.
+    fn touched_set_against(&mut self, out: &UnitOutcome) -> Result<Option<TouchedSet>, String> {
         let fe = self.front_end();
         if !fe.error_diags.is_empty() || !fe.unit_end.is_complete() {
             return Ok(None);
         }
         let options = outcome::codegen_options(&fe);
         let config = outcome::walker_config(&fe, &options);
-        let out = outcome::unit_outcome(&fe, OutcomeMap::Identity);
         let settings =
             FrontEndSettings { sm: self.sm, target: self.target, main: self.main, options, config };
-        outcome::touched_set(&settings, self.tu, &out).map(Some).map_err(|e| e.msg)
+        outcome::touched_set(&settings, self.tu, out).map(Some).map_err(|e| e.msg)
     }
 }
 
@@ -228,7 +233,9 @@ mod tests {
     use kiln_ast::DeclId;
     use kiln_ast::decl::DeclKind;
     use kiln_ast::dump::AstNames;
-    use kiln_sema::outcome::{Gap, RowKind, RowState, Touch, UnknownReason, Use, check_touched};
+    use kiln_sema::outcome::{
+        Gap, RowKind, RowState, Touch, UnitVerdict, Use, check_touched, compare,
+    };
 
     use super::super::{FrontEndOptions, run_front_end_unit};
     use super::*;
@@ -342,7 +349,7 @@ mod tests {
                 ast.decls.ids().find(is).unwrap()
             };
             let cfg = outcome::walker_config(&fe, &outcome::codegen_options(&fe));
-            let mut out = outcome::unit_outcome(&fe, OutcomeMap::Identity);
+            let out = outcome::unit_outcome(&fe, OutcomeMap::Identity);
             let reader = Some(named("reader"));
             let touch = |what, n: &str, reader| Touch { what, decl: named(n), reader };
             let touches = [
@@ -354,34 +361,66 @@ mod tests {
             ];
             let known = check_touched(ast, u.sm, &cfg, &out, &touches);
             assert_eq!(known.live, 1);
-            // The row of `reader` is unknown: both of what it needs and
-            // what that needs.
-            for row in out.rows.values_mut().filter(|r| Some(r.decl) == reader) {
-                row.state = RowState::Unknown(UnknownReason::ErrorNode);
-            }
-            let masked = check_touched(ast, u.sm, &cfg, &out, &touches);
-            [known, masked]
-                .map(|r| r.faults.into_iter().map(|f| (f.name, f.gap)).collect::<Vec<_>>())
+            known.faults.into_iter().map(|f| (f.name, f.gap)).collect::<Vec<_>>()
         });
-        let gaps = |gaps: [(&str, Gap); 4]| gaps.map(|(n, g)| (n.to_owned(), g));
-        let unknown = Gap::UserUnknown(UnknownReason::ErrorNode);
-        assert_eq!(
-            faults[0],
-            gaps([
-                ("unused()", Gap::NotReached(RowKind::Function)),
-                ("Idle", Gap::NotReached(RowKind::Class)),
-                ("declared()", Gap::NotDeclared),
-                ("P", Gap::Pattern),
-            ])
-        );
-        assert_eq!(
-            faults[1],
-            gaps([
-                ("declared()", Gap::NotDeclared),
-                ("P", Gap::Pattern),
-                ("unused()", unknown),
-                ("Idle", unknown),
-            ])
-        );
+        let gaps = [
+            ("unused()", Gap::NotReached(RowKind::Function)),
+            ("Idle", Gap::NotReached(RowKind::Class)),
+            ("declared()", Gap::NotDeclared),
+            ("P", Gap::Pattern),
+        ];
+        assert_eq!(faults, gaps.map(|(n, g)| (n.to_owned(), g)));
+    }
+
+    /// The outcome of `u`, without the live rows of what is named `lost`:
+    /// what an edge that the walk misses leaves.
+    fn outcome_without(u: &ParsedUnit<'_, '_>, lost: &[&str]) -> UnitOutcome {
+        let mut out = outcome::unit_outcome(&u.front_end(), OutcomeMap::Identity);
+        let names = AstNames::for_keys(&u.tu.ast, u.sm);
+        for row in out.rows.values_mut().filter(|r| r.live) {
+            if lost.iter().any(|n| names.decl_key(row.decl).starts_with(n)) {
+                (row.live, row.state) = (false, RowState::NotLive);
+            }
+        }
+        out
+    }
+
+    /// The rows of all that needs them are known, and the unit is equal
+    /// with itself: a missing row is a fault, whatever needs it.
+    #[test]
+    fn an_unknown_row_is_the_only_excuse() {
+        let src = "struct A { int v; int get() const { return in(); } int in() const { return v; } };\n\
+                   int f(A *a) { return a->get(); }\n";
+        let set = |lost: &'static [&'static str]| {
+            unit("lost", src, false, move |mut u| {
+                let out = outcome_without(&u, lost);
+                assert_eq!(compare(&out, &out).unit, UnitVerdict::Equal);
+                u.touched_set_against(&out).unwrap().unwrap().report
+            })
+        };
+        assert_eq!(set(&[]).faults, []);
+        let one = set(&["A::in"]);
+        assert_eq!((one.faults.len(), one.masked.len()), (1, 0));
+        assert_eq!(one.faults[0].name, "A::in() const");
+        assert_eq!(one.faults[0].reader.as_deref(), Some("A::get() const"));
+        // `in` is needed by `get`, which is lost too, and that by `f`.
+        let two = set(&["A::in", "A::get"]);
+        assert_eq!((two.faults.len(), two.masked.len()), (2, 0));
+    }
+
+    /// The row of `f` is unknown, and so is the unit: what `f` needs, and
+    /// what that needs, is counted.
+    #[test]
+    fn what_an_unknown_row_needs_is_counted() {
+        let src = "struct A { int v; int get() const { return in(); } int in() const { return v; } };\n\
+                   int f(A *a) {\n#pragma STDC FENV_ACCESS ON\n  return a->get(); }\n";
+        let report = unit("masked", src, false, |mut u| {
+            let out = outcome_without(&u, &[]);
+            assert!(matches!(compare(&out, &out).unit, UnitVerdict::Unknown(_)));
+            u.touched_set_against(&out).unwrap().unwrap().report
+        });
+        assert_eq!(report.faults, []);
+        let why = "NotCovered(floating-point pragma)".to_owned();
+        assert_eq!(report.masked.into_iter().collect::<Vec<_>>(), [(why, 2)]);
     }
 }

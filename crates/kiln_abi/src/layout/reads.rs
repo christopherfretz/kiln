@@ -8,7 +8,8 @@
 //! session is the place where its record is made; no other place in this
 //! crate computes a layout. The reads of `Ast::layouts` note theirs
 //! themselves. A client that keeps a layout past its session (the constant
-//! evaluator's type table) has to note its later uses. Off, a recording costs one test per class and session.
+//! evaluator's type table) has to note its later uses. Off, a recording
+//! costs one test per class and session.
 
 use std::cell::RefCell;
 
@@ -97,4 +98,45 @@ pub(crate) fn note(first: DeclId) {
             seen.entry(first).or_insert(*reader);
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_read_is_for_the_first_entity_that_made_it() {
+        let [a, b, c, f, g] = [5, 3, 4, 1, 2].map(DeclId::new);
+        note(a);
+        let reads = LayoutReads::start();
+        assert_eq!(LayoutReads::reader(), None);
+        note(a);
+        assert_eq!(reads.set_reader(Some(f)), None);
+        LayoutReads::note(&[a, b]);
+        assert_eq!(reads.set_reader(Some(g)), Some(f));
+        LayoutReads::note(&[b, c]);
+        assert_eq!(reads.finish(), [(b, Some(f)), (c, Some(g)), (a, None)]);
+        // Nothing runs after the end.
+        note(a);
+        assert_eq!((LayoutReads::take(), LayoutReads::reader()), (Vec::new(), None));
+    }
+
+    #[test]
+    fn what_was_taken_is_noted_again_where_it_is_used() {
+        let [a, b, f] = [2, 3, 1].map(DeclId::new);
+        let reads = LayoutReads::start();
+        LayoutReads::note(&[b, a]);
+        assert_eq!(LayoutReads::take(), [a, b]);
+        assert_eq!(LayoutReads::take(), []);
+        reads.set_reader(Some(f));
+        note(b);
+        assert_eq!(reads.finish(), [(b, Some(f))]);
+    }
+
+    #[test]
+    fn a_dropped_recording_is_over() {
+        drop(LayoutReads::start());
+        note(DeclId::new(1));
+        assert_eq!(LayoutReads::start().finish(), []);
+    }
 }

@@ -867,18 +867,19 @@ of the corpus with a recording on and asserts:
 
 5. Every function and variable with a symbol in the module, every class
    whose vtable was requested and every class whose layout was read is in a
-   live row, or inside one, or of an exempt kind (spec/sema.md §9b).
+   live row, or inside one, or of an exempt kind, or needed by an entity
+   whose row is unknown (spec/sema.md §9b). The last are counted by the
+   reason of that row and do not fail the run: such a unit is never equal.
+6. Code generation reads no exception specification that is still deferred.
 
-`xtask/outcome-diff-touched.txt` has the known faults, by what is missing. A
-symbol that was created past the recording is a fault too. The pass prints
-every function whose exception specification code generation reads while it
-is still deferred: there should be none, and three are known (measured, in
-`expr.const/immediate-escalating-used-before-defined-tolerated.cpp`). They do
-not fail the run. The pass also prints what it counted: the touched
-entities of each kind, the symbols of no entity, and the entities in a live
-row, inside one, or exempt. For each generator the run prints how many pairs
-had the verdict `equal`: the number that "no false equal" is said of.
-The differential drops a corpus file's optimization options, so code is
+`xtask/outcome-diff-touched.txt` has the known faults of both, each with its
+cause. The run fails on a fault that is not listed and on a listed one that
+is gone. A symbol that was created past the recording is a fault too. The
+pass also prints what it counted: the touched entities of each kind, the
+symbols of no entity, and the entities in a live row, inside one, exempt, or
+needed by an unknown row. For each generator the run prints how many pairs
+had the verdict `equal`: the number that "no false equal" is said of. The
+differential drops a corpus file's optimization options, so code is
 generated at `-O0`: what only an optimizing run touches is not measured.
 
 IR is compared as a set of top-level items. What the compiler numbered
