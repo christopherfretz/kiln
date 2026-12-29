@@ -1,4 +1,5 @@
-# The place where an instantiated member is emitted is not known.
+# The members of the string are instantiated in another unit.
 identity
 args -fvisibility-inlines-hidden
-unit unknown
+unit equal
+equal f
