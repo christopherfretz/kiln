@@ -1091,14 +1091,20 @@ fn a_base_path_does_not_hold_the_place_of_its_bases() {
             &["B<int>"],
         ),
         (
-            "struct M : A {}; struct B : M { int f() const { return this->a(); } };",
-            &["B::f"],
+            "struct M : A {}; struct B : M { int f() const { return this->a(); } };
+             int use(const B &b) { return b.f(); }",
+            &["B::f", "use"],
             &["M", "B"],
         ),
-        ("struct B : virtual A { int f() { return i; } };", &["B::f"], &["B"]),
         (
-            "struct M : virtual A {}; struct B : M { int f() { return i; } };",
-            &["B::f"],
+            "struct B : virtual A { int f() { return i; } }; int use(B &b) { return b.f(); }",
+            &["B::f", "use"],
+            &["B"],
+        ),
+        (
+            "struct M : virtual A {}; struct B : M { int f() { return i; } };
+             int use(B &b) { return b.f(); }",
+            &["B::f", "use"],
             &["M", "B"],
         ),
         (
@@ -1169,7 +1175,11 @@ fn a_changed_base_path_changes_the_row() {
         }
     };
     for (row, text) in [
-        ("B::f", "struct B : BASE { int f() const { return this->a(); } };"),
+        (
+            "B::f",
+            "struct B : BASE { int f() const { return this->a(); } };
+             int use(const B &b) { return b.f(); }",
+        ),
         ("f", "struct B : BASE {}; A *f(B *b) { return b; }"),
         ("f", "struct B : BASE {}; A &f(B &b) { return static_cast<A &>(b); }"),
     ] {
@@ -1196,7 +1206,8 @@ fn a_changed_base_path_changes_the_row() {
     let of = |base: &str| {
         format!(
             "struct A {{ int a() const {{ return 1; }} }}; struct A2 {{ int a() const {{ return 1; }} }};
-             struct B : {base} {{ int f() const {{ return this->a(); }} }};"
+             struct B : {base} {{ int f() const {{ return this->a(); }} }};
+             int use(const B &b) {{ return b.f(); }}"
         )
     };
     let expect = "unit different\ndifferent B::f";
