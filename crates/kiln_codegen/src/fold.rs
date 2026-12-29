@@ -197,11 +197,17 @@ struct Bridge<'x> {
     /// (`__builtin_is_aligned(&x, 8)`; WP-1434). Folding runs after Sema,
     /// so a declaration's alignment cannot change.
     aligns: FxHashMap<(DeclId, bool), u64>,
+    /// Whether a recording of the layout reads runs. Each fold then asks
+    /// for an alignment anew: a kept one would not say which classes it was
+    /// read from.
+    record: bool,
 }
 
 impl Bridge<'_> {
     fn cached_align(&mut self, d: DeclId, alignof: bool) -> u64 {
-        if let Some(&a) = self.aligns.get(&(d, alignof)) {
+        if !self.record
+            && let Some(&a) = self.aligns.get(&(d, alignof))
+        {
             return a;
         }
         let a = kiln_abi::layout::decl_align(self.ast, d, self.abi, alignof);
@@ -375,8 +381,13 @@ pub(crate) fn prepass(ast: &mut Ast, oven: &mut Oven, target: &Target, record: b
     };
     // The initializer lists by their flexible array member's elements.
     let objects: FxHashMap<ExprId, ExprId> = fams.iter().map(|&(init, x)| (x, init)).collect();
-    let mut b =
-        Bridge { ast, abi: target, cxx_year: oven.cxx_year(), aligns: FxHashMap::default() };
+    let mut b = Bridge {
+        ast,
+        abi: target,
+        cxx_year: oven.cxx_year(),
+        aligns: FxHashMap::default(),
+        record,
+    };
     let mut folds = Folds { reads: record.then(Box::default), ..Folds::default() };
     // What the walk itself read belongs to no fold and counts in any case.
     let walk = if record { LayoutReads::take() } else { Vec::new() };

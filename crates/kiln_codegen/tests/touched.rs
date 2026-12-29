@@ -162,6 +162,47 @@ fn a_layout_read_by_a_fold_counts_where_the_fold_is_used() {
     assert!(layouts(&format!("{known}unsigned long v = sizeof(R[2]);")).is_empty());
 }
 
+/// The pre-pass keeps the alignment of a declaration. The class it was read
+/// from counts for each fold that asks for it, not only for the first, which
+/// here is that of a function without code.
+#[test]
+fn an_alignment_read_by_a_second_fold_counts() {
+    for of in ["__alignof__(r)", "__alignof__(r.r)", "__alignof__(a)", "alignof(r)"] {
+        let unit = |used: &str| {
+            layouts(&format!(
+                "extern R r; extern R a[2];\n\
+                 inline unsigned long unused() {{ return {of}; }}\n\
+                 unsigned long used() {{ return {used}; }}"
+            ))
+        };
+        assert_eq!(unit(of), ["R"], "{of}");
+        assert!(unit("0").is_empty(), "{of}");
+    }
+}
+
+/// The signature of a comparison that is defaulted outside its class is
+/// formed while its exception specification is deferred.
+#[test]
+fn a_deferred_exception_specification_is_recorded() {
+    let deferred = |src: &str| {
+        let sm = SourceManager::new();
+        let target = Target::for_arch(Arch::X86_64);
+        let mut tu = parse(&sm, src, &target).expect("no error");
+        let opts = CodegenOptions { record_touched: true, ..CodegenOptions::default() };
+        let got = emit_recording(&mut tu.ast, &mut tu.oven, &target, &opts, Some(&sm));
+        let printer = AstNames::for_keys(&tu.ast, &sm);
+        let specs = got.touched.expect("a recording").deferred_specs;
+        specs.iter().map(|&d| printer.decl_key(d)).collect::<Vec<_>>()
+    };
+    let outside = "struct N { int m; bool operator==(const N &) const; };\n\
+                   bool N::operator==(const N &) const = default;\n\
+                   int main() { return N{} == N{}; }\n";
+    assert_eq!(deferred(outside), ["N::operator==(const N &) const"]);
+    let inside = "struct N { int m; bool operator==(const N &) const = default; };\n\
+                  int main() { return N{} == N{}; }\n";
+    assert!(deferred(inside).is_empty());
+}
+
 /// The printer of names finds the member of a subobject by its offset, and
 /// the types of the members of a value; the mangled name has both.
 #[test]

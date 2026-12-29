@@ -7488,7 +7488,9 @@ asks for the fold, whether it has a value or not (`Folds::reads`). So a
 class that only an unused inline function measures is not in the set.
 Measured: `struct R { long long q, r; }; inline unsigned long f() { return
 sizeof(R); }` in a unit that never calls `f` leaves `R` out, and in one that
-calls it `R` is in.
+calls it `R` is in. The pre-pass keeps the alignment of a declaration for the
+next fold that asks; while a recording runs each fold computes it anew, so
+that the classes it is read from count for each.
 
 Whether an unused variable is emitted depends on its initializer's fold
 (`Cg::var_must_emit`). What that fold read counts only when the module has
