@@ -1,0 +1,4 @@
+# The class is a member of a specialization.
+identity
+unit different
+different O<int>::S

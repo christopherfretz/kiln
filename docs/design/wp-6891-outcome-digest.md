@@ -269,6 +269,15 @@ evidence (6.4). References are:
 - from every row whose key or stream names a closure, local class or local
   enumeration that the stream does not define: the rows whose streams define
   it. Here a name in a discarded statement counts as well.
+- from every row whose key or stream has a key with a value in it, as the key
+  of `f<S{}>` or of a type `Box<S{}>`: what the symbol name of the value
+  follows from and the key does not say. The key has the bytes of an object;
+  its members and bases with their types are facts of its class, so the row
+  refers to the class. For a pointer or reference it is the entity pointed
+  to, whose type decides whether the name has a conversion or a path to a
+  subobject. For a pointer to member that a conversion took to another class
+  it is the classes on the way, whose layouts give the offset in the name. A
+  value in a discarded statement counts here too.
 - from a declared row: every class and enumeration in its type, for a
   function its return type and its parameter types. A call passes and
   returns objects of them.
@@ -276,6 +285,12 @@ evidence (6.4). References are:
 What a row writes, it also refers to. The places that write only a key are
 listed in `outcome/tables.rs` with the reason, which says what refers to the
 entity instead; a test compares the list with the source.
+
+The rule for values does not repeat which of these facts the mangler spells.
+It is stricter for it. Measured: with `struct I { int x = 0; }; struct S { I
+i; int y = 5; };` an edit of `int x` to `unsigned x` leaves the symbol of
+`f<S{}>` as it is, since a trailing zero is not spelled, and the unit is
+different by the row of `I`.
 
 The live rows are meant to hold every entity that code generation declares,
 defines or lays out. That is not proved from these rules: the differential

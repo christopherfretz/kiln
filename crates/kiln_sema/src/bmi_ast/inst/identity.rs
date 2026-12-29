@@ -1474,9 +1474,26 @@ impl<'a> IdentityCx<'a> {
         }
     }
 
+    /// Tells the outcome digest which entities say what the symbol name of a
+    /// value spells and its key does not: the class of an object, and of a
+    /// converted pointer to member the classes whose layouts give the offset.
+    fn note_value(&self, v: ConstValueId) {
+        let Some(unit) = self.unit_scope else { return };
+        let ast = self.ast;
+        unit.depend_on_class(ast, ast.consts.ty(v));
+        if let Some(Scalar::MemberPtr { member, path, .. }) = ast.consts.scalar(v)
+            && !path.is_empty()
+        {
+            for d in ast.semantic_parent(member).into_iter().chain(path.iter().copied()) {
+                unit.depend(ast, d);
+            }
+        }
+    }
+
     fn step_value(&mut self, v: ConstValueId) -> Option<()> {
         let ast = self.ast;
         let store = &ast.consts;
+        self.note_value(v);
         if let Ok(c) = carried_value(store, v) {
             put_value(&mut self.out, &c);
             return Some(());
@@ -1558,6 +1575,26 @@ impl<'a> IdentityCx<'a> {
         let ast = self.ast;
         let store = &ast.consts;
         let mark = self.work.len();
+        // The type of the object decides whether the symbol name has a
+        // conversion or a path to a subobject.
+        if let Some(unit) = self.unit_scope {
+            match base {
+                PtrBase::Decl(x) if ast.templates.param_object_value(x).is_some() => {}
+                PtrBase::Decl(x) | PtrBase::Function(x) => unit.depend(ast, x),
+                PtrBase::Temporary(t) => {
+                    if let Some(ty) = ast.decls.get(t).ty() {
+                        unit.depend_on_class(ast, ty);
+                    }
+                }
+                // The key has the type of a constant and its value.
+                PtrBase::Const(_)
+                | PtrBase::TypeInfo(_)
+                | PtrBase::StringLit { .. }
+                | PtrBase::Label { .. }
+                | PtrBase::Absolute
+                | PtrBase::LabelDiff { .. } => {}
+            }
+        }
         match base {
             PtrBase::Decl(x) => {
                 if let Some(pv) = ast.templates.param_object_value(x) {

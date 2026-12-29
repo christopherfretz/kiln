@@ -1,0 +1,5 @@
+# The code is the same. A value in a discarded branch counts all the same, as
+# the name of a local class does.
+identity
+unit different
+different S
