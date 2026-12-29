@@ -1,0 +1,7 @@
+# The pieces of a literal are read again without trigraphs. When they do not
+# give the stored string, all of it is in the core.
+identity
+args -std=c++14 -Wno-trigraphs
+unit different
+different f
+equal-in-core g spelled_text

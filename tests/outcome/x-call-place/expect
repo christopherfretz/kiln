@@ -1,0 +1,23 @@
+# A call of a function with `error` or `warning` has a `!srcloc` for the
+# message of the back end. Code generation finds the one
+# behind a constant pointer; what another pointer calls is not known.
+identity
+unit different
+equal first
+equal-in-core error position
+equal-in-core warning position
+equal-in-core member position
+equal-in-core operation position
+equal-in-core pointer position
+equal-in-core through_constant position
+equal known
+different changed
+unknown NotCovered(implicit call of a function with `error`) constructor
+equal C
+equal S
+equal S::m
+equal S::operator+
+equal bad
+equal good
+equal odd
+equal constant

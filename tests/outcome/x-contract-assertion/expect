@@ -1,7 +1,7 @@
-# A contract assertion: the strings made for it are masked, its line and
-# column are plain numbers.
+# A contract assertion: the strings made for it, its line and its column are
+# masked.
 rename old -> app
 args -std=c++26 -fcontracts
-unit different
+unit equal-in-core
 equal-in-core same_line name_text
-different moved
+equal-in-core moved position

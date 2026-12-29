@@ -16347,7 +16347,8 @@ context (a friend that a class template defines). Nor has a class or
 enumeration whose definition the compiler predeclares for the target (implicit and
 without a source location: `__va_list_tag` on x86-64, `std::__va_list` on
 AArch64). There is a row for each function
-with a body (written, instantiated, implicit or defaulted), complete class,
+with a body (written, instantiated, implicit or defaulted) or defined without
+one by an attribute (section 8d), complete class,
 complete enumeration, variable outside functions that has a definition or an
 initializer, field with a default member initializer, and for each entity
 that a live row refers to and that has none of these (`declared`). An
@@ -16648,6 +16649,7 @@ header word that must hold an id and holds none is an `ErrorNode`.
 | `UnitImportsModule` | the unit imports a module or a header unit |
 | `ReservedNamespace` | the map's source or target is `std` or inside it: code generation and the evaluator know some of its functions by name |
 | `MapRejected(r)` | the key encoder refuses the map: it is malformed, or an entity with a row or named by one is in the rename's target already. Such an edit is a move that lists the declarations |
+| `NodePlaces` | the caller says that the output has the places of nodes (section 8d) |
 | `UnitHasErrors`, `UnitCutShort` | for the caller, which knows how the run ended |
 | `Unkeyable(r)` | the entity has no identity key |
 | `RefersToUnkeyable(d, r)` | the row names `d`, which has none |
@@ -16744,20 +16746,36 @@ core*, and the comparison names the components.
 | `__func__`, `__FUNCTION__`, `__PRETTY_FUNCTION__` | `PredefinedExpr`, `PredefinedKind` | `name_text` |
 | a literal from `__LINE__`, `__FILE__`, `__FILE_NAME__`, `__BASE_FILE__`, `__INCLUDE_LEVEL__` | the literal table (spec/ast.md §22) | `position` |
 | another literal with a token spelled in the scratch space | the source manager | `spelled_text` |
+| the file and line beside an `annotate` attribute of a function, a parameter or a variable | the attribute; the place is that of the entity's latest declaration | `position` |
+| the `!srcloc` of an `asm` statement | `AsmData::srclocs` | `position` |
+| the line and column of a contract assertion | `Ast::contract_sites` | `position` |
+| the `!srcloc` of a call of a function with `error` or `warning` | the attribute on the callee, or a callee that is not known in a unit with such an attribute | `position` |
 
 - The literal table is read only with `OutcomeConfig::literal_table`, and the
   unit must then have been parsed with it. A literal from `__COUNTER__`,
   `__DATE__`, `__TIME__`, `__TIMESTAMP__` or `__FLT_EVAL_METHOD__` then stays
   in the core. Without the table every literal made by a builtin macro, `#`
   or `##` is `spelled_text`, `__COUNTER__` too. The mode is in `config`.
-- A string literal of several pieces is one value, masked whole when the
-  table lists it or any piece is spelled in the scratch space.
+- Of a string literal of several pieces ([lex.string]/7) only the pieces
+  spelled in the scratch space are masked. The core has the encoding, the
+  code units of the written pieces and the places of the made ones; adjacent
+  pieces of one sort count as one, so how the written text is split and
+  escaped is spelling. The `Ast` holds the joined string only: each piece is
+  lexed and decoded again where it is spelled, and when the pieces do not
+  give the stored string (one with a trigraph) the literal is in the core.
+- The table lists the first builtin macro of a literal. All made pieces of
+  the literal go to the component of that one, an operand of `#` beside a
+  `__LINE__` too.
 - A string is classified by the literal that made it, so a pointer to it in a
   stored constant is masked as the literal is. `__func__` in a stored
   constant is not: no record leads from its literal to the `PredefinedExpr`.
 - A masked string's array type goes to the component with its bytes, because
-  the type holds the length. A type elsewhere that holds the length, as
-  `sizeof(__func__)` writes, is in the core.
+  the type holds the length. `__extension__` and a cast that pass the string
+  on with that same type, through parentheses and each other, have the marker
+  of the string's site in the core in place of their type. A
+  type elsewhere that holds the length, as `sizeof(__func__)` writes, is in
+  the core, and so is that of a cast to another array type or to a
+  typedef-name with facts of its own (an alignment, section 8c).
 - The object of `__builtin_source_location()` in a stored constant is a
   `PtrBase::Const`. When it is the object of a recorded use its line and
   column go to `position` and its two strings are masked by their makers. It
@@ -16766,8 +16784,23 @@ core*, and the comparison names the components.
   for a builtin written directly in an immediate invocation of a default
   argument has no record and is in the core.
 - A value *computed* from a site is not masked: a `constexpr` variable
-  initialized from `__LINE__` holds a plain integer. So are the line and
-  column of a contract assertion.
+  initialized from `__LINE__` holds a plain integer.
+- The last four sites are the places that code generation takes from a node
+  itself and writes without debug information. `!srcloc` is an offset in the
+  file, so any text put in before it changes it. An `error` attribute on a
+  constructor, a destructor or an allocation function makes a row that names
+  it `NotCovered`: the place reported is that of a node around the call. The
+  annotation of a field that a function accesses is part of the class's row,
+  and so is its place.
+- UBSan checks that report, a coverage mapping and the link-time metadata
+  have the place of any node or definition. The `Ast` does not say that they
+  are on: a caller whose command line asks for one of them sets
+  `OutcomeConfig::node_places`, and the unit is `NodePlaces`. The driver's
+  entry does so for the first two; link-time metadata, like debug
+  information, is outside of what it answers for (spec/driver.md). This also
+  holds the names of types in the type descriptors of the UBSan checks, which
+  a renamed namespace changes. A caller that does not set the field gets
+  `equal` for a function whose checks report another line or type name.
 - A default argument or member initializer that its uses share has a digest
   of four components, each written to its own stream at the use.
 
@@ -16777,12 +16810,24 @@ written: `kiln_abi::unit_symbols` gives the function or variable of the unit
 that has the symbol, and the row holds a reference to it and which of the
 symbols of a constructor or destructor it is. A string that is the symbol of
 none, or of more than one, makes the row `SymbolNameString`. A function that
-`alias` or `ifunc` defines has a function row without a body.
+`alias` or `ifunc` defines has a function row without a body; one with
+`cpu_dispatch` has a declared row and is a root.
+`#pragma weak a = b` declares such a function, an alias of the symbol `b`; no
+C++ function has the symbol its name spells, so that target is
+`SymbolNameString` unless it is `extern "C"`. `#pragma weak f` is an
+attribute and `#pragma redefine_extname` an `asm` label of the declaration
+they apply to. On a declaration without a definition they are part of its
+`declared` row, and there is none when no function row names it: the object
+file then has no such symbol.
 
 Measured: a function with an assertion macro that moves into a namespace and
 down two lines is equal in core with `position` and `name_text` (with the
 literal table) or `name_text` and `spelled_text` (without); its caller is
-equal. Tests: the pairs of `tests/outcome/`, each without the table and with
+equal. A function with the `assert` of glibc 2.41, which passes `__extension__
+__PRETTY_FUNCTION__`, is equal in core with `name_text` when its namespace is
+renamed to a longer name. A function whose string is `"error 17 at "` before
+a `#` of `__LINE__` is different when the written number changes.
+Tests: the pairs of `tests/outcome/`, each without the table and with
 it (a line of `expect` after `plain` or `table` holds in one mode).
 
 ## 9. Target (`target.rs`)

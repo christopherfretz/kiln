@@ -109,10 +109,10 @@ impl Walker<'_, '_> {
         self.run()
     }
 
-    /// A call. One of `__builtin_operator_new` or
+    /// The node of a call. One of `__builtin_operator_new` or
     /// `__builtin_operator_delete` calls a global function that no node
     /// names: it is written in place of the callee.
-    pub(super) fn call(&mut self, e: ExprId, n: &ExprNode) -> Written {
+    pub(super) fn call_node(&mut self, e: ExprId, n: &ExprNode) -> Written {
         let ast = self.ast;
         let Some(f) = ast.builtin_allocation_function(e) else { return self.node(e, n) };
         self.header(e, n)?;

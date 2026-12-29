@@ -1,0 +1,19 @@
+# A string literal of several pieces: what is written of it is in the core,
+# what the preprocessor made of it is not. How the written part is split and
+# escaped is spelling.
+identity
+unit different
+different file
+different line
+different check
+equal-in-core operand spelled_text
+different after
+equal-in-core split spelled_text
+different moved
+equal-in-core wide spelled_text
+different narrow
+equal-in-core escaped spelled_text
+equal-in-core raw spelled_text
+equal-in-core spliced spelled_text
+different stored
+equal-in-core pointed spelled_text

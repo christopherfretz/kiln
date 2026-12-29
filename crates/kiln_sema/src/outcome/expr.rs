@@ -79,11 +79,7 @@ impl Walker<'_, '_> {
         match n.kind() {
             kinds![
                 CXXBoolLiteralExpr CXXNullPtrLiteralExpr ImaginaryLiteral GNUNullExpr CXXThisExpr
-                UnaryOperator BinaryOperator ArraySubscriptExpr
-                CXXMemberCallExpr CXXOperatorCallExpr ImplicitCastExpr
-                CStyleCastExpr CXXFunctionalCastExpr CXXStaticCastExpr
-                CXXConstCastExpr CXXReinterpretCastExpr CXXDynamicCastExpr
-                BuiltinBitCastExpr ImplicitValueInitExpr CXXConstructExpr
+                BinaryOperator ArraySubscriptExpr ImplicitValueInitExpr CXXConstructExpr
                 CXXTemporaryObjectExpr CXXInheritedCtorInitExpr
                 CXXScalarValueInitExpr ArrayInitIndexExpr
                 CXXStdInitializerListExpr NoInitExpr DesignatedInitUpdateExpr
@@ -92,7 +88,12 @@ impl Walker<'_, '_> {
                 AtomicExpr ShuffleVectorExpr ConvertVectorExpr
                 ExtVectorElementExpr StmtExpr AddrLabelExpr
             ] => self.node(e, &n),
-            K::CallExpr => self.call(e, &n),
+            kinds![
+                UnaryOperator ImplicitCastExpr CStyleCastExpr
+                CXXFunctionalCastExpr CXXStaticCastExpr CXXConstCastExpr
+                CXXReinterpretCastExpr CXXDynamicCastExpr BuiltinBitCastExpr
+            ] => self.wrapper(e, &n),
+            kinds![CallExpr CXXMemberCallExpr CXXOperatorCallExpr] => self.call(e, &n),
             kinds![IntegerLiteral CharacterLiteral FloatingLiteral] => self.literal(e, &n),
             K::DeclRefExpr => self.decl_ref_expr(e, &n),
             K::MemberExpr => self.member_expr(e, &n),
@@ -174,7 +175,7 @@ impl Walker<'_, '_> {
         self.expr_header(n.kind(), self.meaning_flags(e, n), n.ty())
     }
 
-    /// The flags of `e` that are not spelling.
+    /// The flags of a node that are not spelling.
     pub(super) fn meaning_flags(&self, e: ExprId, n: &ExprNode) -> u8 {
         let ExprFlagRoles { semantic, spelling_only: _, conditional_abi } =
             expr_roles(n.kind()).flag_roles;
@@ -207,17 +208,6 @@ impl Walker<'_, '_> {
         n.raw_bits() & mask
     }
 
-    /// The header words of a literal token: its value.
-    pub(super) fn literal_words(&mut self, n: &ExprNode) -> Written {
-        if n.kind() != K::IntegerLiteral {
-            return self.node_words(n);
-        }
-        // Spelling: `aux`, the radix.
-        let roles = expr_roles(n.kind());
-        let words = Words { flags: n.raw_bits(), aux: u16::from(n.aux()), a: n.a(), b: n.b() };
-        self.words(words, &[(&roles.a, n.a()), (&roles.b, n.b())])
-    }
-
     /// The header, then every header word by its role.
     pub(super) fn node(&mut self, e: ExprId, n: &ExprNode) -> Written {
         self.header(e, n)?;
@@ -227,6 +217,10 @@ impl Walker<'_, '_> {
     pub(super) fn node_words(&mut self, n: &ExprNode) -> Written {
         let roles = expr_roles(n.kind());
         let words = Words { flags: n.raw_bits(), aux: u16::from(n.aux()), a: n.a(), b: n.b() };
+        if n.kind() == K::IntegerLiteral {
+            // Spelling: `aux`, the radix.
+            return self.words(words, &[(&roles.a, n.a()), (&roles.b, n.b())]);
+        }
         self.words(words, &[(&roles.aux, u32::from(n.aux())), (&roles.a, n.a()), (&roles.b, n.b())])
     }
 

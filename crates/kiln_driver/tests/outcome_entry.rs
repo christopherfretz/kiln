@@ -194,7 +194,7 @@ fn an_option_that_code_generation_reads_separates_outcomes() {
         "-fclang-compat=19",
         "-fshort-enums",
         "-fvisibility=hidden",
-        "-fsanitize=undefined",
+        "-fsanitize=address",
         "-fconstexpr-steps=1000",
         "-fkiln-builtin-literals",
         "-ftrivial-auto-var-init=pattern",
@@ -208,6 +208,11 @@ fn an_option_that_code_generation_reads_separates_outcomes() {
         let unit = compare(&plain, &other).unit;
         assert!(matches!(unit, UnitVerdict::Unknown(_)), "{read}: {unit:?}");
     }
+    // A check that reports writes the places of nodes, which no row has.
+    let reports = of_text(&s, text, &["-fsanitize=undefined"]);
+    assert_eq!(reports.unknown, Some(UnknownReason::NodePlaces));
+    assert_ne!(plain.config, reports.config);
+    assert!(matches!(compare(&plain, &reports).unit, UnitVerdict::Unknown(_)));
     for not_read in [
         "-Wall",
         "-g",

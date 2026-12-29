@@ -266,6 +266,7 @@ Unit level:
 | `UnitImportsModule` | the unit imports a module or a header unit (section 6.3) |
 | `CMode` | the unit is C (section 6.6) |
 | `ReservedNamespace` | the map's source or target is `std` or inside it (section 5.4) |
+| `NodePlaces` | the client says that the output has the places of nodes (section 4.1) |
 | `MapRejected` | the key encoder refuses the map (`InvalidRename`, `RenameCollision`) |
 
 Row level:
@@ -495,6 +496,22 @@ the row different.
 | `__builtin_LINE`, `__builtin_FILE`, `__builtin_COLUMN`, `__builtin_source_location` and what the library builds on them | the node kind `SourceLocExpr`, its `SourceLocKind`, and `ColdExprData::source_loc` (`SourceLocValues`: file, file name, function, line, column, the location object) | `crates/kiln_ast/src/expr.rs` |
 | a string the compiler made for a file name, wherever a pointer to it ends up (in a stored constant too) | `ColdExprData::string_maker` on the literal that is the pointer's origin: `StringMaker::SourceLoc` with role `File` or `FileName` | same |
 | `__LINE__`, `__FILE__`, `__FILE_NAME__`, `__BASE_FILE__`, `__INCLUDE_LEVEL__` as tokens | `Ast::literal_builtin(e)`, when the unit was parsed with `builtin_literals` | spec/ast.md §22 |
+| the file and line beside an `annotate` attribute | the attribute on the entity, and its latest declaration | `crates/kiln_codegen/src/annotate.rs` |
+| the `!srcloc` of an `asm` statement | `AsmData::srclocs` | `crates/kiln_codegen/src/asm.rs` |
+| the line and column of a contract assertion | `Ast::contract_sites` | `crates/kiln_codegen/src/contracts.rs` |
+| the `!srcloc` of a call of a function with `error` or `warning` | the attribute on the callee | `crates/kiln_codegen/src/eh.rs`, `call_srcloc` |
+
+The last four are written by code generation itself, without debug
+information. The list is closed by a lint: every decoding of a position in
+`kiln_codegen` and `kiln_oven` carries an `expect` with its reason
+(`xtask/position-disallowed-expects.txt`), and the two that only take the
+offset in the file are the `!srcloc`s. What is left there besides debug
+information is written for any node or definition: the data of UBSan checks,
+the coverage mapping and the link-time metadata. The `Ast` does not say that
+they are on, so the client does (`OutcomeConfig::node_places`), and the unit
+is `NodePlaces`. A sanitizer's ignorelist reads the name of a file, which a
+shift does not change. The one position in `kiln_oven` is in the text of a
+diagnostic.
 
 Without the literal table, a literal token made by a builtin macro can still
 be told from a written one: its spelling is in the source manager's scratch
@@ -502,7 +519,9 @@ space, which is the test `DefHasher::in_scratch` uses
 (`crates/kiln_abi/src/odr_def/expr.rs`). That test does not tell `__LINE__`
 from the result of `#` or `##`. So without the table every scratch-space
 literal goes to `spelled_text`, and `position` holds only the builtin sites.
-With the table the split is exact. The outcome records which of the two
+With the table the split is exact for a literal of one token; of a string
+literal of several the table lists the first builtin macro, whose component
+takes everything the preprocessor made in it (4.4). The outcome records which of the two
 modes it was computed in, and outcomes of different modes are not comparable
 (the mode is part of `config`).
 
@@ -554,6 +573,19 @@ the literal table does not list as a builtin macro: the result of `#` or
 rewrites a qualified name inside the condition, the string changes; a client
 that accepts that ignores this component.
 
+A string literal of several pieces keeps its written pieces in `core`; only
+the made ones go to the component. `"cannot open A: " __FILE__` and
+`"cannot open B: " __FILE__` differ in what the program says, not in where it
+is. The tree holds the joined string only, so the walker decodes each piece
+again at its spelling and checks that they give the stored string; where they
+do not, the whole literal is `core`.
+
+The array type of a masked string holds its length, so it goes to the
+component with the string. `__extension__` or a cast that passes the string
+on has the same type, and a marker stands for it in `core`: the usual
+assertion macro passes `__extension__ __PRETTY_FUNCTION__`. A cast to a
+typedef-name with written facts (section 2) keeps its type in `core`.
+
 ### 4.5 Strings that name symbols
 
 - An `asm("name")` label on a declaration (`ColdDeclData::asm_label`) *is*
@@ -569,6 +601,8 @@ that accepts that ignores this component.
   of the unit makes the row `SymbolNameString`. `alias` and `ifunc` define an
   entity that has no body and no initializer: it has a function or variable
   row all the same, and is a root.
+  `cpu_dispatch` emits a resolver: the declared row is a root. `#pragma weak
+  a = b` declares an alias, which has a function row.
 - The text of an `asm` statement and of file-scope `asm` is in `core` raw. A
   symbol named inside assembly text is not followed (section 10.4).
 

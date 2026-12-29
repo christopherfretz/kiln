@@ -1,0 +1,7 @@
+# `#pragma weak f` makes a definition weak. A declaration that nothing uses
+# gives no symbol.
+identity
+unit different
+different before
+different after
+different used

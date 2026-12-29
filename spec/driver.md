@@ -3523,6 +3523,7 @@ with their kinds and names. No position is in it.
 | `UnitImportsModule` | the unit imports a module or a header unit |
 | `CMode` | the unit is C |
 | `ReservedNamespace` | the map's source or target is `std` or inside it |
+| `NodePlaces` | `-fsanitize=` turns on a check of undefined behaviour that reports and does not trap, or `-fcoverage-mapping` is on: the output has the places of nodes (`OutcomeConfig::node_places`) |
 | `MapRejected` | the key encoder refuses the map |
 
 The first that holds, in this order, is the reason: a fatal error that cuts

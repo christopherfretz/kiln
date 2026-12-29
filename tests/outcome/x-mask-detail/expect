@@ -1,0 +1,9 @@
+# The core holds which builtin macro made a literal, and a made number's
+# type.
+identity
+unit different
+plain equal-in-core which spelled_text
+table different which
+different type
+equal-in-core value spelled_text
+equal v
