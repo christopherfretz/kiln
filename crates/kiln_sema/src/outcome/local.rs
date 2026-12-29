@@ -24,7 +24,7 @@ use kiln_source::fx::{FxHashMap, FxHashSet};
 use kiln_source::symbol::Symbol;
 
 use super::class::{fields, is_block_union, named_class};
-use super::rows::row_kind;
+use super::rows::{is_predeclared_tag, row_kind};
 use super::stream::{Walker, Work, Written, fact, id, tag};
 use super::value::Objects;
 use super::{Uncovered, UnknownReason};
@@ -1023,8 +1023,12 @@ pub(super) fn in_function(ast: &Ast, d: DeclId) -> bool {
 pub(crate) struct Ordinals {
     members: OnceCell<FxHashMap<DeclId, u32>>,
     owners: RefCell<FxHashMap<DeclId, FxHashMap<DeclId, u32>>>,
-    /// The local types [`Self::get`] was asked for, by first declaration.
+    /// What the row of a key depends on and the key does not say, by first
+    /// declaration: the local types [`Self::get`] was asked for, and the
+    /// entities [`Self::depend`] was told of.
     asked: RefCell<Vec<DeclId>>,
+    /// Resolve these with the unit's emission rules when the key is complete.
+    dependencies: RefCell<Vec<DeclId>>,
 }
 
 type LocalId = (DeclId, u32, u32);
@@ -1117,10 +1121,36 @@ impl Ordinals {
         Some(Ok((owner, 0, ordinal)))
     }
 
-    /// The local types [`Self::get`] was asked for since the last call, with
-    /// an ordinal or not.
-    pub(super) fn take_asked(&self) -> Vec<DeclId> {
-        self.asked.take()
+    /// The key holds a value whose symbol name follows from facts of `d` that
+    /// the key leaves out: its row, or the one `d` is written in, has them.
+    pub(crate) fn depend(&self, ast: &Ast, d: DeclId) {
+        let d = named_class(ast, d);
+        if !is_predeclared_tag(ast, d) {
+            self.dependencies.borrow_mut().push(d);
+        }
+    }
+
+    /// The key holds an object of type `q`. It has the bytes. Which members
+    /// and bases they are, and of which types, the row of the class says. A
+    /// local class is asked for with the key of its type.
+    pub(crate) fn depend_on_class(&self, ast: &Ast, q: QualType) {
+        let mut q = ast.types.canonical(q);
+        while let Some(element) = ast.types.element(q) {
+            q = ast.types.canonical(element);
+        }
+        if let Some(class) = ast.types.as_record(q)
+            && !embedded(ast, class)
+        {
+            self.depend(ast, class);
+        }
+    }
+
+    /// What [`Self::asked`] has since the last call. A local type is there
+    /// with an ordinal or not.
+    pub(super) fn take_asked(&self, emit: Emit<'_>) -> Vec<DeclId> {
+        let mut asked = self.asked.take();
+        asked.extend(self.dependencies.borrow_mut().drain(..).filter_map(|d| holder(emit, d))); // outcome: open ok: full range of drain
+        asked
     }
 }
 
@@ -1371,7 +1401,7 @@ mod tests {
         let queries = Queries::new(&ast, OutcomeConfig::default());
         let sm = SourceManager::new();
         let sites = Sites::new(&ast, &sm, OutcomeConfig::default());
-        let mut names = Names::new(&ast, &queries.target, OutcomeMap::Identity, sites);
+        let mut names = Names::new(&ast, &queries, OutcomeMap::Identity, sites);
         let mut w = Walker::new(&queries, &mut names, class);
         w.decl_ref(path).unwrap();
         w.run().unwrap();
@@ -1413,7 +1443,7 @@ mod tests {
         let queries = Queries::new(&ast, OutcomeConfig::default());
         let sm = SourceManager::new();
         let sites = Sites::new(&ast, &sm, OutcomeConfig::default());
-        let mut names = Names::new(&ast, &queries.target, OutcomeMap::Identity, sites);
+        let mut names = Names::new(&ast, &queries, OutcomeMap::Identity, sites);
         let [a, b, x, y] = [first[0], first[1], own[0], own[1]].map(|p| {
             let mut w = Walker::new(&queries, &mut names, f);
             w.decl_ref(p).unwrap();
@@ -1457,7 +1487,7 @@ mod tests {
         let queries = Queries::new(&ast, OutcomeConfig::default());
         let sm = SourceManager::new();
         let sites = Sites::new(&ast, &sm, OutcomeConfig::default());
-        let mut names = Names::new(&ast, &queries.target, OutcomeMap::Identity, sites);
+        let mut names = Names::new(&ast, &queries, OutcomeMap::Identity, sites);
         // The first time from the encoder, the second from the cache. The
         // next row starts with no name.
         for _ in 0..2 {

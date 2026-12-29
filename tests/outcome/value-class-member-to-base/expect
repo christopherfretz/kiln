@@ -1,0 +1,8 @@
+# The bytes of the value are the same, one of them is a base's.
+identity
+unit different
+non-live-unequal 2
+added B
+added B::x
+different S
+removed S::x

@@ -21,7 +21,7 @@ use kiln_source::SourceManager;
 use super::class::named_class;
 use super::cover::{Cover, Written as Recorded};
 use super::live::{Live, init_order};
-use super::local::{holder, in_function};
+use super::local::{embedded, holder, in_function};
 use super::masks::Sites;
 use super::names::{Names, sorted};
 use super::order::{Emitted, Place, order};
@@ -62,18 +62,20 @@ pub(super) fn unit(
         return (out, cover, 0);
     }
     let queries = Queries::new(ast, cfg);
-    let mut names = Names::new(ast, &queries.target, map, Sites::new(ast, sm, cfg));
+    let mut names = Names::new(ast, &queries, map, Sites::new(ast, sm, cfg));
     let items = unit_items(&queries, &mut names, cfg, map);
     let mut emitted = Vec::new();
-    // What the keys of the items name is no row's.
-    names.take_named();
+    // What the keys of the items name is no row's, but their symbol names
+    // follow from the entities it depends on.
+    let (_, depends) = split_named(ast, names.take_named());
     // A row is written when a root or a live row first leads to it: what
     // the unit's code cannot depend on is only listed.
     let mut live = Live::new(&queries);
+    live.reach(&depends);
     while let Some((d, kind)) = live.next() {
         let mut w = Walker::new(&queries, &mut names, d);
         let written = write(&mut w, kind, d);
-        let refs = std::mem::take(&mut w.refs);
+        let mut refs = std::mem::take(&mut w.refs);
         let defined = sorted(std::mem::take(&mut w.defined));
         let state = match written {
             Ok(()) => RowState::Digest(w.digest()),
@@ -94,6 +96,9 @@ pub(super) fn unit(
             let nothrow = ast.decls.get(d).ty().is_some_and(|t| does_not_throw(ast, t));
             emitted.push(Emitted { first: d, def, key, refs: refs.clone(), place, nothrow });
         }
+        // The key of the row holds values as its stream does.
+        let (local, depends) = split_named(ast, names.take_named());
+        refs.extend(depends);
         live.reach(&refs);
         // The key of the row names local types as its stream does. The row
         // depends on what holds their definitions, seen or discarded. An
@@ -102,7 +107,7 @@ pub(super) fn unit(
         let is_owed = |e: &DeclId| {
             defined.binary_search_by_key(&e.index(), |d| d.index()).is_err() && !is_pattern(ast, *e)
         };
-        let owed: Box<[DeclId]> = names.take_named().into_iter().filter(is_owed).collect();
+        let owed: Box<[DeclId]> = local.into_iter().filter(is_owed).collect();
         for &e in &owed {
             live.reach(holder(queries.emit, e).as_slice());
         }
@@ -129,6 +134,14 @@ pub(super) fn unit(
     }
     let steps = names.type_steps() + queries.visibility.type_steps();
     (out, cover, steps)
+}
+
+/// The local types that keys name, and the entities with a row of their own
+/// that they depend on (`Ordinals::depend`). A pattern has no row.
+fn split_named(ast: &Ast, named: Box<[DeclId]>) -> (Vec<DeclId>, Vec<DeclId>) {
+    let (local, mut depends): (Vec<_>, Vec<_>) = named.into_iter().partition(|&d| embedded(ast, d));
+    depends.retain(|&d| !is_pattern(ast, d));
+    (local, depends)
 }
 
 fn state(written: Result<Stream, UnknownReason>) -> RowState {
@@ -204,7 +217,7 @@ pub(super) fn stream(
         return Err(NoRowStream::Unknown(r));
     }
     let queries = Queries::new(ast, cfg);
-    let mut names = Names::new(ast, &queries.target, map, Sites::new(ast, sm, cfg));
+    let mut names = Names::new(ast, &queries, map, Sites::new(ast, sm, cfg));
     let firsts = || ast.decls.ids().filter(|&d| d == ast.first(d) && !is_predeclared_tag(ast, d));
     let mut found: Vec<(RowKind, DeclId)> = firsts()
         .filter_map(|d| Some((row_kind(queries.emit, d)?, d)))
@@ -453,7 +466,7 @@ pub(super) fn emitted_variable(emit: Emit<'_>, d: DeclId) -> Option<DeclId> {
 /// a block.
 pub(super) fn row_kind(emit: Emit<'_>, d: DeclId) -> Option<RowKind> {
     let ast = emit.ast();
-    if super::local::embedded(ast, d) {
+    if embedded(ast, d) {
         return None;
     }
     let (kind, at) = match ast.decls.get(d).kind() {

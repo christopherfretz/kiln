@@ -168,8 +168,7 @@ pub fn check_touched(
     report.unknown_rows = live.values().filter(|s| s.unknown().is_some()).count();
     let queries = Queries::new(ast, *cfg);
     let emit = queries.emit;
-    let mut names =
-        Names::new(ast, &queries.target, OutcomeMap::Identity, Sites::new(ast, sm, *cfg));
+    let mut names = Names::new(ast, &queries, OutcomeMap::Identity, Sites::new(ast, sm, *cfg));
     let printed = AstNames::for_keys(ast, sm);
     for &Touch { what, decl, reader } in touched {
         let d = ast.first(decl);

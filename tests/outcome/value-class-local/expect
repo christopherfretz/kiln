@@ -1,0 +1,4 @@
+# The class is local: the row of the function holds it.
+identity
+unit different
+different g()

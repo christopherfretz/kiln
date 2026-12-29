@@ -1,0 +1,6 @@
+# The bytes of the value are the same, its members are not.
+identity
+unit different
+non-live-unequal 1
+different S
+removed S::y

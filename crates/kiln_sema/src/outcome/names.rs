@@ -1,24 +1,26 @@
 //! The keys of entities and types under the name map: the only place that
 //! calls the identity encoder. A key is the 128-bit hash of the encoder's
 //! bytes, kept per first declaration and per canonical type for one run,
-//! with the local types it names.
+//! with what its row depends on besides ([`Keyed`]).
 
+use kiln_abi::emission::Emit;
 use kiln_ast::types::TypeView;
 use kiln_ast::{Ast, DeclId, QualType, TypeId};
 use kiln_source::fx::FxHashMap;
 
 use super::expr::Defaults;
 use super::masks::Sites;
+use super::queries::Queries;
 use super::stream::digest;
 use super::written::WrittenTypes;
 use super::{Ordinals, OutcomeMap, UnknownReason};
 use crate::UnkeyableReason;
 use crate::bmi_ast::{encode_args_mapped, encode_decl_mapped, encode_type_mapped};
-use crate::target::Target;
 
 type Key = Result<u128, UnkeyableReason>;
 
-/// A key and the local types it names.
+/// A key, the local types it names, and the entities whose rows say what the
+/// symbol name of a value in it spells and the key does not.
 #[derive(Debug)]
 struct Keyed {
     key: Key,
@@ -36,11 +38,12 @@ pub(super) fn sorted(mut decls: Vec<DeclId>) -> Box<[DeclId]> {
 #[derive(Debug)]
 pub(super) struct Names<'a> {
     ast: &'a Ast,
+    emit: Emit<'a>,
     map: OutcomeMap<'a>,
     pub(super) ordinals: Ordinals,
     decls: FxHashMap<DeclId, Keyed>,
     types: FxHashMap<QualType, Keyed>,
-    /// The local types the keys of the current row name.
+    /// [`Keyed::named`] of the keys of the current row.
     pub(super) named: Vec<DeclId>,
     written: WrittenTypes<'a>,
     /// The records of the masked sites, and the unit's symbols.
@@ -58,18 +61,19 @@ pub(super) struct Names<'a> {
 impl<'a> Names<'a> {
     pub(super) fn new(
         ast: &'a Ast,
-        target: &'a Target,
+        queries: &'a Queries<'a>,
         map: OutcomeMap<'a>,
         sites: Sites<'a>,
     ) -> Self {
         Self {
             ast,
             map,
+            emit: queries.emit,
             ordinals: Ordinals::default(),
             decls: FxHashMap::default(),
             types: FxHashMap::default(),
             named: Vec::new(),
-            written: WrittenTypes::new(ast, target),
+            written: WrittenTypes::new(ast, &queries.target),
             sites,
             defaults: Defaults::default(),
             tags: FxHashMap::default(),
@@ -122,28 +126,28 @@ impl<'a> Names<'a> {
         self.note(encode_args_mapped(self.ast, args, self.map, &self.ordinals)).key
     }
 
-    /// The local types the keys asked for so far name, cached or not.
+    /// How much the keys asked for so far name, cached or not.
     /// [`Self::named_since`] takes what this is as the start.
     pub(super) const fn named_mark(&self) -> usize {
         self.named.len()
     }
 
-    /// The local types that the keys asked for since `mark` name, each once.
+    /// What the keys asked for since `mark` name, each once.
     pub(super) fn named_since(&mut self, mark: usize) -> Box<[DeclId]> {
         let named = sorted(self.named.split_off(mark));
         self.named.extend(&named);
         named
     }
 
-    /// The local types the keys of one row name. The next row starts empty.
+    /// What the keys of one row name. The next row starts empty.
     pub(super) fn take_named(&mut self) -> Box<[DeclId]> {
         sorted(std::mem::take(&mut self.named))
     }
 
-    /// The hash of the bytes the encoder just made, with the local types it
-    /// asked the ordinals for. A refused key has named some too.
+    /// The hash of the bytes the encoder just made, with what it told the
+    /// ordinals. A refused key has named some too.
     fn note(&mut self, k: Result<Box<[u8]>, UnkeyableReason>) -> Keyed {
-        let named = sorted(self.ordinals.take_asked());
+        let named = sorted(self.ordinals.take_asked(self.emit));
         self.named.extend(&named);
         let key = match k {
             Ok(bytes) => Ok(digest(&bytes)),

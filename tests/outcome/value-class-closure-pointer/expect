@@ -1,0 +1,5 @@
+# The value points to the function of a closure in a member initializer: the
+# row of the initializer has it.
+identity
+args -std=c++23
+unit equal

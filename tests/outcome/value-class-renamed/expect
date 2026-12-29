@@ -1,0 +1,4 @@
+# The class moves and its member has another type.
+rename old -> app
+unit different
+different old::S

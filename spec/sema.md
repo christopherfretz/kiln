@@ -16447,6 +16447,50 @@ row refers to the classes and enumerations in its type. A reference to what is w
 inside another definition, as a local class that a function returns, is one to
 the rows whose streams hold it (section 9a).
 
+A key can hold a value: a template argument in the key of `f<S{}>` or of the
+type `Box<S{}>`. The symbol name spells more of it than the key does. So a row
+of any kind refers to what the rest follows from, for every value in its own
+key and in the keys its stream writes, in a discarded branch too
+(`Ordinals::depend`, called where the key encoder writes a value):
+
+- of an object, to its class. The key has the bytes and the class's name. The
+  class row has the members and bases with their types, and refers to the
+  classes of the subobjects. The elements of an array count as the object;
+- of a pointer or reference, to the entity it is to. The key has its name and
+  the offset; whether the symbol name has a conversion, a path to a subobject
+  or the position of a union's member follows from the entity's type;
+- of a pointer to member that a conversion took to a base or derived class, to
+  the member's class and the classes the conversion passes: their layouts give
+  the offset in the symbol name.
+
+What the keys in `unit` hold makes the same rows live. The rule does not say
+which of these facts a symbol name spells, so a unit can be different by it
+and have the same code. Measured, with `template <S V> int f() { return 1; }`
+and `int g() { return f<S{}>(); }`:
+
+| `struct S { int x = 0; int y = 5; };` becomes | symbol of `f<S{}>` | unit |
+|---|---|---|
+| (as it is) | `_Z1fIXtl1SLi0ELi5EEEEiv` | equal |
+| `struct S { unsigned x = 0; int y = 5; };` | `_Z1fIXtl1SLj0ELi5EEEEiv` | different |
+| `struct S { int x[2] = {0, 5}; };` | `_Z1fIXtl1StlA2_iLi0ELi5EEEEEiv` | different |
+| `struct B { int x = 0; }; struct S : B { int y = 5; };` | `_Z1fIXtl1Stl1BELi5EEEEiv` | different |
+
+Measured too: with `extern int t;` and `template <int *P> int f()`, `f<&t>` is
+`_Z1fIXadL_Z1tEEEiv`, and `f<&t[0]>` with `extern int t[2];` is
+`_Z1fIXadsoiL_Z1tEEEEiv`. The keys are the same, and the unit is different by
+the row of `t`. When the first member of `S` has a class `I` whose `int x = 0`
+becomes `unsigned x = 0`, the symbol stays, since trailing zeros are not
+spelled, and the unit is different by the row of `I`.
+
+A class made live by a value brings its own row's limits with it. Measured,
+each program against the same text:
+
+| program | unit |
+|---|---|
+| `struct T { decltype([](int){}) l{}; int y = 5; }; extern T t; template <T *P> int f() { return 1; } int g() { return f<&t>(); }` | unknown: the rows of `T` and `T::l` are `RefersToUnkeyable(Local)` |
+| `struct S { decltype([](int){}) l{}; int y = 5; }; template <S V> int f() { return 1; } int g() { return f<S{}>(); }` | unknown: the rows of `S` and `S::l` are `RefersToUnkeyable(Local)` |
+| `struct __attribute__((annotate("a"))) S { int x = 1; };` with the same `f` and `g` | equal in core: `position` of the row of `S` |
+
 What a row writes it also refers to. The places that write a key and make
 nothing live are in `KEY_ONLY` (`outcome/tables.rs`), each with what makes the
 entity live instead; a test compares the list with the source of the walk.

@@ -1,0 +1,7 @@
+# The same text. The value makes the class live, and a member of it has a
+# closure type that has no key.
+identity
+args -std=c++23
+unit unknown
+unknown RefersToUnkeyable(Local) S
+unknown RefersToUnkeyable(Local) S::l
