@@ -1,7 +1,8 @@
+# The extra declaration changes the sequence. The live rows stay equal.
 # A redeclaration that adds nothing.
 identity
 args -fvisibility-inlines-hidden
-unit equal
+unit unknown
 equal N::f()
 equal N::i()
 equal N::v

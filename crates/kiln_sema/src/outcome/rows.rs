@@ -26,10 +26,11 @@ use super::masks::Sites;
 use super::names::{Names, sorted};
 use super::order::{Emitted, Place, order};
 use super::queries::Queries;
+use super::sequence::sequence;
 use super::stream::{SideIndex, Stream, Walker, Work, Written, fact, id, tag};
 use super::{
-    Digest, NoRowStream, OutcomeConfig, OutcomeMap, Row, RowKind, RowState, SCHEME, UnitOutcome,
-    UnknownReason,
+    Digest, NoRowStream, Order, OutcomeConfig, OutcomeMap, Row, RowKind, RowState, SCHEME,
+    UnitOutcome, UnknownReason,
 };
 use crate::UnkeyableReason;
 
@@ -51,6 +52,10 @@ pub(super) fn unit(
         unkeyed: Vec::new(),
         entities: BTreeMap::new(),
         init_order: RowState::Digest(core_only(&Stream::new())),
+        order: Order {
+            sequence: RowState::Digest(core_only(&Stream::new())),
+            effects: RowState::Digest(core_only(&Stream::new())),
+        },
     };
     let mut cover = Cover::default();
     if out.unknown.is_some() {
@@ -101,31 +106,36 @@ pub(super) fn unit(
         for &e in &owed {
             live.reach(holder(queries.emit, e).as_slice());
         }
-        cover.add(Recorded { decl: d, refs, defined, named: owed });
+        cover.add(Recorded { decl: d, kind, key, refs, defined, named: owed });
     }
     let forced = std::mem::take(&mut live.forced);
     for (d, kind) in live.rest() {
         let state = RowState::NotLive;
         add(&mut out, &mut names, Row { kind, decl: d, live: false, state });
     }
+    let (sequence, positions) = sequence(queries.emit, &mut names, cover.rows(), &emitted);
+    let effects = positions.and_then(|p| order(queries.emit, &emitted, cover.rows(), &p));
+    out.order = Order { sequence, effects: state(effects) };
     cover.reconcile(queries.emit, &forced, &mut out);
-    out.unit = match items.and_then(|mut s| {
-        order(queries.emit, &emitted, &mut s)?;
-        Ok(s)
-    }) {
-        Ok(s) => RowState::Digest(core_only(&s)),
-        Err(r) => RowState::Unknown(r),
-    };
+    out.unit = state(items);
     out.init_order = init_order(&queries, &mut names);
     if let Some(r) = names.rejected {
         out.unknown = Some(UnknownReason::MapRejected(r));
         out.unit = RowState::Unknown(UnknownReason::MapRejected(r));
+        out.order = Order { sequence: out.unit, effects: out.unit };
         out.rows.clear();
         out.unkeyed.clear();
         cover = Cover::default();
     }
     let steps = names.type_steps() + queries.visibility.type_steps();
     (out, cover, steps)
+}
+
+fn state(written: Result<Stream, UnknownReason>) -> RowState {
+    match written {
+        Ok(s) => RowState::Digest(core_only(&s)),
+        Err(r) => RowState::Unknown(r),
+    }
 }
 
 fn add(out: &mut UnitOutcome, names: &mut Names<'_>, mut row: Row) -> Option<u128> {
@@ -398,7 +408,7 @@ pub(super) fn is_pattern(ast: &Ast, at: DeclId) -> bool {
 
 /// An alias has a function row even without a body. A bodyless
 /// `cpu_dispatch` resolver is a declared root.
-fn emitted_function(emit: Emit<'_>, d: DeclId) -> Option<DeclId> {
+pub(super) fn emitted_function(emit: Emit<'_>, d: DeclId) -> Option<DeclId> {
     let ast = emit.ast();
     emit.fn_body(d).or_else(|| {
         ast.alias_definition(d)?;
@@ -411,7 +421,7 @@ pub(super) fn has_attr(emit: Emit<'_>, d: DeclId, kind: AttrKind) -> bool {
     emit.ast().attrs.has_kind(kind) && emit.has_fn_attr(d, kind)
 }
 
-fn is_alias(emit: Emit<'_>, d: DeclId) -> bool {
+pub(super) fn is_alias(emit: Emit<'_>, d: DeclId) -> bool {
     [AttrKind::ALIAS, AttrKind::IFUNC].into_iter().any(|k| has_attr(emit, d, k))
 }
 
@@ -420,7 +430,7 @@ fn is_alias(emit: Emit<'_>, d: DeclId) -> bool {
 /// instantiation of a variable template (`instantiated_var_def`,
 /// `emit_explicit_inst_var`), or the initializer in the class of a constant
 /// member that is defined elsewhere, which a use can fold.
-fn emitted_variable(emit: Emit<'_>, d: DeclId) -> Option<DeclId> {
+pub(super) fn emitted_variable(emit: Emit<'_>, d: DeclId) -> Option<DeclId> {
     let ast = emit.ast();
     ast.redecls_of(d).find(|&r| {
         let instantiated = ast.spec_info(r).is_some_and(|(_, s)| {

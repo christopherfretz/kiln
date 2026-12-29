@@ -1,0 +1,4 @@
+# What the directive instantiates is emitted before the block around it,
+# so g is nounwind only where both are in one block.
+identity
+unit unknown

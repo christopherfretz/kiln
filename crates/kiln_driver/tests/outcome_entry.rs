@@ -16,9 +16,10 @@ use kiln_ast::expr::ExprKind;
 use kiln_ast::stmt::StmtKind;
 use kiln_driver::front_end::{FrontEnd, FrontEndOptions, UnitEnd, run_front_end};
 use kiln_driver::outcome::{
-    EditSide, EntityInfo, NoRowStream, NodeInfo, NodeKind, OutcomeBytesError, OutcomeMap, RowKind,
-    RowState, RowStream, RowVerdict, StreamNode, Uncovered, UnitOutcome, UnitVerdict,
-    UnknownReason, compare, first_difference, row_stream, unit_outcome, walker_config_of,
+    Comparison, EditSide, EntityInfo, NoRowStream, NodeInfo, NodeKind, OutcomeBytesError,
+    OutcomeMap, RowKind, RowState, RowStream, RowVerdict, StreamNode, Uncovered, UnitOutcome,
+    UnitVerdict, UnknownReason, compare, first_difference, row_stream, unit_outcome,
+    walker_config_of,
 };
 use kiln_driver::{DeclIdentityMove, NamespaceRename, UnkeyableReason};
 use kiln_sema::outcome::unit_type_steps;
@@ -344,6 +345,14 @@ fn asm_and_pragmas_are_in_the_digest_of_the_unit() {
     }
 }
 
+/// The live rows are equal, and only what the changed order does is not known.
+fn assert_order_unknown(c: &Comparison) {
+    let UnitVerdict::Unknown(Some((_, r))) = c.unit else { panic!("{c:?}") };
+    let changed = Uncovered::Fact("order of declarations changed");
+    assert_eq!(r, UnknownReason::NotCovered(changed), "{c:?}");
+    assert!(c.rows.iter().all(|r| !r.live || r.verdict == RowVerdict::Equal), "{c:?}");
+}
+
 /// A symbol that an attribute makes of a declaration without a definition:
 /// another target, another attribute, and with or without it are never equal.
 /// The entity has a row, which holds the target.
@@ -375,11 +384,13 @@ fn symbols_made_by_an_attribute_are_in_the_outcome() {
             assert_eq!(compare(one, two).unit == UnitVerdict::Equal, a == b, "{a}\n{b}");
         }
     }
-    // A redeclaration after it adds nothing, a weak
-    // reference makes no symbol, and the entity goes by the edit's map.
+    // A redeclaration after it adds nothing to its row, and one more
+    // declaration in a unit with an alias is not followed. A weak reference
+    // makes no symbol, and the entity goes by the edit's map.
     let twice = "int h() __attribute__((alias(\"f\"))); int h();";
     let equal = |a: &UnitOutcome, b| assert_eq!(compare(a, b).unit, UnitVerdict::Equal);
-    equal(&of_text(&s, &format!("{f}{twice} }}\n"), args), &all[1]);
+    let c = compare(&of_text(&s, &format!("{f}{twice} }}\n"), args), &all[1]);
+    assert_order_unknown(&c);
     let weakref = "static int h() __attribute__((weakref(\"f\")));";
     equal(&of_text(&s, &format!("{f}{weakref} }}\n"), args), &all[0]);
     let renamed = s.write("renamed.cpp", &texts[1].replace("namespace n", "namespace old"));
@@ -487,11 +498,12 @@ fn a_symbol_made_by_an_attribute_has_the_facts_of_a_definition() {
     assert_eq!(compare(&o, &o).unit, UnitVerdict::Equal);
     let other = of_text(&s, &text.replace("alias(\"a\")", "alias(\"b\")"), &[X86]);
     assert_eq!(compare(&o, &other).unit, UnitVerdict::Different);
-    // What only says how a declaration is written changes nothing.
+    // One more declaration changes no row, and in a unit with an alias the
+    // order is not followed.
     let plain = format!("{before}extern \"C\" int c() __attribute__((alias(\"a\")));\n");
     let again = format!("{plain}\n\nextern \"C\" int c();\n");
     let c = compare(&of_text(&s, &plain, &[X86]), &of_text(&s, &again, &[X86]));
-    assert_eq!(c.unit, UnitVerdict::Equal);
+    assert_order_unknown(&c);
 
     // A variable alias has its own live row, including the target.
     for variable in [

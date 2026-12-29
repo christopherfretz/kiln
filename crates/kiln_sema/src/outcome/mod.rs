@@ -27,6 +27,7 @@ mod order;
 mod place;
 mod queries;
 mod rows;
+mod sequence;
 mod stmt;
 mod stream;
 #[cfg(test)]
@@ -132,6 +133,22 @@ pub struct UnitOutcome {
     /// at its definition. In no row, and compared apart from the unit's
     /// items.
     pub init_order: RowState,
+    /// What the unit's code takes from the order of its declarations.
+    pub order: Order,
+}
+
+/// What code generation can take from the order in which it emits a unit,
+/// and no row holds. [`compare`] adds it to the unit's items: two units with
+/// equal rows and equal sequences are emitted in the same order, and only for
+/// the others is it asked whether the difference changes something.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, kiln_snap::Snap)]
+pub struct Order {
+    /// Every declaration of the unit where it stands, and the answers to the
+    /// questions about a place.
+    pub sequence: RowState,
+    /// What the order changes in the code; unknown when the unit has
+    /// something whose place, or whose uses, are not followed.
+    pub effects: RowState,
 }
 
 impl UnitOutcome {

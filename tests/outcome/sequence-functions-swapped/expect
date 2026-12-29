@@ -1,0 +1,4 @@
+# Only functions lead to functions here: nothing depends on the order of a
+# and b.
+identity
+unit equal

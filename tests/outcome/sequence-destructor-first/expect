@@ -1,0 +1,3 @@
+# d is destroyed in a, which emits D::~D, f and h: the class leads to them.
+identity
+unit unknown
