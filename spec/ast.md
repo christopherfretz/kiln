@@ -11911,7 +11911,10 @@ implicit `this->`, `p->Base::f<int>(x)` and `p->Base::f<T>(x)`).
     destructor name and the type is not an alias specialization.
   - When deferring a member access with a dependent object or destroyed
     type, kiln keeps a written type qualifier without a prefix if it agrees
-    with the destroyed type ignoring top-level cv.
+    with the destroyed type ignoring top-level cv. For a non-dependent
+    scalar object the measured forms have no entry: `i.T::~T()` on
+    `int& i`, on a local `int i` and on a namespace-scope `int`, and
+    `p->T::~T()` on `int* p`.
   - When the object's class definition and a non-dependent destroyed type
     are known, a dependent written qualifier still needs a separate check.
     For a qualifier without a prefix (for example `w.T::~W()`) kiln keeps
@@ -11925,8 +11928,9 @@ implicit `this->`, `p->Base::f<int>(x)` and `p->Base::f<T>(x)`).
   agrees with the destroyed type ignoring top-level cv, kiln reuses the
   substituted destroyed type. A rebuilt member's `templates.expr_nns`
   holds its resolved qualifier and `templates.expr_begin` the first
-  type-name's location. A scalar pseudo-destructor keeps the substituted
-  type at that location in `templates.pseudo_dtor_first`. When the first
+  type-name's location. A scalar pseudo-destructor on a dependent object
+  keeps the substituted type at that location in
+  `templates.pseudo_dtor_first`. When the first
   type-name is checked separately on a non-dependent object, starts at
   the pattern's `expr_begin`, and substitution rebuilds the member access
   (measured: the object is a function parameter or a local variable of the
@@ -20869,15 +20873,19 @@ place holds a function of the name.
   those of befriended functions. No place is listed twice, and none that
   the lookup searched.
 - For a closure written in the body, a capture or a parameter of another
-  lambda, kiln takes the namespace of the outermost lambda-expression,
-  as measured for `g(lib::f2)` below, where the list
+  lambda, outside every template parameter default, kiln takes the
+  namespace of the outermost lambda-expression, as measured for
+  `g(lib::f2)` below, where the list
   includes `al` alongside `lib`, `user` and the two closure classes
   (`a_nested_closure_named_by_an_overload_brings_the_alias_namespace`, WP-6876).
-  For a closure in the default of a type template parameter of the outer
-  lambda (measured: `decltype([]<class U = decltype([]{})>() { return U{}; }())`
-  in an alias template) kiln takes the namespace where the alias is used
-  and does not list the alias's namespace; g++ 14 and 16.1 and clang 19
-  and 22 select the same function as kiln in that program.
+  For a closure that is the default of a type template parameter of the
+  outer lambda, or is written in the body or a capture of a lambda in
+  that default, kiln takes the namespace where the alias is used and does
+  not list the alias's namespace. Measured in an alias template:
+  `decltype([]<class U = decltype([]{})>() { return U{}; }())`, for which
+  g++ 14 and 16.1 and clang 19 and 22 select the same function as kiln;
+  and the defaults `decltype([]{ return []{}; }())` and
+  `decltype([x = []{}]{ return x; }())`.
 
   ```cpp
   namespace al { template<class T> using L = decltype([]{ return []{}; }()); }
