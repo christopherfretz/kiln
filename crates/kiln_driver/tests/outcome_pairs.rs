@@ -76,7 +76,7 @@ use kiln_ast::dump::AstNames;
 use kiln_ast::{Ast, DeclId};
 use kiln_driver::front_end::{FrontEnd, FrontEndOptions, run_front_end};
 use kiln_driver::outcome::{
-    Comparison, Components, OutcomeMap, RowVerdict, UnitOutcome, UnitVerdict, UnknownReason,
+    Comparison, Components, OutcomeMap, RowState, RowVerdict, UnitOutcome, UnitVerdict, UnknownReason,
     compare, unit_outcome,
 };
 use kiln_driver::{
@@ -2566,6 +2566,24 @@ fn unnamed_member_types_follow_the_enclosing_class() {
     all_are(&[(one, two), (two, one)], RowVerdict::Different);
 }
 
+// Inserting either declaration changes Box. The union keeps the same
+// ordinal in the key that f uses to read u.b in both directions.
+fn same_union_position_after(member: &str) {
+    let a = "struct Box { union { int b; } u; }; int f(Box& x) { return x.u.b; }";
+    let b = a.replace("union", &format!("{member} union"));
+    all_are(&[(a, &b), (&b, a)], RowVerdict::Equal);
+}
+
+#[test]
+fn a_typedef_named_record_does_not_shift_an_unnamed_union() {
+    same_union_position_after("typedef struct { int a; } X;");
+}
+
+#[test]
+fn a_closure_does_not_shift_an_unnamed_union() {
+    same_union_position_after("static inline int m = []{ return 1; }();");
+}
+
 #[test]
 fn an_unnamed_member_type_moves_with_its_class() {
     let before = "namespace old { struct A { union { int a; long b; } u; }; }
@@ -2906,4 +2924,91 @@ fn a_parameter_bound_is_not_a_default_argument() {
     let text = "void g(int (&a)[sizeof([]{ enum E{n=1}; return 0; }())]) {}";
     let wrong = inline_pair(text, text, "identity\nunit equal\nequal g");
     assert!(wrong.is_empty(), "{wrong}");
+}
+
+/// The number of errors in the unit `text`, and the state of each row.
+fn states(text: &str) -> (u32, Vec<(String, RowState)>) {
+    let dir = scratch::scratch("outcome-lambda");
+    let path = dir.join("a.cpp");
+    std::fs::write(&path, text).unwrap();
+    let line = ["-fsyntax-only", "-std=c++20", "-Wno-everything", path.to_str().unwrap()]
+        .map(str::to_owned);
+    let report = run_front_end("kiln++", &line, FrontEndOptions::default(), |fe| {
+        let outcome = outcome_of(fe, &Map::Identity).unwrap();
+        let names = AstNames::for_keys(fe.ast, fe.sm);
+        let rows = outcome.rows.values().chain(&outcome.unkeyed);
+        rows.map(|r| (name_of(&names, fe.ast, r.decl), r.state)).collect()
+    })
+    .unwrap();
+    (report.errors, report.value.unwrap())
+}
+
+/// The call operators instantiated from one generic lambda share its
+/// init-captures with the pattern: a reference to one is no dependent node.
+#[test]
+fn a_reference_to_an_init_capture_is_no_error_node() {
+    let captures = [
+        // By value, by reference, two, and a plain one.
+        "[m = n](auto x) { return m + x; }(1)",
+        "[&m = n](auto x) { m += x; return m; }(1)",
+        "[m = n, &k = n](auto x) { return m + k + x; }(1)",
+        "[n](auto x) { return n + x; }(1)",
+        "[&](auto x) { return n + x; }(1)",
+        // Nested: the inner one names its own and the outer one's.
+        "[m = n](auto x) { return [k = m, m](auto y) { return k + m + y; }(x); }(1)",
+        "[m = n](auto x) { return [&](int y) { return m + y; }(x); }(1)",
+        // In an operand that is not evaluated, and in a local variable.
+        "[m = n](auto x) { return int(sizeof(m)) + x; }(1)",
+        "[m = n](auto x) { static int s = 1; int v = m; return s + v + x; }(1)",
+        // Beside the same lambda without `auto`.
+        "[m = n](int x) { return m + x; }(1)",
+    ];
+    let mut units = vec![
+        "inline auto l = [m = 3](auto x) { return m + x; }; int g() { return l(1); }".to_owned(),
+        "int n; inline auto l = [&m = n](auto x) { return m + x; }; int g() { return l(1); }"
+            .to_owned(),
+        "inline auto l = [m = 3](auto x) { return [k = m](auto y) { return k + y; }(x); };
+         int g() { return l(1); }"
+            .to_owned(),
+        "template <class... T> int t(T... a) {
+           return [...m = a](auto x) { return (m + ... + x); }(1);
+         }
+         int g() { return t(1, 2); }"
+            .to_owned(),
+    ];
+    for c in captures {
+        units.push(format!("inline int f(int n) {{ return {c}; }} int g() {{ return f(1); }}"));
+        units.push(format!(
+            "template <class T> int t(T n) {{ return {c}; }} int g() {{ return t(1); }}"
+        ));
+    }
+    let mut wrong = String::new();
+    for text in &units {
+        let (errors, rows) = states(text);
+        assert_eq!(errors, 0, "{text}");
+        assert!(rows.iter().any(|(name, _)| name == "g()"), "{rows:?}: {text}");
+        for (name, state) in rows {
+            if state == RowState::Unknown(UnknownReason::ErrorNode) {
+                let _ = writeln!(wrong, "{name}\n    {text}");
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "\n{wrong}");
+}
+
+/// A node that is an error keeps the row without a digest, also where its
+/// operand names an init-capture.
+#[test]
+fn an_error_beside_an_init_capture_has_no_digest() {
+    for body in ["return m + x.no;", "return m + x;", "x.no(m); return 1;", "return h(m, x);"] {
+        let (errors, rows) = states(&format!(
+            "struct S {{}}; int h(int, int);
+             inline auto l = [m = 1](auto x) -> int {{ {body} }};
+             int g() {{ return l(S()); }}"
+        ));
+        assert_ne!(errors, 0, "{body}");
+        for (name, state) in rows.iter().filter(|(name, _)| name.contains(")::operator()")) {
+            assert!(matches!(state, RowState::Unknown(_)), "{name}: {state:?}: {body}");
+        }
+    }
 }
