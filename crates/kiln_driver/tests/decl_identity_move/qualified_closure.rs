@@ -207,6 +207,23 @@ int main() { return acme::f(0) - 7; }
     equal(&path, &template(before), &template(after));
 }
 
+/// What a selected namespace holds goes along, so the inline namespace
+/// between `u` and `k` moves without a mark of its own.
+#[test]
+fn a_selected_namespace_takes_its_inline_namespace_along() {
+    let dir = scratch("wp6908-selected");
+    let path = dir.join("unit.cpp");
+    let unit = |ns: &str| {
+        format!(
+            "namespace legacy {{ int other(int); }}\nnamespace {ns} {{
+namespace u {{ // moves
+inline namespace v1 {{ template <class T> int k(T); }} }}
+template <class T> auto f(T t) -> decltype(u::k(t)); // moves\n}}\n"
+        )
+    };
+    equal(&path, &unit("legacy"), &unit("acme"));
+}
+
 /// A canonical type keeps the expression of its first equivalent use, so what
 /// that use found is not what `f` finds: `f(&x)` calls the staying `k(T *)`.
 #[test]
