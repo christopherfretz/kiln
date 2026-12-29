@@ -299,7 +299,7 @@ impl<'a, 'n> Walker<'a, 'n> {
                 Work::Local(d) | Work::OptLocal(Some(d)) => self.local_decl(d)?,
                 Work::Ref(d) => self.decl_ref(d)?,
                 Work::EndUse(located) => self.end_use(located),
-                Work::EndShared => self.end_shared(),
+                Work::EndShared => self.end_shared()?,
                 Work::Discarded => self.discarded += 1,
                 Work::Emitted => self.discarded -= 1,
                 Work::OptExpr(None) | Work::OptStmt(None) | Work::OptLocal(None) => self.none(),

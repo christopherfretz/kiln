@@ -149,12 +149,14 @@ impl Walker<'_, '_> {
             K::InitListExpr => self.init_list(e, &n),
             K::CXXParenListInitExpr => self.paren_list(e, &n),
             K::CXXDefaultArgExpr => {
-                let fp = self.ast.default_arg_fp(x.default_arg_param(e));
-                self.default_use(e, &n, self.ast.default_arg_expr(e), fp)
+                let param = x.default_arg_param(e);
+                let fp = self.ast.default_arg_fp(param);
+                self.default_use(e, &n, param, self.ast.default_arg_expr(e), fp)
             }
             K::CXXDefaultInitExpr => {
-                let fp = self.ast.init_fp(x.default_init_field(e));
-                self.default_use(e, &n, self.ast.default_init_expr(e), fp)
+                let field = x.default_init_field(e);
+                let fp = self.ast.init_fp(field);
+                self.default_use(e, &n, field, self.ast.default_init_expr(e), fp)
             }
             K::CompoundLiteralExpr => self.compound_literal(e, &n),
             K::CXXNewExpr => self.new_expr(e, &n),
@@ -479,11 +481,13 @@ impl Walker<'_, '_> {
     /// own whose digest stands at each use. A tree sema rebuilt for one use
     /// can name the variable that extends a temporary, and one with
     /// source-location values has other values at each use: both are written
-    /// in place.
+    /// in place. The block-scope types of `scope`, the parameter or the
+    /// field, are defined in the stream the tree goes to.
     fn default_use(
         &mut self,
         e: ExprId,
         n: &ExprNode,
+        scope: DeclId,
         tree: Option<ExprId>,
         fp: FpOverride,
     ) -> Written {
@@ -525,6 +529,7 @@ impl Walker<'_, '_> {
             self.uses.outer.push(Outer { out, masks, locals, refs, discarded, reached_types });
             self.defer(&[Work::Expr(tree), Work::EndShared]);
         }
+        self.number_scope(scope);
         Ok(())
     }
 
@@ -536,10 +541,11 @@ impl Walker<'_, '_> {
 
     /// The tree the uses share is whole: its digest goes to the stream that
     /// waited for it.
-    pub(super) fn end_shared(&mut self) {
+    pub(super) fn end_shared(&mut self) -> Written {
         let (Some(tree), Some(o)) = (self.uses.active.pop(), self.uses.outer.pop()) else {
             unreachable!("invariant: `default_use` pushes both before it defers the end")
         };
+        self.check_numbered()?;
         let Outer { out, masks, locals, refs, discarded, reached_types } = o;
         let digest = self.digest();
         self.out = out;
@@ -555,6 +561,7 @@ impl Walker<'_, '_> {
         }
         self.embed(digest);
         self.names.defaults.0.insert(tree, Shared { digest, refs: named.into() });
+        Ok(())
     }
 
     /// `(T){...}`: the initializer, or the static variable without a name

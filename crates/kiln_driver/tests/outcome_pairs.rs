@@ -1946,5 +1946,296 @@ fn a_pattern_has_no_row() {
     let s = side(&alone(&p, &[]), &Map::Identity).unwrap();
     let mut found: Vec<&str> = s.names.values().map(String::as_str).collect();
     found.sort_unstable();
+    // The complete generic closure belongs to the enclosing function.
     assert_eq!(found, ["O", "a()"]);
+}
+
+/// The class facts of a local class: its tag, its definition bits, the
+/// `#pragma pack` it was defined under, its attributes. The class is not
+/// used, so nothing else in the row can tell the two apart.
+#[test]
+fn a_local_class_writes_its_own_facts() {
+    all_are(
+        &[
+            (
+                "void f() { struct C { public: int a; }; }",
+                "void f() { class C { public: int a; }; }",
+            ),
+            ("void f() { struct C { int a; int b; }; }", "void f() { union C { int a; int b; }; }"),
+            ("void f() { struct C { int a; }; }", "void f() { struct C final { int a; }; }"),
+            (
+                "void f() {\n#pragma pack(1)\nstruct C { char a; int b; };\n#pragma pack()\n}",
+                "void f() {\n#pragma pack(2)\nstruct C { char a; int b; };\n#pragma pack()\n}",
+            ),
+            (
+                "void f() { struct C { char a; int b; }; }",
+                "void f() { struct __attribute__((packed)) C { char a; int b; }; }",
+            ),
+            (
+                "void f() { struct alignas(8) C { int a; }; }",
+                "void f() { struct alignas(16) C { int a; }; }",
+            ),
+        ],
+        RowVerdict::Different,
+    );
+}
+
+/// How many bases, which, and for each `virtual` and the access.
+#[test]
+fn a_local_class_writes_its_bases() {
+    const B: &str = "struct P { int p; }; struct Q { int p; };";
+    let pair = |before: &str, after: &str| {
+        let one = |bases: &str| format!("{B} void f() {{ struct C {bases} {{ int a; }}; }}");
+        (one(before), one(after))
+    };
+    let cases = [
+        pair(": P", ": Q"),
+        pair(": P, Q", ": Q, P"),
+        pair(": virtual P, virtual Q", ": virtual P, Q"),
+        pair(": private P", ": protected P"),
+    ];
+    let cases: Vec<_> = cases.iter().map(|(b, a)| (b.as_str(), a.as_str())).collect();
+    all_are(&cases, RowVerdict::Different);
+}
+
+/// What a member function's declaration says beside its type.
+#[test]
+fn a_member_of_a_local_class_writes_its_specifiers() {
+    all_are(
+        &[
+            (
+                "void f() { struct C { int g() { return 1; } }; }",
+                "void f() { struct C { constexpr int g() { return 1; } }; }",
+            ),
+            (
+                "void f() { struct C { C(int) {} }; }",
+                "void f() { struct C { explicit C(int) {} }; }",
+            ),
+        ],
+        RowVerdict::Different,
+    );
+}
+
+/// The deallocation function of a virtual destructor: a using-declaration
+/// chooses it, and writes nothing itself.
+#[test]
+fn a_virtual_destructor_of_a_local_class_writes_its_deallocation_function() {
+    const B: &str = "struct P { void operator delete(void *); };
+                     struct Q { void operator delete(void *); };";
+    let one = |from: &str| {
+        format!(
+            "{B} void f() {{ struct C : P, Q {{ using {from}::operator delete; \
+             virtual ~C() {{}} }}; }}"
+        )
+    };
+    all_are(&[(&one("P"), &one("Q"))], RowVerdict::Different);
+}
+
+/// `mutable` and the width of a bit-field.
+#[test]
+fn a_field_of_a_local_class_writes_its_flags_and_width() {
+    all_are(
+        &[
+            (
+                "void f() { struct C { mutable int a; int b; }; }",
+                "void f() { struct C { int a; mutable int b; }; }",
+            ),
+            (
+                "int f(int v) { struct C { int a : 3; }; C c; c.a = v; return c.a; }",
+                "int f(int v) { struct C { int a : 4; }; C c; c.a = v; return c.a; }",
+            ),
+        ],
+        RowVerdict::Different,
+    );
+}
+
+/// The underlying type, the promotion type, whether the first is fixed,
+/// whether the enumeration is scoped. The enumerations are empty: a value
+/// would have the type too. A `mode` replaces the underlying type and leaves
+/// the promotion type of the written one.
+#[test]
+fn a_local_enumeration_writes_its_types_and_flags() {
+    all_are(
+        &[
+            ("void f() { enum E : short {}; }", "void f() { enum E : signed char {}; }"),
+            (
+                "void f() { enum __attribute__((mode(HI))) E : int {}; }",
+                "void f() { enum __attribute__((mode(HI))) E : long {}; }",
+            ),
+            ("void f() { enum E {}; }", "void f() { enum E : unsigned {}; }"),
+            ("void f() { enum E : int {}; }", "void f() { enum class E : int {}; }"),
+        ],
+        RowVerdict::Different,
+    );
+}
+
+/// A closure in a constructor initializer is counted among the types of the
+/// constructor, and so has a key.
+#[test]
+fn a_closure_in_a_constructor_initializer_has_an_ordinal() {
+    let one = "int f(int n) { struct C { int x; C(int v) : x([](int a) { return a + 1; }(v)) {} }; \
+               C c(n); return c.x; }";
+    let other = "int f(int n) { struct C { int x; C(int v) : x([](int a) { return a + 2; }(v)) {} }; \
+                 C c(n); return c.x; }";
+    all_are(&[(one, one)], RowVerdict::Equal);
+    all_are(&[(one, other)], RowVerdict::Different);
+}
+
+/// A class first declared by an elaborated-type-specifier in a declaration
+/// is not among the declarations of that statement, only in its lexical
+/// list.
+#[test]
+fn a_class_first_named_in_a_declaration_has_an_ordinal() {
+    let one = "bool f() { struct T *p = 0; return p == 0; }";
+    let other = "bool f() { union T *p = 0; return p == 0; }";
+    all_are(&[(one, one)], RowVerdict::Equal);
+    all_are(&[(one, other)], RowVerdict::Different);
+}
+
+/// A member splice names a capture's field itself: the closure and the
+/// position of the capture.
+#[test]
+fn a_splice_of_a_capture_writes_its_position() {
+    let support = concat!("-I", env!("CARGO_MANIFEST_DIR"), "/../../tests/support");
+    let one = |closure: &str, i: u32| {
+        format!(
+            "#include \"kiln_meta.h\"
+             constexpr auto all = std::meta::access_context::unchecked();
+             int f(int v, int w) {{
+               auto a = [v, w] {{ return v + w; }};
+               auto b = [v, w] {{ return v + w; }};
+               return {closure}.[:nonstatic_data_members_of(^^decltype({closure}), all)[{i}]:];
+             }}"
+        )
+    };
+    let args = ["-std=c++26", "-freflection", support];
+    let (a0, a1, b0) = (one("a", 0), one("a", 1), one("b", 0));
+    assert_eq!(
+        row_verdicts("f", &args, &[(&a0, &a0), (&a0, &a1), (&a0, &b0)]),
+        [RowVerdict::Equal, RowVerdict::Different, RowVerdict::Different]
+    );
+}
+
+/// What the walk that numbers block-scope types does not meet has no key
+/// (spec/sema.md, "Which entities get an ordinal"). A key alone does not
+/// replace the definition.
+#[test]
+fn a_block_scope_entity_without_an_ordinal_is_unknown() {
+    const LOCAL: &str = "unknown RefersToUnkeyable(Local)";
+    let cases = [
+        ("int f() { decltype([] { return 1; }) x; return x(); }", LOCAL),
+        ("int f() { struct C : decltype([] { return 1; }) {}; C c; return c(); }", LOCAL),
+        (
+            "template<auto L> int u() { return L(); } int f() { return u<[] { return 1; }>(); }",
+            LOCAL,
+        ),
+        ("bool f(void *p) { return static_cast<struct Tag *>(p) == 0; }", LOCAL),
+        ("int f() { if (struct T *q = 0) return 1; return 0; }", LOCAL),
+        (
+            "int f() { int s = 0; template for (constexpr int v : {1, 2}) { \
+             struct C { int g() { return 1; } }; C c; s = s + c.g(); } return s; }",
+            LOCAL,
+        ),
+        (
+            "int f() { struct C { friend struct D; int a; }; C c; c.a = 1; return c.a; }",
+            "unknown Unkeyable(Local)",
+        ),
+        (
+            "int f() { struct C { union { int a; int b; }; }; C c; c.a = 1; return c.a; }",
+            "unknown Unkeyable(UnnamedClass)",
+        ),
+        ("bool f() { return requires { [] { return 1; }(); }; }", "equal"),
+        (
+            "unsigned long f() { return sizeof([] { return 1; }); }",
+            "unknown NotCovered(unwritten block-scope definition)",
+        ),
+        (
+            "int f() { int s = 0; template for (constexpr int v : {1, 2}) { \
+             enum E { e = 1 }; s = s + e + [] { return 1; }(); } return s; }",
+            "equal",
+        ),
+    ];
+    for (text, wanted) in cases {
+        let v = row_verdicts("f", &["-std=c++26"], &[(text, text)]);
+        assert_eq!(verdict_text(v[0]), wanted, "{text}");
+    }
+}
+
+/// A type key alone says nothing about the definition in a skipped operand.
+#[test]
+fn an_unwritten_local_definition_prevents_equality() {
+    let cases = [
+        (
+            "int f() { int a = 1, b = 2; return sizeof([a] { return a; }) + b; }",
+            "int f() { int a = 1, b = 2; return sizeof([a,b] { return a+b; }) + b; }",
+        ),
+        (
+            "int f() { return sizeof([] { struct L { int a; }; return L{}; }()); }",
+            "int f() { return sizeof([] { struct L { int a; int b; }; return L{}; }()); }",
+        ),
+        (
+            "int f() { return sizeof([x=1] { return x; }); }",
+            "int f() { return sizeof([x=1L] { return x; }); }",
+        ),
+        (
+            "int f(int a) { return sizeof([a] { return a; }); }",
+            "int f(int a) { return sizeof([&a] { return a; }); }",
+        ),
+        (
+            "int f() { int a=1,b=2; return __datasizeof([a] { return a; }) + b; }",
+            "int f() { int a=1,b=2; return __datasizeof([a,b] { return a+b; }) + b; }",
+        ),
+        (
+            "int f() { return sizeof([] { enum E : char { x }; return x; }()); }",
+            "int f() { return sizeof([] { enum E : long { x }; return x; }()); }",
+        ),
+        (
+            "struct P { int p; }; struct Q { int p; }; namespace std { class type_info; }
+             const void *f() { return &typeid([] { struct L : P {}; return L{}; }()); }",
+            "struct P { int p; }; struct Q { int p; }; namespace std { class type_info; }
+             const void *f() { return &typeid([] { struct L : Q {}; return L{}; }()); }",
+        ),
+        (
+            "int f() { return [] { return sizeof([x=1] { return x; }); }(); }",
+            "int f() { return [] { return sizeof([x=1L] { return x; }); }(); }",
+        ),
+        (
+            "int f() { return sizeof(({ struct L { int i; }; L{}; })); }",
+            "int f() { return sizeof(({ struct L { long i; }; L{}; })); }",
+        ),
+        (
+            "int f() { return sizeof(({ enum E : char { x }; x; })); }",
+            "int f() { return sizeof(({ enum E : long { x }; x; })); }",
+        ),
+    ];
+    let missing = RowVerdict::Unknown(UnknownReason::NotCovered(
+        kiln_sema::outcome::Uncovered::Fact("unwritten block-scope definition"),
+    ));
+    all_are(&cases, missing);
+    all_are(&cases.map(|(a, b)| (b, a)), missing);
+}
+
+/// The same for the rows that are no function's, and for a default argument
+/// or default member initializer, whose stream is its own.
+#[test]
+fn an_unwritten_local_definition_prevents_equality_in_every_stream() {
+    let missing = RowVerdict::Unknown(UnknownReason::NotCovered(
+        kiln_sema::outcome::Uncovered::Fact("unwritten block-scope definition"),
+    ));
+    let uses = [
+        ("var", "extern const unsigned long var = LAMBDA;"),
+        ("f", "int def(int a = LAMBDA); int f() { return def(); }"),
+        ("f", "int def(int a = LAMBDA); int f() { return def() + def(); }"),
+        ("f", "struct S { int a = LAMBDA; }; int f() { return S{}.a; }"),
+        ("S::a", "struct S { int a = LAMBDA; S(); }; S::S() {}"),
+    ];
+    for (row, text) in uses {
+        let with = |closure: &str| text.replace("LAMBDA", closure);
+        let (before, after) =
+            (with("sizeof([x=1] { return x; })"), with("sizeof([x=1L] { return x; })"));
+        all_of(row, &[(&before, &after), (&after, &before), (&before, &before)], missing);
+        let (before, after) = (with("[] { return 1; }()"), with("[] { return 2; }()"));
+        all_of(row, &[(&before, &before)], RowVerdict::Equal);
+        all_of(row, &[(&before, &after)], RowVerdict::Different);
+    }
 }
