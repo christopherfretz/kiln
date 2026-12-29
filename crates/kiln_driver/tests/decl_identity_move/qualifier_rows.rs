@@ -344,6 +344,39 @@ fn a_using_declaration_that_would_name_another_set_refuses_the_key() {
     whole(&before, &after).check(false, (1, 2));
 }
 
+/// Two names of one namespace are placed apart, in one key and between the
+/// keys of one plan.
+#[test]
+fn two_names_of_one_namespace_have_an_answer_each() {
+    let two = |of: &str, k: &str, h: &str| {
+        format!("template <class T> auto f(T t, decltype({h}::h(t)) *) -> decltype({of}::{k}(t));")
+    };
+    let other = "template <class T> int h(T);";
+    let before = format!(
+        "namespace legacy {{ namespace in {{\n{K} // moves\n{other}\n}}\n{} // moves\n}}\n",
+        two("in", "k", "in")
+    );
+    let after = format!(
+        "namespace legacy {{ namespace in {{ {other} }} }}
+namespace acme {{ namespace in {{ {K} }}\n{} }}\n",
+        two("in", "k", "legacy::in")
+    );
+    part(&before, &after).check(true, (1, 1));
+    // The destination has one of the two.
+    for held in [K, other] {
+        let there =
+            format!("namespace acme {{ namespace in {{ {} }} }}\n", held.replace("(T)", "(T *)"));
+        let unit = |ns: &str| {
+            format!(
+                "{there}namespace {ns} {{ // moves\nnamespace in {{ {K} {other} }}\n{} }}\n",
+                two("in", "k", "in")
+            )
+        };
+        let counts = if held == K { 2 } else { 1 };
+        whole(&unit("legacy"), &unit("acme")).check(false, (1, counts));
+    }
+}
+
 /// A member access can name a function that no lookup finds before the
 /// instantiation: the set is empty.
 #[test]
