@@ -4,7 +4,6 @@ use std::fmt;
 
 use kiln_ast::decl::{DeclFlags, DeclKind, Defaulted, FriendKind, PayloadClass, TagKind};
 use kiln_ast::linkage::{LanguageLinkage, Linkage};
-use kiln_ast::lookup::LookupKind;
 use kiln_ast::names::{DeclName, DeclNameView};
 use kiln_ast::templates::{SpecKind, is_template_parm_kind};
 use kiln_ast::types::{TypeFlags, TypeView};
@@ -822,14 +821,12 @@ impl<'a> DeclIdentityMove<'a> {
         index: &Destinations,
     ) -> MoveResult<Vec<Introduction>> {
         let ast = self.ast;
-        let lookup = ast.lookup_ns_qualified(scope, name, LookupKind::All);
-        let lookup = lookup.entries().iter().map(|e| e.found);
         let local = ast.lookup_local(scope, name);
         let hidden = index.blocks.get(&(scope, name)).into_iter().flatten().copied();
         let source = home(ast, incoming);
         let mut out = Vec::new();
         let mut seen = FxHashSet::default();
-        for candidate in lookup.chain(local.iter()).chain(hidden) {
+        for candidate in local.iter().chain(hidden) {
             let entity = canonical_selection(ast, ast.strip_shadow(candidate));
             let introducer = ast.shadow_using(candidate).unwrap_or(entity);
             if home(ast, introducer) != Some(scope) || !seen.insert((entity, introducer)) {
@@ -981,15 +978,17 @@ impl<'a> DeclIdentityMove<'a> {
 }
 
 /// Whether two declarations of one entity can have these types. An array
-/// can get its bound, and a placeholder its type, from the other one.
-fn types_agree(ast: &Ast, a: DeclId, b: DeclId) -> bool {
+/// can get its bound from the other one. A placeholder agrees with a type
+/// only where that can come from a definition: the redeclaration has to be
+/// written with the same placeholder ([dcl.spec.auto.general]).
+fn types_agree(ast: &Ast, x: DeclId, y: DeclId) -> bool {
     let ty = |d| ast.decls.get(d).ty().map(|t| ast.types.canonical(t));
-    let (Some(a), Some(b)) = (ty(a), ty(b)) else { return false };
+    let (Some(a), Some(b)) = (ty(x), ty(y)) else { return false };
     let undeduced = |t: QualType| ast.types.flags(t.ty()).intersects(TypeFlags::UNDEDUCED);
     let unbounded = |t: QualType| matches!(ast.types.view(t.ty()), TypeView::IncompleteArray(_));
     a == b
-        || undeduced(a)
-        || undeduced(b)
+        || undeduced(a) && !undeduced(b) && defined(ast, y)
+        || undeduced(b) && !undeduced(a) && defined(ast, x)
         || (unbounded(a) || unbounded(b))
             && ast.types.element(a).is_some()
             && ast.types.element(a) == ast.types.element(b)

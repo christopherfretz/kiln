@@ -19255,7 +19255,10 @@ Of the refusals for one arriving declaration, a clash takes precedence.
 `OneEntity` says that kiln found no disagreement. It does not compare
 default arguments or attributes. Measured in one program,
 `void f(int = 1);` beside `void f(int = 2);` gives `OneEntity`, and the
-edited unit has an error for the second default argument.
+edited unit has an error for the second default argument. It also cannot
+tell a deduced return type from a written one: `int f();` beside
+`auto f() { return 1; }` gives `OneEntity`, and the edited unit has an
+error.
 
 A friend that a class template defines has a key that names the class
 template. Measured, `template<class T> struct I { friend void f(T) {} };`

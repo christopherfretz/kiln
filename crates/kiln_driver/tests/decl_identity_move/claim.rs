@@ -75,6 +75,10 @@ fn a_redeclaration_is_one_entity() {
         ("int f();", "int f();", "one function legacy::f() / acme::f()"),
         ("int f();", "int f() { return 1; }", "one function legacy::f() / acme::f()"),
         ("auto f();", "auto f() { return 1; }", "one function legacy::f() / acme::f()"),
+        ("auto f() { return 1; }", "auto f();", "one function legacy::f() / acme::f()"),
+        ("int f();", "auto f();", "clash legacy::f() / acme::f()"),
+        ("auto f();", "int f();", "clash legacy::f() / acme::f()"),
+        ("auto f();", "decltype(auto) f();", "clash legacy::f() / acme::f()"),
         ("static int f();", "int f();", "one function legacy::f() / acme::f()"),
         ("int f();", "static int f();", "clash legacy::f() / acme::f()"),
         ("int f() { return 1; }", "int f() { return 1; }", "clash legacy::f() / acme::f()"),
@@ -273,6 +277,18 @@ fn functions_without_keys_meet_by_their_parameter_types() {
                 ),
                 "accepted",
             ),
+            (
+                &format!(
+                    "{unnamed} namespace acme {{ void f(U); }} namespace legacy {{ void f(U, ...); }}"
+                ),
+                "accepted",
+            ),
+            (
+                &format!(
+                    "{unnamed} namespace acme {{ void f(U); }} namespace legacy {{ template<class T> void f(U); }}"
+                ),
+                "accepted",
+            ),
         ],
     );
 }
@@ -454,6 +470,35 @@ fn an_explicit_instantiation_can_go_to_another_template() {
     assert_eq!(*deduced, SpecKind::ImplicitInstantiation);
     assert_ne!(other, key);
     assert_eq!(old, key);
+}
+
+/// A move into a namespace of the same namespace. What is there moves on,
+/// one level deeper, and is not in the way.
+#[test]
+fn a_namespace_can_move_into_itself() {
+    let dir = scratch("claim-into-itself");
+    let path = dir.join("test.cpp");
+    let rename = NamespaceRename { from: &["legacy"], to: &["legacy", "d"] };
+    let read = |text: &str, moves: bool| {
+        parse(&path, text, 22, |fe| {
+            let ast = fe.ast;
+            let ns = namespace(fe, "legacy");
+            let plan =
+                moves.then(|| DeclIdentityMove::new(ast, fe.sm, rename, &[ns], &[]).unwrap());
+            let vars = ast.decls.ids().filter(|&d| ast.decls.get(d).kind() == DeclKind::Var);
+            let key = |d| match &plan {
+                Some(plan) => plan.declaration_key(d).unwrap(),
+                None => decl_identity_key(ast, fe.sm, d, None).unwrap(),
+            };
+            vars.map(key).collect::<Vec<_>>()
+        })
+    };
+    let members =
+        "int m; inline namespace v { int a; } namespace d { int m; namespace v { int b; } }";
+    let moved = read(&format!("namespace legacy {{ {members} }}"), true);
+    let after = read(&format!("namespace legacy {{ namespace d {{ {members} }} }}"), false);
+    assert_eq!(moved.len(), 4);
+    assert_eq!(moved, after);
 }
 
 /// A move out of an inline namespace. What moves away is not in the way.
