@@ -725,10 +725,9 @@ fn a_dispatched_function_without_a_body_has_a_row() {
         side(&p, &args, &Map::Identity).outcome
     };
     let one = unit("one.cpp", "generic, ivybridge");
-    for (other, verdict) in [
-        ("generic, ivybridge", RowVerdict::Equal),
-        ("generic, haswell", RowVerdict::Different),
-    ] {
+    for (other, verdict) in
+        [("generic, ivybridge", RowVerdict::Equal), ("generic, haswell", RowVerdict::Different)]
+    {
         let c = compare(&one, &unit("other.cpp", other));
         assert_eq!(c.rows.iter().map(|r| r.verdict).collect::<Vec<_>>(), [verdict], "{other}");
     }
