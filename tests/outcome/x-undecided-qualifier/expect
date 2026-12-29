@@ -8,8 +8,11 @@ unknown RefersToUnkeyable(UndecidedQualifier) g
 unknown Unkeyable(UndecidedQualifier) legacy::f<int>
 added acme::f<int>
 equal h
-# On the way back every `k` that `legacy::in::k` finds has a place, so the
-# qualifier is decided and both units have the key of `f<int>`.
-reverse unit equal
-reverse equal legacy::f<int>
-reverse equal g
+# On the way back the lookup of legacy::in::k includes both the template
+# moving back through the using-declaration and the overload that stays.
+# The rule for a mixed set leaves the qualifier undecided in this direction too.
+reverse unit different
+reverse unknown Unkeyable(UndecidedQualifier) acme::f<int>
+reverse unknown RefersToUnkeyable(UndecidedQualifier) g
+reverse removed legacy::f<int>
+reverse equal h

@@ -1048,6 +1048,9 @@ mod written;
 #[path = "decl_identity_move/qualified.rs"]
 mod qualified;
 
+#[path = "decl_identity_move/qualified_closure.rs"]
+mod qualified_closure;
+
 #[path = "decl_identity_move/block_externs.rs"]
 mod block_externs;
 

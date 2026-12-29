@@ -14,8 +14,8 @@ use super::{
     DeclIdentityMove, DeclIdentityMoveError, NamespaceRename, RENAME, lookup, parse, plain, scratch,
 };
 
-const BACK: NamespaceRename<'_> = NamespaceRename { from: &["acme"], to: &["legacy"] };
-const LEVELS: [u8; 2] = [19, 22];
+pub(super) const BACK: NamespaceRename<'_> = NamespaceRename { from: &["acme"], to: &["legacy"] };
+pub(super) const LEVELS: [u8; 2] = [19, 22];
 
 /// What the qualified names below find. `@` is the moving namespace.
 const LIBRARY: &str = "namespace in {
@@ -50,6 +50,16 @@ const FORMS: &[(&str, &str)] = &[
         "template <class T, class = void> struct f {}; \
          template <class T> struct f<T, decltype(%::k(T()))> {};",
     ),
+    ("member function", "template <class T> struct M { void n(T (&t)[sizeof(%::k(T()))]); };"),
+    (
+        "member template",
+        "template <class T> struct M { template <class U> auto n(U u) -> decltype(%::k(u)); };",
+    ),
+    (
+        "specialization",
+        "template <class T> auto f(T t) -> decltype(%::k(t)) { return %::k(t); } \
+         inline int use() { return f(0); }",
+    ),
 ];
 
 /// Names that do not reach the key, or that it writes without a qualifier.
@@ -65,22 +75,37 @@ const UNQUALIFIED: &[(&str, &str)] = &[
         "namespace in { int j(int); } template <class T> auto f(T t) -> decltype(in::j(1));",
     ),
     ("no trailing return", "template <class T> int f(T t) { return in::k(t); }"),
+    ("member return type", "template <class T> struct M { auto n(T u) -> decltype(in::k(u)); };"),
     ("dependent qualifier", "template <class T> auto f(T t) -> decltype(T::k(t));"),
 ];
 
-/// Qualifiers that reach `k` by another route than its own namespace.
-const ROUTES: &[(&str, &str)] = &[
-    ("alias", "namespace al = in; template <class T> auto f(T t) -> decltype(al::k(t));"),
+/// Qualifiers that reach `k` by another route than its own namespace: the
+/// route, and the signature through it (`%` is the moving namespace).
+const ROUTES: &[(&str, &str, &str)] = &[
+    ("alias", "namespace al = in;", "template <class T> auto f(T t) -> decltype(%al::k(t));"),
     (
         "using-declaration",
-        "namespace u { using in::k; } template <class T> auto f(T t) -> decltype(u::k(t));",
+        "namespace u { using in::k; }",
+        "template <class T> auto f(T t) -> decltype(%u::k(t));",
     ),
     (
         "inline namespace",
-        "inline namespace v1 { template <class T> int j(T); } \
-         template <class T> auto f(T t) -> decltype(@::j(t));",
+        "inline namespace v1 { template <class T> int j(T); }",
+        "template <class T> auto f(T t) -> decltype(%j(t));",
     ),
 ];
+
+/// A move and the names it is between.
+const DIRECTIONS: [(&str, &str, NamespaceRename<'_>); 2] =
+    [("legacy", "acme", RENAME), ("acme", "legacy", BACK)];
+
+/// `text`, written for the move out of `legacy`, for a move out of `from`.
+pub(super) fn facing(text: &str, from: &str) -> String {
+    if from == "legacy" {
+        return text.to_owned();
+    }
+    text.replace("legacy", "\0").replace("acme", "legacy").replace('\0', "acme")
+}
 
 /// A plan names the namespace or lists the declarations in it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -89,7 +114,7 @@ enum Plan {
     Listed,
 }
 
-type Key = Result<Box<[u8]>, DeclIdentityMoveError>;
+pub(super) type Key = Result<Box<[u8]>, DeclIdentityMoveError>;
 
 /// The declarations of every opening of `ns` and of the namespaces in it.
 fn listed(ast: &Ast, ns: DeclId, out: &mut Vec<DeclId>) {
@@ -102,10 +127,17 @@ fn listed(ast: &Ast, ns: DeclId, out: &mut Vec<DeclId>) {
     }
 }
 
-/// The entity whose key is compared: `f`, or its partial specialization.
-fn subject(ast: &Ast, ns: DeclId) -> DeclId {
-    let partial = ast.decls.ids().find(|&d| ast.partial_spec_info(d).is_some());
-    partial.unwrap_or_else(|| lookup(ast, ns, "f"))
+/// The entity whose key is compared: a partial specialization, the member
+/// `n` of a class template, a specialization of `f`, else `f`.
+pub(super) fn subject(ast: &Ast, ns: DeclId) -> DeclId {
+    let named = |d: DeclId, what| {
+        ast.decls.get(d).name().as_ident().is_some_and(|n| ast.symbols().as_str(n) == what)
+    };
+    let find = |is: &dyn Fn(DeclId) -> bool| ast.decls.ids().find(|&d| is(d));
+    find(&|d| ast.partial_spec_info(d).is_some())
+        .or_else(|| find(&|d| named(d, "n")))
+        .or_else(|| find(&|d| named(d, "f") && ast.spec_info(d).is_some()))
+        .unwrap_or_else(|| lookup(ast, ns, "f"))
 }
 
 fn plain_key(path: &Path, text: &str, compat: u8, ns: &str) -> Key {
@@ -152,48 +184,105 @@ fn spellings(form: &str) -> [String; 3] {
 fn a_qualified_name_moves_with_what_it_finds() {
     let dir = scratch("wp6908-forms");
     let path = dir.join("unit.cpp");
-    let all = FORMS.iter().chain(UNQUALIFIED).chain(ROUTES);
-    for (name, form) in all {
+    for (name, form) in FORMS.iter().chain(UNQUALIFIED) {
         let mut texts = spellings(form).to_vec();
         texts.dedup();
         for (text, compat) in texts.iter().flat_map(|t| LEVELS.map(|c| (t, c))) {
-            let (before, after) = (unit("legacy", text), unit("acme", text));
-            let old = plain_key(&path, &before, compat, "legacy");
-            let new = plain_key(&path, &after, compat, "acme");
-            assert_ne!(old, new, "{name}");
-            for plan in [Plan::Namespace, Plan::Listed] {
-                let there = moved_key(&path, &before, compat, RENAME, everything(plan));
-                assert_eq!(there, new, "{name} {plan:?} {compat} {text}");
-                let back = moved_key(&path, &after, compat, BACK, everything(plan));
-                assert_eq!(back, old, "{name} {plan:?} {compat} back {text}");
+            for (from, to, rename) in DIRECTIONS {
+                let new = plain_key(&path, &unit(to, text), compat, to);
+                let before = unit(from, text);
+                assert_ne!(plain_key(&path, &before, compat, from), new, "{name}");
+                for plan in [Plan::Namespace, Plan::Listed] {
+                    let there = moved_key(&path, &before, compat, rename, everything(plan));
+                    assert_eq!(there, new, "{name} {plan:?} {compat} {from} {text}");
+                }
+            }
+        }
+    }
+}
+
+/// A plan that lists declarations does not say what becomes of the inline
+/// namespace or of the using-declaration on the way.
+#[test]
+fn a_route_moves_with_the_namespace_that_holds_it() {
+    let dir = scratch("wp6908-routes");
+    let path = dir.join("unit.cpp");
+    for ((name, route, form), compat) in ROUTES.iter().flat_map(|r| LEVELS.map(|c| (r, c))) {
+        for (q, (from, to, rename)) in
+            ["@::", "::@::"].iter().flat_map(|q| DIRECTIONS.map(|d| (q, d)))
+        {
+            let text = format!("{route} {}", form.replace('%', q));
+            let new = plain_key(&path, &unit(to, &text), compat, to);
+            let before = unit(from, &text);
+            let whole = moved_key(&path, &before, compat, rename, everything(Plan::Namespace));
+            assert_eq!(whole, new, "{name} {compat} {from}");
+            let listed = moved_key(&path, &before, compat, rename, everything(Plan::Listed));
+            if *name == "alias" {
+                assert_eq!(listed, new, "{compat} {from}");
+            } else {
+                let undecided =
+                    matches!(listed, Err(DeclIdentityMoveError::UndecidedQualifier { .. }));
+                assert!(undecided, "{name} {compat} {from}: {listed:?}");
             }
         }
     }
 }
 
 /// The edited unit keeps a library at the old path and `f` names that one:
-/// another entity than the one that moved ([basic.def.odr]).
+/// another entity than the one that moved ([basic.def.odr]). Nor does the
+/// edited unit, moved back whole, have the key it started from.
 #[test]
 fn a_name_left_at_the_old_path_is_another_entity() {
     let dir = scratch("wp6908-old-path");
     let path = dir.join("unit.cpp");
     let mut equal = Vec::new();
-    for (name, form) in FORMS {
-        for compat in LEVELS {
-            let before = unit("legacy", &form.replace('%', "legacy::in"));
-            let after = format!("namespace legacy {{ {LIBRARY} }}\n")
-                + &unit("acme", &form.replace('%', "legacy::in"));
-            let new = plain_key(&path, &after, compat, "acme");
+    let forms = FORMS.iter().map(|&(name, form)| (name, "", form.replace('%', "legacy::in")));
+    let routes =
+        ROUTES.iter().map(|&(name, route, form)| (name, route, form.replace('%', "legacy::")));
+    for (name, route, form) in forms.chain(routes) {
+        for ((from, to, rename), compat) in DIRECTIONS.iter().flat_map(|d| LEVELS.map(|c| (*d, c)))
+        {
+            let form = facing(&form, from);
+            let before = unit(from, &format!("{route} {form}"));
+            let left = format!("namespace {from} {{ {LIBRARY} {route} }}\n");
+            let after = left + &unit(to, &format!("{route} {form}"));
+            let new = plain_key(&path, &after, compat, to);
+            let old = plain_key(&path, &before, compat, from);
+            let reverse = NamespaceRename { from: rename.to, to: rename.from };
             for plan in [Plan::Namespace, Plan::Listed] {
-                let there = moved_key(&path, &before, compat, RENAME, everything(plan));
-                assert!(there.is_ok(), "{name} {plan:?}: {there:?}");
+                let back = moved_key(&path, &after, compat, reverse, everything(plan));
+                if back == old {
+                    equal.push((name, plan, compat, to));
+                }
+                let there = moved_key(&path, &before, compat, rename, everything(plan));
+                assert!(there.is_ok() || !route.is_empty(), "{name} {plan:?}: {there:?}");
                 if there == new {
-                    equal.push((*name, plan, compat));
+                    equal.push((name, plan, compat, from));
                 }
             }
         }
     }
     assert!(equal.is_empty(), "{equal:?}");
+}
+
+/// `T::k` names no namespace: another signature than one naming `in::k`.
+#[test]
+fn a_dependent_qualifier_is_not_a_namespace() {
+    let dir = scratch("wp6908-dependent");
+    let path = dir.join("unit.cpp");
+    let form = |q: &str| format!("template <class T> auto f(T t) -> decltype({q}::k(t));");
+    for ((from, to, rename), compat) in DIRECTIONS.iter().flat_map(|d| LEVELS.map(|c| (*d, c))) {
+        for (one, other) in [("T", "in"), ("in", "T")] {
+            let same = plain_key(&path, &unit(to, &form(one)), compat, to);
+            let new = plain_key(&path, &unit(to, &form(other)), compat, to);
+            for plan in [Plan::Namespace, Plan::Listed] {
+                let before = unit(from, &form(one));
+                let there = moved_key(&path, &before, compat, rename, everything(plan));
+                assert_eq!(there, same);
+                assert_ne!(there, new);
+            }
+        }
+    }
 }
 
 /// Only `f` moves: its qualifier keeps naming the library that stays.
@@ -211,7 +300,7 @@ fn a_name_that_stays_keeps_its_qualifier() {
             ast.members(ns)
                 .filter(|&d| {
                     let name = ast.decls.get(d).name().as_ident();
-                    name.is_some_and(|n| ["f", "R"].contains(&ast.symbols().as_str(n)))
+                    name.is_some_and(|n| ["f", "R", "M", "use"].contains(&ast.symbols().as_str(n)))
                 })
                 .collect()
         };
@@ -220,74 +309,6 @@ fn a_name_that_stays_keeps_its_qualifier() {
         assert_ne!(there, plain_key(&path, &copy, compat, "acme"), "{name} {compat}");
         let back = moved_key(&path, &split, compat, BACK, own);
         assert_eq!(back, plain_key(&path, &whole, compat, "legacy"), "{name} {compat} back");
-    }
-}
-
-/// Marks the lines whose declarations [`undecided`] selects.
-const MOVES: &str = "// moves";
-
-/// The refusal names the namespace and the name of the qualified name.
-fn undecided(path: &Path, text: &str, ns: &str, name: &str) {
-    for compat in LEVELS {
-        parse(path, text, compat, |fe| {
-            let ast = fe.ast;
-            let mut all = Vec::new();
-            listed(ast, lookup(ast, ast.tu, "legacy"), &mut all);
-            let select: Vec<DeclId> = all
-                .iter()
-                .copied()
-                .filter(|&d| {
-                    let at = ast.decl_extents.get(d).unwrap().name.lo;
-                    let (_, at) = fe.sm.offset_of(at).unwrap();
-                    text[at as usize..].lines().next().unwrap().ends_with(MOVES)
-                })
-                .collect();
-            let plan = DeclIdentityMove::new(ast, fe.sm, RENAME, &select, &[]).unwrap();
-            let f = lookup(ast, lookup(ast, ast.tu, "legacy"), "f");
-            let Err(DeclIdentityMoveError::UndecidedQualifier { ns: at, name: what }) =
-                plan.declaration_key(f)
-            else {
-                panic!("{:?}", plan.declaration_key(f))
-            };
-            assert_eq!(ast.symbols().as_str(ast.decls.get(at).name().as_ident().unwrap()), ns);
-            assert_eq!(what, DeclName::ident(ast.symbols().get(name).unwrap()));
-        });
-    }
-}
-
-#[test]
-fn a_split_overload_set_refuses_the_key() {
-    let dir = scratch("wp6908-split");
-    let path = dir.join("unit.cpp");
-    let text = "namespace legacy { namespace in {
-template <class T> int k(T);   // moves
-template <class T> int k(T *);
-}
-template <class T> auto f(T t) -> decltype(in::k(t)); // moves
-}
-";
-    undecided(&path, text, "in", "k");
-}
-
-/// The plan does not say whether the using-directive goes with `k`.
-#[test]
-fn a_using_directive_does_not_place_a_qualifier() {
-    let dir = scratch("wp6908-directive");
-    let path = dir.join("unit.cpp");
-    let text = "namespace legacy { namespace in {
-template <class T> int k(T);   // moves
-}
-namespace u { using namespace in; }
-template <class T> auto f(T t) -> decltype(u::k(t)); // moves
-}
-";
-    undecided(&path, text, "u", "k");
-    let whole = text.replace("legacy", "acme");
-    for compat in LEVELS {
-        assert_eq!(
-            moved_key(&path, text, compat, RENAME, everything(Plan::Namespace)),
-            plain_key(&path, &whole, compat, "acme"),
-        );
     }
 }
 
@@ -472,9 +493,13 @@ fn keys_without_a_move_keep_their_bytes() {
     for compat in LEVELS {
         let mut out = String::new();
         let mut seen = HashSet::new();
-        for (name, form) in FORMS.iter().chain(UNQUALIFIED).chain(ROUTES) {
+        let forms = FORMS.iter().chain(UNQUALIFIED).map(|&(n, f)| (n, f.replace('%', "in")));
+        let routes = ROUTES
+            .iter()
+            .map(|&(n, route, form)| (n, format!("{route} {}", form.replace('%', "@::"))));
+        for (name, form) in forms.chain(routes) {
             assert!(seen.insert(name));
-            let text = unit("legacy", &form.replace('%', "in"));
+            let text = unit("legacy", &form);
             write!(out, "{name}\t").unwrap();
             for b in &plain_key(&path, &text, compat, "legacy").unwrap() {
                 write!(out, "{b:02x}").unwrap();
