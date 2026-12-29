@@ -948,7 +948,11 @@ a row that names such a type is unknown.
 ### 6.5 Anonymous entities
 
 Members of an anonymous union or struct are reached by their path of field
-ordinals in the enclosing class row. An unnamed namespace is a unit-scope key
+ordinals in the enclosing class, whose definition holds the direct fields. A
+constructor initializer that names the injected member writes each field on
+the way. The implicit field has a unit key, with the ordinal of its record
+among the enclosing class's unnamed member tags.
+An unnamed namespace is a unit-scope key
 (3.3). A class without a name that has a typedef name for linkage, and an
 unnamed enumeration with an enumerator, have keys today
 (`identity/written.rs`, `step_written_name`). Any other unnamed class at

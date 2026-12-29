@@ -16352,6 +16352,30 @@ live.
 A digest has the components `core`, `position`, `name_text` and
 `spelled_text`; section 8d says what the last three hold.
 
+**Anonymous member objects (WP-6921).** A unit key identifies an anonymous
+union or struct in a class by its enclosing class and its position among
+unnamed member tags (spec/ast.md §18.12.10). The implicit object shares the
+position and has its own declaration kind. A named field uses its class
+and name. A constructor initializer can name an injected `IndirectField`.
+The stream writes tag 118, the length and each field of its path, from the
+outermost anonymous object through the named field. A member access already
+visits these fields one at a time. Each field is written by its place: the
+nearest class that is not anonymous and the ordinals of the fields that lead
+to it from there.
+
+What the anonymous class is, its kind, packing, attributes and members, is in
+the definition of the enclosing class: the class row, or for a local class the
+stream that defines it. A row that names a member refers to the enclosing
+class.
+
+In `struct E { union { int x; int y; }; E() : x() {} };`, the constructor
+compares equal to itself and different after either exchanging the fields
+or initializing `y`. A function reading `e.x` also distinguishes the
+exchange. If `y` becomes a `long`, both keep their digest and the row of `E`
+is different. For `static union { int u; long q; };` at namespace scope, a
+function reading `u` gives `NotCovered(anonymous union outside a class)`. So
+does an anonymous union in a function body.
+
 **Rows.** An entity has one row, at its first declaration, and all its
 declarations decide whether it has one: a variable first declared by a
 block-scope `extern` and defined in a namespace has a row. A template pattern
@@ -16721,9 +16745,9 @@ a kind is exhaustive, without a catch-all, and an arm that returns
 complete list:
 
 - A typedef or a parameter type with a run-time array bound, a reference to a
-  variable of an enclosing function, a structured binding or an anonymous
-  union outside a class and outside a function, a block-scope type defined
-  only in an operand whose type or value alone is written (section 9a).
+  variable of an enclosing function, a structured binding outside a function,
+  an anonymous union outside a class, a block-scope type defined only in an
+  operand whose type or value alone is written (section 9a).
 - Code under a floating-point pragma, a default initializer that contains
   itself, function contracts, annotations, `ConstevalBlock`, a function with
   a dynamic exception specification, a library function that the evaluator
@@ -17033,7 +17057,7 @@ Measured examples (`f` compared with itself):
 | `if (struct T *q = 0) return 1; return 0;` | `RefersToUnkeyable(Local)` |
 | a class with a member function in the body of a `template for`, and a call of it | `RefersToUnkeyable(Local)` |
 | a local class with the member `friend struct D;` | `Unkeyable(Local)` |
-| a local class with an anonymous union member (the injected `IndirectField`) | `Unkeyable(Unsupported)` |
+| a local class with an anonymous union member and a read of it | equal |
 | `return sizeof([] { return 1; });` | `NotCovered(unwritten block-scope definition)` |
 | `return requires { [] { return 1; }(); };` | equal |
 | a lambda-expression or an enumeration in the body of a `template for` | equal |

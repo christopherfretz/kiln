@@ -2684,10 +2684,6 @@ fn a_block_scope_entity_without_an_ordinal_is_unknown() {
             "int f() { struct C { friend struct D; int a; }; C c; c.a = 1; return c.a; }",
             "unknown Unkeyable(Local)",
         ),
-        (
-            "int f() { struct C { union { int a; int b; }; }; C c; c.a = 1; return c.a; }",
-            "unknown Unkeyable(Unsupported)",
-        ),
         ("bool f() { return requires { [] { return 1; }(); }; }", "equal"),
         (
             "unsigned long f() { return sizeof([] { return 1; }); }",
@@ -3057,6 +3053,79 @@ fn same_union_position_after(member: &str) {
     let a = "struct Box { union { int b; } u; }; int f(Box& x) { return x.u.b; }";
     let b = a.replace("union", &format!("{member} union"));
     all_are(&[(a, &b), (&b, a)], RowVerdict::Equal);
+}
+
+#[test]
+fn non_tags_do_not_take_an_unnamed_member_position() {
+    let bit_fields = ["int : 3;", "int : 0;"].map(|p| (p, RowVerdict::Different));
+    let no_fields = ["static_assert(true);", "friend void q();", "friend struct Q;"]
+        .map(|p| (p, RowVerdict::Equal));
+    for (prefix, wanted) in bit_fields.into_iter().chain(no_fields) {
+        same_union_position_after(prefix);
+        // The place of a member without a name counts every field.
+        let a = "struct Box { union { int b; }; }; int f(Box& x) { return x.b; }";
+        let b = a.replace("union", &format!("{prefix} union"));
+        all_are(&[(a, &b), (&b, a)], wanted);
+    }
+}
+
+#[test]
+fn anonymous_unions_in_other_scopes_keep_their_owners() {
+    let ns = "static union { int u; long q; }; int f() { return u; }";
+    let why = "unknown NotCovered(anonymous union outside a class)";
+    assert_eq!(verdict_text(verdicts(&[(ns, ns)])[0]), why);
+    let block = "int f() { union { int p; long q; }; p = 2; return p; }";
+    assert_eq!(verdict_text(verdicts(&[(block, block)])[0]), why);
+    let local = "int f() { struct C { union { int a; int b; }; }; C c; c.a = 1; return c.a; }";
+    all_are(&[(local, local)], RowVerdict::Equal);
+    let changed = local.replace("int b;", "long b;");
+    all_are(&[(local, &changed), (&changed, local)], RowVerdict::Different);
+}
+
+/// The constructor of `Held` is live: `f` runs it. Its initializer names the
+/// injected member of the anonymous class.
+#[test]
+fn a_live_constructor_initializes_a_member_of_an_anonymous_class() {
+    let a = "struct Held { union { int x : 3; int y; }; Held() : x() {} int get() const { return x; } };
+             int f() { Held e; return e.get(); }";
+    let nested = "struct Held { union { struct { int x; int y; }; int z; }; Held() : x() {}
+                  int get() const { return x; } }; int f() { Held e; return e.get(); }";
+    let same = [(a, a), (nested, nested)];
+    rows_are("Held::Held", &[], &same, RowVerdict::Equal);
+    units_are(&same, UnitVerdict::Equal);
+    let (other, order) =
+        (a.replace("x()", "y()"), a.replace("int x : 3; int y;", "int y; int x : 3;"));
+    let inner = nested.replace("int x; int y;", "int y; int x;");
+    let changed = [(a, &*other), (a, &*order), (nested, &*inner)];
+    rows_are("Held::Held", &[], &changed, RowVerdict::Different);
+    units_are(&changed, UnitVerdict::Different);
+    // The width is in the class row, which both functions refer to.
+    let width = a.replace("x : 3", "x : 4");
+    rows_are("Held::Held", &[], &[(a, &width)], RowVerdict::Equal);
+    rows_are("Held", &[], &[(a, &width)], RowVerdict::Different);
+    units_are(&[(a, &width)], UnitVerdict::Different);
+}
+
+/// A reader names the member by its place in the class: the class row says
+/// what the anonymous record is.
+#[test]
+fn the_class_row_holds_the_anonymous_records_direct_fields() {
+    let a = "struct Box { union { int x; int y; }; }; int f(Box& v) { return v.x + v.x; }";
+    for b in [
+        a.replace("union", "struct"),
+        a.replace("int y", "long y"),
+        a.replace("int y", "mutable int y"),
+        a.replace("int y", "int z"),
+        a.replace("int y", "int y = 1"),
+        a.replace("union", "union __attribute__((packed))"),
+    ] {
+        rows_are("Box", &[], &[(a, &b), (&b, a)], RowVerdict::Different);
+        all_are(&[(a, &b), (&b, a)], RowVerdict::Equal);
+        units_are(&[(a, &b), (&b, a)], UnitVerdict::Different);
+    }
+    // The place itself is another one.
+    let b = a.replace("union", "union { int z; } u; union");
+    all_are(&[(a, &b), (&b, a)], RowVerdict::Different);
 }
 
 #[test]
@@ -3472,4 +3541,13 @@ fn an_error_beside_an_init_capture_has_no_digest() {
             assert!(matches!(state, RowState::Unknown(_)), "{name}: {state:?}: {body}");
         }
     }
+}
+
+#[test]
+fn an_instantiated_anonymous_member_uses_its_specialization() {
+    let a = "template<class T> struct Box { union { T x; int y; }; };
+             int f(Box<int>& x) { return x.x; }";
+    let b = a.replace("T x; int y;", "int y; T x;");
+    all_are(&[(a, a)], RowVerdict::Equal);
+    all_are(&[(a, &b), (&b, a)], RowVerdict::Different);
 }

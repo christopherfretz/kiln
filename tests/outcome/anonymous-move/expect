@@ -1,0 +1,5 @@
+rename a -> b
+args -std=gnu++23
+unit equal
+equal a::E
+equal a::f

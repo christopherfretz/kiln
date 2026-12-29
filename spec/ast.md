@@ -19229,6 +19229,16 @@ parent's key already includes its block ordinal. The member type is
 defined with the class and adds no ordinal to the function. At namespace
 scope a variable's name gives its unnamed type no name for linkage.
 
+The implicit field of an anonymous union or struct in a class uses its
+record's ordinal with kind `Field` (WP-6921). Its type must be an anonymous
+record declared in the same class. The field itself advances no counter.
+In `struct C { union { int x; } u; union { int y; }; };` the first union
+has position zero and the second union and its object have position one.
+The key of `y` includes the second union's key and the name `y`. The
+injected `IndirectField` has no key of its own. The outcome stream uses
+its chain of fields. Cross-unit keys still refuse both unnamed records
+and their fields.
+
 **No-key reasons.** `NoKeyReason` has one variant per class. The first
 five describe the row, the three `Target*` ones an alias without a target,
 `NotTemplateId` and the three `Formed*` ones a row without a formed class
