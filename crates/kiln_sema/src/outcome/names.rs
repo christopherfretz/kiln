@@ -6,10 +6,10 @@ use kiln_ast::types::TypeView;
 use kiln_ast::{Ast, DeclId, QualType};
 use kiln_source::fx::FxHashMap;
 
-use super::OutcomeMap;
 use super::stream::digest;
+use super::{Ordinals, OutcomeMap};
 use crate::UnkeyableReason;
-use crate::bmi_ast::{encode_decl_mapped, encode_type_mapped};
+use crate::bmi_ast::{encode_args_mapped, encode_decl_mapped, encode_type_mapped};
 
 type Key = Result<u128, UnkeyableReason>;
 
@@ -18,6 +18,7 @@ type Key = Result<u128, UnkeyableReason>;
 pub(super) struct Names<'a> {
     ast: &'a Ast,
     map: OutcomeMap<'a>,
+    ordinals: Ordinals,
     decls: FxHashMap<DeclId, Key>,
     types: FxHashMap<QualType, Key>,
     /// The encoder refused the map itself.
@@ -26,7 +27,14 @@ pub(super) struct Names<'a> {
 
 impl<'a> Names<'a> {
     pub(super) fn new(ast: &'a Ast, map: OutcomeMap<'a>) -> Self {
-        Self { ast, map, decls: FxHashMap::default(), types: FxHashMap::default(), rejected: None }
+        Self {
+            ast,
+            map,
+            ordinals: Ordinals::default(),
+            decls: FxHashMap::default(),
+            types: FxHashMap::default(),
+            rejected: None,
+        }
     }
 
     /// The key of `d`'s entity.
@@ -35,11 +43,7 @@ impl<'a> Names<'a> {
         if let Some(&k) = self.decls.get(&first) {
             return k;
         }
-        let k = match self.map {
-            OutcomeMap::Identity => encode_decl_mapped(self.ast, first, None, None),
-            OutcomeMap::Namespace(r) => encode_decl_mapped(self.ast, first, Some(r), None),
-            OutcomeMap::Move(m) => encode_decl_mapped(self.ast, first, None, Some(m)),
-        };
+        let k = encode_decl_mapped(self.ast, first, self.map, &self.ordinals);
         let k = self.note(k);
         self.decls.insert(first, k);
         k
@@ -51,14 +55,15 @@ impl<'a> Names<'a> {
         if let Some(&k) = self.types.get(&canonical) {
             return k;
         }
-        let k = match self.map {
-            OutcomeMap::Identity => encode_type_mapped(self.ast, canonical, None, None),
-            OutcomeMap::Namespace(r) => encode_type_mapped(self.ast, canonical, Some(r), None),
-            OutcomeMap::Move(m) => encode_type_mapped(self.ast, canonical, None, Some(m)),
-        };
+        let k = encode_type_mapped(self.ast, canonical, self.map, &self.ordinals);
         let k = self.note(k);
         self.types.insert(canonical, k);
         k
+    }
+
+    /// Argument order of the call-operator specializations of one closure.
+    pub(super) fn args_key(&mut self, args: kiln_ast::ids::ArgListId) -> Key {
+        self.note(encode_args_mapped(self.ast, args, self.map, &self.ordinals))
     }
 
     fn note(&mut self, k: Result<Box<[u8]>, UnkeyableReason>) -> Key {

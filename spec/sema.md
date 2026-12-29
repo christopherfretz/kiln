@@ -16330,7 +16330,8 @@ with a body (written, instantiated, implicit or defaulted), complete class,
 complete enumeration, variable outside functions that has a definition or an
 initializer, field with a default member initializer, and for each function
 or variable that a written function row names and that has none of these
-(`declared`).
+(`declared`). Closures, local classes and local enumerations have none:
+section 9a.
 
 **The comparison.** `compare(before, after)` pairs rows by key. A pair is
 *equal* (all components), *equal in core* (`core` equal, the pair names the
@@ -16427,12 +16428,12 @@ header word that must hold an id and holds none is an `ErrorNode`.
   `CXXParenListInitExpr`, `CXXDefaultArgExpr`, `CXXDefaultInitExpr`,
   `CompoundLiteralExpr`, `CXXNewExpr`, `OffsetOfExpr`, `SizeOfPackExpr`,
   `PackIndexingExpr`, `CoawaitExpr`, `CoyieldExpr`, `StmtExpr`,
-  `AddrLabelExpr`, `ChooseExpr`, `PseudoObjectExpr`,
-  `GenericSelectionExpr`, and closures.
+  `AddrLabelExpr`, `ChooseExpr`, `PseudoObjectExpr`
+  and `GenericSelectionExpr`.
 - Values other than integers and booleans; a constant of an immediate call in
   a default argument.
-- Local classes and enumerations, a typedef with a run-time array bound, a
-  reference to an unnamed field or to a variable of an enclosing function.
+- A typedef with a run-time array bound, a reference to a variable of an
+  enclosing function.
 - `alignof` of an expression, a call of `__builtin_operator_new` or
   `__builtin_operator_delete`, code under a floating-point pragma, function
   contracts, annotations, a dynamic exception specification.
@@ -16478,6 +16479,49 @@ reported again, and a later use of it is an error without a diagnostic
 (clang marks it invalid). Deviation: clang reports again a use that
 begins an expression statement (a second `z = 3;`); kiln does not.
 Test: `tests/conformance/target.x86/general-regs-only-long-double.cpp`.
+
+## 9a. Outcome digest — block-scope entities (WP-6894)
+
+A closure, local class or local enumeration belongs to the stream of
+its enclosing definition. It has no separate row. This also holds for
+its members, including a closure's call operator. The first declaration
+in that stream writes the definition, subsequent mentions use its key.
+References to a member include the enclosing type's key and the member
+identity (name and, for a function, signature). A function that returns
+a local type by deduction can therefore have callers in other rows.
+
+A local type key encodes its kind, its owner's unit key, a slot and an
+ordinal. For a closure the owner is `Ast::closure_owner`. A lambda in a
+function body belongs to the function, one in a namespace-scope
+variable's initializer to the variable, one in a default member
+initializer to the field, and one in a default argument to the function
+with slot one plus the parameter's zero-based index. All other slots
+are zero. For a nested body the owner can itself be a member of a
+local class or a call operator. Its key includes its enclosing type,
+continuing up to a keyed declaration. A definition without a key is
+`Unkeyable`. A reference without a key gives `RefersToUnkeyable`.
+
+Within each body or initializer, number first declarations of local
+classes, enumerations and closures together from zero in lexical walk
+order. Count a lambda at its expression and visit its capture
+initializers in that scope. Its body has its own count. References and
+ordinary variables consume no numbers. The per-run index for an owner
+is built on first use, independently of which row makes that use.
+Inserting a type can change later ordinals and hence callers' digests.
+
+Local item tags are 112 for a closure, 113 for a class, 114 for an
+enumeration, 115 for a field definition, 116 for an already written
+definition and 117 for a reference to a capture field. A closure holds
+the capture default and mutability, then captures in member order with
+their kind (copy, reference, `this`, `*this` or array bound), init-capture
+flag, member type, attributes and binding where present. An init-capture
+introduces a binding. Capture initializers precede the call-operator
+bodies. For a generic lambda include each specialization with a body in
+ascending order of the 128-bit hash of its mapped canonical template
+arguments. Equal hashes give `DuplicateKey`. A class includes bases,
+fields, nested types and member functions with their bodies. An
+enumeration includes underlying and promotion types and enumerator
+names and values.
 
 ## 10. To be implemented (M3+)
 - **Classes:** special members and construction (WP-067), virtual

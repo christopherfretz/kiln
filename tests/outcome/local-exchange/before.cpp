@@ -1,0 +1,5 @@
+int f(int n) {
+  auto a = [](int x) { return x + 1; };
+  auto b = [](int x) { return x + 2; };
+  return a(n) - b(n);
+}

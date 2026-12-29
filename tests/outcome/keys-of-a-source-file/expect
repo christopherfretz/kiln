@@ -1,10 +1,6 @@
-# Nothing here has a key that another unit could use.
+# No other unit could use these keys. The closure is part of run.
 identity
-unit unknown
-unknown Unkeyable(UnnamedNamespace) (anonymous namespace)::scale
-unknown Unkeyable(InternalLinkage) bias
-unknown RefersToUnkeyable(UnnumberedLambda) run
-unknown Unkeyable(UnnumberedLambda) run(int)::(lambda at before.cpp:4:15)
-unknown Unkeyable(UnnumberedLambda) run(int)::(lambda at before.cpp:4:15)::operator()
-unknown Unkeyable(UnnumberedLambda) run(int)::(lambda at after.cpp:5:15)
-unknown Unkeyable(UnnumberedLambda) run(int)::(lambda at after.cpp:5:15)::operator()
+unit equal
+equal (anonymous namespace)::scale
+equal bias
+equal run

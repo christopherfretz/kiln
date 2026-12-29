@@ -652,9 +652,6 @@ fn what_is_not_covered_is_unknown() {
         same("void *f() { return __builtin_operator_new(4); }"),
         same("double f() { return 1.0; }"),
         same("const char *f() { return \"a\"; }"),
-        same("void f() { struct L {}; }"),
-        same("void f() { enum L { l }; }"),
-        same("void f() { [] {}; }"),
         same("__attribute__((annotate(\"a\"))) void f() { struct L {}; }"),
     ];
     for ((text, _), v) in cases.iter().zip(verdicts(&cases)) {
