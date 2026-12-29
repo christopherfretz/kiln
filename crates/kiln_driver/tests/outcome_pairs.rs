@@ -1186,7 +1186,7 @@ fn an_entity_first_declared_in_a_block_has_a_row() {
     ] {
         let expect = |name: &str| {
             let g = name.rsplit_once("()::").map_or(String::new(), |(g, _)| format!("equal {g}\n"));
-            format!("unit unknown\nunknown NotCovered(variable) {name}\n{g}")
+            format!("unit different\ndifferent {name}\n{g}")
         };
         wrong += &inline_pair(before, after, &expect(name));
         let inside = |text: &str| format!("namespace n {{\n{text}\n}}");
@@ -1239,12 +1239,12 @@ fn a_friend_that_a_class_template_defines_is_a_pattern() {
         (
             "template <class T> struct A { friend int k(A) { return 1; } };\nint f() { return k(A<int>()); }",
             "template <class T> struct A { friend int k(A) { return 9; } };\nint f() { return k(A<int>()); }",
-            "unit different\ndifferent k\nequal f\nunknown NotCovered(class) A<int>\nunknown NotCovered(declared) A<int>::A",
+            "unit different\ndifferent k\nequal f\nequal A<int>\nequal A<int>::A",
         ),
         (
             "int k(); template <class T> struct A { friend int k() { return 1; } };\nA<int> a; int f() { return k(); }",
             "int k(); template <class T> struct A { friend int k() { return 9; } };\nA<int> a; int f() { return k(); }",
-            "unit different\ndifferent k\nequal f\nunknown NotCovered(class) A<int>\nunknown NotCovered(variable) a",
+            "unit different\ndifferent k\nequal f\nequal A<int>\nequal a",
         ),
     ] {
         wrong += &inline_pair(before, after, expect);
@@ -1287,8 +1287,9 @@ fn a_fact_beside_the_body_changes_the_row() {
     different(
         "V::f",
         &[(
-            "struct V { virtual void f(); }; inline void V::f() {}",
-            "struct V { virtual void o(); virtual void f(); }; inline void V::f() {}",
+            "struct V { virtual void f(); }; inline void V::f() {} void f(V &v) { v.f(); }",
+            "struct V { virtual void o(); virtual void f(); }; inline void V::f() {}
+             void f(V &v) { v.f(); }",
         )],
     );
     // What the deallocation function is given: the conversion of `this`.
@@ -1364,6 +1365,7 @@ fn items_without_an_entity_make_the_unit_unknown() {
         let c = compare(&s.outcome, &s.outcome);
         let got = match s.outcome.unit {
             RowState::Unknown(r) => r.to_string(),
+            RowState::NotLive => "not live".to_owned(),
             RowState::Digest(_) => "a digest".to_owned(),
         };
         if got != reason
