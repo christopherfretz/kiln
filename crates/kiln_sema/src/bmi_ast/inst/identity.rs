@@ -541,6 +541,12 @@ impl<'a> IdentityCx<'a> {
             self.work.push(Work::Ent { d: owner, moved: None });
             self.work.push(Work::U32(slot));
             self.work.push(Work::U32(ordinal));
+        } else if let Some((class, ordinal)) =
+            self.unit_scope.and_then(|index| index.unnamed_member(ast, canonical))
+        {
+            self.out.extend_from_slice(&[b'R', ast.decls.get(canonical).kind() as u8]);
+            self.work.push(Work::Ent { d: class, moved });
+            self.work.push(Work::U32(ordinal));
         } else if is_shadow {
             self.push_identity_decl(canonical, moved)?;
         } else if let Some(lambda) = ast.closure_lambda(canonical) {
