@@ -129,8 +129,11 @@ For one parsed unit and one name map, the *unit outcome*:
   code generation and the constant evaluator read (language year, target
   layout, the fold modes, `-fno-builtin` lists, exceptions and RTTI
   switches). Two outcomes with different `config` are not comparable.
-- `unit`: one digest of the unit's items that have no entity: file-scope
-  `asm` strings and the ordered pragmas, in order.
+- `unit`: one digest of the unit's items that no row describes: file-scope
+  `asm` strings, the symbols that an `alias` or `ifunc` attribute makes of a
+  declaration without a definition (key, attribute, target), and the ordered
+  pragmas, in order. When the run did not record the pragmas, one that
+  changed no declaration makes this digest unknown.
 - `rows`: a map from *row key* to *row*.
 - or, in place of all rows, one *unit-level unknown* with its reason.
 
@@ -263,12 +266,12 @@ Row level:
 | reason | when |
 |---|---|
 | `Unkeyable(r)` | the entity has no identity key; `r` is the encoder's own `UnkeyableReason` |
-| `RefersToUnkeyable(d, r)` | the stream names entity `d`, which has no key |
+| `RefersToUnkeyable(d, r)` | the stream, or an item of `unit`, names entity `d`, which has no key |
 | `DuplicateKey` | two entities of one unit have the same row key |
 | `Reflection` | the stream meets a reflection node, a reflection value or a string made by a reflection query (section 6.1) |
 | `ErrorNode` | the stream meets a recovery node or a dependent-only node kind outside a pattern |
-| `SymbolNameString` | the entity has an attribute whose string names a symbol (`alias`, `ifunc`, `weakref`) and the string does not resolve (section 4.5) |
-| `NotCovered(kind)` | the row's kind or a construct in it is not implemented yet; the first units use this for everything they leave out |
+| `SymbolNameString` | the entity, or an entity in `unit`, has an attribute whose string names a symbol (`alias`, `ifunc`, `weakref`) and the string does not resolve (section 4.5) |
+| `NotCovered(kind)` | the row's kind or a construct in it is not implemented yet; the first units use this for everything they leave out. For `unit`: a pragma that names a symbol changed no declaration and was not recorded |
 
 A new reason is a change of this table. No code path turns a failure into an
 equal digest: every place that cannot continue returns one of these.
@@ -555,6 +558,11 @@ that accepts that ignores this component.
   symbol, and writes that entity's reference. A string that names no symbol
   of the unit makes the row `SymbolNameString`. Until that step is
   implemented, every row with such an attribute is `SymbolNameString`.
+  Without a definition the entity has no row, and `unit` holds its key, the
+  attribute (`alias` or `ifunc`) and the string. Under a map other than the
+  identity a string that is a mangled name (`_Z...`) makes `unit`
+  `SymbolNameString`; any other string is the symbol of an entity whose
+  symbol no namespace is in, so equal strings are equal targets.
 - The text of an `asm` statement and of file-scope `asm` is in `core` raw. A
   symbol named inside assembly text is not followed (section 10.4).
 

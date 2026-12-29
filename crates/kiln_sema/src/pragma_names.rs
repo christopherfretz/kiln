@@ -81,6 +81,8 @@ impl Sema<'_, '_> {
             Ok(d) => {
                 if self.find_attr(d, AttrKind::ALIAS).is_none() {
                     self.declare_pragma_weak_alias(d, alias.0, alias.1);
+                } else {
+                    self.ast.attrs.note_silent_pragma();
                 }
             }
             Err(_) => {
@@ -98,8 +100,11 @@ impl Sema<'_, '_> {
     /// translation unit with `target`'s type (and so its language
     /// linkage is C++'s in C++; clang's "FIXME: Mangling?").
     fn declare_pragma_weak_alias(&mut self, target: DeclId, alias: Symbol, loc: Loc) {
-        let Some(ty) = self.ast.decls.get(target).ty() else { return };
-        let Some(tname) = self.ast.decls.get(target).name().as_ident() else { return };
+        let n = self.ast.decls.get(target);
+        let (Some(ty), Some(tname)) = (n.ty(), n.name().as_ident()) else {
+            self.ast.attrs.note_silent_pragma();
+            return;
+        };
         let tu = self.ast.tu;
         // `#pragma weak alias = target` may be encountered while parsing a
         // template body; the alias is always a translation-unit declaration,
@@ -171,7 +176,7 @@ impl Sema<'_, '_> {
                     weak = true;
                     attrs.push(self.ast.attrs.push(crate::visibility::weak_pragma_attr(w.loc)));
                 }
-                None => {}
+                None => self.ast.attrs.note_silent_pragma(),
             }
         }
     }
@@ -185,6 +190,9 @@ impl Sema<'_, '_> {
     /// The pending list is kept: a precompiled header's snapshot carries
     /// it (`Sema::weak_pending`).
     pub(crate) fn diagnose_pending_weak(&mut self) {
+        if !self.ambient().weak_pending.is_empty() || !self.ambient().extname_pending.is_empty() {
+            self.ast.attrs.note_silent_pragma();
+        }
         let pending = self.ambient().weak_pending.clone();
         let mut names: Vec<Symbol> = Vec::new();
         for w in &pending {
@@ -229,6 +237,7 @@ impl Sema<'_, '_> {
                     self.give_pragma_asm_label(d, new.0, new.1);
                 } else {
                     self.warn_extname_not_applied(d);
+                    self.ast.attrs.note_silent_pragma();
                 }
             }
             Err(_) => {
@@ -238,6 +247,8 @@ impl Sema<'_, '_> {
                         new: new.0,
                         loc: new.1,
                     });
+                } else {
+                    self.ast.attrs.note_silent_pragma();
                 }
             }
         }
@@ -266,6 +277,7 @@ impl Sema<'_, '_> {
                 || (self.ast.decls.var(r).is_some() && self.ast.is_var_definition(r))
         };
         if self.ast.decls.cold.asm_label.contains(first) || self.ast.redecls_of(d).any(named) {
+            self.ast.attrs.note_silent_pragma();
             return;
         }
         let a = self.pragma_asm_label(first, new, loc);

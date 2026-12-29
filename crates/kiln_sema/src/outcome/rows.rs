@@ -34,11 +34,13 @@ pub(super) fn unit(
     cfg: OutcomeConfig,
     map: OutcomeMap<'_>,
 ) -> UnitOutcome {
+    let unknown = unit_unknown(ast, map);
     let mut out = UnitOutcome {
         scheme: SCHEME,
         config: config(ast, cfg),
-        unknown: unit_unknown(ast, map),
-        unit: unit_items(ast),
+        unknown,
+        // Written below, unless the whole unit is unknown.
+        unit: RowState::Unknown(unknown.unwrap_or(UnknownReason::ErrorNode)),
         rows: BTreeMap::new(),
         unkeyed: Vec::new(),
         entities: BTreeMap::new(),
@@ -48,6 +50,7 @@ pub(super) fn unit(
     }
     let target = target_of(ast);
     let mut names = Names::new(ast, &target, map);
+    out.unit = unit_items(ast, &mut names, cfg, map);
     let visibility = VisibilityQuery::new(ast, VisibilityOptions::default());
     let mut functions = FxHashSet::default();
     let mut refs = Vec::new();
@@ -83,6 +86,7 @@ pub(super) fn unit(
     }
     if let Some(r) = names.rejected {
         out.unknown = Some(UnknownReason::MapRejected(r));
+        out.unit = RowState::Unknown(UnknownReason::MapRejected(r));
         out.rows.clear();
         out.unkeyed.clear();
     }
@@ -165,9 +169,10 @@ fn core_only(s: &Stream) -> Digest {
 /// The settings the [`Ast`] holds. The rest of the command line and the
 /// target are the caller's.
 fn config(ast: &Ast, cfg: OutcomeConfig) -> u128 {
-    let OutcomeConfig { literal_table } = cfg;
+    let OutcomeConfig { literal_table, ordered_pragmas } = cfg;
     let mut s = Stream::new();
-    s.bytes(&[u8::from(literal_table), u8::from(ast.freestanding), ast.contract_semantic as u8]);
+    s.bytes(&[u8::from(literal_table), u8::from(ordered_pragmas)]);
+    s.bytes(&[u8::from(ast.freestanding), ast.contract_semantic as u8]);
     s.finish()
 }
 
@@ -189,46 +194,90 @@ fn unit_unknown(ast: &Ast, map: OutcomeMap<'_>) -> Option<UnknownReason> {
         .then_some(UnknownReason::ReservedNamespace)
 }
 
-/// The items of the unit that have no entity: file-scope `asm`, what the
-/// pragmas that name a symbol did, and `#pragma comment(lib)`, each in the
-/// order of the unit.
-fn unit_items(ast: &Ast) -> RowState {
+/// The items of the unit that no row describes: file-scope `asm`, the
+/// symbols that an attribute gives a declaration, what the pragmas that
+/// name a symbol did, and `#pragma comment(lib)`, each in the order of the
+/// unit.
+fn unit_items(
+    ast: &Ast,
+    names: &mut Names<'_>,
+    cfg: OutcomeConfig,
+    map: OutcomeMap<'_>,
+) -> RowState {
+    let moves = match map {
+        OutcomeMap::Identity => false,
+        OutcomeMap::Namespace(_) | OutcomeMap::Move(_) => true,
+    };
     let mut s = Stream::new();
     for d in ast.decls.ids() {
-        if ast.decls.get(d).kind() == K::FileScopeAsm {
-            let text = ast
-                .file_scope_asm_string(d)
-                .filter(|&e| ast.exprs.get(e).kind() == ExprKind::StringLiteral);
-            let Some(text) = text else { return RowState::Unknown(UnknownReason::ErrorNode) };
-            s.byte(tag::UNIT_ASM);
-            literal(&mut s, ast, ast.exprs.string_lit(text));
-        }
-        for a in ast.lists.iter::<AttrId>(ast.attrs.of_decl(d)) {
-            // Location: the pragma's. The flags say that it is implicit.
-            let AttrNode { kind, syntax, flags: _, loc: _, a, b: _ } = *ast.attrs.get(a);
-            if syntax != AttrSyntax::Pragma {
-                continue;
-            }
-            // `#pragma weak` declares an alias, which no row describes.
-            // The other pragmas change a declaration that has a row.
-            if kind == AttrKind::ALIAS {
-                s.byte(tag::UNIT_ALIAS);
-                match ast.decls.get(d).name().as_ident() {
-                    Some(name) => s.text(ast.symbols().as_str(name).as_bytes()),
-                    None => return RowState::Unknown(UnknownReason::ErrorNode),
-                }
-                match id(a) {
-                    Ok(target) => literal(&mut s, ast, target),
-                    Err(r) => return RowState::Unknown(r),
-                }
-            }
+        if let Err(r) = unit_item(ast, names, d, moves, &mut s) {
+            return RowState::Unknown(r);
         }
     }
     for &lib in &ast.dependent_libraries {
         s.byte(tag::UNIT_LIBRARY);
         literal(&mut s, ast, lib);
     }
+    let OutcomeConfig { literal_table: _, ordered_pragmas } = cfg;
+    if !ordered_pragmas && ast.attrs.has_silent_pragma() {
+        return RowState::Unknown(fact("pragma that changed no declaration"));
+    }
     RowState::Digest(core_only(&s))
+}
+
+/// What the declaration `d` adds to [`unit_items`], under a map that `moves`
+/// something or not.
+fn unit_item(ast: &Ast, names: &mut Names<'_>, d: DeclId, moves: bool, s: &mut Stream) -> Written {
+    let kind = ast.decls.get(d).kind();
+    if kind == K::FileScopeAsm {
+        let text = ast
+            .file_scope_asm_string(d)
+            .filter(|&e| ast.exprs.get(e).kind() == ExprKind::StringLiteral)
+            .ok_or(UnknownReason::ErrorNode)?;
+        s.byte(tag::UNIT_ASM);
+        literal(s, ast, ast.exprs.string_lit(text));
+        return Ok(());
+    }
+    let entity = |names: &mut Names<'_>| {
+        names.decl_key(d).map_err(|r| UnknownReason::RefersToUnkeyable(d, r))
+    };
+    // An `alias` or `ifunc` makes a symbol without a definition, so without
+    // a row. A `weakref` makes none.
+    if d == ast.first(d)
+        && let Some((is_ifunc, target)) = ast.alias_definition(d)
+        && !is_pattern(ast, d)
+    {
+        // The mangled name of a moved entity is another one after the edit:
+        // equal strings are then no equal targets.
+        if moves && ast.strings.bytes(target).starts_with(b"_Z") {
+            return Err(UnknownReason::SymbolNameString);
+        }
+        s.byte(tag::UNIT_ALIAS);
+        s.u128(entity(names)?);
+        s.byte(u8::from(is_ifunc));
+        literal(s, ast, target);
+    }
+    for a in ast.lists.iter::<AttrId>(ast.attrs.of_decl(d)) {
+        // Location: the pragma's.
+        let AttrNode { kind, syntax, flags, loc: _, a, b: _ } = *ast.attrs.get(a);
+        // One copied from an earlier declaration is read there.
+        if syntax != AttrSyntax::Pragma || flags & AttrNode::INHERITED != 0 {
+            continue;
+        }
+        // The declaration a `#pragma weak` or `#pragma redefine_extname`
+        // changed need not have a row. Other pragmas give attributes only
+        // to what follows them, as if written there.
+        let label = kind == AttrKind::ASM_LABEL;
+        if label || kind == AttrKind::WEAK {
+            s.byte(tag::UNIT_PRAGMA);
+            s.u128(entity(names)?);
+            s.u32(u32::from(kind.0));
+            if label {
+                literal(s, ast, id(a)?);
+            }
+        }
+    }
+    Ok(())
 }
 
 fn literal(s: &mut Stream, ast: &Ast, text: StringLitId) {

@@ -16306,17 +16306,25 @@ through `kiln_driver::outcome` (spec/driver.md "Outcome entry").
   target come from the caller, in `OutcomeConfig`; the driver's entry fills
   it. Digests are comparable only within one build of kiln;
 - `unknown`, a reason that covers the whole unit. Then there are no rows;
-- `unit`, the items that have no entity: the strings of file-scope `asm`, the
-  aliases that `#pragma weak alias = target` declares and the libraries of
-  `#pragma comment(lib)`, each in the order of the unit. Ordered pragmas are
-  not in the `Ast`, and the driver's entry adds them. An `alias` or `ifunc`
-  attribute on a declaration without a definition is in no row and not here:
-  a change of its target is not seen;
+- `unit`, the items that no row describes, each kind in the order of the
+  unit: the strings of file-scope `asm`; for every entity with an `alias` or
+  `ifunc` attribute (`Ast::alias_definition`; `#pragma weak alias = target`
+  gives one, a `weakref` is none), which makes a symbol without a definition,
+  its key, which of the two it is and the target; the declarations to which
+  `#pragma weak` or `#pragma redefine_extname` gave an attribute, with it; and
+  the libraries of `#pragma comment(lib)`. An entity without a key makes
+  `unit` unknown (`RefersToUnkeyable`). Ordered pragmas are not in the `Ast`,
+  and the driver's entry adds them when they were recorded
+  (`OutcomeConfig::ordered_pragmas`). When they were not, a pragma that left
+  no such attribute (`AttrArena::has_silent_pragma`: it named nothing it
+  applies to, or something it does not change, or it is a `#pragma unused` of
+  a name that is not local) makes `unit` unknown;
 - `rows`, from a row key (the hash of the row's kind and the identity key of
   its entity under `map`, spec/ast.md §18.12.10) to a row, and `unkeyed`, the
   rows of the entities that have no key, in declaration order;
 - `entities`, for every declaration that a row or a reason names, its printed
-  name and the file and offset of its name, as data that needs no parse.
+  name (at most 1024 bytes, a longer one cut; never an identity) and the file
+  and offset of its name, as data that needs no parse.
 
 `to_bytes` and `from_bytes` carry an outcome to another process of the same
 build. The bytes begin with the scheme and a digest of the layout of the
@@ -16349,13 +16357,13 @@ or variable that a written function row names and that has none of these
 
 **The comparison.** `compare(before, after)` pairs rows by key. A pair is
 *equal* (all components), *equal in core* (`core` equal, the pair names the
-components that differ), *different* (`core` or the kinds differ) or
-*unknown* (a side has no digest; the reason of the earlier side first). A row
-without a partner is *removed* or *added*; a row without a key is unknown on
-its own side. Over the live rows and `unit`, the unit is *different* when
-something is different, added or removed, else *unknown* when something is
-unknown, else *equal in core* or *equal*. A unit-level reason on either side,
-or another `scheme` or `config`, makes the unit unknown.
+components that differ), *different* (`core` or the kinds differ) or *unknown*
+(a side has no digest; the verdict holds the side and its reason, the earlier
+side's first). A row without a partner is *removed* or *added*; a row without
+a key is unknown on its own side. Over the live rows and `unit`, the unit is
+*different* when something is different, added or removed, else *unknown* when
+something is unknown, else *equal in core* or *equal*. A unit-level reason on
+either side, or another `scheme` or `config`, makes the unit unknown.
 
 Only *equal* and *equal in core* claim something, and an equal row claims it
 for that function alone: it is the same function of the entities and types it
@@ -16388,8 +16396,9 @@ list with its length:
 | 21 | a header word | an enumerator's number, a count, a boolean |
 | 22 | a variable's evaluation state | the state, the stored value |
 | 128 | file-scope `asm`, in `unit` | its string |
-| 129 | an alias of `#pragma weak`, in `unit` | its name, its target |
+| 129 | an entity with an `alias` or `ifunc` attribute, in `unit` | its key, 1 for `ifunc`, the target |
 | 130 | a library of `#pragma comment(lib)`, in `unit` | its string |
+| 131 | an attribute that a pragma gave a declaration, in `unit` | the key, the attribute's kind, the new name if it has one |
 
 - Header words are written by their role in `kiln_ast::roles`: an operand is
   walked, an entity or type is its key, a string its bytes, a location is
@@ -16440,10 +16449,12 @@ list with its length:
 
 **The side index.** `row_stream` walks one row again and keeps the bytes and,
 for each expression, statement and declaration, the offset where it begins and
-its depth. `first_difference` compares two such streams and gives the first
-offset where they part and the nodes open there on each side, the innermost
-first. No byte of a stream depends on the index, which `unit_outcome` does
-not keep.
+its depth. An absent operand has an entry without a node, which ends the
+operands before it, so its byte is its parent's; so has the end of what an
+entity's row defers. `first_difference` compares two such streams and gives
+the first offset where they part and the nodes open there on each side, the
+innermost first. No byte of a stream depends on the index, which
+`unit_outcome` does not keep.
 
 **Reasons.** What the walk cannot write makes the row unknown; no failure
 becomes an equal digest, and none is a panic: an accessor of the tree that
@@ -16458,11 +16469,11 @@ header word that must hold an id and holds none is an `ErrorNode`.
 | `MapRejected(r)` | the key encoder refuses the map: it is malformed, or an entity with a row or named by one is in the rename's target already. Such an edit is a move that lists the declarations |
 | `UnitHasErrors`, `UnitCutShort` | for the caller, which knows how the run ended |
 | `Unkeyable(r)` | the entity has no identity key |
-| `RefersToUnkeyable(d, r)` | the row names `d`, which has none |
+| `RefersToUnkeyable(d, r)` | the row, or an item of `unit`, names `d`, which has none |
 | `DuplicateKey` | two entities of the unit have one row key |
 | `Reflection` | a reflection expression or value |
 | `ErrorNode` | a recovery node, or a dependent one outside a pattern. A limit: a call of a friend of a class template specialization that a block-scope declaration declared first keeps a dependence flag, so the row of its caller is unknown too |
-| `SymbolNameString` | an `alias`, `ifunc` or `weakref` attribute |
+| `SymbolNameString` | an `alias`, `ifunc` or `weakref` attribute of an entity with a row; in `unit`, a target that is a mangled name (`_Z...`), under a map other than the identity |
 | `NotCovered(what)` | a construct the walk has no rule for, see below |
 
 **`NotCovered` today.** The list is the code: every `match` of the walk over

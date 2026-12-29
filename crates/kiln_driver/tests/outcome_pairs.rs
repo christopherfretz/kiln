@@ -55,7 +55,7 @@ use kiln_ast::dump::AstNames;
 use kiln_ast::{Ast, DeclId};
 use kiln_driver::front_end::{FrontEnd, FrontEndOptions, run_front_end};
 use kiln_driver::outcome::{
-    Comparison, Components, OutcomeMap, RowVerdict, UnitOutcome, UnitVerdict,
+    Comparison, Components, EditSide, OutcomeMap, RowVerdict, UnitOutcome, UnitVerdict,
     UnknownReason, compare, unit_outcome,
 };
 use kiln_driver::{DeclIdentityMove, NamespaceRename};
@@ -549,7 +549,7 @@ fn verdict_text(v: RowVerdict) -> String {
             s
         }
         RowVerdict::Different => "different".to_owned(),
-        RowVerdict::Unknown(r) => format!("unknown {r}"),
+        RowVerdict::Unknown(_, r) => format!("unknown {r}"),
         RowVerdict::Added => "added".to_owned(),
         RowVerdict::Removed => "removed".to_owned(),
     }
@@ -1042,7 +1042,7 @@ fn what_is_not_covered_is_unknown() {
     for ((text, _), v) in cases.iter().zip(verdicts(&cases)) {
         assert!(
             match v {
-                RowVerdict::Unknown(_) => true,
+                RowVerdict::Unknown(_, _) => true,
                 RowVerdict::Equal
                 | RowVerdict::EqualInCore(_)
                 | RowVerdict::Different
@@ -1067,7 +1067,7 @@ fn unit_level_unknowns_have_their_reason() {
         let s = side(&alone(p, args), map).unwrap();
         let c = compare(&s.outcome, &s.outcome);
         match (s.outcome.unknown, c.unit) {
-            (Some(r), UnitVerdict::Unknown(Some(q))) if r == q && c.rows.is_empty() => {
+            (Some(r), UnitVerdict::Unknown(Some((_, q)))) if r == q && c.rows.is_empty() => {
                 r.to_string()
             }
             other => panic!("{map:?} {other:?}"),
@@ -1407,7 +1407,7 @@ fn two_entities_with_one_key_are_unknown() {
         )
     };
     let args = &["--target=x86_64-unknown-linux-gnu"];
-    let unknown = RowVerdict::Unknown(UnknownReason::DuplicateKey);
+    let unknown = RowVerdict::Unknown(EditSide::Before, UnknownReason::DuplicateKey);
     rows_are("f", args, &[(&of("2"), &of("2")), (&of("2"), &of("3"))], unknown);
 }
 

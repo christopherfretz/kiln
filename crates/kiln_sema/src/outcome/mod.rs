@@ -38,7 +38,7 @@ use kiln_source::SourceManager;
 use crate::{DeclIdentityMove, NamespaceRename, UnkeyableReason};
 
 pub use bytes::OutcomeBytesError;
-pub use compare::{Comparison, Components, RowPair, RowVerdict, UnitVerdict, compare};
+pub use compare::{Comparison, Components, EditSide, RowPair, RowVerdict, UnitVerdict, compare};
 pub use place::{EntityInfo, Place};
 pub use trace::{
     NoRowStream, NodeInfo, NodeKind, RowStream, StreamDifference, StreamNode, first_difference,
@@ -67,6 +67,10 @@ pub struct OutcomeConfig {
     /// The parse kept the builtin-macro literal table (spec/ast.md §22).
     /// Not read yet: every literal is hashed by its value.
     pub literal_table: bool,
+    /// The parse recorded every ordered pragma of the unit, and the caller
+    /// adds them to [`UnitOutcome::unit`]. Without it a pragma that names
+    /// a symbol and changed no declaration makes the unit's items unknown.
+    pub ordered_pragmas: bool,
 }
 
 /// The digests of one unit under one name map. Owned data: it outlives the
@@ -80,7 +84,8 @@ pub struct UnitOutcome {
     pub config: u128,
     /// The reason the whole unit has no rows, if it has none.
     pub unknown: Option<UnknownReason>,
-    /// The unit's items that have no entity (file-scope `asm`).
+    /// The unit's items that no row describes: file-scope `asm`, symbols
+    /// made by an attribute, and pragmas.
     pub unit: RowState,
     /// The rows by row key: a hash of the row kind and the identity key of
     /// its entity under the map.

@@ -10,7 +10,7 @@ use kiln_ast::{Ast, DeclId};
 use kiln_source::fx::FxHashMap;
 use kiln_source::{FileId, Loc, SourceManager};
 
-use super::{UnitOutcome, UnknownReason};
+use super::{RowState, UnitOutcome, UnknownReason};
 
 /// A position in a file of the unit. A place in a macro expansion is the
 /// place of the expansion.
@@ -27,12 +27,19 @@ pub struct Place {
 pub struct EntityInfo {
     /// The qualified name with template arguments, and with the parameters
     /// of a function (the key printer, spec/ast.md §20.5). In the names of
-    /// the entity's own parse: no map is applied.
+    /// the entity's own parse: no map is applied. For people, not an
+    /// identity: at most [`Self::MAX_NAME`] bytes, a longer one cut and
+    /// ended by `...`.
     pub name: String,
     /// Where the name of the entity's first declaration is; for an
     /// instantiation, the name in its pattern. `None` when no file holds
     /// it.
     pub place: Option<Place>,
+}
+
+impl EntityInfo {
+    /// The most bytes a [`Self::name`] has.
+    pub const MAX_NAME: usize = 1024;
 }
 
 /// The files of one unit, each name stored once.
@@ -62,29 +69,41 @@ pub(super) fn entities(
     sm: &SourceManager,
     out: &UnitOutcome,
 ) -> BTreeMap<DeclId, EntityInfo> {
-    let names = AstNames::for_keys(ast, sm);
+    let names = AstNames { length_limit: EntityInfo::MAX_NAME, ..AstNames::for_keys(ast, sm) };
     let mut places = Places::new(sm);
     let mut all = BTreeMap::new();
-    for row in out.rows.values().chain(&out.unkeyed) {
-        let referent = row.state.unknown().and_then(UnknownReason::decl);
-        for d in std::iter::once(row.decl).chain(referent) {
-            all.entry(d).or_insert_with(|| EntityInfo {
-                name: name(&names, d),
-                // An instantiation has the location of its pattern's name.
-                place: places.of(ast.decls.get(d).loc()),
-            });
-        }
+    let referent = |s: RowState| s.unknown().and_then(UnknownReason::decl);
+    let rows = out.rows.values().chain(&out.unkeyed);
+    let named = rows.flat_map(|r| [Some(r.decl), referent(r.state)]).chain([referent(out.unit)]);
+    for d in named.flatten() {
+        all.entry(d).or_insert_with(|| EntityInfo {
+            name: name(&names, d),
+            // An instantiation has the location of its pattern's name.
+            place: places.of(ast.decls.get(d).loc()),
+        });
     }
     all
 }
 
 /// The printed name of `d`: a class or enumeration as a type, so with its
-/// arguments.
+/// arguments. The printer stops soon after the limit of `names`; what is
+/// past it is cut here.
 fn name(names: &AstNames<'_>, d: DeclId) -> String {
     let n = names.ast.decls.get(d);
     let tag = [K::CXXRecord, K::ClassTemplateSpecialization, K::Enum].contains(&n.kind());
-    match n.ty() {
+    let mut name = match n.ty() {
         Some(t) if tag => names.type_key(t),
         Some(_) | None => names.decl_key(d),
+    };
+    if name.len() > EntityInfo::MAX_NAME {
+        const CUT: &str = "...";
+        let mut end = EntityInfo::MAX_NAME - CUT.len();
+        while !name.is_char_boundary(end) {
+            end -= 1;
+        }
+        name.truncate(end);
+        name.push_str(CUT);
+        name.shrink_to_fit();
     }
+    name
 }

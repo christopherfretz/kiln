@@ -326,6 +326,10 @@ impl Sema<'_, '_> {
             let d = self.diag(DiagId::sema_pragma_unused_not_var, pragma_loc).allow_duplicate();
             self.emit(d);
         }
+        // The attribute does not say that a pragma gave it.
+        if !non_local.is_empty() {
+            self.ast.attrs.note_silent_pragma();
+        }
         non_local
     }
 
