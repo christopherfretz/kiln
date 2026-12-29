@@ -645,14 +645,6 @@ fn a_changed_fact_changes_the_row() {
             ("void *f(int *a) { return a; }", "void *f(int *a) { return a + 1; }"),
             ("int f(int *a) { return a[1]; }", "int f(int *a) { return a[2]; }"),
             ("int f(int a) { return a; }", "int f(int a) noexcept { return a; }"),
-            (
-                "int f(int a) { return a; } int g1() { return f(1); }",
-                "inline int f(int a) { return a; } int g1() { return f(1); }",
-            ),
-            (
-                "int f(int a) { return a; } int g1() { return f(1); }",
-                "constexpr int f(int a) { return a; } int g1() { return f(1); }",
-            ),
             ("int f(int a) { return a; }", "[[noreturn]] int f(int a) { return a; }"),
             ("int f(int a) { return a; }", "__attribute__((noinline)) int f(int a) { return a; }"),
             (
@@ -666,6 +658,15 @@ fn a_changed_fact_changes_the_row() {
         ],
         RowVerdict::Different,
     );
+}
+
+/// How a function is emitted is in its row.
+#[test]
+fn a_changed_specifier_changes_the_row() {
+    let f = |s: &str| format!("{s} int f(int a) {{ return a; }} int g1() {{ return f(1); }}");
+    let plain = f("");
+    let texts = ["inline", "constexpr"].map(f);
+    all_are(&texts.each_ref().map(|t| (plain.as_str(), t.as_str())), RowVerdict::Different);
 }
 
 /// One fact of a class changes and its row is different. Every class is
