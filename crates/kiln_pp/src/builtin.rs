@@ -51,18 +51,41 @@ pub enum Builtin {
     BuildingModule,
 }
 
+/// How a token was made from the value of one place builtin and nothing
+/// else.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Shape {
+    /// The builtin's result itself.
+    Raw,
+    /// `#` of that result alone.
+    Str,
+    /// An encoding prefix pasted on the result itself.
+    PrefixRaw,
+    /// An encoding prefix pasted on `#` of the result.
+    PrefixStr,
+}
+
+/// What a token that the preprocessor made says as a literal (spec/pp.md
+/// "Builtin macros").
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum TokenClass {
+    /// Every byte of it is a function of one place value, and this is which.
+    Place(CoordinateBuiltinKind, Shape),
+    /// The characters that `#` spelled.
+    Text,
+    /// Neither.
+    Core,
+}
+
 /// What the builtin-macro literal table (spec/pp.md "Builtin macros") has of
-/// a token: the recorded builtins whose results are in it.
+/// a token that the preprocessor made. [`Self::of_builtin`],
+/// [`Self::stringized`] and [`Self::pasted`] make one, and nothing else does.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct BuiltinToken {
-    /// The builtin that made the token, or that of its first operand that
-    /// has one.
-    pub first: Builtin,
-    /// Whether the token is one result of `first` and nothing else: as it
-    /// is, the operand of `#`, or pasted to an encoding prefix.
-    pub whole: bool,
-    /// The recorded builtins in the token, a bit each.
+    /// The recorded builtins whose results are in the token, a bit each.
     all: u16,
+    first: Option<Builtin>,
+    class: TokenClass,
 }
 
 impl BuiltinToken {
@@ -81,14 +104,87 @@ impl BuiltinToken {
     ];
 
     /// The result of `b`, if the table records it.
-    pub(crate) fn result(b: Builtin) -> Option<Self> {
+    pub(crate) fn of_builtin(b: Builtin) -> Option<Self> {
+        let class = match b.position_class() {
+            BuiltinPositionClass::Coordinate(k) => TokenClass::Place(k, Shape::Raw),
+            BuiltinPositionClass::Stateful(
+                StatefulBuiltinKind::Counter
+                | StatefulBuiltinKind::Timestamp
+                | StatefulBuiltinKind::Date
+                | StatefulBuiltinKind::Time,
+            ) => TokenClass::Core,
+            // The target's, and the one constant that is recorded.
+            BuiltinPositionClass::Constant if b == Builtin::FltEvalMethod => TokenClass::Core,
+            BuiltinPositionClass::Constant => return None,
+        };
         let i = Self::RECORDED.iter().position(|&r| r == b)?;
-        Some(Self { first: b, whole: true, all: 1 << i })
+        Some(Self { all: 1 << i, first: Some(b), class })
     }
 
-    /// The token made from this one and then from `next`.
-    pub(crate) const fn with(self, next: Self) -> Self {
-        Self { first: self.first, whole: false, all: self.all | next.all }
+    /// The token that `#` makes of `ops`, the operand's tokens: `None` for
+    /// one without a record.
+    pub(crate) fn stringized(ops: &[Option<Self>]) -> Self {
+        let mut made = Self { all: 0, first: None, class: TokenClass::Text };
+        for op in ops.iter().flatten() {
+            made = made.with_builtins_of(*op);
+        }
+        // A builtin that is no place, however deep.
+        let stays = |b| Self::of_builtin(b).is_none_or(|t| t.class == TokenClass::Core);
+        if made.builtins().any(stays) {
+            made.class = TokenClass::Core;
+        } else if let [Some(op)] = ops {
+            made.class = match op.class {
+                TokenClass::Place(k, Shape::Raw) => TokenClass::Place(k, Shape::Str),
+                TokenClass::Place(_, Shape::Str | Shape::PrefixRaw | Shape::PrefixStr)
+                | TokenClass::Text
+                | TokenClass::Core => TokenClass::Text,
+            };
+        }
+        made
+    }
+
+    /// The token that one `##` makes of `lhs` and `rhs`: `None` for one
+    /// without a record. `prefix_on_literal`: the left one is an encoding
+    /// prefix, the right one a string or character literal without one, and
+    /// the result is that literal with the prefix.
+    pub(crate) const fn pasted(
+        lhs: Option<Self>,
+        rhs: Option<Self>,
+        prefix_on_literal: bool,
+    ) -> Option<Self> {
+        let (made, class) = match (lhs, rhs) {
+            (None, None) => return None,
+            (None, Some(r)) if prefix_on_literal => {
+                let class = match r.class {
+                    TokenClass::Place(k, Shape::Raw) => TokenClass::Place(k, Shape::PrefixRaw),
+                    TokenClass::Place(k, Shape::Str) => TokenClass::Place(k, Shape::PrefixStr),
+                    TokenClass::Text => TokenClass::Text,
+                    TokenClass::Place(_, Shape::PrefixRaw | Shape::PrefixStr)
+                    | TokenClass::Core => TokenClass::Core,
+                };
+                (r, class)
+            }
+            (None, Some(t)) | (Some(t), None) => (t, TokenClass::Core),
+            (Some(l), Some(r)) => (l.with_builtins_of(r), TokenClass::Core),
+        };
+        Some(Self { all: made.all, first: made.first, class })
+    }
+
+    /// This token with the builtins of `next`, which comes after it.
+    const fn with_builtins_of(self, next: Self) -> Self {
+        let first = if self.first.is_some() { self.first } else { next.first };
+        Self { all: self.all | next.all, first, class: self.class }
+    }
+
+    /// The builtin that made the token, or that of its first operand that
+    /// has one. `None` for a token of `#` without one.
+    pub const fn first(self) -> Option<Builtin> {
+        self.first
+    }
+
+    /// What the token says as a literal.
+    pub const fn class(self) -> TokenClass {
+        self.class
     }
 
     /// The recorded builtins in the token.
@@ -534,6 +630,127 @@ mod tests {
         // 2026-11-22 21:05:00 (a Sunday), and a day before the epoch.
         assert_eq!(timestamp(1_795_381_500), "Sun Nov 22 21:05:00 2026");
         assert_eq!(timestamp(-86_400), "Wed Dec 31 00:00:00 1969");
+    }
+
+    const SHAPES: [Shape; 4] = [Shape::Raw, Shape::Str, Shape::PrefixRaw, Shape::PrefixStr];
+
+    /// Tokens of every class, with a place, with a builtin that is no place,
+    /// with both and with none in them, and a token without a record.
+    fn tokens() -> Vec<Option<BuiltinToken>> {
+        let of = |b| BuiltinToken::of_builtin(b).unwrap();
+        let mut out = vec![None];
+        for b in BuiltinToken::RECORDED {
+            out.push(Some(of(b)));
+            for shape in SHAPES {
+                if let TokenClass::Place(k, _) = of(b).class {
+                    out.push(Some(BuiltinToken { class: TokenClass::Place(k, shape), ..of(b) }));
+                }
+            }
+            for class in [TokenClass::Text, TokenClass::Core] {
+                out.push(Some(BuiltinToken { class, ..of(b) }));
+            }
+        }
+        let both = of(Builtin::Line).with_builtins_of(of(Builtin::Counter));
+        out.push(Some(BuiltinToken { class: TokenClass::Core, ..both }));
+        out.push(Some(BuiltinToken { all: 0, first: None, class: TokenClass::Text }));
+        out
+    }
+
+    fn class_of(t: Option<BuiltinToken>) -> Option<TokenClass> {
+        t.map(BuiltinToken::class)
+    }
+
+    fn bits(ops: &[Option<BuiltinToken>]) -> u16 {
+        ops.iter().flatten().fold(0, |all, t| all | t.all)
+    }
+
+    fn first(ops: &[Option<BuiltinToken>]) -> Option<Builtin> {
+        ops.iter().flatten().find_map(|t| t.first)
+    }
+
+    /// The class of each builtin's result. No clock, no counter and nothing
+    /// of the target is a place.
+    #[test]
+    fn the_token_of_every_builtin() {
+        use CoordinateBuiltinKind as K;
+        for &(name, b) in Builtin::ALL {
+            let t = BuiltinToken::of_builtin(b);
+            let place = |k| Some(TokenClass::Place(k, Shape::Raw));
+            let class = match name {
+                "__LINE__" => place(K::Line),
+                "__FILE__" => place(K::File),
+                "__FILE_NAME__" => place(K::FileName),
+                "__BASE_FILE__" => place(K::BaseFile),
+                "__INCLUDE_LEVEL__" => place(K::IncludeLevel),
+                "__COUNTER__"
+                | "__DATE__"
+                | "__TIME__"
+                | "__TIMESTAMP__"
+                | "__FLT_EVAL_METHOD__" => Some(TokenClass::Core),
+                _ => None,
+            };
+            assert_eq!(class_of(t), class, "{name}");
+            assert_eq!(t.is_some(), BuiltinToken::RECORDED.contains(&b), "{name}");
+            if let Some(t) = t {
+                assert_eq!((t.first, t.builtins().collect()), (Some(b), vec![b]), "{name}");
+            }
+        }
+    }
+
+    /// `##` gives a place for an encoding prefix on one place alone.
+    #[test]
+    fn the_token_of_every_paste() {
+        for lhs in tokens() {
+            for rhs in tokens() {
+                for prefix in [false, true] {
+                    let t = BuiltinToken::pasted(lhs, rhs, prefix);
+                    let class = match (prefix, class_of(lhs), class_of(rhs)) {
+                        (_, None, None) => None,
+                        (true, None, Some(TokenClass::Place(k, Shape::Raw))) => {
+                            Some(TokenClass::Place(k, Shape::PrefixRaw))
+                        }
+                        (true, None, Some(TokenClass::Place(k, Shape::Str))) => {
+                            Some(TokenClass::Place(k, Shape::PrefixStr))
+                        }
+                        (true, None, Some(TokenClass::Text)) => Some(TokenClass::Text),
+                        _ => Some(TokenClass::Core),
+                    };
+                    assert_eq!(class_of(t), class, "{lhs:?} {rhs:?} {prefix}");
+                    if let Some(t) = t {
+                        assert_eq!((t.all, t.first), (bits(&[lhs, rhs]), first(&[lhs, rhs])));
+                    }
+                }
+            }
+        }
+    }
+
+    /// `#` gives a place for one place's own value alone, and nothing that
+    /// holds a counter, a clock or the target's value is text.
+    #[test]
+    fn the_token_of_every_stringizing() {
+        let mut lists = vec![vec![]];
+        for a in tokens() {
+            lists.push(vec![a]);
+            lists.extend(tokens().into_iter().map(|b| vec![a, b]));
+        }
+        for ops in lists {
+            let t = BuiltinToken::stringized(&ops);
+            let stays = |b: Builtin| {
+                ["__COUNTER__", "__DATE__", "__TIME__", "__TIMESTAMP__", "__FLT_EVAL_METHOD__"]
+                    .contains(&b.name())
+            };
+            let class = if ops.iter().flatten().any(|t| t.builtins().any(stays)) {
+                TokenClass::Core
+            } else if let [Some(BuiltinToken { class: TokenClass::Place(k, Shape::Raw), .. })] =
+                ops[..]
+            {
+                TokenClass::Place(k, Shape::Str)
+            } else {
+                TokenClass::Text
+            };
+            assert_eq!(t.class, class, "{ops:?}");
+            assert_eq!((t.all, t.first), (bits(&ops), first(&ops)), "{ops:?}");
+        }
     }
 
     #[test]

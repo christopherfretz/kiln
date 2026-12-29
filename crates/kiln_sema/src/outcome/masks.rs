@@ -6,10 +6,10 @@
 use kiln_abi::mangle::Structor;
 use kiln_abi::unit_symbols::{Compiler, Role, Subject, unit_symbols};
 use kiln_ast::attr::AttrKind;
-use kiln_ast::builtin_literals::BuiltinMacro;
+use kiln_ast::builtin_literals::{PlaceMacro, Shape, TokenClass};
 use kiln_ast::consts::{PtrBase, Scalar};
 use kiln_ast::expr::{
-    ExprKind, ExprNode, PredefinedKind, SourceLocValues, SrcLocRole, StringMaker, UnaryOp,
+    CastKind, ExprKind, ExprNode, PredefinedKind, SourceLocValues, SrcLocRole, StringMaker, UnaryOp,
 };
 use kiln_ast::ids::StringLitId;
 use kiln_ast::side_effects::callee_decl;
@@ -40,8 +40,9 @@ pub(super) enum Site {
     Contract,
     /// `__func__` and the like.
     Predefined(PredefinedKind),
-    /// A literal from a builtin macro whose value is a place.
-    Macro(BuiltinMacro),
+    /// A token whose bytes are a function of one place macro's value, and
+    /// which function.
+    Place(PlaceMacro, Shape),
     /// Another literal the preprocessor made.
     Spelled,
     /// The file and line that code generation writes beside an `annotate`
@@ -55,9 +56,9 @@ pub(super) enum Site {
     Call,
 }
 
-/// Adjacent pieces of a string literal that one kind of site made, or that
-/// are in the core (`site` is `None`), as one: the code units they give the
-/// string.
+/// The code units that a place's piece of a string literal gives the string,
+/// or that adjacent pieces of spelled text do, or adjacent ones that are in
+/// the core (`site` is `None`).
 #[derive(Debug)]
 struct Run {
     site: Option<Site>,
@@ -82,7 +83,7 @@ impl Site {
             Self::SourceLoc(r) => (3, r as u8),
             Self::Contract => (4, 0),
             Self::Predefined(k) => (5, k as u8),
-            Self::Macro(b) => (6, b as u8),
+            Self::Place(k, shape) => (6, (k as u8) << 2 | shape as u8),
             Self::Spelled => (7, 0),
             Self::Annotation => (8, 0),
             Self::Asm => (9, 0),
@@ -98,7 +99,7 @@ impl Site {
             | Self::Column
             | Self::Location
             | Self::SourceLoc(SrcLocRole::File | SrcLocRole::FileName)
-            | Self::Macro(_)
+            | Self::Place(_, _)
             | Self::Annotation
             | Self::Asm
             | Self::ContractPlace
@@ -196,33 +197,21 @@ impl<'a> Sites<'a> {
         loc.is_macro() && self.sm.is_written_in_scratch_space(self.sm.spelling_loc(loc))
     }
 
-    /// The site of the literal token at `loc`, if the preprocessor made it.
-    /// With the table it is a place when one place is all that is in it. A
-    /// token with something else beside a place is spelled by its operands.
-    fn token(&self, loc: Loc) -> Option<Site> {
-        if self.literal_table
-            && let Some(t) = self.ast.builtin_literals.token(loc)
-        {
-            let mut place = None;
-            for b in t.iter() {
-                match b {
-                    BuiltinMacro::Line
-                    | BuiltinMacro::File
-                    | BuiltinMacro::FileName
-                    | BuiltinMacro::BaseFile
-                    | BuiltinMacro::IncludeLevel => place = Some(Site::Macro(b)),
-                    // State, the clock and the target: no place, and the
-                    // whole token is in the core.
-                    BuiltinMacro::Counter
-                    | BuiltinMacro::Date
-                    | BuiltinMacro::Time
-                    | BuiltinMacro::Timestamp
-                    | BuiltinMacro::FltEvalMethod => return None,
-                }
-            }
-            return if t.is_whole() { place } else { Some(Site::Spelled) };
+    /// The site of the token at `loc` of a literal node of kind `node`;
+    /// `None` when it is in the core. With the table that is every token
+    /// but the recorded ones that are a place or spelled text: one that the
+    /// preprocessor made and did not record is in the core.
+    fn token(&self, loc: Loc, node: ExprKind) -> Option<Site> {
+        if !self.literal_table {
+            return self.in_scratch(loc).then_some(Site::Spelled);
         }
-        self.in_scratch(loc).then_some(Site::Spelled)
+        match self.ast.builtin_literals.token(loc)?.class() {
+            TokenClass::Place(k, shape) => fits(node, k, shape).then_some(Site::Place(k, shape)),
+            TokenClass::Text => (node == ExprKind::StringLiteral
+                || node == ExprKind::CharacterLiteral)
+                .then_some(Site::Spelled),
+            TokenClass::Core => None,
+        }
     }
 
     /// The string `lit` that literal `e` made, as runs; `None` when all of
@@ -250,16 +239,20 @@ impl<'a> Sites<'a> {
     /// when the pieces do not give the string that is stored, as one with a
     /// trigraph does: then no piece is known to be the made one.
     fn runs(&self, e: ExprId, lit: StringLitId) -> Option<Vec<Run>> {
-        if !self.ast.string_token_locs(e).any(|l| self.token(l).is_some()) {
+        let token = |l| self.token(l, ExprKind::StringLiteral);
+        if !self.ast.string_token_locs(e).any(|l| token(l).is_some()) {
             return None;
         }
         let (encoding, stored) = self.ast.strings.get(lit);
         let mut runs: Vec<Run> = Vec::new();
         for loc in self.ast.string_token_locs(e) {
             let bytes = self.piece(loc, encoding)?;
-            let site = self.token(loc);
+            let site = token(loc);
+            // How text is split is spelling. How many places there are is
+            // not.
+            let joins = site.is_none_or(|s| s == Site::Spelled);
             match runs.last_mut() {
-                Some(last) if last.site == site => last.bytes.extend(bytes),
+                Some(last) if joins && last.site == site => last.bytes.extend(bytes),
                 Some(_) | None => runs.push(Run { site, bytes }),
             }
         }
@@ -317,6 +310,23 @@ impl<'a> Sites<'a> {
     fn symbol(&mut self, name: &[u8]) -> Option<Symbol> {
         let ast = self.ast;
         *self.symbols.get_or_insert_with(|| symbols(ast)).get(name)?
+    }
+}
+
+/// Whether a token of this shape of place `k` can be one of a literal node of
+/// kind `node`: a number is only a place's own value, every other shape is a
+/// string.
+fn fits(node: ExprKind, k: PlaceMacro, shape: Shape) -> bool {
+    let number = match k {
+        PlaceMacro::Line | PlaceMacro::IncludeLevel => true,
+        PlaceMacro::File | PlaceMacro::FileName | PlaceMacro::BaseFile => false,
+    };
+    match shape {
+        Shape::Raw if number => node == ExprKind::IntegerLiteral,
+        Shape::PrefixRaw if number => false,
+        Shape::Raw | Shape::Str | Shape::PrefixRaw | Shape::PrefixStr => {
+            node == ExprKind::StringLiteral
+        }
     }
 }
 
@@ -429,7 +439,7 @@ impl Walker<'_, '_> {
     /// A literal token. Its type stays in the core, except a string's: the
     /// array type holds the length.
     pub(super) fn literal(&mut self, e: ExprId, n: &ExprNode) -> Written {
-        match self.names.sites.token(n.loc()) {
+        match self.names.sites.token(n.loc(), n.kind()) {
             Some(site) => {
                 self.header(e, n)?;
                 self.masked(site, |w| w.node_words(n))
@@ -461,6 +471,10 @@ impl Walker<'_, '_> {
     /// length: the marker stands for it, and the component has it with the
     /// string.
     pub(super) fn wrapper(&mut self, e: ExprId, n: &ExprNode) -> Written {
+        let x = &self.ast.exprs;
+        if n.kind().is_cast() && x.cast_kind(e) == CastKind::ArrayToPointerDecay {
+            self.decayed = self.string_under(x.operand(e));
+        }
         let Some(site) = self.passed_on(e, n)? else { return self.node(e, n) };
         if self.names.written_facts(n.ty())?.is_some() {
             // The type says more than the length.
@@ -474,47 +488,65 @@ impl Walker<'_, '_> {
     /// The first site of the string that `e` passes on with its array type.
     fn passed_on(&self, e: ExprId, n: &ExprNode) -> Result<Option<Site>, UnknownReason> {
         let x = &self.ast.exprs;
-        let types = &self.ast.types;
-        if types.canonical_kind(n.ty()) != TypeKind::ConstantArray {
+        if self.ast.types.canonical_kind(n.ty()) != TypeKind::ConstantArray {
             return Ok(None);
         }
-        let ty = types.canonical(n.ty());
+        let Some(string) = self.string_under(e) else { return Ok(None) };
+        if x.get(string).kind() == ExprKind::PredefinedExpr {
+            return Ok(Some(Site::Predefined(x.predefined_kind(string))));
+        }
+        let runs = self.names.sites.string(string, x.string_lit(string))?;
+        Ok(runs.and_then(|runs| runs.iter().find_map(|r| r.site)))
+    }
+
+    /// The string literal or `PredefinedExpr` that `e` is, itself or through
+    /// parentheses, `__extension__` and casts that all have its type.
+    fn string_under(&self, e: ExprId) -> Option<ExprId> {
+        let x = &self.ast.exprs;
+        let types = &self.ast.types;
+        let ty = types.canonical(x.get(e).ty());
         let mut e = e;
         loop {
             let n = x.get(e);
             let kind = n.kind();
             if types.canonical(n.ty()) != ty {
-                return Ok(None);
+                return None;
             }
-            if kind == ExprKind::StringLiteral {
-                let runs = self.names.sites.string(e, x.string_lit(e))?;
-                return Ok(runs.and_then(|runs| runs.iter().find_map(|r| r.site)));
-            }
-            if kind == ExprKind::PredefinedExpr {
-                return Ok(Some(Site::Predefined(x.predefined_kind(e))));
+            if kind == ExprKind::StringLiteral || kind == ExprKind::PredefinedExpr {
+                return Some(e);
             }
             let through = kind == ExprKind::ParenExpr
                 || kind.is_cast()
                 || (kind == ExprKind::UnaryOperator && x.unary_op(e) == UnaryOp::Extension);
             if !through {
-                return Ok(None);
+                return None;
             }
             e = x.operand(e);
         }
     }
 
     /// The expression `e` whose value is the string of literal `lit`: the
-    /// header without the array type.
+    /// header without the array type, whose bound follows. It is left out
+    /// only where the string becomes a pointer: nothing there takes the
+    /// array's size, and the parts give the string's length. Everywhere else
+    /// the bound can be that of an array which the string initializes.
     fn masked_string(&mut self, e: ExprId, n: &ExprNode, lit: ExprId, runs: &[Run]) -> Written {
         self.out.bytes(&[tag::EXPR, n.kind() as u8, self.meaning_flags(e, n), n.aux()]);
-        self.runs(self.ast.exprs.string_lit(lit), lit, runs)
+        let ty = self.ast.exprs.get(lit).ty();
+        let bound = if self.decayed == Some(e) { None } else { self.ast.types.array_size(ty) };
+        self.runs(self.ast.exprs.string_lit(lit), lit, bound, runs)
     }
 
     /// The object of string `lit` that literal `origin` made, for a pointer
-    /// into it.
+    /// into it. The parts give the length of the string, so a bound that is
+    /// just that is not written.
     pub(super) fn pointee_string(&mut self, lit: StringLitId, origin: ExprId) -> Written {
         if let Some(runs) = self.names.sites.string(origin, lit)? {
-            self.runs(lit, origin, &runs)
+            let ast = self.ast;
+            let (encoding, stored) = ast.strings.get(lit);
+            let own = (stored.len() / encoding.unit_bytes() as usize) as u64 + 1;
+            let bound = ast.types.array_size(ast.exprs.get(origin).ty()).filter(|&n| n != own);
+            self.runs(lit, origin, bound, &runs)
         } else {
             self.string(lit);
             self.ty(self.ast.exprs.get(origin).ty())
@@ -522,19 +554,23 @@ impl Walker<'_, '_> {
     }
 
     /// String `lit` that literal `origin` made. The core has its encoding,
-    /// the type of its elements, what is written of it and a marker where a
-    /// made part is, whose component has the text. The parts give the length
-    /// of the whole, so an array bound that is just that is not written. Any
-    /// other one is that of an array the literal initializes.
-    fn runs(&mut self, lit: StringLitId, origin: ExprId, runs: &[Run]) -> Written {
+    /// the type of its elements, the array's `bound` if it says more than the
+    /// parts, what is written of the string and a marker where a made part
+    /// is, whose component has the text.
+    fn runs(
+        &mut self,
+        lit: StringLitId,
+        origin: ExprId,
+        bound: Option<u64>,
+        runs: &[Run],
+    ) -> Written {
         let ast = self.ast;
-        let (encoding, stored) = ast.strings.get(lit);
+        let (encoding, _) = ast.strings.get(lit);
         self.out.byte(encoding as u8);
         let ty = ast.exprs.get(origin).ty();
         let Some(element) = ast.types.element(ty) else { return Err(UnknownReason::ErrorNode) };
         self.ty(element)?;
-        let own = (stored.len() / encoding.unit_bytes() as usize) as u64 + 1;
-        match ast.types.array_size(ty).filter(|&n| n != own) {
+        match bound {
             Some(bound) => {
                 self.out.byte(1);
                 self.out.u64(bound);

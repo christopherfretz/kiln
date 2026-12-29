@@ -257,6 +257,9 @@ pub(super) struct Walker<'a, 'n> {
     /// The types whose classes are in `refs`, and whether a discarded
     /// statement named them.
     pub(super) reached_types: FxHashSet<(QualType, bool)>,
+    /// The string that the last array-to-pointer conversion written applies
+    /// to (`Walker::string_under`).
+    pub(super) decayed: Option<ExprId>,
     stack: Vec<Work>,
 }
 
@@ -274,6 +277,7 @@ impl<'a, 'n> Walker<'a, 'n> {
             uses: Uses::default(),
             discarded: 0,
             reached_types: FxHashSet::default(),
+            decayed: None,
             stack: Vec::new(),
         }
     }

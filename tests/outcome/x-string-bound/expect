@@ -1,0 +1,44 @@
+# The bound of a string's array. It is left out where the string becomes a
+# pointer, and there only: elsewhere it can be that of an array which the
+# string initializes, also when it is the string's own length on one side.
+identity
+unit different
+different Grown::Grown
+plain equal-in-core Same::Same spelled_text
+table equal-in-core Same::Same position
+different Braced::Braced
+different Named::Named
+plain equal-in-core Pointer::Pointer spelled_text
+table equal-in-core Pointer::Pointer position
+plain equal-in-core aggregate spelled_text
+table equal-in-core aggregate position
+plain equal-in-core heap spelled_text
+table equal-in-core heap position
+different heap_grown
+plain equal-in-core literal spelled_text
+table equal-in-core literal position
+different literal_grown
+plain equal-in-core call spelled_text
+table equal-in-core call position
+plain equal-in-core paren spelled_text
+table equal-in-core paren position
+plain equal-in-core cast spelled_text
+table equal-in-core cast position
+plain equal-in-core element spelled_text
+table equal-in-core element position
+plain equal-in-core stored spelled_text
+table equal-in-core stored position
+# The type of the variable or of the expression holds the length.
+different variable
+different reference
+different size
+different chosen
+different Grown
+equal Same
+different Braced
+different Named
+equal Pointer
+equal Pair
+equal v
+equal operator new[]
+equal operator delete[]

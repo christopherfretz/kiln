@@ -3722,17 +3722,38 @@ and the dump goldens under `tests/conformance/cpp.cond/shadow`.
   `__DATE__`, `__TIME__`, `__TIMESTAMP__` or `__FLT_EVAL_METHOD__` (not
   the feature queries, not `_Pragma`), keyed by the token's macro
   location (each result has its own expansion entry; the scratch
-  spelling is shared between equal texts, so it is not the key). A token
-  `##` or `#` makes from operands one of which is recorded is recorded
-  with the first such operand's builtin, the set of all operands' builtins,
-  and whether it is one result and nothing else (an encoding prefix pasted
-  to a string is not counted). `Preprocessor::builtin_token_of(loc)`
-  answers for a token as delivered, `builtin_literal_of(loc)` with the first
-  builtin alone, following its immediate-spelling
-  chain (a result substituted for a parameter has a macro-argument
-  location whose spelling is the result's). Off: nothing is kept, and
-  paste and `#` pay one branch. The parser turns it into the AST's
-  table (spec/ast.md §22). Not carried in snapshots (`snap.rs`
+  spelling is shared between equal texts, so it is not the key), each token
+  that `#` makes, and each token that `##` makes when an operand is
+  recorded. A record (`BuiltinToken`) has the set of the builtins whose
+  results are in the token, the first of them if there is one, and the
+  token's *class* (`TokenClass`): `Place(kind, shape)` when every byte of the
+  token is a function of one place value, `Text` for the characters that `#`
+  spelled, `Core` for neither. Three total functions make a record:
+
+  - `of_builtin`: the result of `__LINE__`, `__FILE__`, `__FILE_NAME__`,
+    `__BASE_FILE__` or `__INCLUDE_LEVEL__` is `Place(kind, Raw)`; that of
+    another recorded builtin is `Core`.
+  - `stringized`, from the records of the operand's tokens: `Core` when a
+    builtin whose result is `Core` is in one of them, however deep;
+    `Place(kind, Str)` when the operand is one token and that is
+    `Place(kind, Raw)`; `Text` otherwise.
+  - `pasted`, from the records of the two operands of one `##`. Neither has
+    one: no record. The left one is an encoding prefix (`L`, `u`, `U`, `u8`),
+    the right one a string or character literal without a prefix or a
+    ud-suffix, and the result is that literal with the prefix:
+    `Place(kind, Raw)` gives `Place(kind, PrefixRaw)`, `Place(kind, Str)`
+    gives `Place(kind, PrefixStr)`, `Text` stays `Text`. All else is `Core`,
+    an invalid paste too. A paste with an empty operand makes no token, and
+    the other operand keeps its record.
+
+  So no function makes a `Place` of two inputs. `Preprocessor::
+  builtin_token_of(loc)` answers for a token as delivered,
+  `builtin_literal_of(loc)` with the first builtin alone. They follow the
+  spelling chain through macro arguments only (a result substituted for a
+  parameter has a macro-argument location whose spelling is the result's):
+  a token that the preprocessor made has its own record or none. Off: nothing
+  is kept, and paste and `#` pay one branch. The parser turns it into the
+  AST's table (spec/ast.md §22). Not carried in snapshots (`snap.rs`
   classifies the field as configuration + transient).
 
   **`__TIMESTAMP__` (WP-2331).** Without a fixed `timestamp` it is the

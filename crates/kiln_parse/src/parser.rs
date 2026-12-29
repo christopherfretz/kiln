@@ -3,7 +3,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 
-use kiln_ast::builtin_literals::TokenBuiltins;
+use kiln_ast::builtin_literals::{PlaceMacro, Shape, TokenBuiltins, TokenClass};
 use kiln_ast::decl::DeclKind;
 use kiln_ast::types::UnaryTransformKind;
 use kiln_ast::written_refs::RefQualifier;
@@ -925,8 +925,8 @@ impl<'a, 'sm> Parser<'a, 'sm> {
     /// The builtin-macro literal table (spec/ast.md §22, WP-2821): enters
     /// the literal whose first token is at `key` when one of its tokens
     /// (at `locs`) is a builtin macro's result, or was pasted or
-    /// stringized from one, and each such token with all its builtins. One
-    /// branch when the preprocessor keeps no table.
+    /// stringized from one, and each token that the preprocessor recorded.
+    /// One branch when it keeps no table.
     pub(crate) fn note_builtin_literal(&mut self, key: Loc, locs: impl IntoIterator<Item = Loc>) {
         let pp = self.src.get_mut().preprocessor();
         if !pp.builtin_literals_on() {
@@ -936,9 +936,9 @@ impl<'a, 'sm> Parser<'a, 'sm> {
         let mut first = None;
         for l in locs {
             let Some(t) = pp.builtin_token_of(l) else { continue };
-            let all = TokenBuiltins::new(t.builtins().filter_map(builtin_macro), t.whole);
-            table.insert_token(l, all);
-            first = first.or_else(|| builtin_macro(t.first));
+            let all = t.builtins().filter_map(builtin_macro);
+            table.insert_token(l, TokenBuiltins::new(all, token_class(t.class())));
+            first = first.or_else(|| t.first().and_then(builtin_macro));
         }
         if let Some(m) = first {
             table.insert(key, m);
@@ -4044,6 +4044,30 @@ fn builtin_macro(b: kiln_pp::Builtin) -> Option<kiln_ast::builtin_literals::Buil
         B::FltEvalMethod => M::FltEvalMethod,
         _ => return None,
     })
+}
+
+/// The AST's form of the preprocessor's token class `c` (spec/ast.md §22.1).
+const fn token_class(c: kiln_pp::TokenClass) -> TokenClass {
+    use kiln_pp::CoordinateBuiltinKind as K;
+    let (kind, shape) = match c {
+        kiln_pp::TokenClass::Place(kind, shape) => (kind, shape),
+        kiln_pp::TokenClass::Text => return TokenClass::Text,
+        kiln_pp::TokenClass::Core => return TokenClass::Core,
+    };
+    let kind = match kind {
+        K::Line => PlaceMacro::Line,
+        K::File => PlaceMacro::File,
+        K::FileName => PlaceMacro::FileName,
+        K::BaseFile => PlaceMacro::BaseFile,
+        K::IncludeLevel => PlaceMacro::IncludeLevel,
+    };
+    let shape = match shape {
+        kiln_pp::Shape::Raw => Shape::Raw,
+        kiln_pp::Shape::Str => Shape::Str,
+        kiln_pp::Shape::PrefixRaw => Shape::PrefixRaw,
+        kiln_pp::Shape::PrefixStr => Shape::PrefixStr,
+    };
+    TokenClass::Place(kind, shape)
 }
 
 /// Maps a combination of builtin type-specifier keywords scanned during
