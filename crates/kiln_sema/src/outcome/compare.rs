@@ -120,7 +120,7 @@ pub fn compare(before: &UnitOutcome, after: &UnitOutcome) -> Comparison {
     let init_order = match states(before.init_order, after.init_order) {
         // The digest holds nothing but the order.
         RowVerdict::EqualInCore(_) => RowVerdict::Different,
-        v => v,
+        v => v, // outcome: open ok: a verdict, kept as it is
     };
     let unit = verdict(states(before.unit, after.unit), init_order, &rows);
     Comparison { unit, rows, non_live_unequal, init_order }

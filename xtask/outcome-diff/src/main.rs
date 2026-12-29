@@ -292,6 +292,11 @@ fn pair(
     let ir = if differs { "differs" } else { "same" };
     let (checked, undecided) = (f.checked.to_string(), f.undecided.to_string());
     report(&[&["pair", label, verdict, &reasons, ir, &checked, &undecided]])?;
+    if differs && let Some(set) = ir::only_attributes(&before_ir, &after_ir, &names) {
+        let mut line = vec!["attributes", label, verdict];
+        line.extend(set.iter().map(String::as_str));
+        report(&[&line])?;
+    }
     for [assertion, row, detail] in &violations {
         report(&[&["violation", assertion, row, label, detail]])?;
     }

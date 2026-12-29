@@ -1,0 +1,84 @@
+# The places of code generation and of the constant evaluator that look a
+# name up or read a declaration's name: `<file> <function> <what it calls
+# and the names it asks for> # <what covers it>`. The outcome digest
+# (docs/design/wp-6891-outcome-digest.md, 5.4) sees no choice made there:
+# one that changes the output ("choice") needs a rule in that section's
+# table. `xtask/src/outcome_lint.rs` holds the list to the sources.
+crates/kiln_codegen/src/alias.rs alias_undefined as_ident # text of a diagnostic or a note
+crates/kiln_codegen/src/alias.rs deferred_named as_ident # choice, the target of an `alias` attribute by its symbol: the attribute is in the row
+crates/kiln_codegen/src/asm.rs emit_asm as_ident # the name of an operand or a label, which the statement holds
+crates/kiln_codegen/src/auto_init.rs auto_var_init as_ident # text of a diagnostic or a note
+crates/kiln_codegen/src/builtins.rs builtin_new_delete builtin_allocation_function # choice, the table of the page: the walker makes the same call
+crates/kiln_codegen/src/builtins.rs is_std_builtin in_std # choice, a name in `std`: ReservedNamespace
+crates/kiln_codegen/src/builtins.rs returns_twice decl_name # choice, the table of the page: the name is in the identity key
+crates/kiln_codegen/src/class.rs special_of decl_name # choice, the name is in the identity key (`operator=`)
+crates/kiln_codegen/src/class.rs special_of decl_name "operator=" # choice, the name is in the identity key (`operator=`)
+crates/kiln_codegen/src/expr.rs record_init_fields decl_name # whether a bit-field has a name: in the class row
+crates/kiln_codegen/src/func.rs gen_code_or_thunk decl_name "main" # choice, the name is in the identity key (`main`)
+crates/kiln_codegen/src/mason_ctype.rs is_va_list_record as_ident # choice, the target's own record: implicit, no map moves it
+crates/kiln_codegen/src/module.rs no_builtin_here as_ident # choice, a name in the `no_builtin` attribute of the caller: the attribute is in its row
+crates/kiln_codegen/src/module.rs qualified_name decl_name # the text of a type's name
+crates/kiln_codegen/src/module.rs record_ty_name decl_name # the text of a type's name
+crates/kiln_codegen/src/module.rs unnamed_global_from decl_name # the text of a private symbol's name
+crates/kiln_codegen/src/new_delete.rs decl_named as_ident # the test itself; its callers are listed
+crates/kiln_codegen/src/new_delete.rs emit_delete_call_n is_std_enum "align_val_t" # choice, a name in `std`: ReservedNamespace
+crates/kiln_codegen/src/new_delete.rs emit_new_delete_cleanup is_std_enum "align_val_t" # choice, a name in `std`: ReservedNamespace
+crates/kiln_codegen/src/new_delete.rs in_std in_std_namespace # the test itself; its callers are listed
+crates/kiln_codegen/src/new_delete.rs is_std_enum in_std # the test itself; its callers are listed
+crates/kiln_codegen/src/new_delete.rs is_type_identity in_std "type_identity" # choice, a name in `std`: ReservedNamespace
+crates/kiln_codegen/src/new_delete.rs memset_init decl_name # whether a bit-field has a name: in the class row
+crates/kiln_codegen/src/new_delete.rs needs_array_cookie is_std_enum "align_val_t" # choice, a name in `std`: ReservedNamespace
+crates/kiln_codegen/src/recursion.rs is_trivially_recursive decl_name # choice, an unmangled function calling its own symbol: name and label are in the identity key
+crates/kiln_codegen/src/sve.rs emit_sve_alias as_ident # text of a diagnostic or a note
+crates/kiln_codegen/src/sve.rs sve_run as_ident # text of a diagnostic or a note
+crates/kiln_codegen/src/tbaa.rs tbaa_type_uncached in_std "byte" # choice, a name in `std`: ReservedNamespace
+crates/kiln_codegen/src/vtable.rs is_abi_fundamental_type_info decl_named "__cxxabiv1" # choice, the table of the page: no rule covers it yet
+crates/kiln_codegen/src/vtable.rs is_abi_fundamental_type_info decl_named "__fundamental_type_info" # choice, the table of the page: no rule covers it yet
+crates/kiln_oven/src/compile/class.rs method_call as_operator # choice, the name is in the identity key (`operator=`)
+crates/kiln_oven/src/compile/fast.rs ice_wrapper in_std # choice, a name in `std`: ReservedNamespace
+crates/kiln_oven/src/compile/fast.rs ice_wrapper is_named "is_constant_evaluated" # choice, a name in `std`: ReservedNamespace
+crates/kiln_oven/src/compile/fast.rs minmax_call is_std_named "greater" # choice, a name in `std`: ReservedNamespace
+crates/kiln_oven/src/compile/fast.rs minmax_call is_std_named "less" # choice, a name in `std`: ReservedNamespace
+crates/kiln_oven/src/compile/fast.rs minmax_call is_std_named "max" # choice, a name in `std`: ReservedNamespace
+crates/kiln_oven/src/compile/fast.rs minmax_call is_std_named "min" # choice, a name in `std`: ReservedNamespace
+crates/kiln_oven/src/compile/fast.rs traits_fast is_named # choice, a name in `std`: ReservedNamespace
+crates/kiln_oven/src/compile/fast.rs traits_fast is_std_named "char_traits" # choice, a name in `std`: ReservedNamespace
+crates/kiln_oven/src/compile/new_delete.rs global_alloc_call is_std_record "type_identity" # choice, a name in `std`: ReservedNamespace
+crates/kiln_oven/src/compile/new_delete.rs global_alloc_form as_operator # choice, the name is in the identity key (`operator new` and the others)
+crates/kiln_oven/src/compile/new_delete.rs in_std is_named "std" # the test itself; its callers are listed
+crates/kiln_oven/src/compile/new_delete.rs is_named as_ident # the test itself; its callers are listed
+crates/kiln_oven/src/compile/new_delete.rs is_replaceable_global_alloc as_operator # choice, the name is in the identity key (`operator new` and the others)
+crates/kiln_oven/src/compile/new_delete.rs is_replaceable_global_alloc in_std # choice, a name in `std`: ReservedNamespace
+crates/kiln_oven/src/compile/new_delete.rs is_replaceable_global_alloc is_named "align_val_t" # choice, a name in `std`: ReservedNamespace
+crates/kiln_oven/src/compile/new_delete.rs is_replaceable_global_alloc is_std_record "nothrow_t" # choice, a name in `std`: ReservedNamespace
+crates/kiln_oven/src/compile/new_delete.rs is_reserved_placement_new as_operator # choice, the name is in the identity key (`operator new`)
+crates/kiln_oven/src/compile/new_delete.rs is_source_location_current is_named "current" # choice, a name in `std`: ReservedNamespace
+crates/kiln_oven/src/compile/new_delete.rs is_source_location_current is_std_named "source_location" # choice, a name in `std`: ReservedNamespace
+crates/kiln_oven/src/compile/new_delete.rs is_std_function is_named "std" # the test itself; its callers are listed
+crates/kiln_oven/src/compile/new_delete.rs is_std_named in_std # the test itself; its callers are listed
+crates/kiln_oven/src/compile/new_delete.rs is_std_named is_named # the test itself; its callers are listed
+crates/kiln_oven/src/compile/new_delete.rs is_std_record in_std # the test itself; its callers are listed
+crates/kiln_oven/src/compile/new_delete.rs is_std_record is_named # the test itself; its callers are listed
+crates/kiln_oven/src/compile/new_delete.rs is_type_aware_global_alloc as_operator # choice, the name is in the identity key (`operator new` and the others)
+crates/kiln_oven/src/compile/new_delete.rs is_type_aware_global_alloc is_std_record "nothrow_t" # choice, a name in `std`: ReservedNamespace
+crates/kiln_oven/src/compile/new_delete.rs is_type_aware_global_alloc is_std_record "type_identity" # choice, a name in `std`: ReservedNamespace
+crates/kiln_oven/src/compile/new_delete.rs new_expr is_std_function # choice, a name in `std`: ReservedNamespace
+crates/kiln_oven/src/compile/new_delete.rs new_expr is_std_record "nothrow_t" # choice, a name in `std`: ReservedNamespace
+crates/kiln_oven/src/compile/new_delete.rs non_replaceable_note as_operator # text of a diagnostic or a note
+crates/kiln_oven/src/compile/new_delete.rs std_allocator_elem is_named # choice, a name in `std`: ReservedNamespace
+crates/kiln_oven/src/compile/new_delete.rs std_allocator_elem is_std_named "allocator" # choice, a name in `std`: ReservedNamespace
+crates/kiln_oven/src/compile/regs.rs std_cast_arg is_std_function "__addressof" # choice, a name in `std`: ReservedNamespace
+crates/kiln_oven/src/compile/regs.rs std_cast_arg is_std_function "addressof" # choice, a name in `std`: ReservedNamespace
+crates/kiln_oven/src/compile.rs call is_std_function "is_within_lifetime" # choice, a name in `std`: ReservedNamespace
+crates/kiln_oven/src/compile.rs call_inner is_std_function "uncaught_exceptions" # choice, a name in `std`: ReservedNamespace
+crates/kiln_oven/src/compile.rs compile_func_body is_std_named "__construct_at" # choice, a name in `std`: ReservedNamespace
+crates/kiln_oven/src/compile.rs compile_func_body is_std_named "construct_at" # choice, a name in `std`: ReservedNamespace
+crates/kiln_oven/src/compile.rs is_std_builtin is_std_function # choice, a name in `std`: ReservedNamespace
+crates/kiln_oven/src/compile.rs is_std_function as_ident # the test itself; its callers are listed
+crates/kiln_oven/src/compile.rs is_std_function named # the test itself; its callers are listed
+crates/kiln_oven/src/compile.rs is_std_function named "std" # the test itself; its callers are listed
+crates/kiln_oven/src/compile.rs is_std_is_constant_evaluated is_std_function "is_constant_evaluated" # choice, a name in `std`: ReservedNamespace
+crates/kiln_oven/src/notes.rs lifetime_note is_std_function "is_within_lifetime" # text of a diagnostic or a note
+crates/kiln_oven/src/vm/bitcast.rs holds_indeterminate is_std_named "byte" # choice, a name in `std`: ReservedNamespace
+crates/kiln_oven/src/vm/exc.rs exc_what is_named "what" # text of a diagnostic or a note (the string `what` returns)
+crates/kiln_oven/src/vm/exc.rs exc_what is_std_named "exception" # text of a diagnostic or a note (the string `what` returns)

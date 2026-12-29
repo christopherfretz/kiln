@@ -289,6 +289,9 @@ struct Findings {
     /// Shift and rename pairs that are not equal: the edit, and its first
     /// rows.
     misses: Vec<(String, String)>,
+    /// The pairs whose IR differs in function attributes only: the edit, the
+    /// verdict, the attributes.
+    attributes: Vec<(String, String, Vec<String>)>,
     /// How the worker ended, when not well.
     ended: Option<String>,
 }
@@ -326,6 +329,10 @@ fn parse_findings(text: &str) -> Result<Findings, String> {
                 edit: edit.to_owned(),
                 detail: detail.to_owned(),
             }),
+            ["attributes", edit, verdict, ref names @ ..] => {
+                let names = names.iter().map(|&n| n.to_owned()).collect();
+                out.attributes.push((edit.to_owned(), verdict.to_owned(), names));
+            }
             ["unequal", edit, ref rows @ ..] => {
                 out.misses.push((edit.to_owned(), rows.join("; ")));
             }
@@ -366,6 +373,10 @@ struct Totals {
     ir_differs: usize,
     functions: usize,
     undecided: usize,
+    /// By verdict, the pairs whose IR differs in function attributes only,
+    /// and by verdict and attribute.
+    attributes: BTreeMap<String, usize>,
+    attribute_names: BTreeMap<(String, String), usize>,
     violations: usize,
     known: usize,
     misses: usize,
@@ -414,6 +425,16 @@ fn judge(
             if verbose {
                 let ir = if p.ir_differs { ", other IR" } else { "" };
                 notes.push(format!("pair {file} {generator} {}: {}{ir}", p.edit, p.verdict));
+            }
+        }
+        for (edit, verdict, names) in &f.attributes {
+            *t.attributes.entry(verdict.clone()).or_default() += 1;
+            for n in names {
+                *t.attribute_names.entry((verdict.clone(), n.clone())).or_default() += 1;
+            }
+            if verbose {
+                let names = names.join(" ");
+                notes.push(format!("attributes {file} {generator} {edit}: {verdict}: {names}"));
             }
         }
         for v in &f.violations {
@@ -497,6 +518,19 @@ fn write_totals(text: &mut String, generator: &str, t: &Totals) {
          {} left out beside a row that is not equal",
         t.ir_differs, t.functions, t.undecided
     );
+    for (verdict, n) in &t.attributes {
+        let names: Vec<String> = t
+            .attribute_names
+            .iter()
+            .filter(|((v, _), _)| v == verdict)
+            .map(|((_, name), n)| format!("{name} {n}"))
+            .collect();
+        let _ = writeln!(
+            text,
+            "{generator}: {n} pairs that are {verdict} differ in function attributes only: {}",
+            names.join(", ")
+        );
+    }
     if matches!(generator, "shift" | "rename") {
         let compared = t.pairs - skipped;
         // In hundredths of a percent.

@@ -31,6 +31,7 @@ mod local_paths;
 mod odr_use_lint;
 mod oracle;
 mod outcome_diff;
+mod outcome_lint;
 mod pgo;
 mod phases;
 mod position_lint;

@@ -10,6 +10,7 @@
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::fmt::Write as _;
 
 /// How the symbol and type names of the two texts are compared.
 #[derive(Clone, Debug)]
@@ -125,6 +126,95 @@ pub fn renamed(ir: &str, from: &str, to: &str) -> String {
         }
     }
     out.push_str(&ir[done..]);
+    out
+}
+
+/// The function attributes that differ, when nothing else does: the same
+/// texts without the attribute groups have the same items.
+pub fn only_attributes(before: &str, after: &str, names: &Names) -> Option<BTreeSet<String>> {
+    let ((x, b), (y, a)) = (attributes_apart(before), attributes_apart(after));
+    if difference(&items(&x, names), &items(&y, names)).is_some() {
+        return None;
+    }
+    let raw = (split(&x), split(&y));
+    let modules = (Module::new(&raw.0, names), Module::new(&raw.1, names));
+    // Every place of every item: its compared name, the line in the item.
+    let places = |raw: &[Raw], m: &Module<'_>, of: &[(String, usize, BTreeSet<String>)]| {
+        let named: HashMap<&str, String> =
+            raw.iter().map(|r| (r.name.as_str(), m.name_of(r))).collect();
+        let mut out: BTreeMap<(String, usize), BTreeSet<String>> = BTreeMap::new();
+        for (item, line, set) in of {
+            let name = named.get(item.as_str()).cloned().unwrap_or_default();
+            out.entry((name, *line)).or_default().extend(set.iter().cloned());
+        }
+        out
+    };
+    let (b, a) = (places(&raw.0, &modules.0, &b), places(&raw.1, &modules.1, &a));
+    let none = BTreeSet::new();
+    let mut out = BTreeSet::new();
+    for k in b.keys().chain(a.keys()) {
+        let (b, a) = (b.get(k).unwrap_or(&none), a.get(k).unwrap_or(&none));
+        out.extend(b.symmetric_difference(a).cloned());
+    }
+    Some(out)
+}
+
+/// The text without its attribute groups, and the attributes of each
+/// reference to one: the function, the line in it, the attributes.
+fn attributes_apart(ir: &str) -> (String, Vec<(String, usize, BTreeSet<String>)>) {
+    let mut groups: HashMap<&str, BTreeSet<String>> = HashMap::new();
+    for l in ir.lines() {
+        if let Some((n, rest)) = l.strip_prefix("attributes #").and_then(|r| r.split_once(" = {")) {
+            groups.insert(n, words(rest.trim_end().trim_end_matches('}')));
+        }
+    }
+    let (mut text, mut places) = (String::with_capacity(ir.len()), Vec::new());
+    for r in split(ir) {
+        if r.sigil == '#' {
+            continue;
+        }
+        for (line, l) in r.text.lines().enumerate() {
+            for t in tokens(l) {
+                match t {
+                    Token::Name('#', n) if groups.contains_key(n.as_str()) => {
+                        places.push((r.name.clone(), line, groups[n.as_str()].clone()));
+                        text.truncate(text.trim_end_matches(' ').len());
+                    }
+                    Token::Name(s, n) if s == '#' || s == '!' => {
+                        text.push(s);
+                        text.push_str(&n);
+                    }
+                    Token::Name(s, n) => {
+                        let _ = write!(text, "{s}\"{n}\"");
+                    }
+                    Token::Text(t) => text.push_str(t),
+                }
+            }
+            text.push('\n');
+        }
+    }
+    (text, places)
+}
+
+/// The attributes of a group: words, `"key"="value"`, `memory(...)`.
+fn words(text: &str) -> BTreeSet<String> {
+    let (mut out, mut word) = (BTreeSet::new(), String::new());
+    let (mut quoted, mut depth) = (false, 0);
+    for c in text.chars() {
+        match c {
+            '"' => quoted = !quoted,
+            '(' if !quoted => depth += 1,
+            ')' if !quoted => depth -= 1,
+            _ => {}
+        }
+        if c == ' ' && !quoted && depth == 0 {
+            out.insert(std::mem::take(&mut word));
+        } else {
+            word.push(c);
+        }
+    }
+    out.insert(word);
+    out.remove("");
     out
 }
 
@@ -650,6 +740,22 @@ attributes #1 = { nounwind }
         let attribute = TWO.replace("{ noinline }", "{ optnone }");
         let found = differ(TWO, &attribute, &Names::Same).unwrap();
         assert_eq!(found, "@_Z1gv: what `define ptr @_Z1gv() #1 {` refers to differs");
+    }
+
+    #[test]
+    fn attributes_that_alone_differ_have_names() {
+        let ir = |f: &str, call: &str| {
+            format!(
+                "define void @f() #0 {{\n  call void @g() #1\n  ret void\n}}\ndeclare void @g()\n\
+                 attributes #0 = {{ {f} }}\nattributes #1 = {{ {call} }}\n"
+            )
+        };
+        let (x, y) = (ir("noinline nounwind \"a\"=\"b c\"", "cold"), ir("noinline", "cold"));
+        let names: Vec<String> =
+            only_attributes(&x, &y, &Names::Same).expect("only those").into_iter().collect();
+        assert_eq!(names, ["\"a\"=\"b c\"", "nounwind"]);
+        let other = y.replace("ret void", "unreachable");
+        assert_eq!(only_attributes(&x, &other, &Names::Same), None);
     }
 
     #[test]

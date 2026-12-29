@@ -702,8 +702,11 @@ has an edge for each.
 
 ### 5.4 Choices by name and by lookup
 
-Three places decide by a name or a lookup that is not on any node. Each has
-a rule.
+These places decide by a name or a lookup that is not on any node.
+`xtask/outcome-derived-choices.txt` lists every function of code generation
+and of the evaluator that looks a name up or reads one, with what covers it,
+and the lint of 5.2 holds the list to the sources; a choice there that
+changes the output has a line here.
 
 | place | what it does | rule |
 |---|---|---|
@@ -711,6 +714,10 @@ a rule.
 | same file, the `__builtin_operator_new` and `__builtin_operator_delete` arm | the global allocation function whose type equals the callee's; the only direct name lookup in code generation | the selection is `Ast::builtin_allocation_function` (`crates/kiln_ast/src/alloc_fn.rs`), which both code generation and the walker call; the walker writes the selected entity at such a call |
 | the library-function recognition | by builtin identity stored on the declaration (`ColdDeclData::builtin_id`, `lib_builtin`, `gnu_lib_twin`) | the stored identities are declaration facts and are in the function and declared rows |
 | same file, `returns_twice` | the `returns_twice` attribute, or for an `extern "C"` function its name (`setjmp`, `vfork` and five more) | the attribute is in the row; language linkage and name are in the identity key, and a namespace map changes neither |
+| other names of `std` in code generation: `align_val_t`, `type_identity` (`new_delete.rs`), `byte` (`tbaa.rs`) | the form of an allocation or deallocation call; the alias class of the enumeration | as `is_std_builtin`: a map into or out of `std` is `ReservedNamespace` |
+| `crates/kiln_codegen/src/vtable.rs`, `is_abi_fundamental_type_info` | the class `__fundamental_type_info` of a namespace `__cxxabiv1` in the global namespace: its vtable brings the type information of the fundamental types | none yet: a map that renames that namespace, or moves the class, is compared as any other, and is a false equal (`xtask/outcome-diff-known.txt`) |
+| `crates/kiln_codegen/src/func.rs`, `gen_code_or_thunk`; `class.rs`, `special_of`; `recursion.rs`, `is_trivially_recursive` | `main` in the global namespace; `operator=`; a function without a mangled name that calls its own symbol | name, scope and label are in the identity key |
+| `crates/kiln_codegen/src/module.rs`, `no_builtin_here`; `alias.rs`, `deferred_named` | a callee named by the caller's `no_builtin` attribute; the target of an `alias` attribute | the attribute's text is in the row of its function |
 
 Mangling of dependent expressions also looks names up
 (`crates/kiln_abi/src/mangle/dep.rs`); that affects symbol names only
