@@ -1,0 +1,4 @@
+move old -> app: C, f
+stay C
+unit equal
+equal old::f

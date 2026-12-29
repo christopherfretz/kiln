@@ -19029,9 +19029,24 @@ meaning as in `NamespaceRename`. The declaration IDs are pre-edit IDs.
 Selecting a namespace moves its entire subtree. Selecting a declaration
 selects its canonical entity, including all redeclarations, nested
 members, and specializations. Selecting a typedef that names an anonymous
-tag for linkage or selecting that tag moves both together. A friend defined
-in a moved class follows
-the class's placement through its entity anchor (§4.4, [temp.friend]).
+tag for linkage or selecting that tag moves both together. A member
+defined outside its class follows the class through its semantic parent.
+A deduction guide follows the template it names ([temp.deduct.guide]).
+A friend defined inside a class follows the defining class through
+its entity anchor (§4.4, [class.friend], [temp.friend]). A body,
+`= default` and `= delete` each define a function ([dcl.fct.def.general]).
+This rule does not depend on a use or a synthesized body.
+
+For example, selecting `S` alone in
+`struct S { int x; friend bool operator==(const S&, const S&) = default; friend int del(S) = delete; };`
+moves both friends. Their mapped keys match the keys after moving
+the class, with or without a call to the comparison. Selecting either
+friend alone leaves its class behind. Likewise, selecting the guide
+`W(int) -> W<long>;` alone leaves the template `W` behind. Both cases
+give `FollowerWithoutOwner { follower, owner }`, naming the input
+declaration and the canonical owner needed in the move.
+The keys without a move are unchanged.
+
 A partial or other specialization listed as retained keeps its
 pre-edit placement, as do its members and the instances of a retained
 partial specialization ([temp.spec]). Selecting a specialization to move
@@ -19049,9 +19064,10 @@ Likewise, retaining `f(char)` leaves `f(int)` and `f(unsigned char)`
 moving. This changes placement only, not which declarations admit keys.
 
 A stay outside a selected namespace or of a class member alone gives
-`InvalidStay`. A friend defined inside a class moves with the class
-([class.friend], [temp.friend]). Listing the friend alone also gives
-`InvalidStay` if the class moves. Listing both in either order is valid.
+`InvalidStay`. A stay of a defined friend or deduction guide also gives
+`InvalidStay` if the class or template moves. Keeping the owner carries
+the declaration with it. Listing both in either order is valid. Explicitly
+moving the declaration while its owner stays gives `FollowerWithoutOwner`.
 A friend declared in the class and defined in the namespace may stay
 independently. An unnamed namespace or a declaration inside one gives
 `StayInUnnamedNamespace`. Selecting the same entity to move and stay,
@@ -19132,7 +19148,9 @@ lookup and its other edit obligations.
 **Merging into an existing namespace (WP-6917).** A selected namespace
 whose destination path is a namespace already merges into it
 ([namespace.def.general]). Each member that moves gets the check that it
-would get if it were selected alone, and members that stay get none. A
+would get if it were selected alone, and members that stay get none. The
+parameters of a template or a function are no members, so `T` in
+`template<class T>` does not meet an `acme::T`. A
 member namespace that exists at the destination merges in its turn; any
 other lands whole. The order of the two namespaces in the unit and the
 number of their blocks do not count. No key of an entity that was at the
