@@ -180,7 +180,9 @@ impl Walker<'_, '_> {
     }
 
     /// A field: its key holds its class and its name. An unnamed one has
-    /// no name to tell it from the next.
+    /// no name to tell it from the next, but a capture has its position in
+    /// the closure. The body of a lambda names the captured variable; a
+    /// member splice names the field.
     fn field(&mut self, d: DeclId) -> Written {
         if self.ast.decls.get(d).name().as_ident().is_none() {
             if let Some(owner) = self.ast.semantic_parent(d)
@@ -550,6 +552,11 @@ impl Walker<'_, '_> {
     fn capture(&mut self, c: &LambdaCapture) -> Written {
         // Locations and spelling (explicit or implicit, expansion syntax).
         let LambdaCapture { kind, var, field, loc: _, ellipsis: _, implicit: _, init } = *c;
+        // Other bytes separate these cases too: the member's type a copy
+        // from a reference and `this` from `*this`, the variable captured an
+        // init-capture from a plain one. No source attributes the member. Of
+        // the closure's own two, `mutable` is also the `const` of the call
+        // operator's type, and the default shows in the captures it led to.
         self.out.bytes(&[kind as u8, u8::from(init)]);
         let field = field.ok_or(UnknownReason::ErrorNode)?;
         self.opt_ty(self.ast.decls.get(field).ty())?;
