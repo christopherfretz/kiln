@@ -1,0 +1,10 @@
+move legacy -> acme: i, f
+unit unknown
+unknown Unkeyable(UnnamedClass) acme::
+unknown Unkeyable(UnnamedClass) acme::(anonymous union at after.cpp:2:8)
+unknown Unkeyable(UnnamedClass) acme::(anonymous union at after.cpp:2:8)::(anonymous union at after.cpp:2:8)()
+unknown Unkeyable(UnnamedClass) legacy::
+unknown Unkeyable(UnnamedClass) legacy::(anonymous union at before.cpp:2:8)
+unknown Unkeyable(UnnamedClass) legacy::(anonymous union at before.cpp:2:8)::(anonymous union at before.cpp:2:8)()
+unknown NotCovered(anonymous union outside a class) use
+not-live legacy::f

@@ -19040,7 +19040,9 @@ union, its object and all its members ([class.union.anon]). For example,
 listing `b` in `auto [a,b] = source;` also checks the destination of `a`.
 
 A deduction guide follows the template it names ([temp.deduct.guide]).
-A friend defined in a templated class follows that class ([temp.friend]).
+A friend defined in a class that is templated (a pattern, a partial
+specialization, an instantiation, or a member class of one) follows
+that class ([temp.friend]).
 An entry for either is accepted and has no effect. A friend defined in
 a non-templated class follows its class unless listed separately. A body,
 `= default` and `= delete` each define a function ([dcl.fct.def.general]).
@@ -19048,11 +19050,21 @@ Selecting `S` alone in
 `struct S { int x; friend bool operator==(const S&, const S&) = default; friend int del(S) = delete; };`
 moves both friends, with or without a call to the comparison.
 
+A full explicit specialization has its own definition ([temp.expl.spec]).
+For `template<> struct W<int> { friend int g(W) { return 1; } };`
+in `legacy`, moving just `g` gives the key of `acme::g(legacy::W<int>)`.
+Moving the namespace with a stay for `g` gives `legacy::g(acme::W<int>)`.
+`DeclIdentityMove::selection_entry` gives the shared entry of a declaration
+and its parts, or no entry for a guide or a friend bound to its class.
+
 In `namespace legacy { struct S { friend int get(S) { extern int counter; return counter; } }; }`,
 moving only `get` to `acme` gives the keys of `acme::get(legacy::S)` and
 `acme::counter`. Moving the namespace but listing `get` as a stay gives
 `legacy::get(acme::S)` and `legacy::counter`. In both cases the keys
 match an independent parse with the function defined outside the class.
+The list is taken literally. In `move-stay-friend-violated` the map
+keeps `get` in `legacy` but the edit moves it with `S`. The comparison
+reports both `get` and `counter` removed and added.
 
 A partial or other specialization listed as retained keeps its
 pre-edit placement, as do its members and the instances of a retained

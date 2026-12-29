@@ -1,0 +1,10 @@
+# The map leaves get behind, but the edit took it with S.
+move legacy -> acme
+stay get
+unit different
+equal legacy::S
+different call
+removed legacy::get(legacy::S)
+removed legacy::get(legacy::S)::counter
+added acme::get(acme::S)
+added acme::get(acme::S)::counter
