@@ -823,6 +823,22 @@ fn check(
     wrong
 }
 
+/// The pairs of which [`model_objects`] holds though their IR is the same.
+const MODEL_ALARMS: &[&str] = &[];
+
+/// Whether two units have equal sequences, and the model of what their order
+/// changes is sure of both and says that they differ. That is an alarm if the
+/// units have equal rows.
+fn model_objects(before: &UnitOutcome, after: &UnitOutcome) -> bool {
+    let (one, two) = (before.order, after.order);
+    let is_known = |s| matches!(s, RowState::Digest(_));
+    is_known(one.sequence)
+        && one.sequence == two.sequence
+        && is_known(one.effects)
+        && is_known(two.effects)
+        && one.effects != two.effects
+}
+
 /// (P, P') as the file says, and (P', P) under the inverse map mirrored, or
 /// as the `reverse` lines of the file say.
 /// The reason of an unknown pair is the earlier side's, so the mirrored
@@ -846,6 +862,19 @@ fn pair(dir: &Path, e: &Expect) -> Result<String, Lacks> {
     let forward = compare(&before.outcome, &after.outcome);
     let found = rows(&forward, &before, &after, false);
     let mut wrong = check(e, &forward, &found, &foreign(&before));
+    // With other rows the two are other programs, and the model may differ.
+    let same_rows = matches!(forward.unit, UnitVerdict::Equal | UnitVerdict::EqualInCore);
+    if same_rows && model_objects(&before.outcome, &after.outcome) {
+        let name = dir.file_name().unwrap().to_str().unwrap();
+        println!("model alarm: {name}");
+        if forward.unit == UnitVerdict::Equal {
+            // The sequence is right, or the IR differs and it lacks something.
+            wrong += &ir_difference(&ir_of(&p)?, &ir_of(&q)?, &e.map);
+        }
+        if !MODEL_ALARMS.contains(&name) {
+            let _ = writeln!(wrong, "the order model differs, and the sequences are equal");
+        }
+    }
     // Shown with `--nocapture`, and beside what is wrong.
     println!(
         "{}: live and unknown: {} before, {} after",
@@ -2310,7 +2339,12 @@ fn constructor_functions_are_in_the_order_of_initialization() {
         assert_ne!(in_one, in_two, "{f}");
         let c = compare(&one, &two);
         assert_eq!(c.init_order, RowVerdict::Different, "{f}");
-        assert_eq!(c.unit, UnitVerdict::EqualInCore, "{f}\n{c:?}");
+        if f.contains("struct L") {
+            // What is written inside a function is not followed.
+            assert!(matches!(c.unit, UnitVerdict::Unknown(_)), "{f}\n{c:?}");
+        } else {
+            assert_eq!(c.unit, UnitVerdict::EqualInCore, "{f}\n{c:?}");
+        }
         assert_eq!(compare(&one, &one).unit, UnitVerdict::Equal, "{f}");
     }
     // One of each list: their places are not compared by the unit's code.
@@ -5512,4 +5546,552 @@ fn a_captured_member_of_an_anonymous_union_is_an_error() {
         assert_eq!(outcome.unknown, Some(UnknownReason::UnitHasErrors), "{lambda}");
         assert!(outcome.rows.is_empty() && outcome.unkeyed.is_empty(), "{lambda}");
     }
+}
+
+/// What makes code generation emit an inline function, other than the body
+/// of another function: a user of each kind, with what is written before it.
+const USERS: &[(&str, &str, &[&str])] = &[
+    ("variable", "", &["int x = f();"]),
+    ("static variable", "", &["static int x = f();"]),
+    ("array", "", &["int x[2] = {f(), 1};"]),
+    ("static data member", "struct S { static int x; };", &["int S::x = f();"]),
+    ("inline static data member", "", &["struct S { static inline int x = f(); };"]),
+    ("inline variable", "", &["inline int x = f();"]),
+    ("thread-local variable", "", &["thread_local int x = f();"]),
+    ("inline thread-local variable", "", &["inline thread_local int x = f();"]),
+    ("address", "", &["int (*p)() = f;"]),
+    ("address in an inline variable", "inline int (*p)() = f;", &["auto a() { return p; }"]),
+    ("address in a static variable", "static int (*p)() = f;", &["auto a() { return p; }"]),
+    ("variable template", "template<class T> T v = f();", &["int a() { return v<int>; }"]),
+    (
+        "explicit instantiation of a variable",
+        "template<class T> T v = f();",
+        &["template int v<int>;"],
+    ),
+    (
+        "explicit specialization of a variable",
+        "template<class T> T v = 1;",
+        &["template<> int v<int> = f();"],
+    ),
+    (
+        "member of a template",
+        "template<class T> struct S { static T x; }; template<class T> T S<T>::x = f();",
+        &["int a() { return S<int>::x; }"],
+    ),
+    (
+        "explicit instantiation of a member",
+        "template<class T> struct S { static T x; }; template<class T> T S<T>::x = f();",
+        &["template int S<int>::x;"],
+    ),
+    ("destructor", "struct D { ~D() { f(); } };", &["D d;"]),
+    ("destructor of an array", "struct D { ~D() { f(); } };", &["D d[2];"]),
+    ("destructor of a member", "struct D { ~D() { f(); } }; struct E { D d; };", &["E d;"]),
+    ("destructor of a local variable", "struct D { ~D() { f(); } };", &["void a() { D d; }"]),
+    (
+        "destructor of a temporary",
+        "struct D { ~D() { f(); } }; struct E { D d; };",
+        &["void a() { E{}; }"],
+    ),
+    (
+        "destructor of a parameter",
+        "struct D { ~D() { f(); } }; struct E { D d; }; void t(E);",
+        &["void a() { t({}); }"],
+    ),
+    ("destructor of a thrown object", "struct D { ~D() { f(); } };", &["void a() { throw D(); }"]),
+    (
+        "destructor in delete",
+        "struct D { ~D() { f(); } }; struct E { D d; };",
+        &["void a(E* e) { delete e; }"],
+    ),
+    (
+        "destructor of a static local variable",
+        "struct D { ~D() { f(); } };",
+        &["void a() { static D d; }"],
+    ),
+    ("constructor", "struct C { C() { f(); } };", &["C c;"]),
+    (
+        "inherited constructor",
+        "struct B { B(int) { f(); } }; struct C : B { using B::B; };",
+        &["C c(1);"],
+    ),
+    ("vtable", "struct V { virtual int v() { return f(); } };", &["V x;"]),
+    (
+        "vtable of a local variable",
+        "struct V { virtual int v() { return f(); } };",
+        &["void a() { V x; }"],
+    ),
+    (
+        "vtable of a base",
+        "struct V { virtual int v() { return f(); } }; struct W : V {};",
+        &["void a() { W x; }"],
+    ),
+    (
+        "vtable with a key function",
+        "struct V { virtual void k(); virtual int v() { return f(); } };",
+        &["void V::k() {}"],
+    ),
+    (
+        "vtable of a template",
+        "template<class T> struct V { virtual T v() { return f(); } };",
+        &["template struct V<int>;"],
+    ),
+    (
+        "two key functions",
+        "struct V { virtual void k(); virtual int v() { return f(); } }; struct W { virtual void k(); virtual int v() { return h(); } };",
+        &["void V::k() {}", "void W::k() {}"],
+    ),
+    (
+        "two vtables",
+        "struct V { virtual int v() { return f(); } }; struct W { virtual int v() { return h(); } };",
+        &["void a() { V x; }", "void b() { W x; }"],
+    ),
+    ("member initializer", "struct M { int x = f(); M() {} };", &["void a() { M x; }"]),
+    ("member initializer of an aggregate", "struct M { int x = f(); };", &["void a() { M x{}; }"]),
+    (
+        "member initializer of an implicit constructor",
+        "struct M { int x = f(); };",
+        &["void a() { M x; }"],
+    ),
+    ("default argument", "int w(int = f());", &["int a() { return w(); }"]),
+    ("lambda", "", &["auto l = [] { return f(); }; int a() { return l(); }"]),
+    (
+        "static local variable",
+        "inline int s() { static int q = f(); return q; }",
+        &["int a() { return s(); }"],
+    ),
+    (
+        "alias",
+        "extern \"C\" inline int ff() { return h(); }",
+        &["extern \"C\" int e() __attribute__((alias(\"ff\")));"],
+    ),
+    ("used", "", &["__attribute__((used)) inline int a() { return f(); }"]),
+    (
+        "function template",
+        "template<class T> T t() { return f(); }",
+        &["template<> int t<int>() { return f(); }"],
+    ),
+    (
+        "destructor that may throw",
+        "struct D { ~D() noexcept(false); };",
+        &["D::~D() noexcept(false) { h(); }", "int a() { D d; return f(); }"],
+    ),
+    (
+        "lambda returned",
+        "",
+        &["auto mk() { return [] { return f(); }; } int a() { return mk()(); }"],
+    ),
+    (
+        "member of a local class",
+        "",
+        &[
+            "auto mk() { struct L { int m() { return f(); } }; return L(); } int a() { return mk().m(); }",
+        ],
+    ),
+    (
+        "used variable",
+        "",
+        &["__attribute__((used)) static int u = 1;", "__attribute__((used)) static int v = f();"],
+    ),
+    (
+        "extern thread-local variable",
+        "extern thread_local int t;",
+        &["int a() { return t; }", "thread_local int t = f();"],
+    ),
+    (
+        "explicit instantiation",
+        "template<int> int t() { return f(); }",
+        &["int a() { return t<0>(); }", "template int t<0>();"],
+    ),
+    (
+        "explicit instantiation of a class",
+        "template<int> struct T { int m() { return f(); } virtual ~T() { h(); } };",
+        &["int a() { return T<0>().m(); }", "template struct T<0>;"],
+    ),
+    (
+        "used instantiation",
+        "template<int> __attribute__((used)) int t() { return f(); }",
+        &["int a() { return t<0>(); }", "int b() { return t<1>(); }"],
+    ),
+    (
+        "instantiation by an unused function",
+        "template<int> int t() { return f(); }",
+        &[
+            "inline int p() { return t<1>() + t<0>(); }",
+            "int a() { return t<0>(); }",
+            "int b() { return t<1>(); }",
+        ],
+    ),
+];
+
+/// What code generation asks about a place, beside the order of the
+/// declarations.
+const PLACES: &[(&str, &str, &[&str])] = &[
+    (
+        "nothing",
+        "",
+        &[
+            "int s = 3;",
+            "int a() { return f(); }",
+            "int stay() { return s; }",
+            "int b() { return a() + g(); }",
+        ],
+    ),
+    (
+        "explicit instantiation of a function",
+        "template<int> int t() { return 1; }",
+        &["int a() { return t<0>(); }", "template int t<0>();"],
+    ),
+    (
+        "explicit instantiation of a class",
+        "template<int> struct T { virtual ~T(); int m() { return 1; } }; template<int I> T<I>::~T() {}",
+        &["int a() { return T<0>().m(); }", "template struct T<0>;"],
+    ),
+    (
+        "explicit instantiation after its declaration",
+        "template<int> struct T { int m() { return 1; } }; extern template struct T<0>;",
+        &["int a() { return T<0>().m(); }", "template struct T<0>;"],
+    ),
+    (
+        "explicit instantiation of a static data member",
+        "template<int> struct T { static int m; }; template<int I> int T<I>::m = h();",
+        &["int a = T<0>::m;", "template int T<0>::m;"],
+    ),
+    (
+        "explicit instantiation before the definition",
+        "template<int> int t();",
+        &[
+            "int a() { return t<0>(); }",
+            "template int t<0>();",
+            "template<int> int t() { return f(); }",
+        ],
+    ),
+    ("class returned", "struct C;", &["C d(C);", "auto p = &d;", "struct C { int a; };"]),
+    (
+        "class returned by an instantiation",
+        "template<class T> struct S { int a; };",
+        &["S<int> d(S<int>);", "auto p = &d;", "S<int> c;"],
+    ),
+    (
+        "class pointed to",
+        "struct C; int d(C&);",
+        &["int a(C& c) { return d(c); }", "struct C { int a; };"],
+    ),
+    (
+        "class of a thunk",
+        "struct C; struct A { virtual C* m(); }; struct B { virtual C* m(); virtual int k(C&); };",
+        &[
+            "struct D : A, B { C* m(); int k(C&); };",
+            "C* D::m() { return 0; }",
+            "struct C { int a; };",
+        ],
+    ),
+    (
+        "class in a member initializer",
+        "struct C; C d(C); struct H { C (*p)(C) = &d; };",
+        &["H x;", "H a() { return H(); }", "struct C { int a; };"],
+    ),
+    ("inline variable", "inline int v = h();", &["int a() { return v; }", "int b = v;"]),
+    (
+        "constant static data member of a template",
+        "template<class T> struct S { static constexpr int v = sizeof(T); }; const int& id(const int& i) { return i; }",
+        &[
+            "int a() { return id(S<int>::v); }",
+            "int b() { return id(S<long>::v) + id(S<int>::v); }",
+        ],
+    ),
+    (
+        "static data member of a template",
+        "template<class T> struct S { static int v; }; template<class T> int S<T>::v = f();",
+        &["int a() { return S<int>::v; }", "int b = S<long>::v;"],
+    ),
+    (
+        "variable template",
+        "template<class T> const int v = sizeof(T); const int& id(const int& i) { return i; }",
+        &["int a() { return id(v<int>); }", "int b() { return id(v<long>); }"],
+    ),
+    (
+        "static data member defined between its uses",
+        "template<class T> struct S { static const int v; }; const int& id(const int& i) { return i; }",
+        &[
+            "int a() { return id(S<int>::v); }",
+            "template<class T> const int S<T>::v = 3;",
+            "int b() { int x[S<int>::v]; return sizeof x; }",
+        ],
+    ),
+    (
+        "constexpr instantiation of an unnamed class",
+        "namespace { template<class T> constexpr int t(T*) { return 1; } }",
+        &[
+            "static struct { int m; } u; int a() { return u.m; }",
+            "static struct { int m; } w; constexpr int k = t(&w);",
+            "int b() { return t(&u) + t(&w); }",
+        ],
+    ),
+    (
+        "constexpr instantiation of a lambda",
+        "template<class T> constexpr int t(T) { return 1; }",
+        &[
+            "auto l = [] { return f(); }; int a() { return t(l); }",
+            "auto m = [] { return h(); }; constexpr int k = t(m);",
+            "int b() { return l() + m(); }",
+        ],
+    ),
+    (
+        "key function",
+        "struct V { virtual ~V(); virtual void q(); };",
+        &["void V::q() {}", "int a() { V v; return f(); }", "V::~V() {}"],
+    ),
+    (
+        "weak redeclaration",
+        "",
+        &["int w() { return 1; }", "int a() { return w(); }", "int w() __attribute__((weak));"],
+    ),
+    (
+        "inline function defined later",
+        "inline int k();",
+        &["int a() { return k(); }", "inline int k() { return f(); }", "int b() { return k(); }"],
+    ),
+    (
+        "extern variable",
+        "struct C; extern C c;",
+        &["C* a() { return &c; }", "struct C { int a; };", "C c;"],
+    ),
+];
+
+/// The verdict of every pair of the units `texts`, held against their IR.
+#[derive(Default)]
+struct Held {
+    equal: usize,
+    /// Equal, with other IR.
+    wrong: Vec<String>,
+    /// Not equal, with other IR.
+    other: usize,
+    /// Not equal, with the same IR.
+    missed: Vec<String>,
+}
+
+/// Compares each two of the units, or the first with every other.
+fn held(texts: &[String], all: bool) -> Held {
+    let dir = scratch::scratch("outcome-orders");
+    let p = dir.join("unit.cpp");
+    let units: Vec<_> = texts
+        .iter()
+        .map(|text| {
+            std::fs::write(&p, text).unwrap();
+            let input = alone(&p, &["-Wno-everything"]);
+            let outcome = side(&input, &Map::Identity).unwrap().outcome;
+            assert_ne!(compare(&outcome, &outcome).unit, UnitVerdict::Different, "{text}");
+            (text, outcome, ir_of(&input).unwrap())
+        })
+        .collect();
+    let mut out = Held::default();
+    for (i, (before, one, ir)) in units.iter().enumerate().take(if all { usize::MAX } else { 1 }) {
+        for (after, two, other) in &units[i + 1..] {
+            let equal = compare(one, two).unit == UnitVerdict::Equal;
+            let d = ir_difference(ir, other, &Map::Identity);
+            assert!(!equal || !model_objects(one, two), "{before}\n{after}\n{d}");
+            out.equal += usize::from(equal);
+            if equal && !d.is_empty() {
+                out.wrong.push(format!("{before}\n{after}\n{d}"));
+            } else if !equal && d.is_empty() {
+                out.missed.push(format!("{before}\n{after}"));
+            }
+            out.other += usize::from(!equal && !d.is_empty());
+        }
+    }
+    out
+}
+
+/// Every order of `pieces`, one below the other.
+fn orders(pieces: &[&str]) -> Vec<String> {
+    if pieces.is_empty() {
+        return vec![String::new()];
+    }
+    let mut out = Vec::new();
+    for i in 0..pieces.len() {
+        let mut left = pieces.to_vec();
+        let first = left.remove(i);
+        out.extend(orders(&left).into_iter().map(|o| format!("{first}\n{o}")));
+    }
+    out
+}
+
+/// `pieces` in one namespace, first in one block and then with it closed and
+/// opened again at every set of places between them.
+fn splits(pieces: &[&str]) -> Vec<String> {
+    (0..1_u32 << (pieces.len() - 1))
+        .map(|cuts| {
+            let mut out = "namespace n {\n".to_owned();
+            for (i, piece) in pieces.iter().enumerate() {
+                out += piece;
+                out += if cuts >> i & 1 == 1 { "\n}\nnamespace n {\n" } else { "\n" };
+            }
+            out + "}\n"
+        })
+        .collect()
+}
+
+const CALLS: &str = "inline int h() { return 1; } inline int f() { return h(); }";
+
+/// Runs `check` for each case on four threads, and gives what it returns.
+fn each_case<T: Send>(
+    cases: &[(&'static str, &str, &[&str])],
+    check: &(dyn Fn(&str, &[&str]) -> T + Sync),
+) -> Vec<(&'static str, T)> {
+    std::thread::scope(|s| {
+        let threads: Vec<_> = (0..4)
+            .map(|t| {
+                s.spawn(move || {
+                    let mine = cases.iter().enumerate().filter(|(i, _)| i % 4 == t);
+                    mine.map(|(i, (what, before, user))| (i, *what, check(before, user)))
+                        .collect::<Vec<_>>()
+                })
+            })
+            .collect();
+        let mut out: Vec<_> = threads.into_iter().flat_map(|t| t.join().unwrap()).collect();
+        out.sort_by_key(|c| c.0);
+        out.into_iter().map(|(_, what, found)| (what, found)).collect()
+    })
+}
+
+/// Whatever makes code generation emit an inline function, in every order
+/// with the other users: never equal with other IR. Shown with
+/// `--nocapture`: how each kind reads.
+#[test]
+fn no_order_of_the_users_of_a_function_is_equal_with_other_ir() {
+    let found = each_case(USERS, &|before, user| {
+        let mut pieces = user.to_vec();
+        pieces.extend(["int g() { return h(); }", "int z() { return 1; }"]);
+        let texts = orders(&pieces);
+        held(&texts.iter().map(|o| format!("{CALLS}\n{before}\n{o}")).collect::<Vec<_>>(), true)
+    });
+    let mut wrong = String::new();
+    for (what, h) in found {
+        let Held { equal, wrong: w, other, missed } = h;
+        println!(
+            "{what}: equal {equal}, wrong {}, other {other}, not decided {}",
+            w.len(),
+            missed.len()
+        );
+        if let Some(first) = w.first() {
+            let _ = writeln!(wrong, "== {what}: {}\n{first}", w.len());
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong}");
+}
+
+/// A namespace that is closed and opened again between two declarations:
+/// what is emitted while a block is open, and which classes are complete when
+/// it ends, can change with it.
+#[test]
+fn a_block_that_is_split_is_equal_only_with_equal_ir() {
+    let mut cases = USERS.to_vec();
+    cases.extend(PLACES);
+    let found = each_case(&cases, &|before, user| {
+        let mut pieces = vec!["int g() { return h(); }"];
+        pieces.extend(user);
+        pieces.push("int z() { return 1; }");
+        let texts = splits(&pieces);
+        held(
+            &texts
+                .iter()
+                .map(|o| format!("namespace n {{ {CALLS}\n{before} }}\n{o}"))
+                .collect::<Vec<_>>(),
+            false,
+        )
+    });
+    let mut wrong = String::new();
+    for (what, h) in found {
+        let Held { equal, wrong: w, other, missed } = h;
+        println!(
+            "{what}: equal {equal}, wrong {}, other {other}, not decided {}",
+            w.len(),
+            missed.len()
+        );
+        if let Some(first) = w.first() {
+            let _ = writeln!(wrong, "== {what}: {}\n{first}", w.len());
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong}");
+}
+
+/// Three functions `a`, `s` and `b` of one block that call each other as
+/// `calls` says, each declared before the first definition, and their users
+/// behind the block. `how` has the specifiers before `F` and what follows the
+/// parameters after it. With `moved` only `s` is still in the namespace `old`.
+fn wrapped(how: &str, calls: &[(char, char)], users: &str, moved: bool) -> String {
+    let (specifiers, after) = how.split_once('F').unwrap();
+    let place = |f: char| if moved && f != 's' { "app" } else { "old" };
+    let head = |f: char| format!("{specifiers}bool {f}(unsigned char c){after}");
+    let mut parts: Vec<_> = "asb".chars().map(|f| (place(f), format!("{};", head(f)))).collect();
+    for f in "asb".chars() {
+        let mut value = format!("c == '{f}'");
+        for (_, callee) in calls.iter().filter(|c| c.0 == f) {
+            let _ = write!(value, " || {}::{callee}(c)", place(*callee));
+        }
+        if !calls.iter().any(|c| c.0 == f) && !how.contains("constexpr") {
+            value += " || ext(c)";
+        }
+        parts.push((place(f), format!("{} {{ return {value}; }}", head(f))));
+    }
+    let mut out = String::new();
+    for run in parts.chunk_by(|x, y| x.0 == y.0) {
+        let _ = writeln!(out, "namespace {} {{", run[0].0);
+        for (_, text) in run {
+            let _ = writeln!(out, "{text}");
+        }
+        out += "}\n";
+    }
+    for (i, f) in users.chars().enumerate() {
+        let _ = writeln!(out, "bool u{i}(unsigned char c) {{ return {}::{f}(c); }}", place(f));
+    }
+    out
+}
+
+/// A block of small functions, of which one in the middle stays when the
+/// others move: the block is closed and opened again around it, and nothing
+/// changes its place. The callee can throw or not, and is in each part.
+#[test]
+fn a_move_around_a_function_that_stays_changes_no_order() {
+    let dir = scratch::scratch("outcome-wrap");
+    let map = Map::Move {
+        from: "old".to_owned(),
+        to: "app".to_owned(),
+        names: Some(vec!["a".to_owned(), "b".to_owned()]),
+        stay: vec!["s".to_owned()],
+        there: Vec::new(),
+    };
+    let edges = [('a', 's'), ('a', 'b'), ('s', 'a'), ('s', 'b'), ('b', 'a'), ('b', 's')];
+    let mut calls: Vec<Vec<(char, char)>> = edges.map(|e| vec![e]).to_vec();
+    for (i, one) in edges.iter().enumerate() {
+        calls.extend(edges[i + 1..].iter().map(|two| vec![*one, *two]));
+    }
+    let check = |thread: usize, ext: &str, how: &str| {
+        let p = dir.join(format!("unit{thread}.cpp"));
+        let read = |text: &str, map: &Map| {
+            std::fs::write(&p, format!("{ext}\n{text}")).unwrap();
+            let input = alone(&p, &["-Wno-everything"]);
+            (side(&input, map).unwrap().outcome, ir_of(&input).unwrap())
+        };
+        for calls in &calls {
+            for users in ["ab", "sb", "bs", "bsa"] {
+                let [before, after] = [false, true].map(|moved| wrapped(how, calls, users, moved));
+                let ((one, ir), (two, other)) = (read(&before, &map), read(&after, &Map::Identity));
+                let text = format!("{ext}\n{before}\n{after}");
+                assert_eq!(ir_difference(&ir, &other, &map), "", "{text}");
+                assert_eq!(compare(&one, &two).unit, UnitVerdict::Equal, "{text}");
+                assert_eq!(one.order.sequence, two.order.sequence, "{text}");
+                assert!(!model_objects(&one, &two), "{text}");
+            }
+        }
+    };
+    let check = &check;
+    std::thread::scope(|s| {
+        for (i, ext) in ["bool ext(int);", "bool ext(int) noexcept;"].into_iter().enumerate() {
+            s.spawn(move || ["inline F", "F"].map(|how| check(2 * i, ext, how)));
+            s.spawn(move || {
+                ["inline constexpr F", "inline F noexcept"].map(|how| check(2 * i + 1, ext, how))
+            });
+        }
+    });
 }

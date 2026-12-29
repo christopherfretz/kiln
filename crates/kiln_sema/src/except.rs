@@ -436,25 +436,6 @@ impl Sema<'_, '_> {
         }
         for f in fns {
             self.resolve_exc_for_type(f, loc);
-            if self.in_template() && !self.exc_unparsed(f) {
-                let first = self.ast.first(f);
-                let is_deferred =
-                    self.ast.decls.get(first).ty().is_some_and(|ty| {
-                        matches!(self.written_exc_spec(ty), ExcSpec::Deferred(_))
-                    });
-                if is_deferred
-                    && !self.ast.decls.get(first).has(DeclFlags::DEPENDENT_CTX)
-                    && !self.ast.decls.get(f).ty().is_some_and(|t| self.is_dependent_type(t))
-                    && self.ast.decls.get(first).ctx().is_some_and(|ctx| {
-                        self.ast.definition(ctx).is_some_and(|def| {
-                            !self.is_being_defined(def)
-                                && !self.ast.decls.get(def).has(DeclFlags::DEPENDENT_CTX)
-                        })
-                    })
-                {
-                    self.resolve_exception_spec(f, loc);
-                }
-            }
         }
     }
 
@@ -830,9 +811,31 @@ impl Sema<'_, '_> {
     /// expression takes its type at `loc` (C++17: it is part of the type).
     /// A specification not yet parsed is left to [`Sema::exc_spec_needed`].
     pub(crate) fn resolve_exc_for_type(&mut self, f: DeclId, loc: Loc) {
-        if (!self.in_template() || self.exc_resolvable_in_template(f)) && !self.exc_unparsed(f) {
+        if (!self.in_template()
+            || self.exc_resolvable_in_template(f)
+            || self.exc_deferred_outside_template(f))
+            && !self.exc_unparsed(f)
+        {
             self.resolve_exception_spec(f, loc);
         }
+    }
+
+    /// Whether `f`, declared outside every template, still has a deferred
+    /// exception specification that can be computed here: an implicit or
+    /// defaulted function's ([except.spec]/11), a member of a complete class
+    /// or a friend comparison. A template definition that names `f` in a
+    /// non-dependent expression resolves it, as clang's
+    /// `CreateFunctionRefExpr` does in any context: every specialization
+    /// shares the node, and with it the type that the node took.
+    fn exc_deferred_outside_template(&self, f: DeclId) -> bool {
+        let first = self.ast.decls.get(self.ast.first(f));
+        first.ty().is_some_and(|t| matches!(self.written_exc_spec(t), ExcSpec::Deferred(_)))
+            && !first.has(DeclFlags::DEPENDENT_CTX)
+            && !self.ast.decls.get(f).ty().is_some_and(|t| self.is_dependent_type(t))
+            && first.ctx().and_then(|c| self.ast.definition(c)).is_some_and(|def| {
+                !self.is_being_defined(def)
+                    && !self.ast.decls.get(def).has(DeclFlags::DEPENDENT_CTX)
+            })
     }
 
     /// A use of function `f` at `loc` needs its exception specification

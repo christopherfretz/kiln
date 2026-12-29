@@ -1,0 +1,5 @@
+# The default initializer of a member changes.
+identity
+unit different
+different d::State<unsigned long>::make(const char *, unsigned long)
+different d::State<unsigned long>::a1

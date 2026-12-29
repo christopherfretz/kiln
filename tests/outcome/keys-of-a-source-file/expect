@@ -1,6 +1,7 @@
-# No other unit could use these keys. The closure is part of run.
+# No other unit could use these keys. The closure is part of run,
+# and what leads from it to a function is not followed when the order changes.
 identity
-unit equal
+unit unknown
 equal (anonymous namespace)::scale
 equal bias
 equal run

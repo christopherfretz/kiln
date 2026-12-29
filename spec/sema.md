@@ -6630,6 +6630,16 @@ specification as written (`TypeNames` prints ` noexcept`,
   `resolve_exc_for_type(f, loc)` resolves the spec before a
   `DeclRefExpr` or a `&C::m` member pointer takes `f`'s type, because
   the spec is part of the type (clang's `DiagnoseUseOfDecl`).
+  Inside a template definition it resolves the lazy spec of a
+  specialization (`exc_resolvable_in_template`, WP-756) and the deferred
+  spec of an implicit or defaulted function of a complete class outside
+  every template (`exc_deferred_outside_template`, WP-6932): all
+  specializations share the non-dependent expression, and with it the
+  type that it took, so `noexcept(s = S())` says the same in a member
+  template as outside one. A function of a class that is not complete at
+  that point, or of a class inside a template, keeps its deferred spec,
+  without an error (tests `except.spec/implicit-spec-in-template*.cpp`,
+  `except.spec/implicit-spec-in-class-template.cpp`).
 - *Lazy dependent specs* ([temp.inst]/14, clang `EST_Uninstantiated`):
   when a member of a class template specialization is instantiated and
   its `noexcept(expr)` is value-dependent, and the member is not in a
@@ -16319,8 +16329,8 @@ through `kiln_driver::outcome` (spec/driver.md "Outcome entry").
   (`OutcomeConfig::ordered_pragmas`). When they were not, a pragma that left
   no such attribute (`AttrArena::has_silent_pragma`: it named nothing it
   applies to, or something it does not change, or it is a `#pragma unused` of
-  a name that is not local) makes `unit` unknown. The order of function
-  emission where code depends on it is also in `unit` (below).
+  a name that is not local) makes `unit` unknown;
+- `order`, what the code takes from the order of the declarations (below);
 - `rows`, from a row key (the hash of the row's kind and the identity key of
   its entity under `map`, spec/ast.md §18.12.10) to a row, and `unkeyed`, the
   rows of the entities that have no key, the live ones first;
@@ -16516,7 +16526,7 @@ something is unknown (what an unknown row leads to is not all known), else
 count; `non_live_unequal` is the number of those that are known to be unequal
 (added, removed or of another kind), so that a caller sees how much the
 verdict leaves out. `init_order` is a component of its own: when it alone
-differs, the unit is *equal in core*, and when it is not known, *unknown*. A unit-level reason on either side,
+differs, the unit is *equal in core*, and when it is not known, *unknown*. `order` counts as part of `unit` (below). A unit-level reason on either side,
 or another `scheme` or `config`, makes the unit unknown.
 
 Only *equal* and *equal in core* claim something, and an equal row claims it
@@ -16524,15 +16534,45 @@ for that function alone: it is the same function of the entities and types it
 names. It does not say whether the functions it calls are emitted before it;
 `unit` does. *Different* means not shown equal.
 
-**The order of emission.** A function is `nounwind` when every function it
-calls is known not to throw, and for a callee whose type does not say so its
-body does, once it has been emitted. A strong, `weak`, `used`, `constructor` or
-`destructor` function is emitted where it is defined; one that is emitted on
-use comes after all of these, in the order of the first references. One under
-an explicit instantiation declaration, or a GNU inline one, is only declared
-at -O0, and its callers read nothing but the declaration. With `always_inline`
-its body is emitted on use, for the inliner. So `unit` holds, over the
-functions that have a digest:
+**The order of emission.** What a unit emits, and how, also depends on where
+its declarations stand. `order` holds that in two parts, and `compare` adds it
+to `unit`. If `sequence` is equal on both sides, nothing is emitted in another
+place, whatever leads from one entity to the next. If it differs, `effects`
+says whether the code can change; it is unknown (`order of declarations
+changed`) as soon as the unit has something whose place, or whose uses, it does
+not follow.
+
+`sequence` holds each declaration of a function, variable, class or enumeration
+that is written at namespace scope or in a class: the kind, the key under the
+map, and whether it is a definition. A namespace is not one of them, and an
+implicit declaration or instantiation is not either. It also holds the answers
+to what code generation asks about a place beside that:
+
+- what an explicit instantiation definition instantiates, and a live variable
+  instantiated at a reference, is emitted before the top-level block around it:
+  each with the number of declarations before that block. The name of a
+  `constexpr` instantiation with internal linkage is taken there, too, and
+  numbers the types without a name. When two of these have no key and are not
+  live, `sequence` is unknown;
+- the live instantiations made at the end of the unit, in order: a function
+  that nothing uses can have asked for them first;
+- each emitted function or variable with each class that it, or something that
+  it names, names and that is not complete where the top-level block around it
+  ends. The type of a function that returns such a class is written another way.
+
+So a namespace that is closed and opened again changes nothing, unless one of
+these changes with it.
+
+`effects` follows one relation, from function to function. A function is
+`nounwind` when every function it calls is known not to throw, and for a callee
+whose type does not say so its body does, once it has been emitted. A strong,
+`weak`, `used`, `constructor` or `destructor` function is emitted where it is
+defined; one that is emitted on use comes after all of these, in the order of
+the first references. One under an explicit instantiation declaration, or a GNU
+inline one, is only declared at -O0, and its callers read nothing but the
+declaration. With `always_inline` its body is emitted on use, for the inliner.
+So `effects` holds the last two of the list above and, over the functions that
+have a digest:
 
 - for each call or other reference between two functions emitted where they are
   defined, whether the one named is defined first. Nothing is written when its
@@ -16541,13 +16581,12 @@ functions that have a digest:
   its members and of the functions that name one of them;
 - the order of the `used` or `retain` functions, for two or more.
 
-The start-up lists are in `init_order` alone. A bodyless alias has a row
-but does not take part in the order of function bodies.
-
-Where the place is not known here (an explicit instantiation stands at its
-directive, an instantiation that is `used` at the end) and one of these would
-have to be written, `unit` is unknown. Moving a function above or below one
-that it has no such relation to changes nothing.
+It is unknown when a live function has a place that is not known here (an
+explicit instantiation, an instantiation that is `used`), when a live variable,
+class or member initializer leads to a function with a body, when a live row
+holds a closure or a local type, when a name is taken early, and when there is
+an alias, a resolver, or a variable that is `used` or `retain`. The start-up
+lists are in `init_order` alone.
 
 **The stream.** A digest is the 128-bit FNV-1a hash of the bytes a walk over
 the definition writes. The walk has a work stack of its own and does not

@@ -1,3 +1,4 @@
-# Discovery order of the same two call-operator specializations is immaterial.
+# Discovery order of the same two call-operator specializations is immaterial
+# to each row. What leads from a closure to a function is not followed.
 identity
-unit equal
+unit unknown

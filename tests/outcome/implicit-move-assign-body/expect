@@ -1,0 +1,4 @@
+# The body of the static function changes.
+identity
+unit different
+different d::State::make(const char *, unsigned long)

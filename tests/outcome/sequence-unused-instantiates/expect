@@ -1,0 +1,4 @@
+# m and f are instantiated at the end of the unit, in the order in which a
+# function that nothing uses names them.
+identity
+unit different

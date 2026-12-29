@@ -2,7 +2,7 @@
 
 use kiln_ast::DeclId;
 
-use super::{Digest, Row, RowKind, RowState, UnitOutcome, UnknownReason};
+use super::{Digest, Order, Row, RowKind, RowState, UnitOutcome, UnknownReason};
 
 /// One of the two outcomes of a comparison: whose declarations a
 /// [`DeclId`] is of.
@@ -136,8 +136,27 @@ pub fn compare(before: &UnitOutcome, after: &UnitOutcome) -> Comparison {
         RowVerdict::EqualInCore(_) => RowVerdict::Different,
         v => v, // outcome: open ok: a verdict, kept as it is
     };
-    let unit = verdict(states(before.unit, after.unit), init_order, &rows);
+    let items = match states(before.unit, after.unit) {
+        RowVerdict::Equal => order(before.order, after.order),
+        v => v, // outcome: open ok: a verdict, kept as it is
+    };
+    let unit = verdict(items, init_order, &rows);
     Comparison { unit, rows, non_live_unequal, init_order }
+}
+
+/// Equal sequences say that nothing is emitted in another place, whatever
+/// the effects of the order are and whether or not they are known.
+fn order(before: Order, after: Order) -> RowVerdict {
+    match states(before.sequence, after.sequence) {
+        RowVerdict::Equal => RowVerdict::Equal,
+        RowVerdict::EqualInCore(_)
+        | RowVerdict::Different
+        | RowVerdict::Added
+        | RowVerdict::Removed
+        | RowVerdict::Unknown(_, _)
+        | RowVerdict::LiveOnOneSide
+        | RowVerdict::NotCompared => states(before.effects, after.effects),
+    }
 }
 
 fn states(before: RowState, after: RowState) -> RowVerdict {

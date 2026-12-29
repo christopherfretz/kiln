@@ -136,8 +136,9 @@ For one parsed unit and one name map, the *unit outcome*:
   declaration without a row (key, attribute, target), and the ordered
   pragmas, in order. When the run did not record the pragmas, one that
   changed no declaration makes this digest unknown.
-  It also holds the order of function emission where code depends on it
-  (inferred `nounwind` and `llvm.used`, spec/sema.md 8c).
+- `order`: the sequence of the unit's declarations, and what the code takes
+  from it (inferred `nounwind`, `llvm.used`, spec/sema.md 8c). The comparison
+  counts it with `unit`, and asks for the second only where the first differs.
 - `rows`: a map from *row key* to *row*.
 - or, in place of all rows, one *unit-level unknown* with its reason.
 

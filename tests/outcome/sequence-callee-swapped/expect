@@ -1,0 +1,3 @@
+# And here g is nounwind only after a.
+identity
+unit different
