@@ -3478,8 +3478,8 @@ already in the destination namespace or below it, the key encoder cannot
 keep it apart from what the rename brings there, and the unit is unknown
 with `MapRejected(RenameCollision)`. A populated destination needs the
 `move` form: `OutcomeMap::Move` with a `DeclIdentityMove` that names the
-moved declarations. It checks the destination for competing entities and
-accepts it when there are none.
+namespace, or the moved declarations. It checks the destination for competing
+entities and accepts it when there are none.
 
 **What is read.** The entry is called inside the closure of
 `run_front_end`. It reads `ast`, `sm`, `target`, `lang`, `parse_options`,
@@ -3563,8 +3563,8 @@ through the entry.
 
 ### Declaration identities for partial namespace moves (WP-5220)
 
-The driver reexports `DeclIdentityMove` and `DeclIdentityMoveError` for
-clients that compare two parses across a partial namespace move
+The driver reexports `DeclIdentityMove`, `DeclIdentityMoveError` and
+`DestinationCollisionKind` for clients that compare two parses across a partial namespace move
 (spec/ast.md §18.12.9). Prepare the move against the original parse using
 its declaration IDs. To move a namespace with exceptions, pass those
 entities to `DeclIdentityMove::with_stays` (WP-6903). A stay can be a
@@ -3572,6 +3572,7 @@ single overload, such as `f(char)`. Read its definition-time candidates with
 `definition_candidates_after_move`, or encode an individual target or
 introducer with the plan. Compare the opaque keys to keys from the
 revised parse using the same compiler, language and target configuration.
+A namespace can move into one that exists: the two merge (WP-6917).
 A preparation error reports a conflicting or ambiguous destination or
 missing placement evidence. To inspect every selected specialization
 whose placement owner stays behind without failing on the first one,

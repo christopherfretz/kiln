@@ -19125,6 +19125,85 @@ identity evidence is `Unkeyable`. This correspondence compares recorded
 identities across parses. The client still checks the edited program's
 lookup and its other edit obligations.
 
+**Merging into an existing namespace (WP-6917).** A selected namespace
+whose destination path is a namespace already merges into it
+([namespace.def.general]). Each member that moves gets the check that it
+would get if it were selected alone, and members that stay get none. A
+member namespace that exists at the destination merges in its turn; any
+other lands whole. The order of the two namespaces in the unit and the
+number of their blocks do not count. No key of an entity that was at the
+destination changes, and a move whose destination does not exist gives
+the keys that it gave before.
+
+```cpp
+namespace acme { inline int there() { return 3; } }
+namespace legacy { inline int g() { return 4; } }
+int main() { return acme::there() + legacy::g() - 7; }
+```
+
+Moving `legacy` to `acme` gives `legacy::g()` the key of `acme::g()` in
+the edited unit. With another `acme::g()` in place of `there()`, the
+answer is `DestinationCollision` with the two functions as `incoming`
+and `existing`.
+
+What a moving member meets under its name at the destination decides:
+
+- Functions compete when their overload signatures are equal after the
+  map. This holds as well when one side has its function from a
+  using-declaration, or when the destination has it from an inline
+  namespace.
+- A using-declaration competes for what it names. `using acme::Ref;` in
+  `legacy` names what `acme` has under that name, so it is no collision,
+  and neither is `using acme::h;` beside a moving `legacy::h(long)`. Its
+  own key is that of the respelled declaration in `acme`, not the key of
+  `acme::Ref`. `using o::Ref;` beside a class `acme::Ref` is one.
+- A class and a function of one name do not compete
+  ([basic.scope.hiding]).
+- An unnamed enumeration competes by its first enumerator, which is what
+  its key holds. The enumerators of a named one are not checked: with
+  `enum E { A };` moving beside `int A;` every key is distinct, and the
+  edited unit does not compile.
+- A declaration that moves from the same namespace never competes, also
+  when the destination shows it already (`namespace acme { using
+  legacy::g; }`). One that stays or moves elsewhere does.
+- Anything else of the same name does.
+
+`DestinationCollision` has a `kind`. `Redundant` says that the two only
+repeat each other: equal using-declarations, two typedefs of one type, or
+two aliases of one namespace. Both may stand in one namespace, but they
+have one key, so the move is refused all the same. `Clash` is every other
+collision. `existing` is the using-declaration when the destination has
+the name from one.
+
+These destinations are refused too:
+
+- One of the two namespaces is inline and the other is not:
+  `DestinationInlineMismatch`. Two inline namespaces merge.
+- Both have an unnamed namespace: `Unkeyable` with the moving one. The two
+  would be one namespace, and members of unnamed namespaces have no keys
+  to compare. An unnamed namespace on one side alone is no obstacle. If
+  the destination's has the name of a moving member, the answer is
+  `DestinationAmbiguous`.
+- A namespace alias is at the destination path, even an alias of the
+  moving namespace: `DestinationCollision` with the alias as `existing`.
+- The destination path finds a namespace only through a using-directive
+  or in an inline namespace: `DestinationAmbiguous`. If what it finds is
+  the namespace that comes to that path itself, there is no destination,
+  and it lands.
+- A using-directive at the destination shows a function of the same name:
+  `DestinationAmbiguous`, whatever its signature.
+
+The merge can change what a name elsewhere in the unit finds. A call
+`acme::f(1)` in code that does not move can select a function that came.
+That is for the client to check in the edited program. It shows in a key
+in one place: the signature of a function template that holds a call with
+a qualified name records the functions that the name finds. With
+`template <class T> auto q(T t) -> decltype(acme::f(t));` and an `f` that
+moves to `acme`, the keys of `q` differ.
+
+Tests: `crates/kiln_driver/tests/decl_identity_move/merge.rs` and the
+`move-merge` pairs of `tests/outcome/`.
+
 #### 18.12.10 Identity keys of rows (WP-5445, WP-5450)
 
 `kiln_driver::written_ref_keys(ast, sm, rename) -> WrittenRefKeys` gives,

@@ -16328,6 +16328,11 @@ a namespace (`DeclIdentityMove`). The parse before the edit takes the edit's
 map and the parse after it the identity, so an entity has one key on both
 sides. A row has a kind, its declaration in this parse (to report, never
 compared), a `live` flag (true for every row today) and a digest or a reason.
+A move can merge a namespace into one that exists (spec/ast.md §18.12.9). The
+entities keep partners by key. A function that calls one of an overload set
+that the merge made from single functions is *different*: in
+`tests/outcome/move-merge-nested`, `acme::there()` calls `detail::f(2L)`,
+which finds one function before the edit and two after it.
 A digest has the components `core`, `position`, `name_text` and
 `spelled_text`; the last three are 0 today, and what they will hold is in
 `core`.
@@ -16396,7 +16401,9 @@ list with its length:
 - `ParenExpr` and `SubstNonTypeTemplateParmExpr` are walked through.
 - Not written, because the typed tree does not depend on them: locations,
   written forms, qualifiers, the using-declaration a name was found through,
-  and the candidates of an overload resolution. One qualifier counts: a
+  and the candidates of an overload resolution. A call does write whether the
+  lookup of its callee found several functions, a template or one by its
+  arguments, since a mangled name can depend on that. One qualifier counts: a
   member access to a virtual function writes whether its name was qualified,
   since such a call does not dispatch ([class.virtual]/16).
 - An unevaluated operand is not walked: `sizeof`, `alignof` and `typeid` of
@@ -16428,7 +16435,7 @@ header word that must hold an id and holds none is an `ErrorNode`.
 | `CMode` | the unit is C |
 | `UnitImportsModule` | the unit imports a module or a header unit |
 | `ReservedNamespace` | the map's source or target is `std` or inside it: code generation and the evaluator know some of its functions by name |
-| `MapRejected(r)` | the key encoder refuses the map: it is malformed, or an entity with a row or named by one is in the rename's target already. Such an edit is a move that lists the declarations |
+| `MapRejected(r)` | the key encoder refuses the map: it is malformed, or an entity with a row or named by one is in the rename's target already. Such an edit is a move (`DeclIdentityMove`) |
 | `UnitHasErrors`, `UnitCutShort` | for the caller, which knows how the run ended |
 | `Unkeyable(r)` | the entity has no identity key |
 | `RefersToUnkeyable(d, r)` | the row names `d`, which has none |

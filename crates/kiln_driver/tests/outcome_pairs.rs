@@ -22,7 +22,8 @@
 //!                              template moves, such as `Box<int>`
 //! args -std=c++23              more command line
 //! unit unknown                 the unit verdict: equal, equal-in-core,
-//!                              unknown, different
+//!                              unknown, different, or `refused` and the
+//!                              error that the move gives
 //! unit refused StayInUnnamedNamespace   a rejected move instead of a verdict
 //! different old::emit<int>     a row's verdict, by the entity's name, with
 //! added app::put(int)          its parameters where the name is not enough
@@ -34,8 +35,8 @@
 //! ```
 //!
 //! A pair is also compared from its end to its start, under the inverse of
-//! the map. A move with stays can split a namespace: its inverse would
-//! have to merge namespaces. Compare those sides in the forward map's
+//! the map. After a move with stays the inverse is another edit: what
+//! stayed would be in its way. Compare those sides in the forward map's
 //! common key space in both orders.
 //!
 //! A row that no line names must be equal; an `equal` line says that there
@@ -59,7 +60,9 @@ use kiln_driver::front_end::{FrontEnd, FrontEndOptions, run_front_end};
 use kiln_driver::outcome::{
     Comparison, Components, OutcomeMap, RowVerdict, UnitOutcome, UnitVerdict, compare, unit_outcome,
 };
-use kiln_driver::{DeclIdentityMove, DeclIdentityMoveError, NamespaceRename};
+use kiln_driver::{
+    DeclIdentityMove, DeclIdentityMoveError, DestinationCollisionKind, NamespaceRename,
+};
 
 /// The name map of an `expect` file.
 #[derive(Clone, Debug)]
@@ -371,9 +374,9 @@ impl Members<'_> {
         found
     }
 
-    /// Select a namespace intact, including its unnamed members. Only a
-    /// pre-existing destination requires selecting individual members:
-    /// the move itself does not merge two namespaces.
+    /// Selects a namespace as it is, also when the destination exists. The
+    /// way back takes one apart again: it lists the members, because what
+    /// was `there` stays.
     fn moved(
         &self,
         from: &str,
@@ -400,7 +403,7 @@ impl Members<'_> {
         }
         let mut open = names.map_or_else(
             || {
-                if !stay.is_empty() && !self.has_namespace(to) {
+                if there.is_empty() {
                     self.firsts()
                         .filter(|&d| self.is_namespace(d) && self.names.decl_key(d) == from)
                         .collect()
@@ -422,8 +425,8 @@ impl Members<'_> {
                     s.strip_prefix(&path).is_some_and(|r| r.is_empty() || r.starts_with("::"))
                 })
             };
-            let there = || format!("{to}{}", path.strip_prefix(from).unwrap());
-            if self.is_namespace(d) && self.has_namespace(&there()) {
+            let landing = || format!("{to}{}", path.strip_prefix(from).unwrap());
+            if !there.is_empty() && self.is_namespace(d) && self.has_namespace(&landing()) {
                 open.extend(self.of(&path));
             } else {
                 // An explicit list can also mention a stay that was
@@ -678,6 +681,13 @@ fn pair(dir: &Path, e: &Expect) -> Result<String, Lacks> {
             matches!(
                 (reason, error),
                 ("StayInUnnamedNamespace", DeclIdentityMoveError::StayInUnnamedNamespace(_))
+                    | (
+                        "DestinationCollision",
+                        DeclIdentityMoveError::DestinationCollision {
+                            kind: DestinationCollisionKind::Clash,
+                            ..
+                        }
+                    )
             ),
             "expected {reason}, got {error:?}"
         );
