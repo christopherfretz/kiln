@@ -16,6 +16,7 @@ mod compare;
 mod expr;
 mod local;
 mod names;
+mod order;
 mod rows;
 mod stmt;
 mod stream;
