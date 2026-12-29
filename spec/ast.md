@@ -11896,6 +11896,46 @@ sema is gone) sees them in a template pattern:
 Tests: `crates/kiln_parse/tests/sema_facts.rs` (a non-dependent object, an
 implicit `this->`, `p->Base::f<int>(x)` and `p->Base::f<T>(x)`).
 
+- For a dependent destructor call (WP-6864), the callee's
+  `templates.pseudo_dtor_first` holds a first type-name and its source
+  location. Which type kiln keeps depends on how it forms the pattern.
+  - In pseudo-destructor lookup on a dependent object, kiln keeps a
+    first type-name it resolved without a prefix, even when it names
+    the same type as the destructor.
+  - When qualified member lookup defers an injected-class-name, kiln
+    keeps the unprefixed type qualifier if its last name matches the
+    destructor name and the type is not an alias specialization.
+  - When deferring a member access with a dependent object or destroyed
+    type, kiln keeps a written type qualifier without a prefix if it agrees
+    with the destroyed type ignoring top-level cv.
+  - When the object's class definition and a non-dependent destroyed type
+    are known, a dependent written qualifier still needs a separate check.
+    Kiln keeps its type (or the dependent name for a prefixed identifier)
+    and sets `templates.expr_begin` to the start of the qualifier.
+- When the pattern has no `templates.expr_begin` and the first type-name
+  agrees with the destroyed type ignoring top-level cv, kiln reuses the
+  substituted destroyed type. A rebuilt member's `templates.expr_nns`
+  holds its resolved qualifier and `templates.expr_begin` the first
+  type-name's location. A scalar pseudo-destructor keeps the substituted
+  type at that location in `templates.pseudo_dtor_first`. When the first
+  type-name is checked separately on a non-dependent object and starts
+  at the pattern's `expr_begin`, kiln records the rebuilt member's
+  qualifier in `expr_nns` and inherits that start. These entries are
+  independent of written-reference recording.
+- For example, `p->X<T>::~X()` on `X<T>*` keeps `X<T>` in the pattern
+  and gives `X<int>` for `T = int`. On `W& w`, `w.T::~W()` keeps `T` and
+  gives `W` for `T = W`. On an object derived from `Base<int>`,
+  `d.Base<T>::~Base()` gives `Base<int>` after the base conversion.
+- For example, `this->N::Rep<T>::~Rep()`, `p->N::Y<T>::~Y()`,
+  `p->::N::Rep<T>::~Rep()` and `p->A<T>::~X()` with
+  `template<class T> using A = X<T>;` have neither `pseudo_dtor_first` nor `expr_nns` in
+  the pattern or the instance. With `using U = X<T>`, `p->U::~X()` keeps
+  `U` in the pattern only. For `p->N::S::~S()` on a dependent object and
+  `p->T::type::~type()`, the pattern retains lookup information but the
+  instantiated member has no `expr_nns`.
+
+Tests: `crates/kiln_parse/tests/destructor_qualifier.rs`.
+
 ### 5.11 Type operands as written (WP-3589)
 **Stability promise.** Each type operand below is kept as written: the
 type with the sugar the source wrote (a `decltype(e)` or `typeof(e)`, a

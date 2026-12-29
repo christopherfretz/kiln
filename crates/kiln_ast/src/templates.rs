@@ -402,7 +402,9 @@ pub struct TemplateTables {
     /// a concept-id with a converted injected-class-name, the arguments
     /// as written for mangling (WP-4405).
     pub expr_targs: ColdMap<ExprId, ArgListId>,
-    /// Nested-name-specifiers of dependent and unresolved names.
+    /// Nested-name-specifiers of dependent and unresolved names. A
+    /// destructor member rebuilt from a repeated qualifier (`T::~T`) also
+    /// keeps its resolved qualifier here, with its location in `expr_begin`.
     pub expr_nns: ColdMap<ExprId, NnsId>,
     /// The definition-context lookup sets of dependent operator
     /// expressions ([temp.dep.candidate]/1; §8.5, WP-2021).
@@ -440,6 +442,8 @@ pub struct TemplateTables {
     /// A `CXXPseudoDestructorExpr` `p->S::F::~Q()` with a dependent `S`:
     /// the first type-name `S::F` and where `F` is, checked against the
     /// object's type at instantiation (clang's `ScopeType`; WP-1155).
+    /// Also the qualifier of a dependent `T::~T` or `X<T>::~X`, including
+    /// the substituted type if the result remains a pseudo-destructor.
     pub pseudo_dtor_first: ColdMap<ExprId, (QualType, Loc)>,
     /// The `template` keyword after the qualifier of a qualified name
     /// (`N::template v<T>`; clang's `TemplateKWLoc`), which the printer

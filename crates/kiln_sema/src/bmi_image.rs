@@ -400,7 +400,9 @@ use locs::{FileRec, LocTable, SlocRec};
 /// which would read as "anywhere".
 /// Version 300 (WP-5787) adds the `attrs` fields of version 298 to the
 /// layout of version 299.
-pub const IMAGE_VERSION: u32 = 300;
+/// Version 301 (WP-6864) carries a qualified pseudo-destructor's repeated
+/// type-name and its location in the expression record (bit 27).
+pub const IMAGE_VERSION: u32 = 301;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;
