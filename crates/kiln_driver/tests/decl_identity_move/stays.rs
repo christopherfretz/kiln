@@ -735,7 +735,10 @@ fn whole_namespace(friend: &str, caller: &str) {
     use kiln_driver::outcome::{OutcomeMap, RowVerdict, compare, unit_outcome};
     let dir = scratch("move-whole-friends");
     let path = dir.join("test.cpp");
-    let before = format!("namespace legacy {{ {friend} }}");
+    // Keep inline same live even when the walker skips unreferenced
+    // inline definitions.
+    let root = if caller == "same" { "auto address() { return &same; }" } else { "" };
+    let before = format!("namespace legacy {{ {friend} {root} }}");
     let after = before.replace("legacy", "acme");
     for compat in [22, 19] {
         let read = |fe: &FrontEnd<'_, '_>, old: bool| {

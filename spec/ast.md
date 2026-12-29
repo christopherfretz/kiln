@@ -19051,6 +19051,9 @@ moving only `get` to `acme` gives the keys of `acme::get(legacy::S)` and
 `acme::counter`. Moving the namespace but listing `get` as a stay gives
 `legacy::get(acme::S)` and `legacy::counter`. In both cases the keys
 match an independent parse with the function defined outside the class.
+The list is taken literally. In `move-stay-friend-violated` the map
+keeps `get` in `legacy` but the edit moves it with `S`. The comparison
+reports both `get` and `counter` removed and added.
 
 A partial or other specialization listed as retained keeps its
 pre-edit placement, as do its members and the instances of a retained
