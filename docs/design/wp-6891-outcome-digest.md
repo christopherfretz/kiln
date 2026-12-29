@@ -975,10 +975,11 @@ added to the tracked digest inputs of that harness
 The budget that decides the open choices: the `outcome` row costs at most
 one tenth more wall time than `plain` and at most one twentieth more peak
 memory on the harness's units. The definition hash is the only comparable
-walk kiln has, and its documented limit is 3% of the front end's
-instructions for the definitions code generation emits (spec/codegen.md
-§5.5); the outcome walk covers more per node (types, values, keys under a
-map), so a looser bound is set and the measurement is what corrects it.
+walk kiln has, and its documented limit is 3% of the front end's cost,
+measured in instructions, for the definitions code generation emits
+(spec/codegen.md §5.5, "Cost"); the outcome walk covers more per node
+(types, values, keys under a map), so a looser bound is set and the
+measurement is what corrects it.
 
 ## 9. The mutation set and the tests
 
