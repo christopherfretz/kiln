@@ -505,7 +505,7 @@ fn a_walk_visits_a_type_once_and_not_once_per_path() {
     let s = Scratch::new("outcome-type-dag");
     let ten = |x: String| vec![x; 10].join(", ");
     let levels = |n: usize, one: &dyn Fn(usize) -> String| -> String {
-        (1..=n).map(|i| format!("using A{i} = {};\n", one(i - 1))).collect()
+        (1..=n).map(|i| format!("using A{i} = {};", one(i - 1))).collect::<Vec<_>>().join("\n")
     };
     let function = |i| format!("void (*)({})", ten(format!("A{i}")));
     let member = |i| format!("int (C::*)({})", ten(format!("A{i}")));
@@ -519,8 +519,8 @@ fn a_walk_visits_a_type_once_and_not_once_per_path() {
                  __attribute__((visibility(\"hidden\"))) int hidden() { return 1; }\n";
     // The same for a row of each level, each of which walks its own type.
     let rows = |n: usize| {
-        let each: String = (1..=n).map(|i| format!("void f{i}(A{i}*) {{}}\n")).collect();
-        type_steps(&s, &format!("{start}{}{each}", levels(n, &function)))
+        let each: Vec<String> = (1..=n).map(|i| format!("void f{i}(A{i}*) {{}}")).collect();
+        type_steps(&s, &format!("{start}{}\n{}\n", levels(n, &function), each.join("\n")))
     };
     let counts = [rows(5), rows(12), rows(24), rows(36)];
     assert_eq!(counts[3] - counts[2], counts[2] - counts[1], "{counts:?}");
@@ -535,7 +535,7 @@ fn a_walk_visits_a_type_once_and_not_once_per_path() {
                  {{ return 1; }} }};\n"
             );
             let uses = if name == "argument" { uses.replace("p ? 1 : 2", "1") } else { uses };
-            type_steps(&s, &format!("{start}{}{uses}", levels(n, shape)))
+            type_steps(&s, &format!("{start}{}\n{uses}", levels(n, shape)))
         };
         // Few paths first: a walk per path fails here in little time.
         let counts = [2, 3, 4, 5, 9, 12, 16].map(|n| {
