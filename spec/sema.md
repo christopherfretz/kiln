@@ -16512,9 +16512,11 @@ Inserting a type can change later ordinals and hence callers' digests.
 **Which entities get an ordinal.** The walk sees expressions, statements
 and the declarations of declaration statements. So a closure has an
 ordinal when its lambda-expression is an expression or an operand of one
-in the body or initializer, evaluated or not, and a class or enumeration
-when a declaration statement declares it, by itself or in the
-decl-specifiers of another declaration. The walk does not enter types,
+in the body or initializer, and a class or enumeration when a declaration
+statement declares it, by itself or in the decl-specifiers of another
+declaration. The operand of `sizeof` counts. The requirements of a
+requires-expression do not: only its answer is written, so a closure
+there needs no ordinal. The walk does not enter types,
 and it does not list the declarations an expression, a condition or a
 class body introduces into the enclosing block. An entity that appears
 only there has no ordinal and no key, and what names it is unknown. The
@@ -16535,6 +16537,7 @@ Measured examples (`f` compared with itself):
 | a local class with the member `friend struct D;` | `Unkeyable(Local)` |
 | a local class with an anonymous union member | `Unkeyable(UnnamedClass)` |
 | `return sizeof([] { return 1; });` | equal |
+| `return requires { [] { return 1; }(); };` | equal |
 | a lambda-expression or an enumeration in the body of a `template for` | equal |
 
 Local item tags are 112 for a closure, 113 for a class, 114 for an

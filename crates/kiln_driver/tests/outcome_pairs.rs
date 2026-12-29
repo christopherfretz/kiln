@@ -898,10 +898,7 @@ fn a_block_scope_entity_without_an_ordinal_is_unknown() {
             "int f() { struct C { union { int a; int b; }; }; C c; c.a = 1; return c.a; }",
             "unknown Unkeyable(UnnamedClass)",
         ),
-        ("bool f() { return requires { [] { return 1; }(); }; }", "R1"),
-        ("bool f() { return requires { [] { return 1; }; }; }", "R2"),
-        ("bool f(int a) { return requires { a + 1; }; }", "R3"),
-        ("bool f() { return noexcept([] { return 1; }()); }", "R4"),
+        ("bool f() { return requires { [] { return 1; }(); }; }", "equal"),
         ("unsigned long f() { return sizeof([] { return 1; }); }", "equal"),
         (
             "int f() { int s = 0; template for (constexpr int v : {1, 2}) { \
@@ -911,6 +908,6 @@ fn a_block_scope_entity_without_an_ordinal_is_unknown() {
     ];
     for (text, wanted) in cases {
         let v = verdicts_with(&["-std=c++26"], &[(text, text)]);
-        eprintln!("{wanted} {}", verdict_text(v[0]));
+        assert_eq!(verdict_text(v[0]), wanted, "{text}");
     }
 }
