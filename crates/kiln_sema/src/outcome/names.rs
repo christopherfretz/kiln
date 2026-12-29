@@ -149,7 +149,7 @@ impl<'a> Names<'a> {
                     | UnkeyableReason::Splice
                     | UnkeyableReason::OverBudget
                     | UnkeyableReason::Unsupported
-                    | UnkeyableReason::UndecidedQualifier { .. } => {}
+                    | UnkeyableReason::UndecidedQualifier { .. } => {} // outcome: open ok: what it holds is for a report
                 }
                 Err(r)
             }

@@ -108,6 +108,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "kiln_outcome_diff"
+version = "1.4.0"
+dependencies = [
+ "kiln_abi",
+ "kiln_ast",
+ "kiln_driver",
+ "kiln_lex",
+ "kiln_source",
+]
+
+[[package]]
 name = "kiln_oven"
 version = "1.4.0"
 dependencies = [

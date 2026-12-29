@@ -923,7 +923,10 @@ leaves a stale one in place.
   were registered); `all+2parse` (`all+overlay`, then every file that parse
   read from disk is read into a second overlay with the edit and `all` is
   parsed again over it: what a caller does today when the unit read files
-  it had not loaded; one process, both parses). `std` units add
+  it had not loaded; one process, both parses);
+  `outcome` (`plain`, then one `unit_outcome` with the identity map in the
+  same process: what the outcome digest of a unit costs beside its parse,
+  docs/design/wp-6891-outcome-digest.md 8.4, WP-6898). `std` units add
   `std-seeded` and `std-seeded+refs` (below).
 - **CLI rows.** `cli` (the unit's command), `cli+refs`
   (`-fkiln-written-refs`); `prefix` units add `cli-include` (`-include` of
@@ -951,8 +954,21 @@ leaves a stale one in place.
   inclusions of the record, header lookups, files read (disk or overlay) and their bytes, files overlaid.
   The table holds the median of the rounds per figure and the first
   round's counts, with a note when a run failed or any count (every
-  field a run prints but `parse ms`) differs between rounds. Before each unit of each round the harness waits until no
+  field a run prints but `parse ms` and `outcome ms`) differs between
+  rounds. Before each unit of each round the harness waits until no
   `rustc` runs and logs the load average.
+- **Outcome digest.** An `outcome` run also reports the time inside
+  `unit_outcome` (`outcome ms`) and its counts: rows with and without a
+  key, the live ones, the bytes of its stored form
+  (`UnitOutcome::to_bytes`), and the live rows without a digest by reason
+  (`unit:<reason>` for a unit that has no rows). A second table holds them
+  per unit, with the row's wall clock and peak memory over `plain`'s. The
+  bytes of the rows' streams are not counted: the outcome keeps hashes of
+  them only. The time inside key encoding is taken apart from the rows,
+  while the unit is prepared: a child process (`outcome-detail`) takes the
+  unit's outcome and then encodes the identity key of every entity it
+  names once; the figures end the unit's detail line. The outcome also
+  encodes the types it meets, so its own share is higher.
 - **Detail.** The preparing parse also attributes the `all` row's
   written-reference entries and expansions (by the file their spelling is
   in) and the files' bytes to three groups: the input, the edited header,
@@ -969,7 +985,10 @@ leaves a stale one in place.
   routes, then the per-specialization rows in their order and the
   written-reference dump (spec/ast.md §18.6, with its `keys` blocks); the
   extent table as stored (rows, index and side vectors in their order),
-  then its dump (spec/ast.md §19.7). `digest-file <file> [-- <words>]`
+  then its dump (spec/ast.md §19.7). The line also has the counts of the
+  unit's outcome digest (`outcome_n=` its rows, `live_n=` the live ones,
+  `unknown=` the live rows without a digest by reason, or `none`;
+  WP-6898). `digest-file <file> [-- <words>]`
   does the same for one file. Two builds whose digests are equal on a
   unit recorded the same tables for it, byte for byte. The harness's
   test `the_tables_of_the_digest_inputs_are_unchanged` checks the digests
