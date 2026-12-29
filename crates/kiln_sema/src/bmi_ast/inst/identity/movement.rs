@@ -27,7 +27,13 @@ pub enum DeclIdentityMoveError {
     InvalidNamespacePath,
     /// This declaration cannot be selected in the source namespace.
     InvalidSelection(DeclId),
-    /// Only specializations can override inherited placement.
+    /// The stay is not a namespace-level entity of a selected namespace.
+    InvalidStay(DeclId),
+    /// Stays cannot single out an unnamed namespace or an entity in one.
+    StayInUnnamedNamespace(DeclId),
+    /// A specialization must be listed in `retained_specializations`.
+    StayIsSpecialization(DeclId),
+    /// An entry in the retained specialization list is not a selectable specialization.
     InvalidRetainedSpecialization(DeclId),
     /// Conflicting placements, including a split block-extern redeclaration chain.
     ConflictingSelection(DeclId),
@@ -54,7 +60,9 @@ pub enum DeclIdentityMoveError {
 /// A partial namespace correspondence prepared against a pre-edit parse.
 ///
 /// The inputs name declarations in this parse. Selecting a namespace moves
-/// its entire subtree. Selecting an entity moves all its redeclarations,
+/// its entire subtree except for entities passed to [`Self::with_stays`].
+/// Unnamed and inline namespaces inherit the move without individual
+/// selections. Selecting an entity moves all its redeclarations,
 /// nested declarations and specializations. A listed retained specialization
 /// and its members keep their original placement. Independently named
 /// entities in signatures and template arguments use their own placement.
@@ -125,6 +133,30 @@ impl<'a> Selection<'a> {
         namespace_path(ast, ns)?.starts_with(self.rename.from).then_some(id)
     }
 
+    fn add_stay(&mut self, d: DeclId) -> Result<(), DeclIdentityMoveError> {
+        let ast = self.ast;
+        if d.index() as usize > ast.decls.len() {
+            return Err(DeclIdentityMoveError::InvalidStay(d));
+        }
+        let id = canonical_selection(ast, d);
+        if self.moved.contains(&id) {
+            return Err(DeclIdentityMoveError::ConflictingSelection(d));
+        }
+        if ast.is_anonymous_namespace(id) || ast.in_anonymous_namespace(id) {
+            return Err(DeclIdentityMoveError::StayInUnnamedNamespace(d));
+        }
+        if specialization_owner(ast, id).is_some() {
+            return Err(DeclIdentityMoveError::StayIsSpecialization(d));
+        }
+        // Only a selected namespace permits exceptions. A selected class
+        // or function cannot be split by listing one of its members.
+        if !namespace_level(ast, id) || !under_namespace(ast, id, &self.moved)? {
+            return Err(DeclIdentityMoveError::InvalidStay(d));
+        }
+        self.retained.insert(id);
+        Ok(())
+    }
+
     fn staying_specialization_owner(
         &self,
         id: DeclId,
@@ -149,14 +181,41 @@ impl<'a> DeclIdentityMove<'a> {
     /// a competing identity, or insufficient identity evidence.
     pub fn new(
         ast: &'a Ast,
-        _sm: &'a SourceManager,
+        sm: &'a SourceManager,
         rename: NamespaceRename<'a>,
         moved: &[DeclId],
         retained_specializations: &[DeclId],
     ) -> Result<Self, DeclIdentityMoveError> {
-        let sel = Selection::prepare(ast, rename, moved, retained_specializations)?;
+        Self::with_stays(ast, sm, rename, moved, &[], retained_specializations)
+    }
+
+    /// Move selected namespaces except for the listed entities. Any
+    /// redeclaration of one entity suffices: its members and specializations
+    /// stay with it. A stay of `f(char)` leaves other overloads moving.
+    /// List individual specializations in `retained_specializations`.
+    ///
+    /// # Errors
+    ///
+    /// In addition to [`Self::new`]'s checks, each stay must be a namespace
+    /// member beneath a selected namespace, outside unnamed namespaces,
+    /// and must not itself be selected.
+    pub fn with_stays(
+        ast: &'a Ast,
+        _sm: &'a SourceManager,
+        rename: NamespaceRename<'a>,
+        moved: &[DeclId],
+        stays: &[DeclId],
+        retained_specializations: &[DeclId],
+    ) -> Result<Self, DeclIdentityMoveError> {
+        let mut sel = Selection::prepare(ast, rename, moved, retained_specializations)?;
+        for &d in stays {
+            sel.add_stay(d)?;
+        }
         for &d in moved {
             let id = canonical_selection(ast, d);
+            if !stays.is_empty() && under_namespace(ast, id, &sel.retained)? {
+                return Err(DeclIdentityMoveError::ConflictingSelection(d));
+            }
             if sel.staying_specialization_owner(id)?.is_some() {
                 return Err(DeclIdentityMoveError::SpecializationWithoutTemplate(id));
             }
@@ -275,6 +334,7 @@ impl<'a> DeclIdentityMove<'a> {
                     return Err(DeclIdentityMoveError::ConflictingSelection(id));
                 }
             } else if (self.moved.contains(&id)
+                || self.retained.contains(&id)
                 || ast.redecls_of(id).any(|r| !ast.is_block_scope_extern(r)))
                 && self.is_moved(id) != Some(moving)
             {
@@ -603,6 +663,27 @@ fn block_placement(ast: &Ast, anchor: DeclId, ns: DeclId, fuel: &mut Fuel) -> Op
         }
         d = parent;
     }
+}
+
+// Check strict containment by declaration identity, including reopenings.
+// This does not require a textual path for any intervening namespace.
+fn under_namespace(
+    ast: &Ast,
+    d: DeclId,
+    selections: &FxHashSet<DeclId>,
+) -> Result<bool, DeclIdentityMoveError> {
+    let mut parent = identity_parent(ast, d);
+    for _ in 0..MAX_DEPTH {
+        let Some(ns) = parent else { return Ok(false) };
+        if ast.decls.get(ns).kind() != DeclKind::Namespace {
+            return Ok(false);
+        }
+        if selections.contains(&canonical_selection(ast, ns)) {
+            return Ok(true);
+        }
+        parent = ast.semantic_parent(ns);
+    }
+    Err(DeclIdentityMoveError::Unkeyable(d))
 }
 
 fn namespace_level(ast: &Ast, d: DeclId) -> bool {
