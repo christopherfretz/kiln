@@ -140,6 +140,10 @@ For one parsed unit and one name map, the *unit outcome*:
   code takes from it (inferred `nounwind`, spec/sema.md 8c). The comparison
   counts the first with `unit`: where it differs, the unit is unknown. The
   model is held against the first by the tests, and decides nothing.
+  An added declaration that writes an entry can make the unit unknown
+  even with identical IR. Measured in `sequence-added-overload`, adding
+  `inline void h(double) {}` beside `inline void h(int) {}` in a namespace
+  does exactly that.
 - `rows`: a map from *row key* to *row*.
 - or, in place of all rows, one *unit-level unknown* with its reason.
 
@@ -891,7 +895,8 @@ demangled or re-mangled:
   the IR of P with that byte string replaced.
 - *swap*: P' is P with two adjacent namespace-scope declarations exchanged.
   No name changes; lookup results may. If `order.sequence` has an entry for
-  both, it differs, so no such unit is equal.
+  both and the two entries are not the same (two declarations of one entity
+  can write the same one), it differs, so no such unit is equal.
 - *literal*: P' is P with one integer literal changed.
 - *wrap*: P' is P with one namespace-scope declaration wrapped in a new
   namespace, a using-directive for it after, and the map a move of that one
@@ -1635,6 +1640,13 @@ A pattern that only another unit instantiates shows there (7.1).
 
 **10.6 Warnings.** A warning is not in any tree. Two units with equal
 outcomes can warn differently.
+
+**10.7 Alignment on variable redeclarations.** Moving an alignment
+attribute between redeclarations of one variable is outside the claim of
+unit equality. The alignment of a load or store comes from the declaration
+the use names. In `alignment_moves_between_variable_redeclarations` the
+digest reads equal although the store to `x` and, in the second program,
+the load of `S::x` each change alignment.
 
 ## 11. Not read, and open measurements
 
