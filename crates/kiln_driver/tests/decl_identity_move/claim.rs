@@ -1,12 +1,13 @@
 //! WP-6917: what an accepted merge promises. Each accepted program is
 //! compared with its edited unit, where the two names of the move are one.
 
-use super::merge::{answers, lands, namespace};
+use super::merge::{answers, lands, named, namespace};
 use super::{DeclIdentityMove, NamespaceRename, decl_identity_key, parse, scratch};
 use kiln_ast::decl::DeclKind;
 use kiln_ast::dump::AstNames;
 use kiln_ast::templates::SpecKind;
 use kiln_driver::DestinationCollisionKind;
+use kiln_driver::outcome::{OutcomeMap, UnitVerdict, compare, unit_outcome};
 
 /// [dcl.typedef] A typedef-name can be declared again for the same type.
 /// A class and a using-declaration have keys of their own beside it.
@@ -569,4 +570,134 @@ fn a_moving_declaration_is_not_at_the_destination() {
             }
         });
     }
+}
+
+/// The first declaration with C linkage determines which namespace the
+/// destination check sees. Both orders give one entity in the edited unit.
+#[test]
+fn c_linkage_in_another_namespace_first() {
+    let dir = scratch("claim-c-linkage-first");
+    let path = dir.join("test.cpp");
+    for (decl, arriving, reader, refusal) in [
+        (
+            "void f(int);",
+            "void f(int) {}",
+            "void call() { legacy::f(1); }",
+            "one function legacy::f(int) / acme::f(int)",
+        ),
+        (
+            "int x;",
+            "int x;",
+            "int read() { return legacy::x; }",
+            "one variable legacy::x / acme::x",
+        ),
+    ] {
+        let other = format!("namespace other {{ extern \"C\" {decl} }}");
+        let acme = format!("namespace acme {{ extern \"C\" {decl} }}");
+        let legacy = format!("namespace legacy {{ {arriving} }} {reader}");
+        let before = format!("{other} {acme} {legacy}");
+        answers(
+            "claim-c-linkage-swapped",
+            false,
+            &[(&format!("{acme} {other} {legacy}"), refusal)],
+        );
+        for compat in [19, 22] {
+            // Acceptance with 'other' first is recorded; not the wanted answer.
+            let moved = parse(&path, &before, compat, |fe| {
+                let ns = namespace(fe, "legacy");
+                let plan = DeclIdentityMove::new(fe.ast, fe.sm, super::RENAME, &[ns], &[]).unwrap();
+                unit_outcome(fe, OutcomeMap::Move(&plan))
+            });
+            let edited = parse(&path, &before.replace("legacy", "acme"), compat, |fe| {
+                unit_outcome(fe, OutcomeMap::Identity)
+            });
+            assert_eq!(compare(&moved, &edited).unit, UnitVerdict::Different);
+        }
+    }
+}
+
+#[test]
+fn a_stay_keeps_the_inline_namespace_open() {
+    let dir = scratch("claim-inline-stay");
+    let path = dir.join("test.cpp");
+    let rename = NamespaceRename { from: &["acme", "v", "sub"], to: &["acme", "sub"] };
+    let before = "namespace acme { inline namespace v { namespace sub { void keep(); int q; } } }
+                  int read() { return acme::v::sub::q; }";
+    let after = "namespace acme { inline namespace v { namespace sub { void keep(); } } }
+                 namespace acme { namespace sub { int q; } } int read() { return acme::sub::q; }";
+    for compat in [19, 22] {
+        let moved = parse(&path, before, compat, |fe| {
+            let ns = namespace(fe, "acme::v::sub");
+            let keep = named(fe, "acme::v::sub::keep()", |k| k == DeclKind::Function);
+            let q = named(fe, "acme::v::sub::q", |k| k == DeclKind::Var);
+            assert!(matches!(
+                DeclIdentityMove::new(fe.ast, fe.sm, rename, &[q], &[]),
+                Err(super::DeclIdentityMoveError::DestinationAmbiguous { .. })
+            ));
+            // Acceptance with the stay is recorded; not the wanted answer.
+            let plan =
+                DeclIdentityMove::with_stays(fe.ast, fe.sm, rename, &[ns], &[keep], &[]).unwrap();
+            unit_outcome(fe, OutcomeMap::Move(&plan))
+        });
+        let edited = parse(&path, after, compat, |fe| {
+            named(fe, "acme::v::sub::q", |k| k == DeclKind::Var);
+            unit_outcome(fe, OutcomeMap::Identity)
+        });
+        assert_eq!(compare(&moved, &edited).unit, UnitVerdict::Different);
+    }
+}
+
+#[test]
+fn a_thread_local_definition_meets_a_non_thread_local_declaration() {
+    let before = "namespace acme { extern int x; } namespace legacy { thread_local int x; }";
+    // OneEntity for incompatible storage is recorded; not the wanted answer.
+    answers("claim-thread-storage", true, &[(before, "one variable legacy::x / acme::x")]);
+    let dir = scratch("claim-thread-image");
+    assert_eq!(errors(&dir.join("test.cpp"), &before.replace("legacy", "acme")), 1);
+}
+
+#[test]
+fn a_function_meets_its_own_using_declaration() {
+    let before = "namespace acme { void f(int); using acme::f; } namespace legacy { void f(int); }";
+    // Clash for a valid redeclaration is recorded; not the wanted answer.
+    answers("claim-own-using", true, &[(before, "clash legacy::f(int) / using acme::f")]);
+    let dir = scratch("claim-own-image");
+    parse(&dir.join("test.cpp"), &before.replace("legacy", "acme"), 22, |fe| {
+        let names = AstNames::for_keys(fe.ast, fe.sm);
+        let functions: Vec<_> = fe
+            .ast
+            .decls
+            .ids()
+            .filter(|&d| {
+                fe.ast.decls.get(d).kind() == DeclKind::Function
+                    && names.decl_key(d) == "acme::f(int)"
+            })
+            .collect();
+        assert_eq!(functions.len(), 2);
+        assert_eq!(fe.ast.first(functions[1]), functions[0]);
+    });
+}
+
+const TWO_SOURCES: &str = "namespace o { void f(int); } namespace p { void f(int); }";
+
+#[test]
+fn two_imports_keep_distinct_functions_of_one_signature() {
+    let before = format!(
+        "{TWO_SOURCES} namespace acme {{ using o::f; }} namespace legacy {{ using p::f; }}"
+    );
+    // Clash for two valid imports is recorded; not the wanted answer.
+    answers("claim-two-imports", true, &[(&before, "clash using legacy::f / using acme::f")]);
+    let dir = scratch("claim-two-images");
+    parse(&dir.join("test.cpp"), &before.replace("legacy", "acme"), 22, |fe| {
+        let key = |s| super::plain(fe, named(fe, s, |k| k == DeclKind::Function));
+        assert_ne!(key("o::f(int)"), key("p::f(int)"));
+    });
+}
+
+#[test]
+fn a_repeated_import_beside_another_function_of_the_same_signature() {
+    let before = format!(
+        "{TWO_SOURCES} namespace acme {{ using o::f; using p::f; }} namespace legacy {{ using o::f; }}"
+    );
+    lands("claim-repeat-beside-another", true, &[&before]);
 }
