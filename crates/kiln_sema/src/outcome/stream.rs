@@ -440,13 +440,7 @@ impl<'a, 'n> Walker<'a, 'n> {
             Role::DeclName => return Err(fact("DeclName word")),
             Role::StringLit => self.string(id(w)?),
             Role::ConstValue => self.value(id(w)?)?,
-            // A step of a cast's path: the base, not its number. The other
-            // facts are in the row of the class that has the base.
-            Role::BaseSpec => {
-                let BaseSpec { ty, loc: _, is_virtual: _, access: _, pack_expansion: _ } =
-                    *self.ast.decls.base_spec(w);
-                self.ty(ty)?;
-            }
+            Role::BaseSpec => self.base_step(w)?,
             Role::Reflection => return Err(UnknownReason::Reflection),
             Role::Lambda => return Err(fact("Lambda word")),
             Role::Annotation => return Err(fact("Annotation word")),
@@ -475,6 +469,23 @@ impl<'a, 'n> Walker<'a, 'n> {
                 return Err(fact("unresolved role"));
             }
         }
+        Ok(())
+    }
+
+    /// One step of a cast's path: the base and whether it is virtual, which
+    /// is what code generation reads of it. The number `w` counts the bases
+    /// of the unit and is not written.
+    fn base_step(&mut self, w: u32) -> Written {
+        // Location: the specifier's. The access was checked where the cast
+        // was made, and no code depends on it. An expansion is a pattern's:
+        // the bases of an instantiated class have none left.
+        let BaseSpec { ty, loc: _, is_virtual, access: _, pack_expansion } =
+            *self.ast.decls.base_spec(w);
+        if pack_expansion {
+            return Err(UnknownReason::ErrorNode);
+        }
+        self.ty(ty)?;
+        self.out.byte(u8::from(is_virtual));
         Ok(())
     }
 }
