@@ -33,7 +33,9 @@
 //! ```
 //!
 //! A pair is also compared from its end to its start, under the inverse of
-//! the map, unless a specialization stayed behind.
+//! the map. A move with stays can split a namespace: its inverse would
+//! have to merge namespaces. Compare those sides in the forward map's
+//! common key space in both orders.
 //!
 //! A row that no line names must be equal; an `equal` line says that there
 //! is such a row. In a pair of directories a row
@@ -87,7 +89,7 @@ impl Map {
             Self::Identity => Self::Identity,
             Self::Rename { from, to } => Self::Rename { from: to.clone(), to: from.clone() },
             Self::Move { from, to, names, stay, there: _ } => {
-                if stay.iter().any(|s| s.contains('<')) {
+                if !stay.is_empty() {
                     return None;
                 }
                 Self::Move {
@@ -368,10 +370,9 @@ impl Members<'_> {
         found
     }
 
-    /// The selection of a move: `names` of the namespace `from`, or all of
-    /// it, without `stay`; and the specializations that stay. A namespace is
-    /// taken apart when a declaration in it stays, or when `to` has one of
-    /// that name already: a move does not merge two namespaces by itself.
+    /// Select a namespace intact, including its unnamed members. Only a
+    /// pre-existing destination requires selecting individual members:
+    /// the move itself does not merge two namespaces.
     fn moved(
         &self,
         from: &str,
@@ -379,20 +380,33 @@ impl Members<'_> {
         names: Option<&[String]>,
         stay: &[String],
         there: &[String],
-    ) -> (Vec<DeclId>, Vec<DeclId>) {
-        let stay = stay.iter().flat_map(|n| self.named(from, n));
+    ) -> (Vec<DeclId>, Vec<DeclId>, Vec<DeclId>) {
+        let exceptions = stay.iter().flat_map(|n| self.named(from, n));
         let (retained, mut plain): (Vec<_>, Vec<_>) =
-            stay.partition(|&d| self.ast.spec_info(d).is_some());
-        let mut below = self.below(from);
-        below.retain(|&d| there.contains(&name_of(&self.names, self.ast, d)));
-        plain.append(&mut below);
+            exceptions.partition(|&d| self.ast.spec_info(d).is_some());
+        if !there.is_empty() {
+            plain.extend(
+                self.below(from)
+                    .into_iter()
+                    .filter(|&d| there.contains(&name_of(&self.names, self.ast, d))),
+            );
+        }
         let mut open = names.map_or_else(
-            || self.of(from),
+            || {
+                if !stay.is_empty() && !self.has_namespace(to) {
+                    self.firsts()
+                        .filter(|&d| self.is_namespace(d) && self.names.decl_key(d) == from)
+                        .collect()
+                } else {
+                    self.of(from)
+                }
+            },
             |names| names.iter().flat_map(|n| self.named(from, n)).collect(),
         );
         let mut picked = Vec::new();
+        let mut stays = Vec::new();
         while let Some(d) = open.pop() {
-            if plain.contains(&d) {
+            if (names.is_none() || !there.is_empty()) && plain.contains(&d) {
                 continue;
             }
             let path = self.names.decl_key(d);
@@ -402,15 +416,18 @@ impl Members<'_> {
                 })
             };
             let there = || format!("{to}{}", path.strip_prefix(from).unwrap());
-            if self.is_namespace(d) && (plain.iter().any(inside) || self.has_namespace(&there())) {
+            if self.is_namespace(d) && self.has_namespace(&there()) {
                 open.extend(self.of(&path));
             } else {
+                if self.is_namespace(d) {
+                    stays.extend(plain.iter().copied().filter(inside));
+                }
                 picked.push(d);
             }
         }
         picked.sort_unstable();
         picked.dedup();
-        (picked, retained)
+        (picked, stays, retained)
     }
 }
 
@@ -427,10 +444,10 @@ fn outcome_of(fe: &FrontEnd<'_, '_>, map: &Map) -> UnitOutcome {
         }
         Map::Move { from, to, names, stay, there } => {
             let members = Members { ast: fe.ast, names: AstNames::for_keys(fe.ast, fe.sm) };
-            let (picked, retained) = members.moved(from, to, names.as_deref(), stay, there);
+            let (picked, stays, retained) = members.moved(from, to, names.as_deref(), stay, there);
             let (from, to) = (path(leak(from)), path(leak(to)));
             let rename = NamespaceRename { from: &from, to: &to };
-            let m = DeclIdentityMove::new(fe.ast, fe.sm, rename, &picked, &retained)
+            let m = DeclIdentityMove::with_stays(fe.ast, fe.sm, rename, &picked, &stays, &retained)
                 .unwrap_or_else(|e| panic!("the move is refused: {e:?}"));
             unit_outcome(fe, OutcomeMap::Move(&m))
         }
@@ -640,8 +657,11 @@ fn pair(dir: &Path, e: &Expect) -> Result<String, Lacks> {
     let forward = compare(&before.outcome, &after.outcome);
     let found = rows(&forward, &before, &after, false);
     let mut wrong = check(e, forward.unit, &found, &foreign(&before));
-    let Some(inverse) = e.map.inverse(&before) else { return Ok(wrong) };
-    let (first, second) = (side(&q, &inverse)?, side(&p, &Map::Identity)?);
+    let (first, second) = if let Some(inverse) = e.map.inverse(&before) {
+        (side(&q, &inverse)?, side(&p, &Map::Identity)?)
+    } else {
+        (after, before)
+    };
     let backward = compare(&first.outcome, &second.outcome);
     let plain = |rows: Vec<(String, String, bool)>| -> Vec<(String, String, bool)> {
         let word = |v: String| if v.starts_with("unknown") { "unknown".to_owned() } else { v };
