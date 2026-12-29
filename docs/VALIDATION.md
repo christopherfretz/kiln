@@ -432,9 +432,9 @@ spec/harness.md "CI"). `ci.yml` calls the reusable workflow
 - `lints`: `ci --step lints` (the in-process lints: diag-split, Landed
   files and the static-gap inventory; then fmt, clippy);
 - `unit <group>`, one per unit group (`xtask`, `codegen`, `parse`,
-  `driver-1`, `driver-2`, `rest`): `ci --step unit --unit-group <group>`,
+  `driver-1`, `driver-2`, `driver-3`, `rest`): `ci --step unit --unit-group <group>`,
   the `cargo test --workspace` split by package (with `kiln_driver` split
-  into two shards `driver-1` and `driver-2`) to balance compile and test
+  into three shards) to balance compile and test
   runtime across hosted legs (the `xtask` group alone is the seed-corpus
   tests). `unit codegen` also runs the `ORACLE_TESTS` again under
   `KILN_ORACLE=19`, where they are already built;
@@ -507,8 +507,22 @@ time with all 75 finished test binaries passing and with every binary about
 two runs by the same factor, in the other direction. So the same job takes
 about 45 or about 62 minutes on x86_64 depending on the runner it gets, and
 a 60-minute limit fails it on the slower ones. The limit is now a
-**provisional** 90 minutes; WP-4779 remeasures all six groups, splits the
-driver groups further and sets the limit by the rule.
+**provisional** 90 minutes pending hosted measurements of all seven groups.
+
+In [run 52598216973](https://github.com/christopherfretz/kiln/actions/runs/52598216973)
+the two driver jobs took 29 and 71 minutes on arm and 54 and 76 on x86_64.
+The three groups now split after `l` and `o` by the first byte of the
+target name after ASCII lowercasing. Summing the intervals between test
+binaries in that run and allowing the larger observed setup and build
+overhead on each architecture (6.8 minutes on arm, 6.2 on x86_64)
+gives the following estimates. The timeouts below still use the earlier
+measurements.
+
+| Group | Selected tests | Projected minutes on arm | Projected minutes on x86_64 |
+|---|---|---:|---:|
+| `driver-1` | Through `l`, including `decl_identity_move` | 28 | 48 |
+| `driver-2` | `m` through `o`, including `outcome_entry` and `outcome_pairs` | 38 | 44 |
+| `driver-3` | Remaining targets, library, binaries and doctests | 44 | 46 |
 
 | job (`ci-lane.yml`, both lanes) | slowest leg | median | maximum | timeout |
 |---|---|---:|---:|---:|
@@ -577,7 +591,7 @@ remeasure and raise the timeouts with the table.
 **Cache policy.** `Swatinem/rust-cache` keeps `~/.cargo` and the
 dependency builds under one `shared-key` per architecture (`ci-arm`,
 `ci-x86_64`), so every job of a lane restores the same entry (about 12 MB,
-a couple of seconds). Only `unit driver-2` saves it (`save-if`), with
+a couple of seconds). Only `unit driver-3` saves it (`save-if`), with
 `cache-on-failure`; an exact hit is not saved again, so the entry changes
 only with `Cargo.lock`, the toolchain or the environment. Workspace
 crates are deliberately not cached (`cache-workspace-crates` stays off):
