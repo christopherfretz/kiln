@@ -14,7 +14,8 @@ use kiln_source::fx::{FxHashMap, FxHashSet};
 use super::super::MAX_DEPTH;
 use super::{
     IdentityTarget, NamespaceRename, UnkeyableReason, decl_identity_target, encode,
-    encode_overload_signature, identity_parent, namespace_path, template_friend_owner, valid_rename,
+    encode_overload_signature, identity_parent, namespace_path, template_friend_owner,
+    valid_rename,
 };
 
 /// A block declaration can occupy an identity without introducing a
