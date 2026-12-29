@@ -16,6 +16,7 @@ mod bytes;
 mod compare;
 mod expr;
 mod local;
+pub(crate) use local::Ordinals;
 mod names;
 mod place;
 mod rows;
