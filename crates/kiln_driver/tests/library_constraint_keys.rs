@@ -208,6 +208,11 @@ template<class T> requires (!requires { typename Id<T>::tag; }
     && Tag<T>)
 struct Q<T> {};
 Q<I> q;
+template<class T> constexpr bool cls = __is_class(T);
+template<class T> constexpr bool uni = __is_union(T);
+template<class T> constexpr bool en = __is_enum(T);
+template<class T> concept ClassOrEnum = cls<T> || uni<T> || en<T>;
+static_assert(ClassOrEnum<I>);
 ",
         r"sat:Elem@4:27<I>
 rows=1 unaccounted=1 unsatisfied cert=0
@@ -245,7 +250,15 @@ rows=2 unaccounted=2 unsatisfied cert=0
 skipped=1 unrecorded=0 text-only=0 through=0
 skipped-at=22:8 reason=conjunct-after-unsatisfied
 unaccounted-misses=1
-miss-at=23:8 reason=miss-in-key",
+miss-at=23:8 reason=miss-in-key
+
+sat:ClassOrEnum@28:27<I>
+rows=0 unaccounted=3 cert=0
+skipped=2 unrecorded=0 text-only=0 through=0
+skipped-at=28:51 reason=disjunct-after-satisfied
+skipped-at=28:61 reason=disjunct-after-satisfied
+unaccounted-misses=1
+miss-at=28:27 reason=miss-in-key",
     );
 }
 

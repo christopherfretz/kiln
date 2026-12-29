@@ -2,14 +2,10 @@
 
 At `48b428408f81`, the twelve selected `sat:` blocks matched byte for byte
 between levels 22 and 19. Each reports `cert=0`. There are **14 skipped
-places and eight misses** across them. The largest group of misses comes
-from checking whether a type is closed. Removing those six direct charges
-would clear just one of the twelve checks. Five still rely on other keys.
-
-The unit of measurement here is one argument list at one library location.
-The next table of arguments shows where changing the type changes the cause.
-The counts describe the recorded dependencies. No charge was suppressed to
-obtain them.
+places and eight misses** across them. Six of the eight misses come
+from checking whether a type is closed. The twelve blocks show one argument list per
+place. Across **all the argument lists compared below**, a single change
+could clear every measured key at just three places.
 
 ## Results
 
@@ -18,50 +14,76 @@ obtain them.
 A bare line number is in `bits/iterator_concepts.h`. Names in the
 reduction column refer to the header-free programs in
 [`library_constraint_keys.rs`](../../crates/kiln_driver/tests/library_constraint_keys.rs).
-Each row is **RULED** under the sentence identified below. A narrower proof
-would have to account for the indicated evidence.
+The quotations below are from [the AST specification](../../spec/ast.md).
+A ruled limit means the account charges what the cited rule requires.
 
-| Place | Key, abbreviated | Direct charges | Cause in the code | Reduction | Evidence still needed for certification |
-|---|---|---|---|---|---|
-| concepts:294 | `__weakly_eq_cmp_with<int, char *>` | 3 unknown | Later requirements, `note_skipped_requirements` | `Eq` | Later operators |
-| 382 | `__iter_with_nested_types<unsigned long>` | 3 unknown | Same, for types | `Types` | Later types |
-| 323 | `__cpp17_iterator<unsigned long>` | 3 unknown + 1 conjunct | Same, plus `note_skipped_arm` | `Iter` | Later operators and constraint ordering |
-| format:1318 | `__formattable_float<int>` | 1 unknown | `parameter_behind` | `Write<int>` | Remainder of failed call |
-| compare:529 | `__3way_builtin_ptr_cmp<P, P>` | 1 unknown + 1 miss | `parameter_behind` and `add_token_less_miss` | `Member<I*>` | Cast operand, type closure and `convertible_to` |
-| 260 | `__has_member_element_type<I>` | 1 miss | `add_token_less_miss` | `Elem<I>` | Type closure |
-| 109 | `__adl_imove<I &>` | 1 miss | `add_token_less_miss` | `Move<I&>` | Type closure and `__class_or_enum` |
-| 518 | `__iter_concept_impl<I>` | 1 miss | `add_token_less_miss` | `Q` at 16 | Type closure and `__iter_traits` |
-| 525 | `__iter_concept_impl<I>` | 1 miss | `add_token_less_miss` | `Q` at 19 | Type closure and `__iter_traits` |
-| 533 | `__iter_concept_impl<I>` | 1 miss + 1 conjunct | Same, plus `note_skipped_arm` | `Q` at 23 | Both of the above and constraint ordering |
-| bits/ptr_traits.h:87 | `__ptr_traits_elem<N, void>` | 1 miss | `add_completion_miss` | `P<Base<int>>` | Record the class whose definition was needed |
-| concepts:186 | `__adl_swap<I &, I &>` | 1 unknown + 1 miss | `note_skipped_arm` and `end_deduced_default_attempt` | `N::Swap` | Ordering, signature, `_Require` and `__class_or_enum` |
+| Place | Key, abbreviated | Direct charges | Cause in the code | Class | Reduction | What a cure would be |
+|---|---|---|---|---|---|---|
+| concepts:294 | `__weakly_eq_cmp_with<int, char *>` | 3 unknown | Later requirements, `note_skipped_requirements` | Ruled limit | `Eq` | Prove the later operators need no lookup at definition or substitution |
+| 382 | `__iter_with_nested_types<unsigned long>` | 3 unknown | Same, for types | Ruled limit | `Types` | Prove the same for the three later type names |
+| 323 | `__cpp17_iterator<unsigned long>` | 3 unknown + 1 conjunct | Same, plus `note_skipped_arm` | Ruled limit | `Iter` | Cover the later operators and record the ordering effect of the skipped conjunct |
+| format:1318 | `__formattable_float<int>` | 1 unknown | `parameter_behind` | Ruled limit | `Write<int>` | Prove the plain argument adds no lookup after the call fails |
+| compare:529 | `__3way_builtin_ptr_cmp<P, P>` | 1 unknown + 1 miss | `parameter_behind` and `add_token_less_miss` | Ruled limit | `Member<I*>` | Account for the argument cast and prove type closure here and in `convertible_to` |
+| 260 | `__has_member_element_type<I>` | 1 miss | `add_token_less_miss` | Ruled limit | `Elem<I>` | Record the class and base declarations read by the failed lookup |
+| 109 | `__adl_imove<I &>` | 1 miss | `add_token_less_miss` | Ruled limit | `Move<I&>` | Cover class reads here and in `__class_or_enum`, and its skipped disjuncts |
+| 518 | `__iter_concept_impl<I>` | 1 miss | `add_token_less_miss` | Ruled limit | `Q` at 16 | Cover class reads and the choice of iterator traits through `__iter_traits` |
+| 525 | `__iter_concept_impl<I>` | 1 miss | `add_token_less_miss` | Ruled limit | `Q` at 19 | Cover the same reads and choice for the category lookup |
+| 533 | `__iter_concept_impl<I>` | 1 miss + 1 conjunct | Same, plus `note_skipped_arm` | Ruled limit | `Q` at 23 | Cover both reads and the choice, plus the skipped conjunct's effect on ordering |
+| bits/ptr_traits.h:87 | `__ptr_traits_elem<N, void>` | 1 miss | `add_completion_miss` | Ruled limit | `P<Base<int>>` | Record the class whose definition the type lookup needed |
+| concepts:186 | `__adl_swap<I &, I &>` | 1 unknown + 1 miss | `note_skipped_arm` and `end_deduced_default_attempt` | Ruled limit | `N::Swap` | Record the ordering effect, signature reads through `_Require` and the reads and skips in `__class_or_enum` |
 
 ### What one change could clear
 
-Assume a change accounts completely for one cause and leaves all other
-charges and edges intact. A proof for later requirements would clear **two**
-places (294 and 382). A proof for the rest of the failed call would clear
-**one** (1318), a proof of type closure **one** (260), and evidence of the
-unnamed completion **one** (87). Accounting for skipped constraint operands,
-a deduced signature, or a child key in isolation would clear **zero**.
-The other seven rows need combinations as shown above. These are upper
-bounds inferred from the current keys.
+For each measured key below, suppose one cause is fully accounted for and
+all other charges and edges stay in place. Count a place only if that same
+change covers every compared key there. These are upper bounds inferred
+from the dumps. No charge was suppressed in these runs.
+
+| Cause accounted for alone | Keys at 22 | Keys at 19 | Which keys | Whole places |
+|---|---:|---:|---|---|
+| Argument beside the failed lookup | 12 | 12 | First row of 1318 below | 0 |
+| Later requirements | 9 | 10 | All pairs at 294 and the one key at 382 | 2 (294, 382) |
+| Unnamed class completion | 7 | 7 | Five at 260 and both at 87 | 1 (87) |
+| Type closure | 2 | 2 | Both bit iterators at 260 | 0 |
+| Constraint ordering, signature, class extent or a child alone | 0 | 0 | None | 0 |
+| **Total** | **30** | **31** | | **3** |
+
+The extra pair at level 19 is `unsigned long, const wchar_t *` at 294.
+Nine places need more than one change across their keys.
+
+- At 1318, `basic_string_view<char>` and `basic_string_view<wchar_t>` need
+  the unnamed completion **as well as** the argument proof.
+- At 260 the causes differ **between** keys. The three `__normal_iterator`
+  keys (two span iterators and the vector iterator) and both `_Sink_iter`
+  keys need the unnamed completion alone. Both reverse iterators read a
+  charged class and rely on two uncertified `__iterator_traits` partials.
+- At 323 the later requirements leave a skipped conjunct. At 109, 186,
+  518, 525, 533 and 529 the direct charges coexist with charged children.
+
+### Charges reached through other keys
 
 `WrittenRefs::subst_reliance` tests the account, unrecorded lookups, and
 links to delegations and selection attempts. `subst_certified` propagates a
 failed verdict back to callers. I checked the target keys and attempts at
 each key at both levels. The `__cref`, `remove_cv_t` and `remove_reference_t`
-keys here have `cert=1`. The following edges still block a certificate.
+keys here have `cert=1`.
 
-- `__class_or_enum<I>` has two skipped disjuncts and one miss. It is shared
-  by the two ADL checks. The swap check also delegates to the charged
-  return-type alias `_Require`.
-- The three iterator partials delegate to the same `__iter_traits<I,I>`
-  alias. It has a miss and reaches the charged `__primary_traits_iter<I>`
-  through the partial match and check of `__iter_traits_impl`. See the
-  `__is_base_of` example in §18.14.11 (WP-5834).
-- `convertible_to<P, const volatile void *>` has one miss. Both uses in
-  the comparison reach this one key.
+I traced these four children at level 22. The two header dumps matched the
+uninstrumented runs byte for byte. The classes and remedies refer to the
+same rules as the direct charges.
+
+| Child | Setter and cause | Class | What a cure would be |
+|---|---|---|---|
+| `__class_or_enum<I>` at concepts:117 | `note_skipped_arm` records two `disjunct-after-satisfied` skips at 118:23 and 118:42 after `is_class_v` succeeds. `add_token_less_miss` adds the closed-type miss on an `UnresolvedLookupExpr`. | Ruled limit | Cover both disjuncts in ordering and the type read. See `ClassOrEnum<I>` in the reduction. |
+| `__iter_traits<I, I>` at 237 | Looking up `::type` instantiates `__iter_traits_impl<I, I>`. Its charged extent reaches `charge_once` via `end_extent` and `note_extent_miss_with`. The second read via `link_completion_as` leaves one miss. | Ruled limit | Record the selected class definition and its partial match, including the trait check below. |
+| `__primary_traits_iter<I>` at 223 | In `eval_binary_trait`, `trait_complete` needs `iterator_traits<I>` for `__is_base_of`. `link_completion_as` reads its charged summary through `note_extent_miss` and `charge_once`. The watch reports `miss-in-trait`. | Ruled limit | Link the trait to the class records that establish its bases. |
+| `convertible_to<P, const volatile void *>` at concepts:72 | `add_token_less_miss` adds the closed-type miss on the `RequiresExpr` containing the cast. | Ruled limit | Cover the type read through the pointer in this check as well as in the caller. |
+
+Both ADL checks use the first child. The swap check also reaches the
+charged return-type alias `_Require`. All three iterator partials use the
+second child, which reaches the third through the partial match and
+constraint check of `__iter_traits_impl`. Both comparison operands reach
+the same `convertible_to` key.
 
 ## Changing the arguments
 
@@ -84,6 +106,21 @@ with `struct X {};`. The two bit iterators are `I` and
 | 518, 525, 533 | Both bit iterators | Same three respective accounts, including the conjunct only at 533 |
 | 87 | `N<C>` | Same one unnamed completion |
 | 323, 382, 529 | One argument list per place | As in the first table |
+
+The extent rule in §18.14.11 (WP-5026) applies to the alias and trait above
+and to the following class reads.
+
+> An entity extent records it in a summary kept with the entity, and every
+> substitution that reaches the entity, at its first instantiation or later,
+> is charged once while the summary is set.
+
+For the trait, §18.14.11 names the example explicitly.
+
+> An example in libstdc++ is `__primary_traits_iter<I>`, which is
+> `__is_base_of(__iterator_traits<I, void>, iterator_traits<I>)`: a program
+> that specializes `iterator_traits<I>` flips the answer. It is counted,
+> with the keys that reach it (`__iter_traits`, `__iter_concept`), until
+> such a key reaches the records of the class that it completes (WP-5834).
 
 The two class reads in the variants use the summary of an earlier
 instantiation (§18.14.11, **Extents**, WP-5026 and rule B). The
@@ -109,76 +146,126 @@ binary. The relevant files are
 
 ### Skips (§18.14.15)
 
-- **Later requirements, WP-6223.** `requires_expr` in
-  `templ/concepts/requires.rs` stops at requirement 1 in each of the three
-  reductions. `note_skipped_requirements` appends `SkipFrom`,
-  `RequiresStop(1)` and `Skipped(expr, Unknown, true)`.
-  `compute_key_account` counts the three silent region entries in each
-  key. `compute_key_skips` assigns them the word `unknown` and
-  `attribute_to_stops` associates the stop. The same entries appear under
-  `unaccounted-silent` and count once. At 323 these are the two increments
-  and the outer dereference in later requirements. A proof must address
-  both the point of failure and instantiation at definition time. See
-  [the counterexamples](wp-6223-later-requirement.md).
-- **An operand beside the failure counts.** With no later requirement,
-  the last flag on `Skipped` is false. With no silent entry to label,
-  `compute_key_skips` excludes ranges needed by recorded lookups and calls
-  `parameter_behind` on the remaining names from the stop. The first
-  dependent parameter it finds is `__t` at 1320:38 in the qualified
-  `to_chars` call. At 537:54 it is the type `_Up` of the argument cast
-  following the failed member lookup. The unresolved rows already have
-  `Reach` and `Credit`. A proof for a plain argument must still account for
-  a type or an expression inside a later argument that can itself perform
-  lookup. `Member<int *>` isolates the cast charge.
-- **An operand skipped by a constraint counts.** In
-  `templ/concepts/sat.rs`, `skip_constraint_roots` calls `note_skipped_arm`.
-  The failed conjunctions skip `copyable` at 328:7 and
-  `__primary_traits_iter` at 532:7. The true left operand at concepts:187
-  skips the second `__class_or_enum` check. Its argument uses
-  `remove_reference_t`, outside the plain parameter forms for a disjunct
-  in `arm_is_skipped_whole`. It stays `unknown`. Each `Skipped` contributes
-  one operand here. The spec keeps an operand that can participate in
-  ordering via the constraint's normal form, even where the particular
-  check makes no comparison. Accounting for order requires evidence of
-  those comparisons.
+**Later requirements, WP-6223.**
+
+> A place in a requirement of a requires-expression behind the one that
+> failed is `unknown` too, whatever the failure is (WP-6223):
+> `later-requirement` is not given, because a failure for kiln need not be
+> one for g++, and because a compiler can instantiate a part of the later
+> requirement when it reads the definition.
+
+`requires_expr` in
+`templ/concepts/requires.rs` stops at requirement 1 in each of the three
+reductions. `note_skipped_requirements` appends `SkipFrom`,
+`RequiresStop(1)` and `Skipped(expr, Unknown, true)`.
+`compute_key_account` counts the three silent region entries in each
+key. `compute_key_skips` assigns them the word `unknown` and
+`attribute_to_stops` associates the stop. The same entries appear under
+`unaccounted-silent` and count once. At 323 these are the two increments
+and the outer dereference in later requirements. A proof must address
+both the point of failure and instantiation at definition time. See
+[the counterexamples](wp-6223-later-requirement.md).
+
+**An operand beside the failure counts.**
+
+> Everything else that kiln finds counts, above all **an operand beside the
+> one that failed** (**Known false certificates** has the forms in which it
+> finds none): g++ 13, 14 and 16.1 substitute it and look up its names, and
+> a program's value can depend on it.
+
+With no later requirement, the last flag on `Skipped` is false.
+With no silent entry to label,
+`compute_key_skips` excludes ranges needed by recorded lookups and calls
+`parameter_behind` on the remaining names from the stop. The first
+dependent parameter it finds is `__t` at 1320:38 in the qualified
+`to_chars` call. At 537:54 it is the type `_Up` of the argument cast
+following the failed member lookup. The unresolved rows already have
+`Reach` and `Credit`. A proof for a plain argument must still account for
+a type or an expression inside a later argument that can itself perform
+lookup. `Member<int *>` isolates the cast charge.
+
+**An operand skipped by a constraint counts.**
+
+> **A skipped operand of a constraint counts**, although no compiler checks
+> it once the operand to its left decides.
+
+In `templ/concepts/sat.rs`, `skip_constraint_roots` calls `note_skipped_arm`.
+The failed conjunctions skip `copyable` at 328:7 and
+`__primary_traits_iter` at 532:7. The true left operand at concepts:187
+skips the second `__class_or_enum` check. Its argument uses
+`remove_reference_t`, outside the plain parameter forms for a disjunct
+in `arm_is_skipped_whole`. It stays `unknown`. Each `Skipped` contributes
+one operand here. The spec keeps an operand that can participate in
+ordering via the constraint's normal form, even where the particular
+check makes no comparison. Accounting for order requires evidence of
+those comparisons.
 
 `commit_recorded_key` adds `skips.charged` to the ordinary account.
 Neither `after=` nor an extra description of a stop increments the count.
 
 ### Misses (§18.14.11)
 
-- **Closed types, WP-5645.** For the six cases in the first table the
-  count remained zero through `add_completion_miss`. It became one in
-  `add_token_less_miss` at the call to `WrittenRefs::selects_without_token`.
-  In `constraints_can_select`, the triggering node was a dependent
-  `RequiresExpr`. The `expr_can_select` arm asks
-  `Arguments::unclosed(Need::All)`, including types behind references and
-  pointers. A class written outside templates can depend on a specialization.
-  For example, `_Bit_iterator_base` derives from a specialization of
-  `std::iterator`, and `error_category` declares a function returning
-  `std::string`. The reduced `I` has a template base. The same failed
-  type and call lookups for `Plain` are certified. To narrow the check,
-  record what the lookup reads of the class, including bases that could
-  supply a missing member. A specialization of `Base<int>` that adds
-  `using element = int;` can change `Elem<I>`.
-- **Classes completed without a name, WP-6366.** At ptr_traits.h:87
-  `Completes` precedes `Reach` and `Credit` for the type requirement. A
-  lookup of `element_type` needs the definition of the iterator
-  specialization. Its unresolved row does not name that class.
-  `completes_unnamed_class` makes `add_completion_miss` set the count to one.
-  The next check sees a miss already. A partial match alone cannot say
-  whether the definition was present. The completion needs its own evidence.
-- **Deduced signature, WP-5018.** At concepts:190 the unqualified call
-  considers the deleted template and the ADL candidate `std::swap` at
-  type_traits:2728. Its result uses `_Require`. In `deduce_spec`,
-  `deduced_signature_missed` sees the specialization's extent bit.
-  `end_deduced_default_attempt` charges the caller through `charge_once`.
-  `probe_member_extent` reaches the bit again. The count stays one.
-  `end_miss_watch` records both the requirement and its atomic constraint
-  as `MissAt` events. In the reduction `Enable` reads a size in the
-  return type. With `Plain` the extra candidate is absent and just the
-  disjunct remains. A proof would have to preserve the signature reads
-  even when the call fails.
+**Closed types, WP-5645.**
+
+> So a check of a written template-head or of a concept counts one
+> unaccounted lookup when a type that its arguments (or those of a class
+> around the declaration) are made of is written outside templates and is
+> not *closed*, and its constraint does more with the arguments than name
+> them.
+
+For the six closed-type cases in the first table, the count remained zero
+through `add_completion_miss`. It became one in
+`add_token_less_miss` at the call to `WrittenRefs::selects_without_token`.
+In `constraints_can_select`, the triggering node was a dependent
+`RequiresExpr`. The `expr_can_select` arm asks
+`Arguments::unclosed(Need::All)`, including types behind references and
+pointers. A class written outside templates can depend on a specialization.
+For example, `_Bit_iterator_base` derives from a specialization of
+`std::iterator`, and `error_category` declares a function returning
+`std::string`. The reduced `I` has a template base. The same failed
+type and call lookups for `Plain` are certified. To narrow the check,
+record what the lookup reads of the class, including bases that could
+supply a missing member. A specialization of `Base<int>` that adds
+`using element = int;` can change `Elem<I>`.
+
+**Classes completed without a name, WP-6366.**
+
+> A `Satisfaction` […] key whose substitution asks
+> for the definition of a class made from a template (a specialization, or a
+> class inside of one) counts one unaccounted lookup, however many such
+> classes there are, when none of its rows names the class: as its entity,
+> as the class of its entity or of the using-declaration that the name
+> found, or as the class that the name was looked up in.
+
+At `ptr_traits.h:87`, `Completes` precedes `Reach` and `Credit` for the
+type requirement. A lookup of `element_type` needs the definition of the iterator
+specialization. Its unresolved row does not name that class.
+`completes_unnamed_class` makes `add_completion_miss` set the count to one.
+The next check sees a miss already. A partial match alone cannot say
+whether the definition was present. The completion needs its own evidence.
+
+**Deduced signature, WP-5018.**
+
+> A call in the key's region whose deduction substitutes the callee's
+> signature (return and parameter types, explicitly specified or deduced,
+> and a pending explicit-specifier) charges the key one miss when that
+> substitution's evaluations reach any of the above (unevaluated operand
+> forms, variable template reads, calls and constructions with dependent
+> constexpr definitions), whether the deduction is accepted or rejected
+> (WP-5018): a succeeding `Deduction` key commits nothing (§18.14.3), so no
+> other key holds that evidence.
+
+At `concepts:190` the unqualified call considers the deleted template and
+the ADL candidate `std::swap` at `type_traits:2728`. Its result uses
+`_Require`. In `deduce_spec`,
+`deduced_signature_missed` sees the specialization's extent bit.
+`end_deduced_default_attempt` charges the caller through `charge_once`.
+`probe_member_extent` reaches the bit again. The count stays one.
+`end_miss_watch` records both the requirement and its atomic constraint
+as `MissAt` events. In the reduction `Enable` reads a size in the
+return type. With `Plain` the extra candidate is absent and just the
+disjunct remains. A proof would have to preserve the signature reads
+even when the call fails.
 
 `miss_places` reports `miss-in-key` when no printable `MissAt` remains.
 The template position alone cannot distinguish the first two causes.
