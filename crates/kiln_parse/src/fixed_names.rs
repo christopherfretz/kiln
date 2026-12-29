@@ -111,7 +111,9 @@ pub enum Lookup {
     StdRanges,
     /// Within a class.
     Member,
-    /// By unqualified lookup.
+    /// Within the namespace of a candidate (e.g. corresponding `operator!=`).
+    Namespace,
+    /// By unqualified lookup, including argument-dependent lookup.
     Unqualified,
 }
 
@@ -133,7 +135,7 @@ pub enum NameClass {
     PredefinedMacro,
     /// A possible token-less lookup.
     TokenLess(Role),
-    /// A lookup outside the token-less roles.
+    /// A lookup by scope, which may also have a token-less role.
     LookedUp(Lookup),
     /// A declaration recognized by its name.
     SpecialDeclaration,
@@ -141,6 +143,7 @@ pub enum NameClass {
 
 /// Classify one exact, case-sensitive spelling. For operators use the part
 /// after `operator`, e.g. `new[]`. Pass the unit's parser options.
+/// A [prefix entry](FixedLookup::is_prefix) covers the whole family.
 pub fn classify(spelling: &str, options: &ParseOptions) -> BTreeSet<NameClass> {
     let mut classes = meanings::classes(spelling, options);
     for (role, names) in roles() {
