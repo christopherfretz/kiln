@@ -1,0 +1,3 @@
+# Without a map the declaration keeps its literal label.
+identity
+unit equal

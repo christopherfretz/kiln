@@ -1,0 +1,4 @@
+# The alias has a row. Its target keeps its C symbol but starts with _Z.
+move legacy -> acme
+unit unknown
+unknown SymbolNameString a()

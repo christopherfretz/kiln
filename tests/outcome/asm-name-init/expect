@@ -1,0 +1,5 @@
+# The initializer needs the declaration even without a call.
+move legacy -> acme
+unit unknown
+unknown SymbolNameString r()
+ir differs

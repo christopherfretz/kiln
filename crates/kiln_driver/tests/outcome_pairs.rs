@@ -3032,6 +3032,29 @@ fn a_weakref_to_another_unit_is_unknown() {
     );
 }
 
+/// Only the before side carries the move. Check the reason on the row
+/// or unit item that writes the string, even without a live declaration.
+#[test]
+fn assembly_names_are_unknown_on_the_mapped_side() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/outcome");
+    for name in ["weak", "statement", "file", "pragma", "pragma-unused"] {
+        let dir = root.join(format!("asm-name-{name}"));
+        let e = expect_of(&dir);
+        let (p, q) = inputs(&dir, &e);
+        let before = side(&p, &e.map).unwrap();
+        let after = side(&q, &Map::Identity).unwrap();
+        let c = compare(&before.outcome, &after.outcome);
+        let reason = UnknownReason::SymbolNameString;
+        if matches!(name, "weak" | "statement") {
+            let unknown = RowVerdict::Unknown(EditSide::Before, reason);
+            assert!(c.rows.iter().any(|r| r.live && r.verdict == unknown), "{name}");
+        } else {
+            assert_eq!(c.unit, UnitVerdict::Unknown(Some((EditSide::Before, reason))), "{name}");
+        }
+        assert_eq!(after.outcome.unit.unknown(), None, "{name}");
+    }
+}
+
 /// `cpu_dispatch` (x86 only) emits a resolver for a function without a body.
 #[test]
 fn a_dispatched_function_without_a_body_has_a_row() {

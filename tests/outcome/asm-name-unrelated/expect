@@ -1,0 +1,4 @@
+# The check does not look inside the name to decide whether its namespace moved.
+move other -> acme
+unit unknown
+unknown SymbolNameString ref()

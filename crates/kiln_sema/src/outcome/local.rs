@@ -5,7 +5,7 @@
 use std::cell::{OnceCell, RefCell};
 
 use kiln_abi::emission::Emit;
-use kiln_ast::attr::{AttrKind, AttrNode};
+use kiln_ast::attr::{AttrKind, AttrNode, AttrSyntax};
 use kiln_ast::availability::{Availability, Version};
 use kiln_ast::decl::{
     BaseSpec, CtorInit, CtorInitKind, DeclFlags, DeclKind as K, DefinitionBits, EnumData,
@@ -451,7 +451,7 @@ impl Walker<'_, '_> {
         self.var_spec(bits);
         self.evaluation(eval.state())?;
         if let Some(&label) = ast.decls.cold.asm_label.get(d) {
-            self.string(label);
+            self.asm_string(label)?;
         } else {
             self.none();
         }
@@ -560,7 +560,11 @@ impl Walker<'_, '_> {
     pub(super) fn attr_node(&mut self, n: AttrNode) -> Written {
         // Spelling: the syntax. Location: the token's. Flags outside the
         // kind's own say where the attribute came from.
-        let AttrNode { kind, syntax: _, flags, loc: _, a, b } = n;
+        let AttrNode { kind, syntax, flags, loc: _, a, b } = n;
+        // A local class method can carry its label through the attributes alone.
+        if kind == AttrKind::ASM_LABEL {
+            self.names.check_asm_text(self.ast.strings.bytes(id(a)?))?;
+        }
         // `weakref` holds the target only until an `alias` beside it does.
         if (kind == AttrKind::ALIAS || kind == AttrKind::IFUNC || kind == AttrKind::WEAKREF)
             && let Some(target) = StringLitId::from_raw(a)
@@ -568,6 +572,15 @@ impl Walker<'_, '_> {
             self.out.byte(tag::ATTR);
             self.out.u32(u32::from(kind.0));
             // Location: `b`. The kinds have no flags of their own.
+            // A #pragma weak alias can have a row of its own, bypassing
+            // the unit-item check for aliases without a row.
+            if syntax == AttrSyntax::Pragma
+                && kind == AttrKind::ALIAS
+                && self.names.moves()
+                && self.ast.strings.bytes(target).starts_with(b"_Z")
+            {
+                return Err(UnknownReason::SymbolNameString);
+            }
             return self.symbol_name(target);
         }
         let Some(roles) = attr_roles(kind) else {

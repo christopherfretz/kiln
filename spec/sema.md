@@ -16899,7 +16899,7 @@ header word that must hold an id and holds none is an `ErrorNode`.
 | `DuplicateKey` | two entities of the unit have one row key |
 | `Reflection` | a reflection expression or value |
 | `ErrorNode` | a recovery node, or a dependent one outside a pattern. A reference that has only the mark `ExprDeps::LOCAL` in an instantiated body is one, but for a reference to an init-capture: the call operators instantiated from one generic lambda share its variable with the pattern, so in `[m = n](auto x) { return m + x; }`, `[&m = n](auto x) { return m + x; }` and `[...m = a](auto x) { return (m + ... + x); }` the reference to `m` keeps the mark, and it is no dependent node (WP-6919). A limit: a call of a friend of a class template specialization that a block-scope declaration declared first keeps a dependence flag, so the row of its caller is unknown too |
-| `SymbolNameString` | the string of an `alias`, `ifunc` or `weakref` attribute is the symbol of no function or variable of the unit, or of more than one |
+| `SymbolNameString` | a symbol string has no unique target in the unit, or the map meets a spelling covered by the rules under **Strings that name symbols** |
 | `NotCovered(what)` | a construct the walk has no rule for, see below |
 
 **The order of initialization.** `init_order` lists the row keys of the
@@ -17097,25 +17097,26 @@ core*, and the comparison names the components.
 - A default argument or member initializer that its uses share has a digest
   of four components, each written to its own stream at the use.
 
-**Strings that name symbols.** The `asm` label of a declaration is its symbol
-and is written raw. The string of `alias`, `ifunc` and `weakref` is not
-written: `kiln_abi::unit_symbols` gives the function or variable of the unit
-that has the symbol, and the row holds a reference to it and which of the
-symbols of a constructor or destructor it is. A string that is the symbol of
-none, or of more than one, makes the row `SymbolNameString`. A function that
-`alias` or `ifunc` defines has a function row without a body; one with
-`cpu_dispatch` has a declared row and is a root.
-`#pragma weak a = b` declares such a function, an alias of the symbol `b`; no
-C++ function has the symbol its name spells, so that target is
-`SymbolNameString` unless it is `extern "C"`. `#pragma weak f` is an
-attribute and `#pragma redefine_extname` an `asm` label of the declaration
-they apply to. On a declaration without a definition they are facts of its
-`declared` row, which only a function row that names it calls for. A
-declaration that only a variable's initializer names has no such row, and its
-attributes and label are then not in the outcome although the object file has
-the symbol: for `#pragma weak u`, `extern "C" void u();` and
-`void (*gp)() = &u;` kiln writes `declare extern_weak void @u()`, and
-`declare void @u()` without the pragma.
+**Strings that name symbols.** Under a namespace rename or a move, the
+bytes `_Z` anywhere in a declaration's `asm` label, a `#pragma redefine_extname`
+label, file-scope assembly or an assembly statement's template, clobbers or
+symbolic operand names make the row or unit item that writes the text
+unknown (`SymbolNameString`). This applies even if the move is unrelated.
+Constraints keep their text. With the identity map or without those bytes
+the assembly strings are written raw. Only live rows count towards the unit
+verdict. File-scope assembly and pragma labels are unit items even without
+a live row.
+
+For `alias`, `ifunc` and `weakref`, `kiln_abi::unit_symbols` gives the
+function or variable of the unit that has the symbol. The row holds a
+reference to it and which of the symbols of a constructor or destructor it
+is. A string that is the symbol of none, or of more than one, makes the row
+`SymbolNameString`. A function that `alias` or `ifunc` defines has a
+function row without a body. One with `cpu_dispatch` has a declared row
+and is a root. `#pragma weak f` gives an attribute and `#pragma weak a = b`
+declares an alias. Under a move or rename, a target starting with `_Z`
+makes that pragma alias row or an alias or indirect function written as a
+unit item unknown with `SymbolNameString`.
 
 Measured: a function with an assertion macro that moves into a namespace and
 down two lines is equal in core with `position` and `name_text` (with the

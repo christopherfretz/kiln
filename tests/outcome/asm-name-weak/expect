@@ -1,0 +1,5 @@
+# Reduced from real code. Only before defines @_ZN6legacy1gEv. After, ref names an extern_weak declaration.
+move legacy -> acme
+unit unknown
+unknown SymbolNameString ref()
+ir differs

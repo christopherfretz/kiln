@@ -59,6 +59,22 @@ pub(super) struct Names<'a> {
 }
 
 impl<'a> Names<'a> {
+    pub(super) fn moves(&self) -> bool {
+        match self.map {
+            OutcomeMap::Identity => false,
+            OutcomeMap::Namespace(_) | OutcomeMap::Move(_) => true,
+        }
+    }
+
+    /// The same text can name a different symbol after the move, even
+    /// one defined in another unit. Do not try to resolve it here.
+    pub(super) fn check_asm_text(&self, bytes: &[u8]) -> Result<(), UnknownReason> {
+        if self.moves() && bytes.windows(2).any(|part| part == b"_Z") {
+            return Err(UnknownReason::SymbolNameString);
+        }
+        Ok(())
+    }
+
     pub(super) fn new(
         ast: &'a Ast,
         queries: &'a Queries<'a>,
