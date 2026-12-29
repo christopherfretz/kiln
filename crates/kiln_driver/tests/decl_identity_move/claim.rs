@@ -447,6 +447,13 @@ fn a_specialization_meets_no_template_that_it_cannot_find() {
         format!("namespace o {{ {OTHER} }} namespace acme {{ using namespace o; }} {arrives}"),
         format!("namespace acme {{ namespace {{ {OTHER} }} }} {arrives}"),
         format!("namespace acme {{ {OTHER} }} namespace legacy {{ {ONE} {USE} }}"),
+        // Templates that come from one side were together before.
+        format!(
+            "namespace acme {{ int g(); }} namespace legacy {{ {OTHER} {ONE} {SPECIAL} {USE} }}"
+        ),
+        format!(
+            "namespace acme {{ {OTHER} {ONE} {SPECIAL} {USE} }} namespace legacy {{ int g(); }}"
+        ),
         // The lookup from inside `v` ends there.
         format!(
             "namespace acme {{ {OTHER} }} namespace legacy {{ inline namespace v {{ {ONE} {SPECIAL} }} }}"
