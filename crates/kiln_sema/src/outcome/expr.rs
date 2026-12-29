@@ -56,6 +56,12 @@ struct Outer {
     refs: usize,
 }
 
+/// The flags of a node that are not spelling.
+pub(super) fn meaning_flags(n: &ExprNode) -> u8 {
+    let roles = expr_roles(n.kind()).flag_roles;
+    n.raw_bits() & (roles.semantic | roles.conditional_abi)
+}
+
 impl Walker<'_, '_> {
     /// Writes expression `e`; its operands are deferred.
     ///
@@ -164,13 +170,7 @@ impl Walker<'_, '_> {
 
     /// The node's kind, its flags that are not spelling, its type.
     pub(super) fn header(&mut self, n: &ExprNode) -> Written {
-        self.expr_header(n.kind(), self.meaning_flags(n), n.ty())
-    }
-
-    /// The flags of a node that are not spelling.
-    pub(super) fn meaning_flags(&self, n: &ExprNode) -> u8 {
-        let roles = expr_roles(n.kind()).flag_roles;
-        n.raw_bits() & (roles.semantic | roles.conditional_abi)
+        self.expr_header(n.kind(), meaning_flags(n), n.ty())
     }
 
     /// The header, then every header word by its role.
