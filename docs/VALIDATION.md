@@ -873,8 +873,10 @@ of the corpus with a recording on and asserts:
 6. Code generation reads no exception specification that is still deferred.
 
 `xtask/outcome-diff-touched.txt` has the known faults of both, each with its
-cause. The run fails on a fault that is not listed and on a listed one that
-is gone. A symbol that was created past the recording is a fault too. The
+cause. A line is one fault: the entity, what is missing, and the entity whose
+code needed it first. Faults of a file that are the same in all of that (two
+entities can have one name) are numbered. The run fails on a fault that is
+not listed and on a listed one that is gone. A symbol that was created past the recording is a fault too. The
 pass also prints what it counted: the touched entities of each kind, the
 symbols of no entity, and the entities in a live row, inside one, exempt, or
 needed by an unknown row. For each generator the run prints how many pairs

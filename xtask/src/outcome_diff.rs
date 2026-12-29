@@ -319,14 +319,32 @@ struct Findings {
 }
 
 /// An entity that code generation touched and that is in no live row.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 struct Fault {
     /// What was done with it, its kind and its name.
     entity: String,
     /// What is missing for it to be in one.
     gap: String,
-    /// The function whose code needed it first, or nothing.
+    /// The entity whose code needed it first, or nothing.
     reader: String,
+}
+
+impl Fault {
+    /// What the pinned list says before the cause: the entity and the edge
+    /// that is missing. `nth` counts the faults of the file that are the
+    /// same in all of it (two entities can have one name), so that one more
+    /// of them is another fault.
+    fn row(&self, nth: usize) -> String {
+        let Self { entity, gap, reader } = self;
+        let mut row = format!("{entity}: {gap}");
+        if !reader.is_empty() {
+            let _ = write!(row, ", for {reader}");
+        }
+        if nth > 1 {
+            let _ = write!(row, " (number {nth})");
+        }
+        row
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -510,8 +528,8 @@ fn judge(
         for (what, n) in &f.counts {
             *t.counts.entry(what.clone()).or_default() += n;
         }
-        for entity in judge_touched(place, f, touched, t, &mut bad, &mut notes) {
-            unreached.insert(key(&entity));
+        for row in judge_touched(place, f, touched, t, &mut bad, &mut notes) {
+            unreached.insert(key(&row));
         }
         if let Some(why) = &f.ended {
             t.ended += 1;
@@ -532,9 +550,8 @@ fn judge(
     for (file, generator, edit) in misses.keys().filter(|k| in_run(k) && !seen.contains(*k)) {
         bad.push(format!("no longer: {file} {generator} {edit}: remove it from {MISSES}"));
     }
-    for (file, generator, entity) in touched.keys().filter(|k| in_run(k) && !unreached.contains(*k))
-    {
-        bad.push(format!("no longer: {file} {generator} {entity}: remove it from {TOUCHED}"));
+    for (file, generator, row) in touched.keys().filter(|k| in_run(k) && !unreached.contains(*k)) {
+        bad.push(format!("no longer: {file} {generator} {row}: remove it from {TOUCHED}"));
     }
     let mut text = String::new();
     for (generator, t) in &totals {
@@ -579,7 +596,7 @@ fn count_attributes(
 }
 
 /// Judges the touched entities of a file and its deferred exception
-/// specifications. Returns the names of all at fault.
+/// specifications. Returns the rows ([`Fault::row`]) of all faults.
 fn judge_touched(
     place: (&str, &str),
     f: &Findings,
@@ -589,28 +606,28 @@ fn judge_touched(
     notes: &mut Vec<String>,
 ) -> BTreeSet<String> {
     let (file, generator) = place;
-    let mut names = BTreeSet::new();
+    let mut rows = BTreeSet::new();
+    let mut same: BTreeMap<Fault, usize> = BTreeMap::new();
     let deferred = f.deferred.iter().map(|function| Fault {
         entity: format!("exception specification of {function}"),
         gap: DEFERRED.to_owned(),
         reader: String::new(),
     });
     t.deferred += f.deferred.len();
-    for Fault { entity, gap, reader } in f.faults.iter().cloned().chain(deferred) {
-        // Two entities of a file can have one name.
-        if !names.insert(entity.clone()) {
-            continue;
-        }
-        *t.faults.entry(gap.clone()).or_default() += 1;
-        if let Some(cause) = touched.get(&key_of(place, &entity)) {
+    for fault in f.faults.iter().cloned().chain(deferred) {
+        *t.faults.entry(fault.gap.clone()).or_default() += 1;
+        let nth = same.entry(fault.clone()).or_default();
+        *nth += 1;
+        let row = fault.row(*nth);
+        if let Some(cause) = touched.get(&key_of(place, &row)) {
             t.known_faults += 1;
-            notes.push(format!("known {file} {generator} {entity} # {cause}"));
-            continue;
+            notes.push(format!("known {file} {generator} {row} # {cause}"));
+        } else {
+            bad.push(format!("touched: {file} {generator} {row}"));
         }
-        let reader = if reader.is_empty() { reader } else { format!(", for {reader}") };
-        bad.push(format!("touched: {file} {generator} {entity} # {gap}{reader}"));
+        rows.insert(row);
     }
-    names
+    rows
 }
 
 fn write_totals(text: &mut String, generator: &str, t: &Totals) {
@@ -852,7 +869,6 @@ unequal\tM\tunknown NoKey function f
     const TOUCHED_SAID: &str = "\
 count\tin a live row\t7
 fault\tlayout\tCXXRecord A\tno live row refers to its class row\tf()
-fault\tlayout\tCXXRecord A\tno live row refers to its class row\t
 fault\tvtable\tCXXRecord B\tno live row refers to its class row\t
 ";
 
@@ -863,18 +879,45 @@ fault\tvtable\tCXXRecord B\tno live row refers to its class row\t
 
     #[test]
     fn a_touched_entity_outside_the_list_fails() {
-        let one = "a.cpp touched layout CXXRecord A # a cause\n";
-        let two = "a.cpp touched vtable CXXRecord B # another\n";
+        let gap = "no live row refers to its class row";
+        let one = &format!("a.cpp touched layout CXXRecord A: {gap}, for f() # a cause\n");
+        let two = &format!("a.cpp touched vtable CXXRecord B: {gap} # another\n");
         let r = judged_touched(TOUCHED_SAID, &format!("{one}{two}"));
         assert!(!r.failed, "{}", r.text);
         assert!(r.text.contains("touched: 7 in a live row"), "{}", r.text);
         assert!(r.text.contains("touched: 2 faults, 2 of them known"), "{}", r.text);
         let r = judged_touched(TOUCHED_SAID, two);
-        let says = "touched: a.cpp touched layout CXXRecord A # no live row refers to its class \
-                    row, for f()\n";
-        assert!(r.failed && r.text.contains(says), "{}", r.text);
-        // One line of the list is one entity.
+        let says = format!("touched: a.cpp touched layout CXXRecord A: {gap}, for f()\n");
+        assert!(r.failed && r.text.contains(&says), "{}", r.text);
         assert!(r.text.contains("FAILED, 1 problems"), "{}", r.text);
+    }
+
+    /// One line of the list is one fault, also when another entity of the
+    /// file has the same name.
+    #[test]
+    fn a_second_entity_of_a_listed_name_fails() {
+        let fault = |gap: &str, reader: &str| format!("fault\tvariable\tVar x\t{gap}\t{reader}\n");
+        let line = |row: &str| format!("a.cpp touched variable Var x: {row} # a cause\n");
+        let listed = line("no row, for f()");
+        assert!(!judged_touched(&fault("no row", "f()"), &listed).failed);
+        // With another gap, for another entity, and the same in all.
+        for (gap, reader, row) in [
+            ("no edge", "f()", "no edge, for f()"),
+            ("no row", "g()", "no row, for g()"),
+            ("no row", "f()", "no row, for f() (number 2)"),
+        ] {
+            let both = fault("no row", "f()") + &fault(gap, reader);
+            let r = judged_touched(&both, &listed);
+            let says = format!("touched: a.cpp touched variable Var x: {row}\n");
+            assert!(r.failed && r.text.contains(&says), "{}", r.text);
+            assert!(r.text.contains("touched: 2 faults, 1 of them known"), "{}", r.text);
+            let all = listed.clone() + &line(row);
+            assert!(!judged_touched(&both, &all).failed);
+            // Either one that is gone fails too.
+            let r = judged_touched(&fault("no row", "f()"), &all);
+            let says = format!("no longer: a.cpp touched variable Var x: {row}: remove it");
+            assert!(r.failed && r.text.contains(&says), "{}", r.text);
+        }
     }
 
     #[test]
@@ -887,12 +930,13 @@ fault\tvtable\tCXXRecord B\tno live row refers to its class row\t
 
     #[test]
     fn a_deferred_exception_specification_outside_the_list_fails() {
-        let one = "a.cpp touched exception specification of S::~S() # a cause\n";
+        let one = "a.cpp touched exception specification of S::~S(): read while it is deferred \
+                   # a cause\n";
         let r = judged_touched("deferred\tS::~S()\n", one);
         assert!(!r.failed, "{}", r.text);
         assert!(r.text.contains("1 exception specifications read while deferred"), "{}", r.text);
         let r = judged_touched("deferred\tS::~S()\ndeferred\tf()\n", one);
-        let says = "touched: a.cpp touched exception specification of f() # read while it is";
+        let says = "touched: a.cpp touched exception specification of f(): read while it is";
         assert!(r.failed && r.text.contains(says), "{}", r.text);
         assert!(judged_touched("", one).failed);
     }
