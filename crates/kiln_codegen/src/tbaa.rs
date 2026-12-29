@@ -145,30 +145,9 @@ impl Cg<'_> {
         n
     }
 
-    /// GNU `may_alias` on `q` (clang `TypeHasMayAlias`): on its class or
-    /// enumeration (any declaration of it), or on a typedef-name in its
-    /// sugar, the outermost first (so the check sees `q` as written).
+    /// GNU `may_alias` on `q` as written ([`kiln_ast::Ast::type_may_alias`]).
     pub(crate) fn tbaa_may_alias(&self, q: QualType) -> bool {
-        use kiln_ast::attr::AttrKind;
-        let ast = self.ast;
-        if let TypeView::Record(d) | TypeView::Enum(d) = ast.types.canonical_view(q)
-            && self.fn_attr(d, AttrKind::MAY_ALIAS).is_some()
-        {
-            return true;
-        }
-        let mut t = q;
-        loop {
-            if let TypeView::Typedef { decl, .. } = ast.types.view(t.ty())
-                && self.fn_attr(decl, AttrKind::MAY_ALIAS).is_some()
-            {
-                return true;
-            }
-            let next = ast.types.desugar_once(t);
-            if next.ty() == t.ty() {
-                return false;
-            }
-            t = next;
-        }
+        self.ast.type_may_alias(q)
     }
 
     fn tbaa_type_uncached(&mut self, q: QualType) -> MetadataId {

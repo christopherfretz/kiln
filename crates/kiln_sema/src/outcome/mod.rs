@@ -26,6 +26,7 @@ mod symbol;
 #[cfg(test)]
 mod tables;
 mod value;
+mod written;
 
 use std::collections::BTreeMap;
 use std::fmt;

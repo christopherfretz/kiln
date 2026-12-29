@@ -130,7 +130,7 @@ impl Walker<'_, '_> {
     /// Whether `d` is a variable of a function's body. A block-scope
     /// `extern` names a namespace-scope entity.
     fn is_block_variable(&self, d: DeclId) -> bool {
-        in_function(self.ast, d) && !self.ast.is_block_scope_extern(self.ast.first(d))
+        in_function(self.ast, d) && !self.ast.is_block_scope_extern(d)
     }
 
     /// Whether `q` holds an array bound that is computed where `q` is
@@ -290,9 +290,14 @@ impl Walker<'_, '_> {
         self.opt_ty(ast.decls.get(d).ty())?;
         if let Some(p) = ast.decls.param(d) {
             // The default argument is written at each call that uses it.
-            // Spelling: the type before adjustment. Derived: the position.
-            let ParamData { default_arg: _, original_ty: _, index: _, flags } = *p;
-            self.out.byte(u8::from(flags & ParamData::EXPLICIT_OBJECT != 0));
+            // Derived: the position. Spelling: the type before adjustment,
+            // unless the function computes its bounds. Identity: the flags;
+            // that the parameter is the explicit object is in the function's
+            // key and its `FnSpec`.
+            let ParamData { default_arg: _, original_ty, index: _, flags: _ } = *p;
+            if original_ty.is_some_and(|t| self.has_run_time_bound(t)) {
+                return Err(fact("parameter type with a run-time bound"));
+            }
         }
         self.attrs(d)
     }

@@ -238,13 +238,14 @@ impl<'a, 'n> Walker<'a, 'n> {
         }
     }
 
-    /// A type, by its key. The classes and enumerations in it are live.
+    /// A type, by the key of its canonical type and what only the type as
+    /// written holds. The classes and enumerations in it are live.
     pub(super) fn ty(&mut self, q: QualType) -> Written {
         self.reach_type(q);
         self.name_type(q)
     }
 
-    /// A type, by its key alone. An anonymous class has none, and is
+    /// The same, and nothing in it is live. An anonymous class has no key, and is
     /// written by where it is.
     pub(super) fn name_type(&mut self, q: QualType) -> Written {
         if let Some(inner) = self.anonymous_class(q) {
@@ -254,8 +255,13 @@ impl<'a, 'n> Walker<'a, 'n> {
         }
         match self.names.type_key(q) {
             Ok(k) => {
+                let facts = self.names.written_facts(q)?;
                 self.out.byte(tag::TYPE);
                 self.out.u128(k);
+                self.out.byte(u8::from(facts.is_some()));
+                if let Some(f) = facts {
+                    self.out.u128(f);
+                }
                 Ok(())
             }
             Err(r) => {
