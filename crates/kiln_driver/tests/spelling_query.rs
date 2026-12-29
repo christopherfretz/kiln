@@ -475,3 +475,41 @@ fn an_unusable_session_and_an_absent_row() {
         assert_eq!(q.spellings_at(&site, named(fe, "v")).unwrap_err().word(), "NoSuchSite");
     });
 }
+
+#[test]
+fn the_leader_range_and_the_asked_role() {
+    use kiln_ast::written_refs::RefRole;
+    let src = "namespace a { struct I { static int k; }; } int x=a::I::k;";
+    parse(src, |fe| {
+        let q = SpellingSession::new(fe).unwrap();
+        let (_, terminal) = at(fe, src.rfind('k').unwrap());
+        let (_, component) = at(fe, src.rfind("a::").unwrap());
+        let (_, leader) = at(fe, src.rfind("I::").unwrap());
+        let k = named(fe, "k");
+        for site in [terminal, component] {
+            assert_eq!(
+                q.spellings_at(&site, k),
+                Err(SpellingRefusal::NotLeader { leader: leader.range })
+            );
+        }
+        let wrong_role = Site { role: Some(RefRole::Type), ..terminal };
+        assert_eq!(q.spellings_at(&wrong_role, k).unwrap_err().word(), "NoSuchSite");
+    });
+}
+
+#[test]
+fn a_nested_argument_uses_the_invocations_scope() {
+    // The macro definitions are outside the scope in which the
+    // using-directive makes the bare name visible.
+    check(
+        "#define INNER(x) x\n#define OUTER(x) INNER(x)\nnamespace n {int v;} namespace b {using namespace n; int q=OUTER(@v);}",
+        "Expr Plain Agrees 0 arg | _* Binds Entity UsingDirective Same NotChecked | n::_ Binds Entity Direct Same NotChecked | ::n::_ Binds Entity Direct Same NotChecked",
+    );
+}
+
+#[test]
+fn a_matching_identifier_does_not_make_a_type_a_value_or_a_value_a_type() {
+    check("namespace a {struct v{};} namespace b { int v; int q=@v;}", "NotDenoted");
+    check("namespace a {int v;} namespace b { struct v{}; @v q;}", "NotDenoted");
+    check("struct S {static int v;}; int v; int q=@v;", "Later/ClassMember");
+}
