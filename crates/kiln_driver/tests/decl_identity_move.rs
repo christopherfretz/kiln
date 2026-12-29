@@ -1044,6 +1044,9 @@ mod block_externs;
 #[path = "decl_identity_move/specialization_owners.rs"]
 mod specialization_owners;
 
+#[path = "decl_identity_move/stays.rs"]
+mod stays;
+
 // [temp.friend] The implicit primary introduced by FT<int> owns no written
 // body. Its definition comes from the friend template in the class pattern.
 #[test]

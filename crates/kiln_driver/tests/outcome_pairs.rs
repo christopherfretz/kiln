@@ -16,13 +16,14 @@
 //! move old -> app: Pt, f(int)  these declarations of a namespace, or
 //! move old -> app              all of them, or
 //! identity                     no name changes
-//! stay Pt, detail::Q, Box<int> with a move: what does not move. It can be
+//! stay Pt, detail::Q, f(char)  with a move: what does not move. It can be
 //!                              any declaration of the namespace or of one
 //!                              inside it, and a specialization whose
-//!                              template moves
+//!                              template moves, such as `Box<int>`
 //! args -std=c++23              more command line
 //! unit unknown                 the unit verdict: equal, equal-in-core,
 //!                              unknown, different
+//! unit refused StayInUnnamedNamespace   a rejected move instead of a verdict
 //! different old::emit<int>     a row's verdict, by the entity's name, with
 //! added app::put(int)          its parameters where the name is not enough
 //! equal old::f
@@ -42,7 +43,9 @@
 //! with it (`table equal-in-core old::g position`).
 //!
 //! A pair is also compared from its end to its start, under the inverse of
-//! the map, unless a specialization stayed behind.
+//! the map. A move with stays can split a namespace: its inverse would
+//! have to merge namespaces. Compare those sides in the forward map's
+//! common key space in both orders.
 //!
 //! A row that no line names must be equal, or live on neither side and not
 //! compared; an `equal` line says that there is such a live row. In a pair
@@ -66,7 +69,7 @@ use kiln_driver::outcome::{
     Comparison, Components, OutcomeMap, RowVerdict, UnitOutcome, UnitVerdict, UnknownReason,
     compare, unit_outcome,
 };
-use kiln_driver::{DeclIdentityMove, NamespaceRename};
+use kiln_driver::{DeclIdentityMove, DeclIdentityMoveError, NamespaceRename};
 
 /// The name map of an `expect` file.
 #[derive(Clone, Debug)]
@@ -97,7 +100,7 @@ impl Map {
             Self::Identity => Self::Identity,
             Self::Rename { from, to } => Self::Rename { from: to.clone(), to: from.clone() },
             Self::Move { from, to, names, stay, there: _ } => {
-                if stay.iter().any(|s| s.contains('<')) {
+                if !stay.is_empty() {
                     return None;
                 }
                 Self::Move {
@@ -408,10 +411,9 @@ impl Members<'_> {
         found
     }
 
-    /// The selection of a move: `names` of the namespace `from`, or all of
-    /// it, without `stay`; and the specializations that stay. A namespace is
-    /// taken apart when a declaration in it stays, or when `to` has one of
-    /// that name already: a move does not merge two namespaces by itself.
+    /// Select a namespace intact, including its unnamed members. Only a
+    /// pre-existing destination requires selecting individual members:
+    /// the move itself does not merge two namespaces.
     fn moved(
         &self,
         from: &str,
@@ -419,20 +421,39 @@ impl Members<'_> {
         names: Option<&[String]>,
         stay: &[String],
         there: &[String],
-    ) -> (Vec<DeclId>, Vec<DeclId>) {
-        let stay = stay.iter().flat_map(|n| self.named(from, n));
-        let (retained, mut plain): (Vec<_>, Vec<_>) =
-            stay.partition(|&d| self.ast.spec_info(d).is_some());
-        let mut below = self.below(from);
-        below.retain(|&d| there.contains(&name_of(&self.names, self.ast, d)));
-        plain.append(&mut below);
+    ) -> (Vec<DeclId>, Vec<DeclId>, Vec<DeclId>) {
+        let exceptions = stay.iter().flat_map(|n| {
+            let ids = self.named(from, n);
+            let is_function = |&&d: &&DeclId| self.ast.decls.get(d).kind().is_function();
+            assert!(ids.iter().filter(is_function).count() <= 1, "name one overload in stay {n}");
+            ids
+        });
+        let (retained, mut plain): (Vec<_>, Vec<_>) = exceptions.partition(|&d| {
+            self.ast.spec_info(d).is_some() || self.ast.partial_spec_info(d).is_some()
+        });
+        if !there.is_empty() {
+            plain.extend(
+                self.below(from)
+                    .into_iter()
+                    .filter(|&d| there.contains(&name_of(&self.names, self.ast, d))),
+            );
+        }
         let mut open = names.map_or_else(
-            || self.of(from),
+            || {
+                if !stay.is_empty() && !self.has_namespace(to) {
+                    self.firsts()
+                        .filter(|&d| self.is_namespace(d) && self.names.decl_key(d) == from)
+                        .collect()
+                } else {
+                    self.of(from)
+                }
+            },
             |names| names.iter().flat_map(|n| self.named(from, n)).collect(),
         );
         let mut picked = Vec::new();
+        let mut stays = Vec::new();
         while let Some(d) = open.pop() {
-            if plain.contains(&d) {
+            if (names.is_none() || !there.is_empty()) && plain.contains(&d) {
                 continue;
             }
             let path = self.names.decl_key(d);
@@ -442,23 +463,32 @@ impl Members<'_> {
                 })
             };
             let there = || format!("{to}{}", path.strip_prefix(from).unwrap());
-            if self.is_namespace(d) && (plain.iter().any(inside) || self.has_namespace(&there())) {
+            if self.is_namespace(d) && self.has_namespace(&there()) {
                 open.extend(self.of(&path));
             } else {
+                // An explicit list can also mention a stay that was
+                // already left out. Only send actual exceptions to the
+                // constructor, including any direct selection conflict.
+                if self.is_namespace(d) {
+                    stays.extend(plain.iter().copied().filter(inside));
+                }
+                if plain.contains(&d) {
+                    stays.push(d);
+                }
                 picked.push(d);
             }
         }
         picked.sort_unstable();
         picked.dedup();
-        (picked, retained)
+        (picked, stays, retained)
     }
 }
 
-fn outcome_of(fe: &FrontEnd<'_, '_>, map: &Map) -> UnitOutcome {
+fn outcome_of(fe: &FrontEnd<'_, '_>, map: &Map) -> Result<UnitOutcome, DeclIdentityMoveError> {
     let path = |s: &'static str| -> Vec<&'static str> { s.split("::").collect() };
     // The paths live as long as the test.
     let leak = |s: &str| -> &'static str { Box::leak(s.to_owned().into_boxed_str()) };
-    match map {
+    Ok(match map {
         Map::Identity => unit_outcome(fe, OutcomeMap::Identity),
         Map::Rename { from, to } => {
             let (from, to) = (path(leak(from)), path(leak(to)));
@@ -467,14 +497,14 @@ fn outcome_of(fe: &FrontEnd<'_, '_>, map: &Map) -> UnitOutcome {
         }
         Map::Move { from, to, names, stay, there } => {
             let members = Members { ast: fe.ast, names: AstNames::for_keys(fe.ast, fe.sm) };
-            let (picked, retained) = members.moved(from, to, names.as_deref(), stay, there);
+            let (picked, stays, retained) = members.moved(from, to, names.as_deref(), stay, there);
             let (from, to) = (path(leak(from)), path(leak(to)));
             let rename = NamespaceRename { from: &from, to: &to };
-            let m = DeclIdentityMove::new(fe.ast, fe.sm, rename, &picked, &retained)
-                .unwrap_or_else(|e| panic!("the move is refused: {e:?}"));
+            let m =
+                DeclIdentityMove::with_stays(fe.ast, fe.sm, rename, &picked, &stays, &retained)?;
             unit_outcome(fe, OutcomeMap::Move(&m))
         }
-    }
+    })
 }
 
 /// One side of a pair as a command line. Without a `directory` the main
@@ -540,13 +570,17 @@ fn system_header(message: &str, dir: &Path) -> Option<String> {
 }
 
 fn side(input: &Input, map: &Map) -> Result<Side, Lacks> {
+    Ok(try_side(input, map)?.unwrap_or_else(|e| panic!("the move is refused: {e:?}")))
+}
+
+fn try_side(input: &Input, map: &Map) -> Result<Result<Side, DeclIdentityMoveError>, Lacks> {
     let mut options = FrontEndOptions::default();
     options.working_directory.clone_from(&input.directory);
     // A closure's name holds its file's path.
     let main = Path::new(input.line.last().unwrap()).parent().unwrap();
     let dir = format!("{}/", input.directory.as_deref().unwrap_or(main).display());
     let report = run_front_end("kiln++", &input.line, options, |fe| {
-        let outcome = outcome_of(fe, map);
+        let outcome = outcome_of(fe, map)?;
         let names = AstNames::for_keys(fe.ast, fe.sm);
         let names = outcome
             .rows
@@ -560,7 +594,7 @@ fn side(input: &Input, map: &Map) -> Result<Side, Lacks> {
             }
             Map::Identity | Map::Rename { from: _, to: _ } => Vec::new(),
         };
-        Side { outcome, names, target, directory: input.directory.clone() }
+        Ok(Side { outcome, names, target, directory: input.directory.clone() })
     })
     .unwrap();
     if let (Some(e), Some(dir)) = (&report.first_error, &input.directory)
@@ -687,12 +721,29 @@ fn check(
 /// one can carry another.
 fn pair(dir: &Path, e: &Expect) -> Result<String, Lacks> {
     let (p, q) = inputs(dir, e);
+    if let Some(reason) = e.unit.strip_prefix("refused ") {
+        assert!(e.lines.is_empty(), "a refused move has no rows");
+        let error = try_side(&p, &e.map)?.expect_err("expected a refused move");
+        eprintln!("{}: {error:?}", dir.display());
+        assert!(
+            matches!(
+                (reason, error),
+                ("StayInUnnamedNamespace", DeclIdentityMoveError::StayInUnnamedNamespace(_))
+            ),
+            "expected {reason}, got {error:?}"
+        );
+        side(&q, &Map::Identity)?;
+        return Ok(String::new());
+    }
     let (before, after) = (side(&p, &e.map)?, side(&q, &Map::Identity)?);
     let forward = compare(&before.outcome, &after.outcome);
     let found = rows(&forward, &before, &after, false);
     let mut wrong = check(e, &forward, &found, &foreign(&before));
-    let Some(inverse) = e.map.inverse(&before) else { return Ok(wrong) };
-    let (first, second) = (side(&q, &inverse)?, side(&p, &Map::Identity)?);
+    let (first, second) = if let Some(inverse) = e.map.inverse(&before) {
+        (side(&q, &inverse)?, side(&p, &Map::Identity)?)
+    } else {
+        (after, before)
+    };
     let backward = compare(&first.outcome, &second.outcome);
     let plain = |rows: Vec<(String, String, bool)>| -> Vec<(String, String, bool)> {
         let word = |v: String| if v.starts_with("unknown") { "unknown".to_owned() } else { v };
