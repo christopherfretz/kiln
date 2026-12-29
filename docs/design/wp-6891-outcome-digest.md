@@ -249,9 +249,11 @@ linkage, and a function without a body that emission answers so for (a
 - from a function, variable or member-initializer row: every entity and
   every class or enumeration type its stream names, outside unevaluated
   operands;
-- from the row of a member function that is not static, with a body or
-  without: its class. `this` points to an object of it, a constructor and a
-  destructor store its vtables, a virtual call reads one;
+- from the row of a member function that is not static, with a body: its
+  class. `this` points to an object of it, a constructor and a destructor
+  store its vtables. The declared row of one without a body does not refer to
+  its class: what names it names the class too, by the type of the object or
+  of the pointer to member;
 - from a class row: its bases, the classes its fields hold by value, every
   virtual member function, its selected destructor and that destructor's
   deallocation function. Not its other member functions: what calls one
@@ -1392,9 +1394,25 @@ and no row shows that a variable moved past another. Within the unit the
 component `init_order` does: the keys of the variables that need code at the
 start of the program, in the order the unit starts them, and then every
 function with a body that has a `constructor` or `destructor` attribute, in
-the order of the definitions, each with its kind and priority. A definition
-that an instantiation made is emitted where it is first used, so with one of
-those `init_order` is unknown. Which variables need code
+the order of the definitions, each with its kind and priority. That is the
+order they run in only if code generation emits each of them at its
+definition, which the emission query answers (`Emit::emitted_at_definition`,
+spec/abi.md "Emission query"). With one for which it does not say so,
+`init_order` is unknown: the place in the list can then follow the uses, and
+no row holds the order of those. An example is a friend that is defined in its
+class. With
+
+```cpp
+struct T {
+  __attribute__((constructor)) friend void fa(T *) {}
+  __attribute__((constructor)) friend void fb(T *) {}
+};
+void f(T *t) { fa(t); }
+void k(T *t) { fb(t); }
+```
+
+`llvm.global_ctors` lists `fa` first, and `fb` first when the lines of `f` and
+`k` change places. Which variables need code
 is read from the tree and errs on the side of code. The order in which the
 variables of several units start is the linker's and is not claimed.
 

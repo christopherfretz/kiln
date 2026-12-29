@@ -16368,8 +16368,10 @@ stream names and to every class and enumeration in a type it writes, through
 pointers, references, arrays, function and member pointer types. The type of
 an unevaluated operand counts, its expression does not. A field refers to its
 class and to its own default member initializer, an enumerator to its
-enumeration. The row of a member function that is not static, a function row
-or a declared one, refers to the class. A class row refers to its bases, the
+enumeration. The function row of a member function that is not static refers
+to the class. The declared row of one does not: what names it writes the type
+of the object or of the pointer to member, and so refers to the class itself.
+A class row refers to its bases, the
 classes and enumerations its fields hold by value, its virtual member
 functions, the selected destructor and that destructor's deallocation
 function; to no other member. A declared row refers to the classes and
@@ -16601,8 +16603,10 @@ After the variables `init_order` lists the functions with a body that have a
 in the order of their definitions, each with its priority as a constructor and
 as a destructor. The list does not separate the two, so it also differs when a
 constructor function and a destructor function change places, which changes no
-code. The place of a definition that an instantiation made is that of its
-first use; with one of those `init_order` is unknown.
+code. The order holds for functions that are emitted at their definition
+(`Emit::emitted_at_definition`, spec/abi.md "Emission query"). With any other
+one, such as a friend defined in its class or an instantiation, `init_order`
+is unknown, because its place in the list can follow the uses.
 
 **The policy tables.** `outcome/tables.rs` gives every map of
 `kiln_ast::roles::COLD_MAPS` and every field of the `Ast` one policy: hashed
