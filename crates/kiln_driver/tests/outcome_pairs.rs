@@ -6897,17 +6897,17 @@ fn alignment_moves_between_variable_redeclarations() {
         for target in ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"] {
             let expect = format!("identity\nargs --target={target}\nunit equal\n");
             write_pair(&dir, &[("expect", &expect), ("before.cpp", before), ("after.cpp", after)]);
-            let e = expect_of(&dir);
-            let wrong = pair(&dir, &e).unwrap();
+            let expected_pair = expect_of(&dir);
+            let wrong = pair(&dir, &expected_pair).unwrap();
             assert!(wrong.is_empty(), "{target} {op}: {wrong}");
-            let (p, q) = inputs(&dir, &e);
+            let (p, q) = inputs(&dir, &expected_pair);
             let (a, b) = (ir_of(&p).unwrap(), ir_of(&q).unwrap());
             let alignment = |ir: &str| {
                 let access = ir.lines().find(|l| l.contains(op) && l.contains("ptr @")).unwrap();
                 access.split_once(", align ").unwrap().1.parse::<u32>().unwrap()
             };
             assert_eq!((alignment(&a), alignment(&b)), expected, "{target} {op}");
-            assert!(!ir_difference(&a, &b, &e.map).is_empty(), "{target} {op}");
+            assert!(!ir_difference(&a, &b, &expected_pair.map).is_empty(), "{target} {op}");
         }
     }
 }
