@@ -377,7 +377,8 @@ impl Walker<'_, '_> {
 
     /// Where field `d` is when neither its name nor its class's name says
     /// so: the ordinals of the fields that lead to it from the nearest
-    /// class that is not anonymous. `None` for any other field.
+    /// class that is not anonymous, or from the anonymous union of a
+    /// function's body that it is in. `None` for any other field.
     pub(super) fn field_path(
         &self,
         d: DeclId,
@@ -391,11 +392,16 @@ impl Walker<'_, '_> {
         Ok(Some((class, path)))
     }
 
-    /// The same for the anonymous class `inner`: the path of its field.
+    /// The same for the anonymous class `inner`: the path of its field. The
+    /// union of a function's body has a variable instead of a field, and
+    /// its path is empty.
     pub(super) fn anonymous_path(
         &self,
         inner: DeclId,
     ) -> Result<(DeclId, Vec<u32>), UnknownReason> {
+        if is_block_union(self.ast, inner) {
+            return Ok((self.ast.first(inner), Vec::new()));
+        }
         let (field, class) = self.field_of_anonymous(inner)?;
         let (path, class) = self.path_from(field, class)?;
         Ok((class, path))
@@ -411,7 +417,7 @@ impl Walker<'_, '_> {
             let i =
                 fields(self.ast, class).position(|f| f == field).ok_or(UnknownReason::ErrorNode)?;
             path.push(i as u32);
-            if !self.ast.is_anonymous_record(class) {
+            if !self.ast.is_anonymous_record(class) || is_block_union(self.ast, class) {
                 path.reverse();
                 return Ok((path, self.ast.first(class)));
             }
@@ -452,7 +458,7 @@ impl Walker<'_, '_> {
 }
 
 /// The fields of `class` in order.
-fn fields(ast: &Ast, class: DeclId) -> impl Iterator<Item = DeclId> + '_ {
+pub(super) fn fields(ast: &Ast, class: DeclId) -> impl Iterator<Item = DeclId> + '_ {
     let def = ast.definition(class).unwrap_or(class);
     ast.members(def).filter(|&m| ast.decls.get(m).kind() == K::Field)
 }
@@ -460,6 +466,14 @@ fn fields(ast: &Ast, class: DeclId) -> impl Iterator<Item = DeclId> + '_ {
 /// The class whose member `d` is.
 fn class_of(ast: &Ast, d: DeclId) -> Option<DeclId> {
     ast.decls.get(d).ctx().filter(|&c| ast.decls.record(c).is_some())
+}
+
+/// Whether `d` is an anonymous union declared in a function's body. Its key
+/// is its position among the types of the function, and the function's row
+/// holds its definition ([`super::local`]).
+pub(super) fn is_block_union(ast: &Ast, d: DeclId) -> bool {
+    ast.is_anonymous_record(d)
+        && ast.semantic_parent(d).is_some_and(|p| ast.decls.get(p).kind().is_function())
 }
 
 /// The nearest class around `d` that is not anonymous, `d` itself if it is
