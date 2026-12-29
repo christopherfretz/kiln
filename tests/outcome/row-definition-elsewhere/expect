@@ -3,6 +3,4 @@
 identity
 unit different
 different S::v
-different M::w<int>
 equal p
-equal g

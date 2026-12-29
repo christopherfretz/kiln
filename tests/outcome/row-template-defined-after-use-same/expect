@@ -1,0 +1,5 @@
+# The neighbour of `row-template-defined-after-use`: defined on both sides.
+identity
+unit equal
+equal S::v<int>
+equal g

@@ -1,0 +1,6 @@
+# No initializer on either side: the use names an external variable, or one that
+# the unit defines with zero.
+identity
+unit different
+different S::v<int>
+equal g

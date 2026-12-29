@@ -2,6 +2,4 @@
 identity
 unit equal
 equal S::v
-equal M::w<int>
 equal p
-equal g
