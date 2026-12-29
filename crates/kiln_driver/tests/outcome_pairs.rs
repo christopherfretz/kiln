@@ -673,9 +673,10 @@ fn spelling_does_not_change_the_row() {
                 "struct D2 { int a, b; }; int f() { D2 d = {1, 2}; return d.a; }",
                 "struct D2 { int a, b; }; int f() { D2 d = {.a = 1, .b = 2}; return d.a; }",
             ),
+            // The list that a nested designator opens has a flag of its own.
             (
-                "struct D2 { int a, b; }; int f() { D2 d = {1}; return d.a; }",
-                "struct D2 { int a, b; }; int f() { D2 d = {.a = 1}; return d.a; }",
+                "struct D2 { int a, b; }; struct D3 { D2 d; }; int f() { D3 d = {1}; return d.d.a; }",
+                "struct D2 { int a, b; }; struct D3 { D2 d; }; int f() { D3 d = {.d.a = 1}; return d.d.a; }",
             ),
             ("int f(int *p) { return *p; }", "typedef int U; int f(U *p) { return *p; }"),
             (
