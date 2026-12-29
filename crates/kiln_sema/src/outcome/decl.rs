@@ -1,6 +1,6 @@
 //! Variable, member-initializer and declared rows.
 
-use kiln_ast::attr::AttrNode;
+use kiln_ast::attr::{AttrKind, AttrNode};
 use kiln_ast::decl::{
     DeclKind as K, FieldData, FunctionData, ParamData, PayloadClass, TemplLinkKind, VarData,
     VarPlaceholder, VarSpec, VarStorage,
@@ -8,7 +8,7 @@ use kiln_ast::decl::{
 use kiln_ast::expr::ExprNode;
 use kiln_ast::fp::FpOverride;
 use kiln_ast::types::{ExcSpec, NoexceptValue};
-use kiln_ast::{Ast, DeclId, ExprId, QualType};
+use kiln_ast::{Ast, AttrId, DeclId, ExprId, QualType};
 
 use super::rows::meaning;
 use super::stream::{Walker, Work, Written, fact, not_covered, tag};
@@ -100,6 +100,9 @@ impl Walker<'_, '_> {
             u8::from(ast.redecls_of(d).any(|r| ast.is_var_definition(r))),
             u8::from(outside),
         ]);
+        if code_model_follows_the_use(ast, &chain) {
+            return Err(fact("code model of a later declaration"));
+        }
         self.labels_and_attributes(&chain)
     }
 
@@ -365,4 +368,19 @@ impl Walker<'_, '_> {
 /// deduced from, nor a bit that silences a repeated warning.
 fn specifiers(spec: VarSpec) -> VarSpec {
     spec.with_inline_implied(false).with_placeholder(VarPlaceholder::None).with_init_noted(false)
+}
+
+/// Whether the declarations of a variable do not all have one code model. One
+/// has that of the last attribute up to it (`Cg::code_model_of`), and code
+/// generation asks the one that the first emitted use names.
+fn code_model_follows_the_use(ast: &Ast, chain: &[DeclId]) -> bool {
+    if !ast.attrs.has_kind(AttrKind::CODE_MODEL) {
+        return false;
+    }
+    let of = |d: DeclId| {
+        let own = ast.lists.iter::<AttrId>(ast.attrs.of_decl(d)).map(|a| *ast.attrs.get(a));
+        own.filter(|a| a.kind == AttrKind::CODE_MODEL).map(|a| a.a).next()
+    };
+    let first = chain.first().and_then(|&d| of(d));
+    chain.iter().any(|&d| of(d).is_some_and(|m| Some(m) != first))
 }

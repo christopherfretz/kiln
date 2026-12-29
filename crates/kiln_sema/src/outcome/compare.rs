@@ -2,6 +2,7 @@
 
 use kiln_ast::DeclId;
 
+use super::sequence::OrderReason;
 use super::{Digest, Order, Row, RowKind, RowState, UnitOutcome, UnknownReason};
 
 /// One of the two outcomes of a comparison: whose declarations a
@@ -75,7 +76,8 @@ pub enum RowVerdict {
     /// The core differs.
     Different,
     /// A side has no digest: which one, and why. Before the edit if both
-    /// have none. A declaration in the reason is one of that side.
+    /// have none. A declaration in the reason is one of that side. After the
+    /// edit, too, if it is their order alone that differs.
     Unknown(EditSide, UnknownReason),
     /// Only after the edit.
     Added,
@@ -144,18 +146,14 @@ pub fn compare(before: &UnitOutcome, after: &UnitOutcome) -> Comparison {
     Comparison { unit, rows, non_live_unequal, init_order }
 }
 
-/// Equal sequences say that nothing is emitted in another place, whatever
-/// the effects of the order are and whether or not they are known.
+/// Equal sequences say that nothing is emitted in another place. What other
+/// sequences change is not known: [`Order::effects`] is no part of this.
 fn order(before: Order, after: Order) -> RowVerdict {
     match states(before.sequence, after.sequence) {
-        RowVerdict::Equal => RowVerdict::Equal,
-        RowVerdict::EqualInCore(_)
-        | RowVerdict::Different
-        | RowVerdict::Added
-        | RowVerdict::Removed
-        | RowVerdict::Unknown(_, _)
-        | RowVerdict::LiveOnOneSide
-        | RowVerdict::NotCompared => states(before.effects, after.effects),
+        RowVerdict::Different | RowVerdict::EqualInCore(_) => {
+            RowVerdict::Unknown(EditSide::After, OrderReason::Changed.reason())
+        }
+        v => v, // outcome: open ok: a verdict, kept as it is
     }
 }
 

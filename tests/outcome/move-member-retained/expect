@@ -1,4 +1,6 @@
 move old -> app: C, f
 stay C
-unit equal
+# The declaration sequences differ.
+unit unknown
 equal old::f
+forward-only

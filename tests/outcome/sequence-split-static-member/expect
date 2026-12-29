@@ -1,4 +1,5 @@
-# A variable that is instantiated at a reference is handed over before the
-# block of the reference, which is its own on both sides.
+# The IR is the same: a variable that is instantiated at a reference is handed
+# over before the block of the reference. The sequence says before which
+# declarations, and the split changes that.
 identity
-unit equal
+unit unknown

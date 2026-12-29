@@ -1,4 +1,5 @@
 # The neighbour of `row-inline-by-class`: inline by the word on both sides.
 identity
-unit equal
+# The declaration sequences differ.
+unit unknown
 equal S::f

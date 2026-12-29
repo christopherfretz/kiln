@@ -1,0 +1,5 @@
+# The two functions `m` are started in the order in which the classes around
+# them were made, and a `static_assert` makes them.
+identity
+unit unknown
+init-order unknown NotCovered(constructor or destructor function not emitted at its definition)

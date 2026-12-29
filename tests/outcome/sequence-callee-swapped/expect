@@ -1,3 +1,4 @@
 # And here g is nounwind only after a.
+# The order of the declarations differs, so the unit is unknown.
 identity
-unit different
+unit unknown
