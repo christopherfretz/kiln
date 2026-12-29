@@ -378,10 +378,10 @@ fn code_generation(s: &mut Settings, o: &CodegenOptions) {
     read!(s: large_data_threshold, reflection_mangling, outline_expansions);
     read!(s: contract_default_handler, cxx_modules, hardening, sanitize, ignorelist);
     read!(s: coverage_lists, lto, lto_module_flags);
-    read_coverage(s, coverage);
+    coverage_instrumentation(s, coverage);
 }
 
-fn read_coverage(s: &mut Settings, o: &CoverageOptions) {
+fn coverage_instrumentation(s: &mut Settings, o: &CoverageOptions) {
     let CoverageOptions {
         gcov,
         instr,

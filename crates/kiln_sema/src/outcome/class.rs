@@ -220,19 +220,16 @@ impl Walker<'_, '_> {
             None => self.none(),
         }
         let ty = node.ty().ok_or(UnknownReason::ErrorNode)?;
-        match self.anonymous_class(ty) {
-            Some(inner) => {
-                let inner = ast.definition(inner).ok_or(UnknownReason::ErrorNode)?;
-                if parts.len() >= MAX_NESTING {
-                    return Err(fact("anonymous classes nested too deeply"));
-                }
-                parts.push(inner);
-                self.out.byte(tag::ANONYMOUS);
+        if let Some(inner) = self.anonymous_class(ty) {
+            let inner = ast.definition(inner).ok_or(UnknownReason::ErrorNode)?;
+            if parts.len() >= MAX_NESTING {
+                return Err(fact("anonymous classes nested too deeply"));
             }
-            None => {
-                self.name_type(ty)?;
-                self.reach_value(ty);
-            }
+            parts.push(inner);
+            self.out.byte(tag::ANONYMOUS);
+        } else {
+            self.name_type(ty)?;
+            self.reach_value(ty);
         }
         self.out.byte(node.misc().access() as u8);
         self.out.u32(flags);

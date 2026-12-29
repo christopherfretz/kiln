@@ -47,10 +47,7 @@ impl<'a> Places<'a> {
         Self { sm, files: FxHashMap::default() }
     }
 
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "position: a place is reported and never compared"
-    )]
+    #[expect(clippy::disallowed_methods, reason = "position: the caller's own reports")]
     pub(super) fn of(&mut self, loc: Loc) -> Option<Place> {
         let (file, offset) = self.sm.file_and_offset(self.sm.expansion_loc(loc))?;
         let sm = self.sm;
@@ -69,11 +66,12 @@ pub(super) fn entities(
     let mut places = Places::new(sm);
     let mut all = BTreeMap::new();
     for row in out.rows.values().chain(&out.unkeyed) {
-        let of_reason = row.state.unknown().and_then(UnknownReason::decl);
-        for d in std::iter::once(row.decl).chain(of_reason) {
+        let referent = row.state.unknown().and_then(UnknownReason::decl);
+        for d in std::iter::once(row.decl).chain(referent) {
             all.entry(d).or_insert_with(|| EntityInfo {
                 name: name(&names, d),
-                place: places.of(pattern(ast, d)),
+                // An instantiation has the location of its pattern's name.
+                place: places.of(ast.decls.get(d).loc()),
             });
         }
     }
@@ -89,9 +87,4 @@ fn name(names: &AstNames<'_>, d: DeclId) -> String {
         Some(t) if tag => names.type_key(t),
         Some(_) | None => names.decl_key(d),
     }
-}
-
-/// The location of the name of `d`, of its pattern for an instantiation.
-fn pattern(ast: &Ast, d: DeclId) -> Loc {
-    ast.decls.get(d).loc()
 }
