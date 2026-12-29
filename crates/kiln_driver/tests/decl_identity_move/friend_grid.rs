@@ -305,22 +305,22 @@ struct Counts {
     refusals: usize,
 }
 
+fn grid_owner(a: &kiln_ast::Ast) -> DeclId {
+    a.decls
+        .ids()
+        .find(|&d| {
+            a.decls.get(d).name().as_ident() == a.symbols().get("A")
+                && matches!(a.decls.get(d).kind(), DeclKind::ClassTemplate | DeclKind::CXXRecord)
+        })
+        .unwrap()
+}
+
 fn check(path: &Path, c: Case<'_>, counts: &mut Counts) {
     let before = c.program([false; 3]);
     let (out, original, refusals) = parse(path, &before, 22, |fe| {
         let a = fe.ast;
         let ns = lookup(a, a.tu, "legacy");
-        let owner = a
-            .decls
-            .ids()
-            .find(|&d| {
-                a.decls.get(d).name().as_ident() == a.symbols().get("A")
-                    && matches!(
-                        a.decls.get(d).kind(),
-                        DeclKind::ClassTemplate | DeclKind::CXXRecord
-                    )
-            })
-            .unwrap();
+        let owner = grid_owner(a);
         let fs = friends(fe, c.form);
         assert!(!fs.is_empty(), "{before}");
         let mut out = Vec::new();

@@ -49,6 +49,8 @@
 //! the map. For stays with template arguments, an unnamed namespace in
 //! the source or a removed row, the member list need not describe the
 //! inverse. Compare those projected outcomes in both orders instead.
+//! An explicit `forward-only` line asks for the same check when the
+//! reverse move needs a rule this comparison lacks.
 //!
 //! Of a pair whose unit is equal the LLVM IR is compared too, item by item
 //! at `-O0`. In the names of the first side the map is applied to full
@@ -159,6 +161,7 @@ struct Expect {
     after_args: Vec<String>,
     unit: String,
     ir_differs: bool,
+    forward_only: bool,
     init_order: String,
     non_live_unequal: usize,
     lines: Vec<Line>,
@@ -252,6 +255,7 @@ fn parse_expect(text: &str, table: bool) -> Expect {
         after_args: Vec::new(),
         unit: String::new(),
         ir_differs: false,
+        forward_only: false,
         init_order: "equal".to_owned(),
         non_live_unequal: 0,
         lines: Vec::new(),
@@ -278,6 +282,10 @@ fn parse_expect(text: &str, table: bool) -> Expect {
                 e.map = Map::Move { from, to, names: list, stay: Vec::new(), there: Vec::new() };
             }
             "stay" => staying.extend(names(rest)),
+            "forward-only" => {
+                assert!(rest.is_empty() && !e.forward_only);
+                e.forward_only = true;
+            }
             "args" => e.args.extend(rest.split_whitespace().map(str::to_owned)),
             "after-args" => e.after_args.extend(rest.split_whitespace().map(str::to_owned)),
             "unit" => rest.clone_into(&mut e.unit),
@@ -897,7 +905,9 @@ fn pair(dir: &Path, e: &Expect) -> Result<String, Lacks> {
         before.outcome.live_unknown(),
         after.outcome.live_unknown()
     );
-    let (first, second) = if let Some(inverse) = e.map.inverse(&before, &forward) {
+    let (first, second) = if !e.forward_only
+        && let Some(inverse) = e.map.inverse(&before, &forward)
+    {
         (side(&q, &inverse)?, side(&p, &Map::Identity)?)
     } else {
         (after, before)

@@ -8,3 +8,5 @@ unknown RefersToUnkeyable(UndecidedQualifier) g
 unknown Unkeyable(UndecidedQualifier) legacy::f<int>
 added acme::f<int>
 equal h
+# The reverse needs the qualifier rule of the identity-move unit.
+forward-only
