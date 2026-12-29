@@ -1,0 +1,4 @@
+# The place where an instantiated member is emitted is not known.
+identity
+args -fvisibility-inlines-hidden
+unit unknown

@@ -325,9 +325,18 @@ mod tests {
             .map(|e| e.unwrap().file_name().into_string().unwrap())
             .collect();
         // What walks nothing: the entry, the comparison, the byte form, what
-        // the rows recorded, the places, this file and the trace of a stream.
-        let others =
-            ["bytes.rs", "compare.rs", "cover.rs", "mod.rs", "place.rs", "tables.rs", "trace.rs"];
+        // the rows recorded, the places, the queries, this file and the trace
+        // of a stream.
+        let others = [
+            "bytes.rs",
+            "compare.rs",
+            "cover.rs",
+            "mod.rs",
+            "place.rs",
+            "queries.rs",
+            "tables.rs",
+            "trace.rs",
+        ];
         let ours = SOURCES.iter().map(|&(f, _)| f).chain(others).map(str::to_owned).collect();
         assert_eq!(files, ours);
     }

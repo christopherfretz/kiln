@@ -1,0 +1,5 @@
+# The same visibilities in the same order; the definition is another one.
+identity
+unit different
+ir differs
+different N::f()

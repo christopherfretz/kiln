@@ -21,6 +21,7 @@
 //!                              inside it, and a specialization whose
 //!                              template moves, such as `Box<int>`
 //! args -std=c++23              more command line
+//! after-args -O1               more command line of the second side only
 //! unit unknown                 the unit verdict: equal, equal-in-core,
 //!                              unknown, different
 //! unit refused StayInUnnamedNamespace   a rejected move instead of a verdict
@@ -34,6 +35,8 @@
 //! not-live app::Box<int>       live on neither side
 //! non-live-unequal 1           how many such pairs are known not to be
 //!                              equal, without the line none
+//! ir differs                   the LLVM IR at `-O0` is not the same, so an
+//!                              equal unit would be wrong
 //! init-order different         the order the unit starts its variables in,
 //!                              without the line equal
 //! ```
@@ -81,13 +84,13 @@ use kiln_diag::{Level, MacroChain, Physical, SharedBuffer};
 use kiln_driver::front_end::{FrontEnd, FrontEndOptions, run_front_end};
 use kiln_driver::outcome::{
     Comparison, Components, EditSide, OutcomeMap, RowKind, RowState, RowVerdict, UnitOutcome,
-    UnitVerdict, UnknownReason, compare, unit_outcome,
+    UnitVerdict, UnknownReason, compare, unit_outcome, walker_config_of,
 };
 use kiln_driver::templ_opts::stack_size_of;
 use kiln_driver::{
     DeclIdentityMove, DeclIdentityMoveError, Io, NamespaceRename, SharedWriter, run_as,
 };
-use kiln_sema::outcome::{OutcomeConfig, RowReferences, row_references};
+use kiln_sema::outcome::{RowReferences, row_references};
 use kiln_sema::target::target_of;
 
 /// The name map of an `expect` file.
@@ -145,7 +148,10 @@ struct Line {
 struct Expect {
     map: Map,
     args: Vec<String>,
+    /// More command line of the second side.
+    after_args: Vec<String>,
     unit: String,
+    ir_differs: bool,
     init_order: String,
     non_live_unequal: usize,
     lines: Vec<Line>,
@@ -236,7 +242,9 @@ fn parse_expect(text: &str, table: bool) -> Expect {
     let mut e = Expect {
         map: Map::Identity,
         args: Vec::new(),
+        after_args: Vec::new(),
         unit: String::new(),
+        ir_differs: false,
         init_order: "equal".to_owned(),
         non_live_unequal: 0,
         lines: Vec::new(),
@@ -264,7 +272,12 @@ fn parse_expect(text: &str, table: bool) -> Expect {
             }
             "stay" => staying.extend(names(rest)),
             "args" => e.args.extend(rest.split_whitespace().map(str::to_owned)),
+            "after-args" => e.after_args.extend(rest.split_whitespace().map(str::to_owned)),
             "unit" => rest.clone_into(&mut e.unit),
+            "ir" => {
+                assert_eq!(rest, "differs");
+                e.ir_differs = true;
+            }
             "init-order" => rest.clone_into(&mut e.init_order),
             "non-live-unequal" => e.non_live_unequal = rest.parse().expect("a number"),
             _ => e.lines.push(row_line(word, rest)),
@@ -543,9 +556,9 @@ fn inputs(dir: &Path, e: &Expect) -> (Input, Input) {
         (Some(_), None) => vec!["-std=c++23".to_owned()],
         (None, _) => vec!["-std=c++20".to_owned()],
     };
-    let input = |name: &str| {
+    let input = |name: &str, more: &[String]| {
         let mut line = vec!["-fsyntax-only".to_owned()];
-        line.extend(args.iter().chain(&e.args).cloned());
+        line.extend(args.iter().chain(&e.args).chain(more).cloned());
         let directory = main.is_some().then(|| dir.join(name));
         line.push(match &main {
             Some(main) => main.trim().to_owned(),
@@ -553,7 +566,7 @@ fn inputs(dir: &Path, e: &Expect) -> (Input, Input) {
         });
         Input { line, directory }
     };
-    (input("before"), input("after"))
+    (input("before", &[]), input("after", &e.after_args))
 }
 
 fn expect_of(dir: &Path) -> Expect {
@@ -872,8 +885,15 @@ fn ir_of(input: &Input) -> Result<String, Lacks> {
 
 /// The unit of a pair that is equal has equal LLVM IR under the map. One
 /// that is equal in core has a position or a spelling in its IR that
-/// changed: it is not compared.
+/// changed: it is not compared. A pair with the line `ir differs` has IR that
+/// is not equal.
 fn ir_agrees(dir: &Path, e: &Expect) -> Result<String, Lacks> {
+    if e.ir_differs {
+        assert_ne!(e.unit, "equal");
+        let (p, q) = inputs(dir, e);
+        let found = ir_difference(&ir_of(&p)?, &ir_of(&q)?, &e.map);
+        return Ok(if found.is_empty() { "the IR is the same".to_owned() } else { String::new() });
+    }
     if e.unit != "equal" {
         if e.unit == "equal-in-core" {
             let _ = writeln!(
@@ -3803,7 +3823,7 @@ fn references(text: &str) -> Vec<(String, Vec<String>)> {
     let report = run_front_end("kiln++", &input.line, FrontEndOptions::default(), |fe| {
         let names = AstNames::for_keys(fe.ast, fe.sm);
         let name = |d: DeclId| name_of(&names, fe.ast, d);
-        let all = row_references(fe.ast, fe.sm, &OutcomeConfig::default(), OutcomeMap::Identity);
+        let all = row_references(fe.ast, fe.sm, &walker_config_of(fe), OutcomeMap::Identity);
         let entry = |RowReferences { decl, references }: &RowReferences| {
             (name(*decl), references.iter().map(|&d| name(d)).collect())
         };

@@ -1,0 +1,5 @@
+# The attribute is of types only: the function is the same.
+identity
+unit different
+ir differs
+different N::f()

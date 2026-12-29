@@ -1,0 +1,6 @@
+identity
+unit different
+ir differs
+# Its explicit visibility is asked only in a unit with an attribute.
+different operator delete
+different N::S

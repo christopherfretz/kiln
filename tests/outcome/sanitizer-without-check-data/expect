@@ -1,0 +1,4 @@
+identity
+args -fsanitize=address
+unit equal
+equal f(int)

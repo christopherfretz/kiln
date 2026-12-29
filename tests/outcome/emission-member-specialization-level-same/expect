@@ -1,0 +1,4 @@
+# Not instantiated from level 20 on.
+identity
+args -fclang-compat=22
+unit equal

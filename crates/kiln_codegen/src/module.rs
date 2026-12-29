@@ -3,7 +3,7 @@
 //! string literals and the module trailer.
 
 use kiln_abi::call::{ArgKind, CallInfo, classify_call};
-use kiln_abi::emission::{EmissionOpts, Emit, anonymous_class, early_local_class};
+use kiln_abi::emission::{Emit, anonymous_class, early_local_class};
 use kiln_abi::irtype::{IrType, IrTypes, record_kind_prefix};
 use kiln_abi::mangle;
 use kiln_abi::{Arch, Target};
@@ -1966,14 +1966,7 @@ impl<'a> Cg<'a> {
     /// The emission rules (spec/abi.md "Emission query") this unit's
     /// linkage decisions are matches over, with its language options.
     pub(crate) fn em(&self) -> Emit<'a> {
-        Emit::new(
-            self.ast,
-            EmissionOpts {
-                c: self.opts.c.is_some(),
-                gnu89_inline: self.opts.gnu89_inline,
-                clang_compat: self.opts.clang_compat,
-            },
-        )
+        Emit::new(self.ast, crate::visibility::emission_opts(self.opts))
     }
 
     /// [`Emit::is_templated`] (spec/abi.md "Emission query").

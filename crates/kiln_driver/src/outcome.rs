@@ -122,7 +122,18 @@ fn walker_config(fe: &FrontEnd<'_, '_>, options: &CodegenOptions) -> OutcomeConf
             || fe.args.codegen.mason_meta.is_some(),
         // Of the whole unit: the entry refuses a precompiled header.
         ordered_pragmas: fe.parse_options.decl_extents,
+        visibility: kiln_codegen::visibility_options(options),
+        emission: kiln_codegen::emission_opts(options),
+        static_destructors: options.static_destructors,
     }
+}
+
+/// What [`unit_outcome`] gives the walker for `fe`, for a test that calls
+/// the walker itself.
+#[doc(hidden)]
+#[must_use]
+pub fn walker_config_of(fe: &FrontEnd<'_, '_>) -> OutcomeConfig {
+    walker_config(fe, &codegen_options(fe))
 }
 
 /// The options that the compiler driver gives code generation for the
@@ -172,9 +183,16 @@ macro_rules! read {
 fn config(fe: &FrontEnd<'_, '_>, options: &CodegenOptions) -> u128 {
     let mut s = Settings::default();
     s.add("build", &crate::version::build_id());
-    // With `node_places` the unit has no rows.
-    let OutcomeConfig { literal_table, node_places: _, ordered_pragmas } =
-        walker_config(fe, options);
+    let OutcomeConfig {
+        literal_table,
+        // With it the unit has no rows.
+        node_places: _,
+        ordered_pragmas,
+        // From `options`, which `code_generation` reads.
+        visibility: _,
+        emission: _,
+        static_destructors: _,
+    } = walker_config(fe, options);
     s.add("ordered pragmas recorded", &ordered_pragmas);
     s.add("literal table", &literal_table);
     command_line(&mut s, fe.args);

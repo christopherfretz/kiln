@@ -1,0 +1,19 @@
+# One entity of each kind of row.
+identity
+args -fvisibility=hidden
+unit different
+ir differs
+different N::D
+different N::D::D()
+different N::D::key()
+different N::E
+different N::S
+different N::S::~S()
+different N::al()
+different N::declared()
+different N::f()
+different N::fi()
+different N::i()
+different N::undefined
+different N::v
+different N::va

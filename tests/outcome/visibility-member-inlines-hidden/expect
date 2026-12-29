@@ -1,0 +1,5 @@
+identity
+args -fvisibility-inlines-hidden
+unit different
+ir differs
+different S::f()

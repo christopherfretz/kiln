@@ -41,9 +41,8 @@ pub(super) enum Place {
 }
 
 impl Place {
-    pub(super) fn of(ast: &Ast, first: DeclId, rules: &[Emit<'_>; 2]) -> Self {
-        let [a, b] = [&rules[0], &rules[1]].map(|r| Self::from(ast, first, r.function(first)));
-        if a == b { a } else { Self::Unsure }
+    pub(super) fn of(emit: Emit<'_>, first: DeclId) -> Self {
+        Self::from(emit.ast(), first, emit.function(first))
     }
 
     fn from(ast: &Ast, first: DeclId, emission: Emission) -> Self {
@@ -98,7 +97,12 @@ impl Place {
 
 /// Writes the order of the functions whose code can depend on it. Nothing
 /// is written for functions that have no such relation.
-pub(super) fn order(ast: &Ast, all: &[Emitted], out: &mut Stream) -> Result<(), UnknownReason> {
+pub(super) fn order(
+    emit: Emit<'_>,
+    all: &[Emitted],
+    out: &mut Stream,
+) -> Result<(), UnknownReason> {
+    let ast = emit.ast();
     let unsure = || Err(fact("place where a function is emitted"));
     // Instantiations made at the end of the unit follow everything else.
     let late: FxHashMap<DeclId, usize> = ast
@@ -180,7 +184,7 @@ pub(super) fn order(ast: &Ast, all: &[Emitted], out: &mut Stream) -> Result<(), 
     }
 
     let listed = |i: usize, kind| {
-        has_attr(ast, all[i].first, kind) || ast.inherited_attr(all[i].def, kind).is_some()
+        has_attr(emit, all[i].first, kind) || ast.inherited_attr(all[i].def, kind).is_some()
     };
     let list: Vec<usize> = (0..all.len())
         .filter(|&i| listed(i, AttrKind::USED) || listed(i, AttrKind::RETAIN))

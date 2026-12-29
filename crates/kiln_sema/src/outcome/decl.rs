@@ -1,6 +1,5 @@
 //! Variable, member-initializer and declared rows.
 
-use kiln_abi::emission::{EmissionOpts, EmissionQuery, Emit};
 use kiln_ast::attr::AttrNode;
 use kiln_ast::decl::{
     DeclKind as K, FieldData, FunctionData, ParamData, TemplLinkKind, VarData, VarPlaceholder,
@@ -9,7 +8,6 @@ use kiln_ast::decl::{
 use kiln_ast::expr::ExprNode;
 use kiln_ast::fp::FpOverride;
 use kiln_ast::types::{ExcSpec, NoexceptValue};
-use kiln_ast::visibility::VisibilityQuery;
 use kiln_ast::{Ast, DeclId, ExprId, QualType};
 
 use super::rows::meaning;
@@ -27,9 +25,9 @@ fn initialized(ast: &Ast, d: DeclId) -> DeclId {
 
 impl Walker<'_, '_> {
     /// The row of the variable whose first declaration is `d`.
-    pub(super) fn variable_row(&mut self, d: DeclId, visibility: &VisibilityQuery<'_>) -> Written {
+    pub(super) fn variable_row(&mut self, d: DeclId) -> Written {
         let ast = self.ast;
-        self.variable_facts(d, visibility)?;
+        self.variable_facts(d)?;
         if ast.decls.decomp_bindings(d).is_some() {
             return Err(fact("structured binding outside a function"));
         }
@@ -48,16 +46,18 @@ impl Walker<'_, '_> {
 
     /// What the declarations of a variable say: how it is linked, stored
     /// and emitted, not what it holds.
-    fn variable_facts(&mut self, d: DeclId, visibility: &VisibilityQuery<'_>) -> Written {
+    fn variable_facts(&mut self, d: DeclId) -> Written {
         let ast = self.ast;
-        let emit = Emit::new(ast, EmissionOpts::default());
+        let queries = self.queries;
+        let emit = queries.emit;
         let holder = initialized(ast, d);
         self.out.bytes(&[tag::VARIABLE_ROW, ast.decls.get(d).kind() as u8]);
         self.opt_ty(ast.decls.get(holder).ty())?;
-        self.out.byte(visibility.visibility(holder) as u8);
+        let chain = self.declarations(d);
+        queries.value_visibility(&chain, &mut self.out);
+        queries.definition_visibility(holder, &mut self.out);
         let mut first = 0;
         let mut bits = 0;
-        let chain = self.declarations(d);
         for (i, &r) in chain.iter().enumerate() {
             let v = ast.decls.var(r).ok_or(UnknownReason::ErrorNode)?;
             let spec = specifiers(v.spec).bits();
@@ -76,6 +76,9 @@ impl Walker<'_, '_> {
         self.out.u32(bits);
         let kind = emit.var_instantiation_linkage(ast.first(d));
         let elsewhere = emit.elsewhere_reason(ast.first(d));
+        if elsewhere.is_some() || !ast.is_var_definition(holder) {
+            queries.undefined_visibility(&chain)?;
+        }
         let phase = emit.start_phase(holder);
         self.out.text(format!("{kind:?} {elsewhere:?} {phase:?}").as_bytes());
         self.out.bytes(&[
@@ -132,7 +135,7 @@ impl Walker<'_, '_> {
     /// The row of an entity that a live row names and that has no
     /// definition here: what a user of it reads of its declarations, as it
     /// is stored.
-    pub(super) fn declared_row(&mut self, d: DeclId, visibility: &VisibilityQuery<'_>) -> Written {
+    pub(super) fn declared_row(&mut self, d: DeclId) -> Written {
         let ast = self.ast;
         let kind = ast.decls.get(d).kind();
         self.out.byte(tag::DECLARED);
@@ -141,16 +144,16 @@ impl Walker<'_, '_> {
             | K::CXXMethod
             | K::CXXConstructor
             | K::CXXDestructor
-            | K::CXXConversion => self.declared_function(d, visibility),
-            K::Var | K::VarTemplateSpecialization => self.variable_facts(d, visibility),
+            | K::CXXConversion => self.declared_function(d),
+            K::Var | K::VarTemplateSpecialization => self.variable_facts(d),
             K::CXXRecord | K::ClassTemplateSpecialization => {
-                let vis = visibility.class_lv(d).vis;
-                self.out.bytes(&[kind as u8, vis as u8]);
+                self.out.byte(kind as u8);
                 let chain = self.declarations(d);
+                self.queries.type_visibility(&chain, &mut self.out);
                 self.attrs_of(&chain, AttrNode::INHERITED)?;
                 self.run()
             }
-            K::Enum => self.enumeration_facts(d, visibility),
+            K::Enum => self.enumeration_facts(d),
             K::TranslationUnit
             | K::Namespace
             | K::NamespaceAlias
@@ -201,24 +204,26 @@ impl Walker<'_, '_> {
         }
     }
 
-    fn declared_function(&mut self, d: DeclId, visibility: &VisibilityQuery<'_>) -> Written {
+    fn declared_function(&mut self, d: DeclId) -> Written {
         let ast = self.ast;
         let latest = ast.latest(d);
         let data = ast.decls.function(latest).ok_or(UnknownReason::ErrorNode)?;
         // Identity: the links. There is no body.
         let FunctionData { redecl: _, params, body: _, spec, templ: _ } = *data;
         let node = ast.decls.get(latest);
-        self.out.bytes(&[node.kind() as u8, visibility.visibility(latest) as u8]);
+        let queries = self.queries;
+        self.out.byte(node.kind() as u8);
+        let chain = self.declarations(d);
+        queries.value_visibility(&chain, &mut self.out);
+        queries.undefined_visibility(&chain)?;
         self.signature(node.ty())?;
         self.stored_exception(node.ty())?;
         self.out.u32(meaning(spec).bits());
         if ast.decls.cold.contracts.get(ast.contract_first(d)).is_some() || spec.has_contracts() {
             return Err(fact("function contracts"));
         }
-        let emission = ast.fn_emission(d, EmissionOpts::default());
-        self.out.text(format!("{emission:?}").as_bytes());
+        self.out.text(format!("{:?}", queries.emit.function(d)).as_bytes());
         self.specialization(d);
-        let chain = self.declarations(d);
         // A call can name an earlier declaration. Keep its parameter
         // attributes even when a later declaration has none.
         self.count(chain.len());

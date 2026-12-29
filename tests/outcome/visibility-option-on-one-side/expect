@@ -1,0 +1,6 @@
+# The options are in the configuration, so nothing is compared.
+identity
+after-args -fvisibility-inlines-hidden
+unit unknown
+init-order not-compared
+ir differs
