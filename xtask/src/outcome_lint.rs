@@ -24,8 +24,12 @@
 //! 2. `xtask/outcome-derived-choices.txt` pins the places of code generation
 //!    and of the evaluator that look a name up or read a declaration's name:
 //!    what they choose by it is on no node, so the walker cannot see it.
+//!
+//! Rules 3 and 4, on options and visibility, are in [`options`].
 
 #![cfg(test)]
+
+mod options;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
