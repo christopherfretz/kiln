@@ -16957,7 +16957,7 @@ The live rows of an outcome are meant to hold every entity that code
 generation declares, defines or lays out. A live set that lacks one can
 call two units equal whose code differs. `outcome::check_touched` measures
 it on one parse, with no edit: given the entities that code generation
-touched (spec/landed/codegen/WP-6909.md), each is
+touched (spec/codegen.md §11), each is
 
 1. a live row's own entity; or
 2. written inside an entity with a live row, which only a local entity, a

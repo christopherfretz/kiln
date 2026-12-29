@@ -1,4 +1,4 @@
-//! `CodegenOptions::record_touched` (spec/landed/codegen/WP-6909.md):
+//! `CodegenOptions::record_touched` (spec/codegen.md §11):
 //! what a recording holds, and that it changes nothing that is emitted.
 
 use std::path::{Path, PathBuf};

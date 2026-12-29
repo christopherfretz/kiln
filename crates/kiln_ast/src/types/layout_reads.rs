@@ -73,7 +73,9 @@ impl LayoutReads {
     /// Notes a read of each of `classes` (first declarations) in the
     /// recording of this thread, if one runs.
     pub fn note(classes: &[DeclId]) {
-        classes.iter().for_each(|&c| note(c));
+        for &c in classes {
+            note(c);
+        }
     }
 
     /// Ends the recording: the classes read, by first declaration and in

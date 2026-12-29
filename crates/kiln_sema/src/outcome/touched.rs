@@ -164,7 +164,7 @@ pub fn check_touched(
         rows.filter(|r| r.live).map(|r| (r.decl, r.state)).collect();
     let users: BTreeMap<DeclId, DeclId> =
         touched.iter().filter_map(|t| Some((ast.first(t.decl), t.reader?))).collect();
-    report.unknown_rows = live.values().filter(|s| matches!(s, RowState::Unknown(_))).count();
+    report.unknown_rows = live.values().filter(|s| s.unknown().is_some()).count();
     let target = target_of(ast);
     let mut names = Names::new(ast, &target, OutcomeMap::Identity, Sites::new(ast, sm, *cfg));
     let printed = AstNames::for_keys(ast, sm);

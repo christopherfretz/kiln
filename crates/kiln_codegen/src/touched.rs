@@ -1,7 +1,7 @@
 //! What code generation declared, defined and laid out for the entities of
-//! a unit (`CodegenOptions::record_touched`,
-//! spec/landed/codegen/WP-6909.md): the differential of the outcome digest holds it against the
-//! digest's live rows (docs/VALIDATION.md "Outcome differential").
+//! a unit (`CodegenOptions::record_touched`, spec/codegen.md §11): the
+//! differential of the outcome digest holds it against the digest's live
+//! rows (docs/VALIDATION.md "Outcome differential").
 //!
 //! Every function, variable and alias of the module is created by one of
 //! the methods here, which take what it is created for; a test of this

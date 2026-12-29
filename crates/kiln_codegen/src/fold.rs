@@ -133,7 +133,9 @@ impl Folds {
     pub fn note_decided(&self, emitted: impl Fn(DeclId) -> bool) {
         let Some(reads) = &self.reads else { return };
         for (_, classes) in reads.decided.borrow().iter().filter(|(d, _)| emitted(**d)) {
-            classes.iter().for_each(|&c| LayoutReads::note(&[c]));
+            for &c in classes {
+                LayoutReads::note(&[c]);
+            }
         }
     }
 

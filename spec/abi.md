@@ -104,7 +104,7 @@ pub fn vtable_blocks(&str) -> BTreeSet<String>;          // a set, `Original map
   `with_cache` does not note the classes of its cache. A client that keeps
   a layout longer than its session notes the later uses itself
   (`LayoutReads::note`). `LayoutReads::take` gives what was noted since the
-  last call and goes on without it. Used by spec/landed/codegen/WP-6909.md.
+  last call and goes on without it. Used by spec/codegen.md §11.
 - **Complete classes only.** `ensure_layout` returns `None` for a class
   that is incomplete ([basic.types.general]/5): it has no definition, or
   its definition has not reached `}` (`DefinitionBits::COMPLETE` is

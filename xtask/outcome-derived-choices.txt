@@ -14,7 +14,7 @@ crates/kiln_codegen/src/builtins.rs returns_twice decl_name # choice, the table 
 crates/kiln_codegen/src/class.rs special_of decl_name # choice, the name is in the identity key (`operator=`)
 crates/kiln_codegen/src/class.rs special_of decl_name "operator=" # choice, the name is in the identity key (`operator=`)
 crates/kiln_codegen/src/expr.rs record_init_fields decl_name # whether a bit-field has a name: in the class row
-crates/kiln_codegen/src/func.rs gen_code_or_thunk decl_name "main" # choice, the name is in the identity key (`main`)
+crates/kiln_codegen/src/func.rs gen_body decl_name "main" # choice, the name is in the identity key (`main`)
 crates/kiln_codegen/src/mason_ctype.rs is_va_list_record as_ident # choice, the target's own record: implicit, no map moves it
 crates/kiln_codegen/src/module.rs no_builtin_here as_ident # choice, a name in the `no_builtin` attribute of the caller: the attribute is in its row
 crates/kiln_codegen/src/module.rs qualified_name decl_name # the text of a type's name

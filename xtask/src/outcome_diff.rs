@@ -465,7 +465,8 @@ fn judge(
     let mut ran: BTreeSet<(&str, &str)> = BTreeSet::new();
     for (file, generator, f) in results {
         let t = totals.entry(generator).or_default();
-        let key = |row: &str| ((*file).to_owned(), (*generator).to_owned(), row.to_owned());
+        let place = (*file, *generator);
+        let key = |row: &str| key_of(place, row);
         t.files += 1;
         if let Some(why) = &f.no_pairs {
             *t.no_pairs.entry(why.clone()).or_default() += 1;
@@ -484,16 +485,7 @@ fn judge(
                 notes.push(format!("pair {file} {generator} {}: {}{ir}", p.edit, p.verdict));
             }
         }
-        for (edit, verdict, names) in &f.attributes {
-            *t.attributes.entry(verdict.clone()).or_default() += 1;
-            for n in names {
-                *t.attribute_names.entry((verdict.clone(), n.clone())).or_default() += 1;
-            }
-            if verbose {
-                let names = names.join(" ");
-                notes.push(format!("attributes {file} {generator} {edit}: {verdict}: {names}"));
-            }
-        }
+        count_attributes(place, f, t, verbose.then_some(&mut notes));
         for v in &f.violations {
             let Violation { assertion, row, edit, detail } = v;
             let listed = known.get(&key(row));
@@ -518,25 +510,8 @@ fn judge(
         for (what, n) in &f.counts {
             *t.counts.entry(what.clone()).or_default() += n;
         }
-        let deferred = f.deferred.iter().map(|function| Fault {
-            entity: format!("exception specification of {function}"),
-            gap: DEFERRED.to_owned(),
-            reader: String::new(),
-        });
-        t.deferred += f.deferred.len();
-        for Fault { entity, gap, reader } in f.faults.iter().cloned().chain(deferred) {
-            // Two entities of a file can have one name.
-            if !unreached.insert(key(&entity)) {
-                continue;
-            }
-            *t.faults.entry(gap.clone()).or_default() += 1;
-            if let Some(cause) = touched.get(&key(&entity)) {
-                t.known_faults += 1;
-                notes.push(format!("known {file} {generator} {entity} # {cause}"));
-                continue;
-            }
-            let reader = if reader.is_empty() { reader } else { format!(", for {reader}") };
-            bad.push(format!("touched: {file} {generator} {entity} # {gap}{reader}"));
+        for entity in judge_touched(place, f, touched, t, &mut bad, &mut notes) {
+            unreached.insert(key(&entity));
         }
         if let Some(why) = &f.ended {
             t.ended += 1;
@@ -578,6 +553,64 @@ fn judge(
     let verdict = if bad.is_empty() { "ok" } else { "FAILED" };
     let _ = writeln!(text, "outcome-diff: {verdict}, {} problems", bad.len());
     Report { text, failed: !bad.is_empty() }
+}
+
+fn key_of((file, generator): (&str, &str), row: &str) -> Key {
+    (file.to_owned(), generator.to_owned(), row.to_owned())
+}
+
+/// Counts the pairs of a file whose function attributes alone differ.
+fn count_attributes(
+    (file, generator): (&str, &str),
+    f: &Findings,
+    t: &mut Totals,
+    mut notes: Option<&mut Vec<String>>,
+) {
+    for (edit, verdict, names) in &f.attributes {
+        *t.attributes.entry(verdict.clone()).or_default() += 1;
+        for n in names {
+            *t.attribute_names.entry((verdict.clone(), n.clone())).or_default() += 1;
+        }
+        if let Some(notes) = &mut notes {
+            let names = names.join(" ");
+            notes.push(format!("attributes {file} {generator} {edit}: {verdict}: {names}"));
+        }
+    }
+}
+
+/// Judges the touched entities of a file and its deferred exception
+/// specifications. Returns the names of all at fault.
+fn judge_touched(
+    place: (&str, &str),
+    f: &Findings,
+    touched: &BTreeMap<Key, String>,
+    t: &mut Totals,
+    bad: &mut Vec<String>,
+    notes: &mut Vec<String>,
+) -> BTreeSet<String> {
+    let (file, generator) = place;
+    let mut names = BTreeSet::new();
+    let deferred = f.deferred.iter().map(|function| Fault {
+        entity: format!("exception specification of {function}"),
+        gap: DEFERRED.to_owned(),
+        reader: String::new(),
+    });
+    t.deferred += f.deferred.len();
+    for Fault { entity, gap, reader } in f.faults.iter().cloned().chain(deferred) {
+        // Two entities of a file can have one name.
+        if !names.insert(entity.clone()) {
+            continue;
+        }
+        *t.faults.entry(gap.clone()).or_default() += 1;
+        if let Some(cause) = touched.get(&key_of(place, &entity)) {
+            t.known_faults += 1;
+            notes.push(format!("known {file} {generator} {entity} # {cause}"));
+            continue;
+        }
+        let reader = if reader.is_empty() { reader } else { format!(", for {reader}") };
+        bad.push(format!("touched: {file} {generator} {entity} # {gap}{reader}"));
+    }
+    names
 }
 
 fn write_totals(text: &mut String, generator: &str, t: &Totals) {

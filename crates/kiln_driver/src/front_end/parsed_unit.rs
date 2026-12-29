@@ -341,7 +341,7 @@ mod tests {
             let fe = u.front_end();
             let ast = &u.tu.ast;
             let names = AstNames::for_keys(ast, u.sm);
-            let named = |n: &str| {
+            let find = |n: &str| {
                 let kinds = [DeclKind::Function, DeclKind::CXXRecord];
                 let is = |d: &DeclId| {
                     kinds.contains(&ast.decls.get(*d).kind()) && names.decl_key(*d).starts_with(n)
@@ -350,12 +350,12 @@ mod tests {
             };
             let cfg = outcome::walker_config(&fe, &outcome::codegen_options(&fe));
             let out = outcome::unit_outcome(&fe, OutcomeMap::Identity);
-            let reader = Some(named("reader"));
-            let touch = |what, n: &str, reader| Touch { what, decl: named(n), reader };
+            let reader = Some(find("reader"));
+            let touch = |what, n: &str, reader| Touch { what, decl: find(n), reader };
             let touches = [
                 touch(Use::Function, "reader", None),
                 touch(Use::Function, "unused", reader),
-                touch(Use::Layout, "Idle", Some(named("unused"))),
+                touch(Use::Layout, "Idle", Some(find("unused"))),
                 touch(Use::Function, "declared", None),
                 touch(Use::Layout, "P", None),
             ];
