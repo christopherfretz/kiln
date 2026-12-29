@@ -12,12 +12,15 @@ use kiln_driver::front_end::FrontEnd;
 use kiln_driver::{UnkeyableReason, decl_identity_key_or_reason};
 
 use super::qualified::{BACK, Key, LEVELS, facing, subject};
+use super::qualifier_rows::an_empty_plan_is_no_map;
 use super::{
     DeclIdentityMove, DeclIdentityMoveError, NamespaceRename, RENAME, lookup, parse, plain, scratch,
 };
 
 /// Ends the lines whose declarations the plan selects.
 const MOVES: &str = "// moves";
+/// Ends the lines whose declarations stay in a namespace that moves.
+const STAYS: &str = "// stays";
 
 /// `ns` and every declaration in it, but for the using-directives.
 fn all_of(ast: &Ast, ns: DeclId, out: &mut Vec<DeclId>) {
@@ -31,21 +34,21 @@ fn all_of(ast: &Ast, ns: DeclId, out: &mut Vec<DeclId>) {
     }
 }
 
-/// The declarations of `ns` whose name is on a line ending in [`MOVES`].
-fn marked(fe: &FrontEnd<'_, '_>, text: &str, ns: DeclId) -> Vec<DeclId> {
+/// The declarations of `ns` whose name is on a line ending in `mark`.
+fn marked(fe: &FrontEnd<'_, '_>, text: &str, ns: DeclId, mark: &str) -> Vec<DeclId> {
     let mut all = Vec::new();
     all_of(fe.ast, ns, &mut all);
     all.retain(|&d| {
-        let at = fe.ast.decl_extents.get(d).map_or(fe.ast.decls.get(d).loc(), |e| e.name.lo);
-        let (_, at) = fe.sm.offset_of(at).unwrap();
-        text[at as usize..].lines().next().unwrap().ends_with(MOVES)
+        let name = fe.ast.decl_extents.get(d).and_then(|e| fe.sm.offset_of(e.name.lo));
+        let (_, at) = name.or_else(|| fe.sm.offset_of(fe.ast.decls.get(d).loc())).unwrap();
+        text[at as usize..].lines().next().unwrap().ends_with(mark)
     });
-    assert!(!all.is_empty());
+    assert_eq!(all.is_empty(), !text.contains(mark));
     all
 }
 
 /// The key of `what` in `text` under the plan its marks give.
-fn planned<T: Send>(
+pub(super) fn planned<T: Send>(
     path: &Path,
     text: &str,
     compat: u8,
@@ -55,15 +58,17 @@ fn planned<T: Send>(
 ) -> T {
     parse(path, text, compat, |fe| {
         let ns = lookup(fe.ast, fe.ast.tu, rename.from[0]);
+        an_empty_plan_is_no_map(fe, rename);
+        let (moves, stays) = (marked(fe, text, ns, MOVES), marked(fe, text, ns, STAYS));
         let plan =
-            DeclIdentityMove::new(fe.ast, fe.sm, rename, &marked(fe, text, ns), &[]).unwrap();
+            DeclIdentityMove::with_stays(fe.ast, fe.sm, rename, &moves, &stays, &[]).unwrap();
         then(fe, plan.declaration_key(what(fe.ast, ns)))
     })
 }
 
 /// `before` under its plan has the keys of `after`, and the other way
 /// round where `after` has marks too.
-fn equal(path: &Path, before: &str, after: &str) {
+pub(super) fn equal(path: &Path, before: &str, after: &str) {
     for compat in LEVELS {
         for (one, other, rename) in [(before, after, RENAME), (after, before, BACK)] {
             if !one.contains(MOVES) {
@@ -80,7 +85,7 @@ fn equal(path: &Path, before: &str, after: &str) {
 
 /// The plan `text` marks refuses the key of `f`, for the lookup of `name` in
 /// `ns` ("" is the global namespace); the same with the two names swapped.
-fn undecided(path: &Path, text: &str, ns: &str, name: &str) {
+pub(super) fn undecided(path: &Path, text: &str, ns: &str, name: &str) {
     for (from, rename) in [("legacy", RENAME), ("acme", BACK)] {
         let text = facing(text, from);
         for compat in LEVELS {
@@ -156,6 +161,10 @@ namespace u { using namespace in; }
 template <class T> auto f(T *t) -> decltype(u::k(t));
 namespace u { using namespace late; }",
 ];
+
+pub(super) fn programs() -> Vec<String> {
+    WHOLE.iter().map(|body| whole(body)).collect()
+}
 
 #[test]
 fn a_whole_move_takes_every_route_along() {
@@ -269,8 +278,6 @@ fn a_route_with_a_part_that_stays_refuses_the_key() {
     for body in [
         // One declaration of the reached namespace stays.
         format!("namespace in {{\n{k}{stays}}}\n{u}{f}"),
-        // All of it stays.
-        format!("namespace in {{\n{stays}}}\n{u}{f}"),
         // `u` and `in::k` move, `in` does not.
         format!("namespace in {{\n{k}}}\n{u}{f}"),
         // The same with a namespace in the middle that holds no `k`.
@@ -280,39 +287,157 @@ fn a_route_with_a_part_that_stays_refuses_the_key() {
         ),
         // `k` moves, the namespace with the using-directive does not.
         format!("namespace in {{\n{k}}}\nnamespace u {{ using namespace in; }}\n{f}"),
-        // A using-directive added after `f`.
-        format!(
-            "namespace in {{ // moves\n{stays}}}\nnamespace late {{\n{stays}}}\n{u}{f}\
-             namespace u {{ using namespace late; }}\n"
-        ),
-        // The using-declaration moves, what it names does not; and reversed.
-        format!("namespace in {{\n{stays}}}\nnamespace u {{ // moves\nusing in::k;\n}}\n{f}"),
-        format!("namespace in {{\n{k}}}\nnamespace u {{ using in::k; }}\n{f}"),
-        // A using-declaration names one that stays.
-        format!(
-            "namespace in {{ // moves\n{stays}}}\nnamespace mid {{ using in::k; }}\n\
-             namespace u {{ // moves\nusing mid::k;\n}}\n{f}"
-        ),
+        // The set that a using-declaration names is split, whether the
+        // using-declaration moves with its namespace, stays, or is listed.
+        format!("namespace in {{\n{k}{stays}}}\nnamespace u {{ // moves\nusing in::k;\n}}\n{f}"),
+        format!("namespace in {{\n{k}{stays}}}\nnamespace u {{ using in::k; }}\n{f}"),
+        format!("namespace in {{\n{k}{stays}}}\nnamespace u {{\nusing in::k; // moves\n}}\n{f}"),
     ] {
         undecided(&path, &format!("namespace legacy {{\n{body}}}\n"), "u", "k");
     }
 }
 
-/// `lib` is outside the source path: alone it leaves a moving `u` with a
-/// staying `k`, beside `in` it splits the set.
+/// A using-directive goes along with the namespace that holds it and keeps
+/// naming one that stays, below the source path or outside of it, also when
+/// it comes after `f`.
 #[test]
-fn a_using_directive_out_of_the_source_path_refuses_the_key() {
+fn a_using_directive_that_moves_keeps_naming_what_stays() {
     let dir = scratch("wp6908-outside");
     let path = dir.join("unit.cpp");
-    for directives in ["using namespace lib;", "using namespace in; using namespace lib;"] {
-        let body = format!(
-            "namespace in {{ template <class T> int k(T *); }}
-namespace u {{ {directives} }}
-template <class T> auto f(T t) -> decltype(u::k(t));"
-        );
-        let text = format!("namespace lib {{ template <class T> int k(T); }}\n{}", whole(&body));
-        undecided(&path, &text, "u", "k");
+    let lib = "namespace lib { template <class T> int k(T); }\n";
+    let inner = "namespace in { template <class T> int k(T *); }\n";
+    let f = "template <class T> auto f(T t) -> decltype(u::k(t));";
+    for (before, after) in [
+        (
+            format!("{lib}{}", whole(&format!("namespace u {{ using namespace lib; }}\n{f}"))),
+            format!("{lib}namespace acme {{ namespace u {{ using namespace lib; }}\n{f} }}\n"),
+        ),
+        (
+            format!(
+                "{lib}{}",
+                whole(&format!(
+                    "{inner}namespace u {{ using namespace in; using namespace lib; }}\n{f}"
+                ))
+            ),
+            format!(
+                "{lib}namespace acme {{ {inner}
+namespace u {{ using namespace in; using namespace lib; }}\n{f} }}\n"
+            ),
+        ),
+        (
+            format!(
+                "namespace legacy {{ {inner}namespace u {{ // moves\nusing namespace in; }}
+{f} // moves\n}}\n"
+            ),
+            format!(
+                "namespace legacy {{ {inner} }}
+namespace acme {{ namespace u {{ using namespace legacy::in; }}\n{f} }}\n"
+            ),
+        ),
+        (
+            format!(
+                "namespace legacy {{ namespace in {{ // moves\ntemplate <class T> int k(T *); }}
+{lib}namespace u {{ // moves\nusing namespace in; }}\n{f} // moves
+namespace u {{ using namespace lib; }} }}\n"
+            ),
+            format!(
+                "namespace acme {{ {inner} }}\nnamespace legacy {{ {lib} }}
+namespace acme {{ namespace u {{ using namespace in; }}\n{f}
+namespace u {{ using namespace legacy::lib; }} }}\n"
+            ),
+        ),
+    ] {
+        equal(&path, &before, &after);
     }
+}
+
+/// A using-declaration is found as itself, wherever what it names goes: it
+/// keeps its place or moves, and the edited one names the same declaration.
+#[test]
+fn a_using_declaration_is_placed_apart_from_what_it_names() {
+    let dir = scratch("wp6908-shadow");
+    let path = dir.join("unit.cpp");
+    let k = "template <class T> int k(T);";
+    let f = |q: &str| format!("template <class T> auto f(T t) -> decltype({q}::k(t));");
+    let (fu, old, new) = (f("u"), f("legacy::u"), f("acme::u"));
+    for (before, after) in [
+        // Listed, with what it names; its namespace is not selected.
+        (
+            format!(
+                "namespace legacy {{ namespace in {{\n{k} // moves\n}}
+namespace u {{\nusing in::k; // moves\n}}\n{fu} // moves\n}}\n"
+            ),
+            format!(
+                "namespace acme {{ namespace in {{ {k} }}
+namespace u {{ using in::k; }}\n{new} }}\n"
+            ),
+        ),
+        // It stays, and what it names is listed.
+        (
+            format!(
+                "namespace legacy {{ namespace in {{\n{k} // moves\n}}
+namespace u {{ using in::k; }}\n{fu} // moves\n}}\n"
+            ),
+            format!(
+                "namespace acme {{ namespace in {{ {k} }} }}
+namespace legacy {{ namespace u {{ using acme::in::k; }} }}\nnamespace acme {{ {old} }}\n"
+            ),
+        ),
+        // It moves with `u`, and what it names stays.
+        (
+            format!(
+                "namespace legacy {{ namespace in {{ {k} }}
+namespace u {{ // moves\nusing in::k;\n}}\n{fu} // moves\n}}\n"
+            ),
+            format!(
+                "namespace legacy {{ namespace in {{ {k} }} }}
+namespace acme {{ namespace u {{ using legacy::in::k; }}\n{new} }}\n"
+            ),
+        ),
+        // It names one that stays, which names a declaration that moves.
+        (
+            format!(
+                "namespace legacy {{ namespace in {{ // moves\n{k} }}
+namespace mid {{ using in::k; }}
+namespace u {{ // moves\nusing mid::k;\n}}\n{fu} // moves\n}}\n"
+            ),
+            format!(
+                "namespace acme {{ namespace in {{ {k} }} }}
+namespace legacy {{ namespace mid {{ using acme::in::k; }} }}
+namespace acme {{ namespace u {{ using legacy::mid::k; }}\n{new} }}\n"
+            ),
+        ),
+        // It stays outside the source, which moves whole.
+        (
+            format!(
+                "namespace legacy {{ // moves\nnamespace in {{ {k} }} }}
+namespace u {{ using legacy::in::k; }}\nnamespace legacy {{ {fu} }}\n"
+            ),
+            format!(
+                "namespace acme {{ namespace in {{ {k} }} }}
+namespace u {{ using acme::in::k; }}\nnamespace acme {{ {fu} }}\n"
+            ),
+        ),
+    ] {
+        equal(&path, &before, &after);
+        for compat in LEVELS.into_iter().filter(|_| before.starts_with("namespace legacy { //")) {
+            let there = parse(&path, &before, compat, |fe| {
+                let f = subject(fe.ast, lookup(fe.ast, fe.ast.tu, "legacy"));
+                decl_identity_key_or_reason(fe.ast, fe.sm, f, Some(RENAME))
+            });
+            let new = parse(&path, &after, compat, |fe| {
+                plain(fe, subject(fe.ast, lookup(fe.ast, fe.ast.tu, "acme")))
+            });
+            assert_eq!(there, Ok(new), "{compat}");
+        }
+    }
+    // The listed one arrives beside another `k`.
+    let beside = format!(
+        "namespace acme {{ namespace u {{ template <class T> int k(T *); }} }}
+namespace legacy {{ namespace in {{\n{k} // moves\n}}
+namespace u {{\nusing in::k; // moves\n}}\n{fu} // moves\n}}\n"
+    );
+    undecided(&path, &beside, "u", "k");
 }
 
 /// A namespace that stays reaches a moving `k`: the edited name can find a
@@ -326,7 +451,6 @@ namespace in { template <class T> int k(T) { return 7; } } }\n";
     for (directive, q, ns) in [
         ("namespace u { using namespace legacy::in; }", "u::", "u"),
         ("using namespace legacy::in;", "::", ""),
-        ("namespace u { using legacy::in::k; }", "u::", "u"),
     ] {
         let f = format!(
             "namespace legacy {{ template <class T> auto f(T t) -> decltype({q}k(t)); }}\n"
@@ -372,7 +496,7 @@ template <class T> auto f(T t) -> decltype({q}k(t)); // moves\n}}\n"
 }
 
 /// The using-declaration or, as `shadow`, what it introduces.
-fn using(shadow: bool) -> impl FnOnce(&Ast, DeclId) -> DeclId + Send {
+pub(super) fn using(shadow: bool) -> impl FnOnce(&Ast, DeclId) -> DeclId + Send {
     move |ast, _| {
         let using = ast.decls.ids().find(|&d| ast.decls.get(d).kind() == DeclKind::Using).unwrap();
         if shadow { ast.using_shadows(using).next().unwrap() } else { using }
@@ -381,7 +505,7 @@ fn using(shadow: bool) -> impl FnOnce(&Ast, DeclId) -> DeclId + Send {
 
 /// `before` under its plan has the keys of `after` for the using-declaration
 /// and for its shadow.
-fn using_equal(before: &str, after: &str, rename: NamespaceRename<'_>, name: &str) {
+pub(super) fn using_equal(before: &str, after: &str, rename: NamespaceRename<'_>, name: &str) {
     let dir = scratch(name);
     let path = dir.join("unit.cpp");
     for (compat, shadow) in LEVELS.iter().flat_map(|&c| [(c, false), (c, true)]) {

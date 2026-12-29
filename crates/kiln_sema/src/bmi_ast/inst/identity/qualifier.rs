@@ -4,15 +4,19 @@ use kiln_ast::decl::DeclKind;
 use kiln_ast::expr::ExprKind;
 use kiln_ast::ids::NnsId;
 use kiln_ast::names::DeclName;
-use kiln_ast::ns_lookup::{ClosureOrder, walk_closure};
 use kiln_ast::types::{Nns, TemplateName, TypeView};
 use kiln_ast::{Ast, DeclId, ExprId, QualType};
-use kiln_source::fx::{FxHashMap, FxHashSet};
+use kiln_source::fx::FxHashSet;
 
 use super::super::MAX_DEPTH;
+use super::movement::is_moved_in;
 use super::{
-    IdentityCx, NNS_ALIAS, NNS_NAMESPACE, UnkeyableReason, Work, identity_parent, namespace_path,
+    IdentityCx, NNS_ALIAS, NNS_NAMESPACE, NamespaceRename, UnkeyableReason, Work, identity_parent,
+    namespace_path,
 };
+
+#[cfg(test)]
+mod decide_tests;
 
 /// How a component of a qualifier is written.
 #[derive(Clone, Copy)]
@@ -23,18 +27,94 @@ pub(super) enum Part {
     At(bool),
 }
 
+/// How a name reaches a declaration ([namespace.qual]): as a member of the
+/// namespace or of its inline namespaces, or through a using-directive, that
+/// of an unnamed namespace included.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+enum Kind {
+    Member,
+    Via,
+}
+
+/// What a qualified name reaches at the end of a unit.
+#[derive(Debug, PartialEq, Eq)]
+enum Reached {
+    /// Each declaration once, sorted. One that is a member counts as such.
+    Set(Vec<(DeclId, Kind)>),
+    /// The map does not say: there is no such path, or a using-directive that
+    /// stays nominates a namespace that moves, and the name is behind it.
+    Unsure,
+}
+
+/// Where a qualifier is written.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Answer {
+    Own,
+    Mapped,
+    /// From neither path the name reaches what it did.
+    Undecided,
+}
+
+/// One namespace of the unit with the map applied: the members of `stay` that
+/// do not move and those of `arrive` that do.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct Side {
+    stay: Option<DeclId>,
+    arrive: Option<DeclId>,
+}
+
+/// The namespaces a map goes from and to, where the unit has them.
+#[derive(Clone, Copy)]
+struct Ends {
+    from: Option<DeclId>,
+    to: Option<DeclId>,
+    /// The namespace directly above the destination.
+    above_to: Option<DeclId>,
+}
+
+/// The namespace asked and the name looked up in it.
+pub(super) type PlacedKey = (DeclId, DeclName);
+
+/// The answer for one [`PlacedKey`], without its using-declarations.
+#[derive(Clone)]
+pub(super) struct Placed {
+    answer: Answer,
+    /// The namespaces in which the using-declarations found look the name up.
+    used: Vec<DeclId>,
+}
+
+/// The path from which the name reaches what it reached `before`. A tie keeps
+/// the namespace's own path. `mapped` is walked when it is needed, and `None`
+/// is a walk that reached no decision.
+fn decide(
+    before: &[(DeclId, Kind)],
+    own: &Reached,
+    mapped: impl FnOnce() -> Option<Reached>,
+    selected: bool,
+) -> Option<Answer> {
+    let same = |r: &Reached| matches!(r, Reached::Set(set) if set == before);
+    // Nothing says where a namespace that moves takes a name it lacks.
+    if before.is_empty() && selected {
+        return Some(Answer::Undecided);
+    }
+    if same(own) {
+        return Some(Answer::Own);
+    }
+    Some(if same(&mapped()?) { Answer::Mapped } else { Answer::Undecided })
+}
+
 impl IdentityCx<'_> {
     /// Encode the canonical qualifier `nns` of lookup `expr`, with the bytes
-    /// of `step_nns`. The key holds no candidate, so a namespace the map does
-    /// not place with what the name can find would name another entity. The
-    /// candidates of `expr` do not say that: a canonical type keeps the
-    /// expression of its first equivalent use ([temp.over.link]), and
-    /// another declaration may have written it.
+    /// of `step_nns`. The key holds no candidate, so under a map the
+    /// qualifier must say what the name finds. The candidates of `expr` do
+    /// not tell: a canonical type keeps the expression of its first
+    /// equivalent use ([temp.over.link]), and another declaration may have
+    /// written it. A canonical qualifier names no alias.
     pub(super) fn push_lookup_qualifier(&mut self, expr: ExprId, nns: NnsId) -> Option<()> {
         let ast = self.ast;
         let ns = match ast.types.nns_view(nns) {
-            Nns::Namespace { ns, .. } if self.map_source().is_some() => ns,
-            Nns::Global if self.map_source().is_some() => ast.tu,
+            Nns::Namespace { ns, .. } if self.map().is_some() => ns,
+            Nns::Global if self.map().is_some() => ast.tu,
             _ => {
                 self.work.push(Work::Nns(nns));
                 return Some(());
@@ -45,42 +125,162 @@ impl IdentityCx<'_> {
         } else {
             ast.dependent_member_name(expr)
         };
-        let moved = self.closure_moves(ns, name)?;
+        let moved = self.place(ns, name)?;
         self.push_qualifier_part(nns, Part::At(moved));
         Some(())
     }
 
-    /// Whether the map moves the qualifier `ns` of an unresolved `name`, by
-    /// the [`Closure`] of the two. When every declaration of it moves, `ns` is
-    /// mapped if the map moves `ns` itself and each namespace on a route,
-    /// or if there is no route: only direct members, which land at the
-    /// mapped path of `ns`. When none moves, a staying `ns` keeps its spelling.
-    /// Anything else refuses the key, also where the name's own lookup found
-    /// only a part of the closure.
-    fn closure_moves(&mut self, ns: DeclId, name: DeclName) -> Option<bool> {
+    /// Whether the qualifier `ns` of an unresolved `name` is written at its
+    /// mapped path. Refuses the key when from neither path the name reaches
+    /// what it reaches in the parse, or when a using-declaration it finds, or
+    /// one that names, would name another set.
+    fn place(&mut self, ns: DeclId, name: DeclName) -> Option<bool> {
         let ast = self.ast;
         // An unnamed namespace has no path and refuses the key by itself.
         if namespace_path(ast, ns).is_none() {
             return Some(false);
         }
-        let closure = Closure::new(ast, ns, name)?;
-        let (mut any_moves, mut any_stays) = (false, false);
-        for &d in &closure.decls {
-            let moves = self.map_moves(d)?;
-            any_moves |= moves;
-            any_stays |= !moves;
+        let mut answer = None;
+        let mut seen = FxHashSet::default();
+        let mut work = vec![primary(ast, ns)];
+        while let Some(n) = work.pop() {
+            if !seen.insert(n) {
+                continue;
+            }
+            let placed = self.placed((n, name))?;
+            let moves = match placed.answer {
+                Answer::Own => false,
+                Answer::Mapped => true,
+                Answer::Undecided => {
+                    return self.fail(UnkeyableReason::UndecidedQualifier { ns, name });
+                }
+            };
+            answer.get_or_insert(moves);
+            work.extend(placed.used);
         }
-        let itself = self.map_moves(ns)?;
-        let mut routes_move = true;
-        for &n in &closure.routes {
-            routes_move &= self.map_moves(n)?;
+        answer
+    }
+
+    fn placed(&mut self, key: PlacedKey) -> Option<Placed> {
+        let ast = self.ast;
+        let known = match self.movement {
+            Some(m) => m.placed.lock().ok()?.get(&key).cloned(),
+            None => self.placed.get(&key).cloned(),
+        };
+        if known.is_some() {
+            return known;
         }
-        match (any_moves, any_stays) {
-            (true, false) if itself && routes_move => Some(true),
-            (true, false) if closure.direct => Some(true),
-            (false, true) if !itself => Some(false),
-            _ => self.fail(UnkeyableReason::UndecidedQualifier { ns, name }),
+        let (ns, name) = key;
+        let map = self.map()?;
+        let ends = Ends {
+            from: namespace_at(ast, map.from),
+            to: namespace_at(ast, map.to),
+            above_to: map.to.split_last().and_then(|(_, above)| namespace_at(ast, above)),
+        };
+        let before = reach_as_parsed(ast, ns, name);
+        let own = self.reach(&ends, at_own(ast, &ends, ns), name)?;
+        let selected = self.moves(ns)?;
+        let mapped = || match at_mapped(ast, &ends, ns) {
+            Some(side) => self.reach(&ends, side, name),
+            None => Some(Reached::Unsure),
+        };
+        let answer = decide(&before, &own, mapped, selected)?;
+        let mut used = Vec::new();
+        for &(d, _) in &before {
+            let Some(nns) = ast.shadow_using(d).and_then(|u| ast.using_qualifier(u)) else {
+                continue;
+            };
+            used.extend(match ast.types.nns_view(nns) {
+                Nns::Namespace { ns, .. } | Nns::NamespaceAlias { ns, .. } => {
+                    Some(primary(ast, ns))
+                }
+                Nns::Global => Some(ast.tu),
+                _ => None,
+            });
         }
+        let placed = Placed { answer, used };
+        match self.movement {
+            Some(m) => m.placed.lock().ok()?.insert(key, placed.clone()),
+            None => self.placed.insert(key, placed.clone()),
+        };
+        Some(placed)
+    }
+
+    /// What `name` reaches from `start` in the unit with the map applied.
+    /// `None` when a placement walk reaches no decision.
+    fn reach(&mut self, ends: &Ends, start: Side, name: DeclName) -> Option<Reached> {
+        let ast = self.ast;
+        let mut found = Vec::new();
+        let mut seen = FxHashSet::default();
+        // The last flag: the map leaves open whether the name gets there.
+        let mut work = vec![(start, Kind::Member, false)];
+        while let Some(at) = work.pop() {
+            if !seen.insert(at) {
+                continue;
+            }
+            let (side, kind, unsure) = at;
+            for (ns, arriving) in [(side.stay, false), (side.arrive, true)] {
+                for d in ns.into_iter().flat_map(|n| members_named(ast, n, name)) {
+                    if self.moves(d)? == arriving {
+                        if unsure {
+                            return Some(Reached::Unsure);
+                        }
+                        found.push((d, kind));
+                    }
+                }
+            }
+            for (child, below, open) in self.children(ends, side)? {
+                work.push((child, kind.max(below), unsure || open));
+            }
+            // A using-directive goes with the namespace that holds it.
+            if let Some(s) = side.stay
+                && !self.moves(s)?
+            {
+                for x in own_directives(ast, s) {
+                    let open = self.moves(x)?;
+                    work.push((at_own(ast, ends, x), Kind::Via, unsure || open));
+                    if open && let Some(side) = at_mapped(ast, ends, x) {
+                        work.push((side, Kind::Via, true));
+                    }
+                }
+            }
+            if let Some(a) = side.arrive
+                && self.moves(a)?
+            {
+                for x in own_directives(ast, a) {
+                    let to = if self.moves(x)? { at_mapped(ast, ends, x) } else { None };
+                    let to = to.unwrap_or_else(|| at_own(ast, ends, x));
+                    work.push((to, Kind::Via, unsure));
+                }
+            }
+        }
+        Some(Reached::Set(sorted(found)))
+    }
+
+    /// The inline namespaces and the unnamed namespace of `side`, found by
+    /// path: what lands in a child of the staying part need not come from a
+    /// namespace that moves, nor from a child of the arriving part. The
+    /// namespace that exists at a path says whether it is inline. Without
+    /// one, a selected namespace brings its `inline` along; if only members
+    /// of it move, the edit chooses (the flag).
+    fn children(&mut self, ends: &Ends, side: Side) -> Option<Vec<(Side, Kind, bool)>> {
+        let ast = self.ast;
+        let mut out = Vec::new();
+        for (c, kind) in side.stay.into_iter().flat_map(|s| transparent_children(ast, s)) {
+            out.push((at_own(ast, ends, c), kind, false));
+        }
+        let mut landing: Vec<_> =
+            side.arrive.into_iter().flat_map(|a| transparent_children(ast, a)).collect();
+        if side.stay.is_some() && side.stay == ends.above_to {
+            let from = ends.from.filter(|&f| ast.is_inline_namespace(f));
+            landing.extend(from.map(|f| (f, Kind::Member)));
+        }
+        for (c, kind) in landing {
+            if let Some(child @ Side { stay: None, .. }) = at_mapped(ast, ends, c) {
+                out.push((child, kind, !self.moves(c)?));
+            }
+        }
+        Some(out)
     }
 
     /// Encode one component of a qualifier with the bytes of `step_nns`, the
@@ -107,12 +307,12 @@ impl IdentityCx<'_> {
         let named = |s: DeclId| ast.shadow_named(s).unwrap_or_else(|| ast.strip_shadow(s));
         if ast.shadow_using(of).is_some() {
             let found = named(of);
-            let moves = self.map_moves(found)?;
+            let moves = self.moves(found)?;
             return self.placed_qualifier(ns, name, std::iter::once((found, moves))).map(Part::At);
         }
         let mut found = Vec::new();
         for d in ast.using_shadows(of).map(named) {
-            found.push((d, self.map_moves(d)?));
+            found.push((d, self.moves(d)?));
         }
         // Unlike a shadow's key, this one does not name what was found.
         if found.iter().any(|&(_, moves)| moves) && !self.has_destination(ns) {
@@ -146,7 +346,7 @@ impl IdentityCx<'_> {
         };
         let moves = match placed {
             Part::At(moves) => moves,
-            Part::Own => self.map_moves(found)?,
+            Part::Own => self.moves(found)?,
         };
         if !written {
             return Some(Part::At(moves && self.has_destination(ns)));
@@ -157,7 +357,7 @@ impl IdentityCx<'_> {
 
     /// The namespace `nns` names, when a map can place it.
     fn mapped_namespace(&self, nns: NnsId) -> Option<DeclId> {
-        self.map_source()?;
+        self.map()?;
         match self.ast.types.nns_view(nns) {
             Nns::Namespace { ns, .. } | Nns::NamespaceAlias { ns, .. } => Some(ns),
             _ => None,
@@ -203,7 +403,7 @@ impl IdentityCx<'_> {
             Some(moves) => Some(moves),
             None if !has_destination => Some(false),
             None => {
-                let moves = self.map_moves(ns)?;
+                let moves = self.moves(ns)?;
                 if moves || others_stay == Some(true) { Some(moves) } else { self.fail(undecided) }
             }
         }
@@ -211,26 +411,157 @@ impl IdentityCx<'_> {
 
     /// Only a namespace under the source path has a destination.
     fn has_destination(&self, ns: DeclId) -> bool {
-        self.map_source()
-            .is_some_and(|from| namespace_path(self.ast, ns).is_some_and(|p| p.starts_with(from)))
+        self.map()
+            .is_some_and(|m| namespace_path(self.ast, ns).is_some_and(|p| p.starts_with(m.from)))
     }
 
-    fn map_source(&self) -> Option<&[&str]> {
-        self.movement.map(|m| m.rename.from).or(self.rename.map(|r| r.from))
+    fn map(&self) -> Option<NamespaceRename<'_>> {
+        self.movement.map(|m| m.rename).or(self.rename)
     }
 
-    /// Whether the map moves `d`: a plan by its selection, a rename by the
-    /// path of the enclosing namespace. `None` when the placement walk
-    /// reaches no decision.
-    fn map_moves(&mut self, d: DeclId) -> Option<bool> {
-        let ast = self.ast;
+    /// Whether the map moves `d`: a plan by its selection, a rename as the
+    /// plan that selects the namespace at its source path. `None` when the
+    /// placement walk reaches no decision.
+    fn moves(&mut self, d: DeclId) -> Option<bool> {
         if self.movement.is_some() {
             return self.identity_placement(d, None)?;
         }
-        let ns = ast.enclosing_namespace_by_ctx(d);
-        let from = self.map_source()?;
-        Some(namespace_path(ast, ns).is_some_and(|p| p.starts_with(from)))
+        let (ast, rename) = (self.ast, self.rename?);
+        let renamed = self
+            .renamed
+            .get_or_insert_with(|| namespace_at(ast, rename.from).into_iter().collect());
+        is_moved_in(ast, renamed, &FxHashSet::default(), None, d)
     }
+}
+
+fn primary(ast: &Ast, ns: DeclId) -> DeclId {
+    ast.primary_context(ast.redecl_context(ns))
+}
+
+/// The member namespace `name` of `parent`.
+fn child_named(ast: &Ast, parent: DeclId, name: DeclName) -> Option<DeclId> {
+    ast.lookup_local(parent, name)
+        .iter_with_inline()
+        .find(|&(d, inline)| !inline && ast.decls.get(d).kind() == DeclKind::Namespace)
+        .map(|(d, _)| ast.first(d))
+}
+
+/// The namespace at `path`, by membership alone.
+fn namespace_at(ast: &Ast, path: &[&str]) -> Option<DeclId> {
+    path.iter().try_fold(ast.tu, |ns, part| {
+        child_named(ast, ns, DeclName::ident(ast.symbols().get(part)?))
+    })
+}
+
+/// The unnamed namespace of `ns`. Its implicit using-directive nominates it,
+/// and is recorded in the namespaces of which `ns` is an inline member too.
+fn unnamed_child(ast: &Ast, ns: DeclId) -> Option<DeclId> {
+    ast.lookup.using_directives(ns).iter().copied().find(|&x| {
+        ast.is_anonymous_namespace(x) && ast.semantic_parent(x).map(|p| primary(ast, p)) == Some(ns)
+    })
+}
+
+/// The namespaces of `ns` whose members its lookup finds without a written
+/// using-directive.
+fn transparent_children(ast: &Ast, ns: DeclId) -> Vec<(DeclId, Kind)> {
+    let inline = ast.lookup.inline_children(ns);
+    let unnamed = unnamed_child(ast, ns).filter(|u| !inline.contains(u));
+    inline.iter().map(|&c| (c, Kind::Member)).chain(unnamed.map(|u| (u, Kind::Via))).collect()
+}
+
+/// The namespaces that the using-directives written in `ns` nominate. The
+/// table of `ns` has those of its inline namespaces too, which go where these
+/// go.
+fn own_directives(ast: &Ast, ns: DeclId) -> Vec<DeclId> {
+    let inherited = |x: &DeclId| {
+        ast.lookup.inline_children(ns).iter().any(|&c| ast.lookup.using_directives(c).contains(x))
+    };
+    let written_here = |x: DeclId| {
+        let mut work: Vec<DeclId> = ast.redecls_of(ns).collect();
+        while let Some(scope) = work.pop() {
+            for d in ast.members(scope) {
+                match ast.decls.get(d).kind() {
+                    DeclKind::UsingDirective
+                        if ast.using_target(d).is_some_and(|t| primary(ast, t) == x) =>
+                    {
+                        return true;
+                    }
+                    DeclKind::LinkageSpec | DeclKind::Export => work.push(d),
+                    _ => {}
+                }
+            }
+        }
+        false
+    };
+    let all = ast.lookup.using_directives(ns).iter().copied();
+    all.filter(|&x| !ast.is_anonymous_namespace(x) && (!inherited(&x) || written_here(x))).collect()
+}
+
+/// The declarations of `name` that inhabit `ns`, hidden friends included, but
+/// not those of its inline namespaces. A using-shadow stands for itself.
+fn members_named(ast: &Ast, ns: DeclId, name: DeclName) -> impl Iterator<Item = DeclId> + '_ {
+    let found = ast.lookup_local(ns, name);
+    let all = (0..found.len()).filter_map(move |i| found.get(i));
+    all.filter(|&(_, inline)| !inline)
+        .map(|(d, _)| if ast.shadow_using(d).is_some() { d } else { ast.entity_key(d) })
+}
+
+/// Each declaration once, by its strongest kind.
+fn sorted(mut found: Vec<(DeclId, Kind)>) -> Vec<(DeclId, Kind)> {
+    found.sort_unstable();
+    found.dedup_by_key(|&mut (d, _)| d);
+    found
+}
+
+/// What `name` reaches from `ns` in the unit as parsed.
+fn reach_as_parsed(ast: &Ast, ns: DeclId, name: DeclName) -> Vec<(DeclId, Kind)> {
+    let (mut found, mut seen) = (Vec::new(), FxHashSet::default());
+    let mut work = vec![(ns, Kind::Member)];
+    while let Some((n, kind)) = work.pop() {
+        if !seen.insert((n, kind)) {
+            continue;
+        }
+        found.extend(members_named(ast, n, name).map(|d| (d, kind)));
+        work.extend(transparent_children(ast, n).into_iter().map(|(c, k)| (c, kind.max(k))));
+        work.extend(own_directives(ast, n).into_iter().map(|x| (x, Kind::Via)));
+    }
+    sorted(found)
+}
+
+/// The namespaces from `root`, not included, down to `ns`; `None` when `ns` is
+/// not `root` or below it.
+fn below(ast: &Ast, ns: DeclId, root: Option<DeclId>) -> Option<Vec<DeclId>> {
+    let root = root?;
+    let (mut at, mut path) = (ns, Vec::new());
+    while at != root {
+        path.push(at);
+        at = primary(ast, ast.semantic_parent(at)?);
+    }
+    path.reverse();
+    Some(path)
+}
+
+/// The namespace at the same `path` below `root`, where the unit has one.
+fn follow(ast: &Ast, root: Option<DeclId>, path: &[DeclId]) -> Option<DeclId> {
+    path.iter().try_fold(root?, |parent, &c| {
+        if ast.is_anonymous_namespace(c) {
+            unnamed_child(ast, parent)
+        } else {
+            child_named(ast, parent, ast.decls.get(c).name())
+        }
+    })
+}
+
+/// The namespace at the path `ns` has in the parse, with what lands there.
+fn at_own(ast: &Ast, ends: &Ends, ns: DeclId) -> Side {
+    let arrive = below(ast, ns, ends.to).and_then(|path| follow(ast, ends.from, &path));
+    Side { stay: Some(ns), arrive }
+}
+
+/// The namespace at the mapped path of `ns`, which must lie below the source.
+fn at_mapped(ast: &Ast, ends: &Ends, ns: DeclId) -> Option<Side> {
+    let path = below(ast, ns, ends.from)?;
+    Some(Side { stay: follow(ast, ends.to, &path), arrive: Some(ns) })
 }
 
 /// The declaration whose name `ty` was written with in a qualifier.
@@ -259,87 +590,6 @@ fn type_name(ast: &Ast, mut ty: QualType) -> Option<DeclId> {
             return None;
         }
         ty = next;
-    }
-    None
-}
-
-/// What a lookup of a name qualified by a namespace can find at some point of
-/// the unit ([namespace.qual]), as of the end of the unit.
-struct Closure {
-    /// The members of the namespace and of each one its using-directives
-    /// reach, transitively and without hiding. A using-declaration stands for
-    /// itself and for what it names.
-    decls: Vec<DeclId>,
-    /// The other namespaces on the ways to `decls`: nominated by a
-    /// using-directive, or inline and entered from the enclosing one.
-    routes: Vec<DeclId>,
-    /// Whether `decls` are direct members of the namespace, none introduced
-    /// by a using-declaration.
-    direct: bool,
-}
-
-impl Closure {
-    /// `None` when a chain of using-declarations exceeds the depth limit.
-    fn new(ast: &Ast, ns: DeclId, name: DeclName) -> Option<Self> {
-        let start = ast.primary_context(ast.redecl_context(ns));
-        let next = |n: DeclId, out: &mut Vec<DeclId>| {
-            let nominated = ast.lookup.using_directives(n).iter();
-            out.extend(nominated.map(|&m| ast.primary_context(ast.redecl_context(m))));
-            out.extend(ast.lookup.inline_children(n));
-        };
-        let mut reached = vec![start];
-        walk_closure(start, ClosureOrder::BreadthFirst, next, |n, _| {
-            reached.push(n);
-            false
-        });
-        let mut into: FxHashMap<DeclId, Vec<DeclId>> = FxHashMap::default();
-        let (mut decls, mut on_way, mut work) = (Vec::new(), FxHashSet::default(), Vec::new());
-        let mut direct = true;
-        for &n in &reached {
-            let mut nexts = Vec::new();
-            next(n, &mut nexts);
-            for m in nexts {
-                into.entry(m).or_default().push(n);
-            }
-            let found = ast.lookup_local(n, name);
-            if !found.is_empty() && on_way.insert(n) {
-                work.push(n);
-            }
-            for d in found.iter() {
-                let mark = decls.len();
-                decls.push(d);
-                push_named(ast, d, &mut decls)?;
-                direct &= decls.len() == mark + 1
-                    && scope_of_member(ast, d).map(|s| ast.entity_key(s))
-                        == Some(ast.entity_key(start));
-            }
-        }
-        while let Some(n) = work.pop() {
-            for &via in into.get(&n).into_iter().flatten() {
-                if on_way.insert(via) {
-                    work.push(via);
-                }
-            }
-        }
-        let routes = reached.into_iter().filter(|n| *n != start && on_way.contains(n)).collect();
-        Some(Self { decls, routes, direct })
-    }
-}
-
-/// Append what using-shadow `d` names: each shadow of a chain of
-/// using-declarations, and the declaration at its end.
-fn push_named(ast: &Ast, d: DeclId, out: &mut Vec<DeclId>) -> Option<()> {
-    let mut named = d;
-    for _ in 0..MAX_DEPTH {
-        let Some(next) = ast.shadow_named(named) else {
-            let target = ast.strip_shadow(d);
-            if target != named {
-                out.push(target);
-            }
-            return Some(());
-        };
-        out.push(next);
-        named = next;
     }
     None
 }

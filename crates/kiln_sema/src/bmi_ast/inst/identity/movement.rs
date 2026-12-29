@@ -1,6 +1,7 @@
 //! Selective namespace placement for cross-parse declaration identities.
 
 use std::fmt;
+use std::sync::Mutex;
 
 use kiln_ast::decl::{DeclFlags, DeclKind, Defaulted, FriendKind, PayloadClass};
 use kiln_ast::linkage::LanguageLinkage;
@@ -12,6 +13,7 @@ use kiln_source::SourceManager;
 use kiln_source::fx::{FxHashMap, FxHashSet};
 
 use super::super::MAX_DEPTH;
+use super::qualifier::{Placed, PlacedKey};
 use super::{
     IdentityTarget, NamespaceRename, UnkeyableReason, decl_identity_target, encode,
     encode_overload_signature, identity_parent, namespace_path, valid_rename,
@@ -130,6 +132,8 @@ pub struct DeclIdentityMove<'a> {
     moved: FxHashSet<DeclId>,
     retained: FxHashSet<DeclId>,
     block_stays: FxHashSet<DeclId>,
+    /// Answers for the qualifiers of unresolved names. Only looked up.
+    pub(super) placed: Mutex<FxHashMap<PlacedKey, Placed>>,
 }
 
 impl fmt::Debug for DeclIdentityMove<'_> {
@@ -287,6 +291,7 @@ impl<'a> DeclIdentityMove<'a> {
             moved: sel.moved,
             retained: sel.retained,
             block_stays: FxHashSet::default(),
+            placed: Mutex::default(),
         };
         plan.place_block_externs()?;
         plan.validate_destinations()?;
@@ -668,25 +673,34 @@ impl<'a> DeclIdentityMove<'a> {
                 continue;
             }
             let Ok(old) = encode(self.ast, d, None, None) else { continue };
-            if old != self.declaration_key(d)? {
+            if self.introduction_key(d)?.is_some_and(|key| key != old) {
                 self.repeat(d, group, true)?;
             }
         }
         Ok(())
     }
 
+    /// The key of `d`, if the plan gives it one. A using-declaration that the
+    /// plan splits has none, so it repeats no other.
+    fn introduction_key(&self, d: DeclId) -> MoveResult<Option<Box<[u8]>>> {
+        match self.declaration_key(d) {
+            Err(DeclIdentityMoveError::UndecidedQualifier { .. }) => Ok(None),
+            key => key.map(Some),
+        }
+    }
+
     /// Lookup can miss a previous declaration entirely. Its own shadows,
     /// including any hidden by later declarations, record the original set.
     fn repeat(&self, d: DeclId, group: &[DeclId], outside: bool) -> MoveResult<bool> {
         let ast = self.ast;
-        let key = self.declaration_key(d)?;
+        let Some(key) = self.introduction_key(d)? else { return Ok(false) };
         let mut last = None;
         let targets = used_entities(ast, d);
         for &other in group {
             if other == d || self.is_moved(other).ok_or(DeclIdentityMoveError::Unkeyable(other))? {
                 continue;
             }
-            if self.declaration_key(other)? != key
+            if self.introduction_key(other)?.as_ref() != Some(&key)
                 || outside && encode(ast, other, None, None).ok().as_ref() != Some(&key)
             {
                 continue;
@@ -1284,7 +1298,7 @@ fn canonical_selection(ast: &Ast, d: DeclId) -> DeclId {
     ast.decls.typedef_for_anon(key).map_or(key, |alias| ast.entity_key(alias))
 }
 
-fn is_moved_in(
+pub(super) fn is_moved_in(
     ast: &Ast,
     moved: &FxHashSet<DeclId>,
     retained: &FxHashSet<DeclId>,

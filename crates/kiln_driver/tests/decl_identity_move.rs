@@ -1166,5 +1166,10 @@ mod merge;
 #[path = "decl_identity_move/grid.rs"]
 mod grid;
 
+#[path = "decl_identity_move/qualifier_grid.rs"]
+mod qualifier_grid;
 #[path = "decl_identity_move/repeated_usings.rs"]
 mod repeated_usings;
+
+#[path = "decl_identity_move/qualifier_rows.rs"]
+mod qualifier_rows;
