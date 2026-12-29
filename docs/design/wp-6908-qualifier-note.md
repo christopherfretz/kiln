@@ -396,3 +396,19 @@ Their edges stay refused and are tested beside them: a shadow that names an over
 (the split set, class L1), and a listed shadow that arrives beside a `k` its arrive namespace already has (not equal to
 `before`). The grid has a cell for each row.
 
+## 13. One more class of lost equals: hiding (L7) (measured on the generated grid)
+
+The rule reads the set a qualified name reaches WITHOUT hiding: the direct members of the namespace and what its
+using-directives and its unnamed namespace reach are one set. Qualified lookup hides: where a direct member `k` exists,
+what a using-directive or the unnamed namespace reaches is not looked at. So row D1's last column is wrong as written
+('no equal lost'): an equal IS lost where a direct member arrives beside, or stays beside, a `k` that is only reached
+through a using-directive or the unnamed namespace. Example: `acme::in` holds a `k` in its unnamed namespace,
+`legacy::in::k` arrives as a direct member: the rule refuses (the set changed), and in the edited unit `acme::in::k`
+finds exactly the arriving `k`, the same set as before. The same when the hidden `k` is on the source side and only the
+visible one moves.
+
+The answer stays the refusal (fail closed). The class is listed as L7, with a predicate on the program (a direct
+member and a using-directive or unnamed namespace meet in the namespace asked, or in one a using-declaration names,
+before or after the move), a named test for each side that also states the edited unit's set, and its count among the
+grid's lost equals. Regaining it is a later unit, by need.
+
