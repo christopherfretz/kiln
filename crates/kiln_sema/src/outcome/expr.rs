@@ -304,6 +304,9 @@ impl Walker<'_, '_> {
         let owner = self.ast.decls.get(d).ctx();
         owner.and_then(|f| self.ast.call_op_lambda(f)).is_some_and(|l| {
             let captures = &self.ast.exprs.lambdas.get(l).captures;
+            // `c.init` says what is meant and decides nothing: the variable
+            // of any other capture is declared outside the lambda, so its
+            // context is not the lambda's call operator.
             captures.iter().any(|c| c.init && c.var == Some(d))
         })
     }

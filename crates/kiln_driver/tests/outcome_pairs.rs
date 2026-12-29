@@ -1156,8 +1156,9 @@ fn states(text: &str) -> (u32, Vec<(String, RowState)>) {
     let dir = scratch::scratch("outcome-lambda");
     let path = dir.join("a.cpp");
     std::fs::write(&path, text).unwrap();
-    let line = ["-fsyntax-only", "-std=c++20", "-Wno-everything", path.to_str().unwrap()]
-        .map(str::to_owned);
+    let (off, error) = ("-Wno-everything", "-Werror=non-pod-varargs");
+    let line =
+        ["-fsyntax-only", "-std=c++20", off, error, path.to_str().unwrap()].map(str::to_owned);
     let report = run_front_end("kiln++", &line, FrontEndOptions::default(), |fe| {
         let outcome = outcome_of(fe, &Map::Identity);
         let names = AstNames::for_keys(fe.ast, fe.sm);
@@ -1221,19 +1222,90 @@ fn a_reference_to_an_init_capture_is_no_error_node() {
     assert!(wrong.is_empty(), "\n{wrong}");
 }
 
-/// A node that is an error keeps the row without a digest, also where its
-/// operand names an init-capture.
+/// A node that is an error keeps the row of the call operator without a
+/// digest, also beside an init-capture. The bodies name no init-capture in
+/// an evaluated operand: the reason of such a row can be the capture.
 #[test]
 fn an_error_beside_an_init_capture_has_no_digest() {
-    for body in ["return m + x.no;", "return m + x;", "x.no(m); return 1;", "return h(m, x);"] {
+    let state_of = |body: &str| {
         let (errors, rows) = states(&format!(
             "struct S {{}}; int h(int, int);
-             inline auto l = [m = 1](auto x) -> int {{ {body} }};
+             inline auto l = [m = 1](auto x, ...) -> int {{ {body} }};
              int g() {{ return l(S()); }}"
         ));
+        let mut ops = rows.iter().filter(|(name, _)| name.contains(")::operator()"));
+        let (_, state) = ops.next().unwrap_or_else(|| panic!("no call operator: {body}"));
+        assert!(ops.next().is_none(), "{rows:?}: {body}");
+        (errors, *state)
+    };
+    // The error is a mark on a node that is written as any other: the
+    // dependence alone refuses it.
+    let va_arg = |ty: &str| {
+        format!(
+            "__builtin_va_list a; __builtin_va_start(a, x);
+             return int(sizeof(m)) + __builtin_va_arg(a, {ty});"
+        )
+    };
+    let (errors, state) = state_of(&va_arg("int"));
+    assert_eq!(errors, 0);
+    assert!(matches!(state, RowState::Digest(_)), "{state:?}");
+    let marked = va_arg("int &");
+    // The error is a node of its own.
+    let recovered = [
+        "return x.no;",
+        "x.no(); return 1;",
+        "return h(x, 1);",
+        "return int(sizeof(m)) + x.no;",
+        "return int(sizeof(m + x));",
+        "int v = x.no; return int(sizeof(m));",
+    ];
+    for body in recovered.into_iter().chain([marked.as_str()]) {
+        let (errors, state) = state_of(body);
         assert_ne!(errors, 0, "{body}");
-        for (name, state) in rows.iter().filter(|(name, _)| name.contains(")::operator()")) {
-            assert!(matches!(state, RowState::Unknown(_)), "{name}: {state:?}: {body}");
-        }
+        assert_eq!(state, RowState::Unknown(UnknownReason::ErrorNode), "{body}");
+    }
+}
+
+/// A call operator that names its init-capture only in an operand that is
+/// not evaluated has a digest, which is compared.
+#[test]
+fn an_init_capture_in_an_unevaluated_operand_is_compared() {
+    let size = |ret: &str| {
+        format!(
+            "inline int f(int n) {{ return [m = n](auto x) {{ return {ret}; }}(1); }}
+             int g() {{ return f(1); }}"
+        )
+    };
+    let throws = |ret: &str| {
+        format!(
+            "struct V {{ int v() const noexcept; int w() const; }};
+             inline int f(V n) {{ return [m = n](auto x) {{ return int({ret}) + x; }}(1); }}
+             int g() {{ return f(V()); }}"
+        )
+    };
+    let (plus, minus) = (size("int(sizeof(m)) + x"), size("int(sizeof(m)) - x"));
+    let (v, w) = (throws("noexcept(m.v())"), throws("noexcept(m.w())"));
+    let dir = scratch::scratch("outcome-unevaluated");
+    for (before, after, wanted) in [
+        (&plus, &plus, RowVerdict::Equal),
+        (&plus, &minus, RowVerdict::Different),
+        (&minus, &plus, RowVerdict::Different),
+        (&v, &v, RowVerdict::Equal),
+        (&v, &w, RowVerdict::Different),
+        (&w, &v, RowVerdict::Different),
+    ] {
+        // One path: the names of the two closures are the same.
+        let of = |text: &str| {
+            let p = dir.join("a.cpp");
+            std::fs::write(&p, text).unwrap();
+            side(&p, &["-Wno-everything".to_owned()], &Map::Identity)
+        };
+        let (b, a) = (of(before), of(after));
+        let c = compare(&b.outcome, &a.outcome);
+        let is_operator = |d: DeclId| b.names[&d.index()].contains(")::operator()");
+        let mut found = c.rows.iter().filter(|r| r.before.is_some_and(is_operator));
+        let row = found.next().unwrap_or_else(|| panic!("no call operator: {:?}", b.names));
+        assert!(found.next().is_none(), "{:?}", b.names);
+        assert_eq!(row.verdict, wanted, "\n{before}\n{after}");
     }
 }
