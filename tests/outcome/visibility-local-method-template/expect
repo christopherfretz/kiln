@@ -1,0 +1,6 @@
+identity
+args -std=c++23
+unit different
+ir differs
+different f<int>()
+equal g()
