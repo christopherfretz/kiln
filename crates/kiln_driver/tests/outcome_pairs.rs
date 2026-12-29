@@ -53,7 +53,7 @@ use std::fmt::Write as _;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
-use kiln_ast::decl::DeclKind;
+use kiln_ast::decl::{DeclFlags, DeclKind};
 use kiln_ast::dump::AstNames;
 use kiln_ast::{Ast, DeclId};
 use kiln_driver::front_end::{FrontEnd, FrontEndOptions, run_front_end};
@@ -308,6 +308,18 @@ impl Members<'_> {
         self.is_namespace(c).then(|| self.names.decl_key(c))
     }
 
+    // Enumerating a namespace must not turn a friend carried by its
+    // class into an explicit request to move the friend separately.
+    // A name supplied by the pair itself still goes through named().
+    fn independent(&self, d: DeclId) -> bool {
+        DeclIdentityMove::owners_of(self.ast, d).is_some_and(|owners| {
+            matches!(
+                self.ast.decls.get(owners[0]).kind(),
+                DeclKind::Namespace | DeclKind::TranslationUnit
+            )
+        })
+    }
+
     /// What the namespace `scope` declares, specializations aside.
     fn of(&self, scope: &str) -> Vec<DeclId> {
         self.firsts()
@@ -329,8 +341,10 @@ impl Members<'_> {
                         | DeclKind::Concept
                 );
                 entity
+                    && !n.flags().contains(DeclFlags::IMPLICIT)
                     && self.ast.spec_info(d).is_none()
                     && self.scope(d).is_some_and(|s| s == scope)
+                    && self.independent(d)
             })
             .collect()
     }
@@ -395,7 +409,8 @@ impl Members<'_> {
     ) -> (Vec<DeclId>, Vec<DeclId>, Vec<DeclId>) {
         let exceptions = stay.iter().flat_map(|n| {
             let ids = self.named(from, n);
-            let is_function = |&&d: &&DeclId| self.ast.decls.get(d).kind().is_function();
+            let is_function =
+                |&&d: &&DeclId| self.ast.decls.get(d).kind().is_function() && self.independent(d);
             assert!(ids.iter().filter(is_function).count() <= 1, "name one overload in stay {n}");
             ids
         });
@@ -696,20 +711,12 @@ fn pair(dir: &Path, e: &Expect) -> Result<String, Lacks> {
         assert!(e.lines.is_empty(), "a refused move has no rows");
         let error = try_side(&p, &e.map)?.expect_err("expected a refused move");
         eprintln!("{}: {error:?}", dir.display());
-        assert!(
-            matches!(
-                (reason, error),
-                ("StayInUnnamedNamespace", DeclIdentityMoveError::StayInUnnamedNamespace(_))
-                    | (
-                        "DestinationCollision",
-                        DeclIdentityMoveError::DestinationCollision {
-                            kind: DestinationCollisionKind::Clash,
-                            ..
-                        }
-                    )
-            ),
-            "expected {reason}, got {error:?}"
-        );
+        let printed = format!("{error:?}");
+        let variant = printed.split(['(', ' ', '{']).next().unwrap();
+        assert_eq!(reason, variant, "expected {reason}, got {error:?}");
+        if let DeclIdentityMoveError::DestinationCollision { kind, .. } = error {
+            assert_eq!(kind, DestinationCollisionKind::Clash);
+        }
         side(&q, &Map::Identity)?;
         return Ok(String::new());
     }
@@ -1154,4 +1161,50 @@ fn retained_arguments_preclude_an_inverse_even_without_a_removed_row() {
     let before = side(&alone(&path, &[]), &e.map).unwrap();
     let same = compare(&before.outcome, &before.outcome);
     assert!(e.map.inverse(&before, &same).is_none());
+}
+
+#[test]
+fn a_pair_can_expect_a_destination_collision_by_variant_name() {
+    let dir = scratch::scratch("outcome-refused-name");
+    let text = "namespace old { int x; } namespace app { int x; }";
+    write_pair(&dir, &[("before.cpp", text), ("after.cpp", text)]);
+    let e = parse_expect("move old -> app: x\nunit refused DestinationCollision");
+    assert_eq!(pair(&dir, &e).unwrap(), "");
+}
+
+#[test]
+fn an_explicit_stay_can_name_the_friends_of_two_classes() {
+    let dir = scratch::scratch("outcome-friend-stays");
+    let path = dir.join("test.cpp");
+    std::fs::write(
+        &path,
+        "namespace old {
+        struct S { friend int get(S) { return 1; } };
+        struct T { friend int get(T) { return 2; } };
+    }",
+    )
+    .unwrap();
+    let e = parse_expect("move old -> app\nstay get\nunit different");
+    let projected = side(&alone(&path, &[]), &e.map).unwrap();
+    let rename = parse_expect("rename old -> app\nunit unknown");
+    let all = side(&alone(&path, &[]), &rename.map).unwrap();
+    let c = compare(&projected.outcome, &all.outcome);
+    assert_eq!(c.rows.iter().filter(|r| r.verdict == RowVerdict::Removed).count(), 2);
+    assert_eq!(c.rows.iter().filter(|r| r.verdict == RowVerdict::Added).count(), 2);
+}
+
+#[test]
+fn alias_guides_in_a_namespace_move() {
+    let dir = scratch::scratch("outcome-alias-guides");
+    let path = dir.join("test.cpp");
+    let text = "namespace lib { template<class T> struct W { W(T); }; }
+              namespace old { template<class T> using Al=lib::W<T>;
+              int g() { Al a(1); return 0; } }";
+    std::fs::write(&path, text).unwrap();
+    let input = alone(&path, &["-std=c++23"]);
+    let select = |entry: &str| {
+        let e = parse_expect(&format!("move old -> app{entry}\nunit unknown"));
+        side(&input, &e.map).unwrap().outcome
+    };
+    assert_eq!(select(": Al, g"), select(""));
 }

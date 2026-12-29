@@ -19031,21 +19031,29 @@ selects its canonical entity, including all redeclarations, nested
 members, and specializations. Selecting a typedef that names an anonymous
 tag for linkage or selecting that tag moves both together. A member
 defined outside its class follows the class through its semantic parent.
-A deduction guide follows the template it names ([temp.deduct.guide]).
-A friend defined inside a class follows the defining class through
-its entity anchor (§4.4, [class.friend], [temp.friend]). A body,
-`= default` and `= delete` each define a function ([dcl.fct.def.general]).
-This rule does not depend on a use or a synthesized body.
+A structured binding selects its declaration, including all other
+bindings and any tuple holding variables ([dcl.struct.bind]). Selecting
+an injected member of a namespace-scope anonymous union selects the
+union, its object and all its members ([class.union.anon]). For example,
+listing `b` in `auto [a,b] = source;` also checks the destination of `a`.
 
-For example, selecting `S` alone in
+A deduction guide follows the template it names ([temp.deduct.guide]).
+A friend defined in a templated class follows that class ([temp.friend]).
+An entry for either is accepted and has no effect. A friend defined in
+a non-templated class follows its class unless listed separately. A body,
+`= default` and `= delete` each define a function ([dcl.fct.def.general]).
+Selecting `S` alone in
 `struct S { int x; friend bool operator==(const S&, const S&) = default; friend int del(S) = delete; };`
-moves both friends. Their mapped keys match the keys after moving
-the class, with or without a call to the comparison. Selecting either
-friend alone leaves its class behind. Likewise, selecting the guide
-`W(int) -> W<long>;` alone leaves the template `W` behind. Both cases
-give `FollowerWithoutOwner { follower, owner }`, naming the input
-declaration and the canonical owner needed in the move.
-The keys without a move are unchanged.
+moves both friends, with or without a call to the comparison.
+
+In `namespace legacy { struct S { friend int get(S) { extern int counter; return counter; } }; }`,
+moving only `get` to `acme` gives the keys of `acme::get(legacy::S)` and
+`acme::counter`. Moving the namespace but listing `get` as a stay gives
+`legacy::get(acme::S)` and `legacy::counter`. In both cases the keys
+match an independent parse with the function defined outside the class.
+The list is taken literally. In `move-stay-friend-violated` the map
+keeps `get` in `legacy` but the edit moves it with `S`. The comparison
+reports both `get` and `counter` removed and added.
 
 A partial or other specialization listed as retained keeps its
 pre-edit placement, as do its members and the instances of a retained
@@ -19064,11 +19072,7 @@ Likewise, retaining `f(char)` leaves `f(int)` and `f(unsigned char)`
 moving. This changes placement only, not which declarations admit keys.
 
 A stay outside a selected namespace or of a class member alone gives
-`InvalidStay`. A stay of a defined friend or deduction guide also gives
-`InvalidStay` if the class or template moves. Keeping the owner carries
-the declaration with it. Listing both in either order is valid. Explicitly
-moving the declaration while its owner stays gives `FollowerWithoutOwner`.
-A friend declared in the class and defined in the namespace may stay
+`InvalidStay`. A friend declared in the class and defined in the namespace may stay
 independently. An unnamed namespace or a declaration inside one gives
 `StayInUnnamedNamespace`. Selecting the same entity to move and stay,
 including through redeclarations, or moving part of a staying namespace
