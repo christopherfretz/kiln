@@ -2492,6 +2492,13 @@ fn a_row_that_names_a_local_type_refers_to_the_rows_that_define_it() {
     refer_to(&pair("block-returned-closure-size/before.cpp"), "f", &["mk"]);
     refer_to(&pair("block-generic-two-templates/before.cpp"), "one<", &["f"]);
     refer_to(&pair("block-generic-two-templates/before.cpp"), "two<", &["f"]);
+    // In a discarded statement `mk` is no reference. The key of its closure
+    // names it, and that key is made for `f1` and found for `f2`.
+    let discarded = "inline auto mk() { return [n = 1] { return n; }; }
+        int f1() { if constexpr (false) return (int)sizeof(mk()); else return 1; }
+        int f2() { if constexpr (false) return (int)sizeof(mk()); else return 1; }";
+    refer_to(discarded, "f1", &["mk"]);
+    refer_to(discarded, "f2", &["mk"]);
 }
 
 const DEFAULT_H: &str = "template<class T> auto h(T t) { return sizeof(t); }
