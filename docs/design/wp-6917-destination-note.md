@@ -1,5 +1,7 @@
 # Design note: a namespace move that merges into an existing namespace
 
+Sections 3 and 9 are replaced by `wp-6917-merge-claim-note.md`.
+
 Written from a reading of the code, before the rebuild it describes. Statements about what the code answered at that
 time are marked PREDICTED (read from the code) or MEASURED (taken from a program that was run). Where a language rule
 was not certain the question is a measurement of section 8.

@@ -1,5 +1,5 @@
 move old -> app: f
 stay f(char)
 unit equal
-not-live old::f(char)
-not-live old::f(int)
+equal old::f(char)
+equal old::f(int)

@@ -19154,8 +19154,7 @@ own placement and the entities encoded within its route each follow
 their selection. `definition_candidates_after_move(plan, id)` uses
 the target key for `decl_key` and the introduction key for `found_key`.
 
-Plan construction checks the pre-edit destination paths and names,
-including candidates found through inline namespaces and using-directives.
+Plan construction checks the pre-edit destination paths and names.
 It also checks directly recorded declarations hidden from qualified lookup,
 including hidden friends, block-scope extern declarations targeting
 that namespace and declarations invisible under module lookup. Under
@@ -19174,8 +19173,9 @@ identity uses them, and associated constraints ([basic.scope.scope],
 [temp.over.link]). Exception specifications and calling convention do
 not distinguish namespace-level overloads. An existing different
 overload at the destination can keep its distinct identity. An occupied
-identity or ambiguous destination returns a typed error. Missing
-identity evidence is `Unkeyable`. This correspondence compares recorded
+identity or ambiguous destination returns a typed error. An existing
+declaration whose signature cannot be written has no key, so an arriving
+one with a key never equals it. This correspondence compares recorded
 identities across parses. The client still checks the edited program's
 lookup and its other edit obligations.
 
@@ -19198,11 +19198,15 @@ Measured in both declaration orders, moving `legacy` to `acme` gives
 `g()` makes the move fail with `DestinationCollision`. Its `incoming` and
 `existing` fields identify the two functions.
 
-Kiln checks every name introduced by each moving declaration against
-qualified lookup in the destination. Local entries such as hidden friends
-and block-scope extern declarations with that namespace as their home also
-count. Declarations moving together from one scope already coexisted, so
-they do not compete with each other.
+The check compares an arriving declaration with the declarations that are
+members of its landing namespace itself. Hidden friends and block-scope
+extern declarations with that namespace as their home count. A
+declaration that the landing namespace reaches through an inline
+namespace, an unnamed namespace or a using-directive is not compared: it
+has another key, or none. A member that introduces no name, such as the
+body of a requires-expression, is not compared either. Declarations
+moving together from one scope already coexisted, so they do not compete
+with each other, and what moves away is not there.
 
 - A function (including a friend), variable, binding, member of an anonymous
   union, tag, alias, typedef, template or concept introduces its name.
@@ -19219,70 +19223,103 @@ they do not compete with each other.
 Kiln compares each pair of introductions. The same entity can be named
 by several routes. When a using-declaration brings two functions and one
 already inhabits the destination, the other still competes with it. A
-function and a function template have distinct overload signatures.
-Two callables can coexist if their signatures under the move differ.
-In one scope a non-template class or enumeration tag can share its name
-with a callable or value, including through a using-declaration. For
-example, moving `struct S {};` beside `void S();` succeeds. A class
-template, alias or typedef does not get that rule.
+function and a function template never compete. Two functions compete if
+their signatures under the move are the same. Two without a key, such as
+two with a parameter of a type of an unnamed namespace, compete if their
+parameter types are the same. In one scope a non-template class or
+enumeration tag can share its name with a callable or value, including
+through a using-declaration. For example, moving `struct S {};` beside
+`void S();` succeeds. A class template, alias or typedef does not get
+that rule. A typedef-name can stand beside the class or enumeration it
+names, and beside a using-declaration that brings in a typedef-name of
+the same type ([dcl.typedef]): the kinds differ, and so do the keys.
+
+A plan is refused when two such members would be one entity or cannot be
+declared together, when a namespace on the path would be opened inside an
+inline namespace instead of at the path the keys name, and when an
+arriving inline namespace meets one that is not inline. Each reason names
+the arriving declaration and the one already there. For a name that a
+using-declaration brings in, that is the using-declaration.
 
 | Result | When kiln refuses |
 |---|---|
-| `DestinationCollision` with `Clash` | Two competing introductions inhabit the destination scope. Even two `extern int v;` declarations, two `struct S;` declarations or two `void f();` declarations would make distinct entities of the parse one. Rename or reconcile the entities first. |
-| `DestinationCollision` with `Redundant` | Two direct typedef-names for one canonical type, or two namespace aliases for one namespace. Drop the redundant declaration. |
-| `DestinationCollision` with `DifferentTargets` | A repeated using-declaration has no match for its set of entities, as described below. Check which overloads are visible at each declaration. |
-| `DestinationAmbiguous` | Lookup is ambiguous or an indirect introduction competes. The error identifies the incoming declaration, the scope and one declaration in the way. |
+| `DestinationCollision` with `OneEntity` | The edited unit reads the second declaration as a redeclaration of the first, so two entities of the parse become one. `MergedEntity` says which kind: a function, a variable, a class or enumeration, a typedef-name, a namespace alias. A template counts as what it declares. Examples are two `extern int v;`, two `struct S;`, two `void f();` and two typedefs for one type. Drop one, or let the arriving one stay. |
+| `DestinationCollision` with `Clash` | The two cannot stand in one namespace: a name for different things, two definitions, or declarations that disagree in type, linkage, `constexpr` or template head. Rename one. |
+| `DestinationAmbiguous` | A namespace on the path is no member of `scope` itself but one of its inline namespace set holds it. |
+| `DestinationInlineMismatch` | An arriving inline namespace meets one that is not inline. |
 
-A repeated using-declaration has the same name and projected declaration
-key as one already in the scope. Before comparing individual targets,
-kiln compares the sets of entities named at each point of declaration.
-An exact match with **any** such declaration suffices, including one a
-later lookup misses. If none matches, `existing` identifies the last
-declaration of that key. For example, two `using o::h;` around a new
-overload name different sets. A third one may repeat either set. With
-different qualifiers the keys can differ and the ordinary pair rules
-apply. Kiln also checks another scope where the move makes two keys
-equal, as in `namespace p { using acme::f; using legacy::f; }`.
-Declarations arriving together are not compared to each other.
+Of the refusals for one arriving declaration, a clash takes precedence.
+`OneEntity` says that kiln found no disagreement. It does not compare
+default arguments or attributes. Measured in one program,
+`void f(int = 1);` beside `void f(int = 2);` gives `OneEntity`, and the
+edited unit has an error for the second default argument.
 
-A member of an inline namespace, a member of an unnamed namespace and
-a name reached through a using-directive are indirect. For example,
-`void f(int);` can move beside an indirectly visible `void f(char);`.
-An indirect `void f(int);`, a variable beside a variable and a tag
-beside a function give `DestinationAmbiguous`. An entity in the arriving
-set already reached indirectly is the same lookup result. Of refusals
-for one ordinary arrival, a clash takes precedence over a redundancy,
-then ambiguity. Kiln checks arrivals in an inline namespace there only,
-without comparing them to the enclosing scope. It accepts a moving
-using-directive without checking names that directive makes visible.
+A friend that a class template defines has a key that names the class
+template. Measured, `template<class T> struct I { friend void f(T) {} };`
+in `acme` and the same with `J` in `legacy` keep two friends with two
+keys, and the move succeeds. If both only declare `f(T)`, the two have
+one key in the edited unit and kiln refuses with `OneEntity`. If both
+classes are instantiated for `int`, the two `f(int)` clash.
 
-A namespace alias in the destination path gives a collision. A namespace
-found only through a directive or inline namespace gives ambiguity unless
-that very namespace lands there. Merging an inline namespace with a
-non-inline one gives `DestinationInlineMismatch`. If both contain an
-unnamed namespace kiln reports `Unkeyable` for the moving one.
+A repeated using-declaration is accepted. It has the same name and
+qualifier as another one in its scope and the same key in the edited unit
+too, whatever set of entities either names. The names that each brings in
+have keys of their own. This holds as well where the move makes two keys
+equal in another scope, as in
+`namespace p { using acme::f; using legacy::f; }`.
 
-The client still checks lookup in the edited unit. Measured by comparing
-the projected keys with a separate parse of the edit, adding an overload
-of `acme::f` changes keys even outside the moving namespace. Examples
-include the template `template<class T> auto q(T t) -> decltype(acme::f(t));`
-and the partial specialization `P<T, decltype(acme::f(T()))>`. For
-`void h(decltype(acme::f(1))*);` with only `long f(long);` visible,
-adding `int f(int);` before the declaration changes the parameter from
-`long *` to `int *`.
+For each component of the destination path kiln follows the rule by which
+the parser reopens a namespace ([namespace.def.general]). If the scope has
+members of that name, a namespace among them is the one that is opened,
+and anything else, a namespace alias included, is a collision. If it has
+none, a namespace of that name in the inline namespace set would be
+opened: `DestinationAmbiguous`, unless that namespace moves too.
+Otherwise the edited unit opens a new namespace. Using-directives are not
+consulted. Measured, with `inline namespace v { namespace sub {} }` in
+`acme`, a later `namespace acme { namespace sub { int q; } }` declares
+`acme::v::sub::q`. Omitting `inline` when reopening an inline namespace is
+allowed. Two unnamed namespaces merge without a comparison: nothing in
+them has a key.
 
-A repeated using-declaration does not guarantee an unchanged call.
+An accepted plan promises this, and only if the edited unit parses without
+error: a key under the move that equals a key of the edited unit belongs
+to the same declaration, and no two declarations under the move share a
+key. The repeated using-declarations above are an exception, and so is an
+explicit specialization that the edited unit gives to another template.
+Measured, with `template<class T> int f(T *)` in `acme` and
+`template<class T> int f(T)` with `template<> int f(int *)` in `legacy`:
+the edited unit takes the specialization as `acme::f<int>(int *)`, of the
+template that was there. Under the move it keeps the key of
+`acme::f<int *>(int *)`, the specialization of the template it belonged
+to. The edited unit has that key as well, for an implicit instantiation of
+that template: one without a body, or with the template's body where the
+unit uses `f<int *>`. The key of `acme::f<int>(int *)` has no partner
+under the move, so a client that compares both sets of keys sees the
+change.
+
+Where the edited unit binds a name of a declaration's signature to another
+entity than the source did, that declaration's key differs from the edited
+unit's. Measured in one program, `void h(decltype(acme::f(1))*);` with
+only `long f(long);` visible: adding `int f(int);` before it changes the
+parameter from `long *` to `int *`.
+
+Acceptance does not say that the edited unit is well-formed. For example,
+an arriving namespace `d` beside a hidden friend `d` is accepted, and the
+edited unit has an error. The check looks at no use of a name: whether a
+call, an expression or a type name in a body, an initializer or a default
+argument still means what it meant, what an unqualified dependent name
+finds when instantiated, and which function a class befriends are outside
+it. A client learns these from its own parse of the edited unit.
+
 In `move-merge-lookup`, both namespaces import `o::h(long)`. After
 the merge an unqualified `h(1)` calls the destination's `h(int)` and
-the calling function reads different. A using-declaration elsewhere
-can also find a new set when a direct declaration hides a function
-previously visible through a directive. When a listed using-declaration
+the calling function reads different. When a listed using-declaration
 lands where its target was visible through a directive, the measured
 candidate's `found_key` changes from the target to the arriving shadow
 while `decl_key` agrees, so compare entities by `decl_key`.
 
-See `crates/kiln_driver/tests/decl_identity_move/merge.rs` and the
-`move-merge` pairs in `tests/outcome/`.
+See `merge.rs`, `claim.rs` and `grid.rs` in
+`crates/kiln_driver/tests/decl_identity_move/` and the `move-merge` pairs in `tests/outcome/`.
 
 #### 18.12.10 Identity keys of rows (WP-5445, WP-5450)
 

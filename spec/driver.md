@@ -3606,8 +3606,8 @@ through the entry.
 
 ### Declaration identities for partial namespace moves (WP-5220)
 
-The driver reexports `DeclIdentityMove`, `DeclIdentityMoveError` and
-`DestinationCollisionKind` for clients that compare two parses across a partial namespace move
+The driver reexports `DeclIdentityMove`, `DeclIdentityMoveError`,
+`DestinationCollisionKind` and `MergedEntity` for clients that compare two parses across a partial namespace move
 (spec/ast.md §18.12.9). Prepare the move against the original parse using
 its declaration IDs. To move a namespace with exceptions, pass those
 entities to `DeclIdentityMove::with_stays` (WP-6903). A stay can be a
@@ -3616,9 +3616,10 @@ single overload, such as `f(char)`. Read its definition-time candidates with
 introducer with the plan. Compare the opaque keys to keys from the
 revised parse using the same compiler, language and target configuration.
 A namespace can merge into one that exists (WP-6917). Both can contain
-the same using-declaration when their target sets agree.
+the same using-declaration.
 A preparation error reports a conflicting or ambiguous destination or
-missing placement evidence. To inspect every selected specialization
+missing placement evidence. An accepted plan promises equal keys only for
+an edited unit that parses, and does not say that it does. To inspect every selected specialization
 whose placement owner stays behind without failing on the first one,
 call `DeclIdentityMove::specializations_without_template` (WP-5390).
 

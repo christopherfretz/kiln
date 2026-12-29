@@ -5,6 +5,7 @@ use super::merge::{answers, lands, namespace};
 use super::{DeclIdentityMove, NamespaceRename, decl_identity_key, parse, scratch};
 use kiln_ast::decl::DeclKind;
 use kiln_ast::dump::AstNames;
+use kiln_ast::templates::SpecKind;
 
 /// [dcl.typedef] A typedef-name can be declared again for the same type.
 /// A class and a using-declaration have keys of their own beside it.
@@ -273,6 +274,45 @@ fn functions_without_keys_meet_by_their_parameter_types() {
             ),
         ],
     );
+}
+
+/// The limit of the promise. The edited unit gives the specialization to
+/// a more specialized template that it meets there. The key under the move
+/// still names `f<int *>` of the template that it belonged to, and the
+/// edited unit has that key too, for an instantiation with another body.
+#[test]
+fn a_specialization_can_go_to_another_template() {
+    let dir = scratch("claim-specialization");
+    let path = dir.join("test.cpp");
+    let used = "int u(int *p) { return f<int *>(p); }";
+    for (user, defined) in [("", false), (used, true)] {
+        let before = format!(
+            "namespace acme {{ template<class T> int f(T *) {{ return 1; }} }} \
+             namespace legacy {{ template<class T> int f(T) {{ return 2; }} \
+             template<> int f(int *) {{ return 3; }} {user} }}"
+        );
+        let specializations = |ast: &kiln_ast::Ast| -> Vec<_> {
+            ast.decls.ids().filter(|&d| ast.spec_info(d).is_some()).collect()
+        };
+        let moved = parse(&path, &before, 22, |fe| {
+            let ast = fe.ast;
+            let ns = namespace(fe, "legacy");
+            let plan = DeclIdentityMove::new(ast, fe.sm, super::RENAME, &[ns], &[]).unwrap();
+            let [written] = specializations(ast)[..] else { panic!("one specialization") };
+            plan.declaration_key(written).unwrap()
+        });
+        parse(&path, &before.replace("legacy", "acme"), 22, |fe| {
+            let ast = fe.ast;
+            let [written, instantiated] = specializations(ast)[..] else { panic!("two of them") };
+            let kind = |d| ast.spec_info(d).unwrap().1.kind;
+            let key = |d| decl_identity_key(ast, fe.sm, d, None).unwrap();
+            assert_eq!(kind(written), SpecKind::ExplicitSpecialization);
+            assert_eq!(kind(instantiated), SpecKind::ImplicitInstantiation);
+            assert_ne!(key(written), moved);
+            assert_eq!(key(instantiated), moved);
+            assert_eq!(ast.definition(instantiated).is_some(), defined);
+        });
+    }
 }
 
 /// A move out of an inline namespace. What moves away is not in the way.

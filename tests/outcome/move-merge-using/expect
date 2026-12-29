@@ -1,8 +1,8 @@
 # The using-declarations name what the destination has already.
 move legacy -> acme
-unit equal
-equal acme::Ref
+unit unknown
+unknown NotCovered(class) acme::Ref
 equal acme::h(int)
 equal legacy::h(long)
 equal legacy::g
-equal main
+unknown NotCovered(InitListExpr) main

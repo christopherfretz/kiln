@@ -1,5 +1,6 @@
 move old -> app
 stay Keep
-unit equal
-not-live old::(anonymous namespace)::h()
-not-live old::f()
+unit unknown
+unknown Unkeyable(UnnamedNamespace) app::(anonymous namespace)::h()
+unknown Unkeyable(UnnamedNamespace) old::(anonymous namespace)::h()
+unknown RefersToUnkeyable(UnnamedNamespace) old::f()
