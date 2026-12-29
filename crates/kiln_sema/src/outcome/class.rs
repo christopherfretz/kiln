@@ -304,7 +304,10 @@ impl Walker<'_, '_> {
         visibility: &VisibilityQuery<'_>,
     ) -> Written {
         let ast = self.ast;
-        let def = ast.definition(d).ok_or(UnknownReason::ErrorNode)?;
+        // A fixed underlying type makes an opaque enumeration complete.
+        let definition = ast.definition(d);
+        self.out.byte(u8::from(definition.is_some()));
+        let def = definition.unwrap_or(d);
         self.enumeration_facts(def, visibility)?;
         let enumerators: Vec<DeclId> = ast.members(def).collect();
         self.count(enumerators.len());

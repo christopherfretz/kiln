@@ -258,6 +258,7 @@ static KEY_ONLY: &[(&str, &str, &str, usize, &str)] = &[
         "nothing: it is defined here, in the row that holds it",
     ),
     ("local.rs", "local_method", "key", 1, "nothing: it is defined here, in the row that holds it"),
+    ("order.rs", "order", "key", 3, "the keys of live function rows already written"),
     ("rows.rs", "row_key", "decl_key", 1, "the key of a row that is there"),
     (
         "rows.rs",
@@ -298,6 +299,7 @@ mod tests {
         ("local.rs", include_str!("local.rs")),
         ("masks.rs", include_str!("masks.rs")),
         ("names.rs", include_str!("names.rs")),
+        ("order.rs", include_str!("order.rs")),
         ("rows.rs", include_str!("rows.rs")),
         ("stmt.rs", include_str!("stmt.rs")),
         ("stream.rs", include_str!("stream.rs")),

@@ -220,6 +220,12 @@ impl Walker<'_, '_> {
         self.out.text(format!("{emission:?}").as_bytes());
         self.specialization(d);
         let chain = self.declarations(d);
+        // A call can name an earlier declaration. Keep its parameter
+        // attributes even when a later declaration has none.
+        self.count(chain.len());
+        for &r in &chain {
+            self.parameter_facts(r);
+        }
         self.labels_and_attributes(&chain)?;
         self.library_identity(&chain)?;
         // A default argument is written at each call that uses it; here is

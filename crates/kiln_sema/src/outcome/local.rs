@@ -227,7 +227,37 @@ impl Walker<'_, '_> {
         let k = self.key(d)?;
         self.out.byte(tag::ENTITY);
         self.out.u128(k);
+        self.parameter_facts(d);
         Ok(())
+    }
+
+    /// What a call reads from the parameters of the declaration `d` that it
+    /// names, and from no other declaration of the function:
+    /// `pass_object_size`, which adds an argument, and `maybe_undef`.
+    /// Nothing for a variable.
+    pub(super) fn parameter_facts(&mut self, d: DeclId) {
+        let ast = self.ast;
+        let mut facts = Vec::new();
+        for (i, kind, dynamic) in ast.pass_object_size_params(d) {
+            facts.push((i, [1, kind, u32::from(dynamic)]));
+        }
+        if ast.attrs.has_kind(AttrKind::MAYBE_UNDEF)
+            && let Some(f) = ast.decls.function(d)
+        {
+            for (i, p) in ast.lists.iter::<DeclId>(f.params).enumerate() {
+                let mut attrs = ast.lists.iter::<AttrId>(ast.attrs.of_decl(p));
+                if attrs.any(|a| ast.attrs.get(a).kind == AttrKind::MAYBE_UNDEF) {
+                    facts.push((i, [2, 0, 0]));
+                }
+            }
+        }
+        self.count(facts.len());
+        for (i, words) in facts {
+            self.out.u64(i as u64);
+            for w in words {
+                self.out.u32(w);
+            }
+        }
     }
 
     /// A field: its key holds its class and its name. An unnamed one and a
@@ -516,9 +546,14 @@ impl Walker<'_, '_> {
 
     /// One attribute: its kind, the flags of its kind, its words.
     pub(super) fn attr(&mut self, a: AttrId) -> Written {
+        self.attr_node(*self.ast.attrs.get(a))
+    }
+
+    /// [`Self::attr`] by its node.
+    pub(super) fn attr_node(&mut self, n: AttrNode) -> Written {
         // Spelling: the syntax. Location: the token's. Flags outside the
         // kind's own say where the attribute came from.
-        let AttrNode { kind, syntax: _, flags, loc: _, a, b } = *self.ast.attrs.get(a);
+        let AttrNode { kind, syntax: _, flags, loc: _, a, b } = n;
         // `weakref` holds the target only until an `alias` beside it does.
         if (kind == AttrKind::ALIAS || kind == AttrKind::IFUNC || kind == AttrKind::WEAKREF)
             && let Some(target) = StringLitId::from_raw(a)

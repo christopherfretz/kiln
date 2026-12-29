@@ -16319,7 +16319,8 @@ through `kiln_driver::outcome` (spec/driver.md "Outcome entry").
   (`OutcomeConfig::ordered_pragmas`). When they were not, a pragma that left
   no such attribute (`AttrArena::has_silent_pragma`: it named nothing it
   applies to, or something it does not change, or it is a `#pragma unused` of
-  a name that is not local) makes `unit` unknown;
+  a name that is not local) makes `unit` unknown. The order of function
+  emission where code depends on it is also in `unit` (below).
 - `rows`, from a row key (the hash of the row's kind and the identity key of
   its entity under `map`, spec/ast.md §18.12.10) to a row, and `unkeyed`, the
   rows of the entities that have no key, the live ones first;
@@ -16376,9 +16377,11 @@ is different. For `static union { int u; long q; };` at namespace scope, a
 function reading `u` gives `NotCovered(anonymous union outside a class)`. So
 does an anonymous union in a function body.
 
-**Rows.** An entity has one row, at its first declaration, and all its
-declarations decide whether it has one: a variable first declared by a
-block-scope `extern` and defined in a namespace has a row. A template pattern
+**Rows.** An entity has one row, at its first declaration, when code
+generation can emit something for it. All its declarations decide that, by
+the query that code generation asks: a variable first declared by a
+block-scope `extern` and defined in a namespace has a row, and so has one
+that is defined without an initializer. A template pattern
 has none, with all that is in it: the definition or a scope around it is
 templated (`kiln_abi::odr::is_templated`) or is a function in a dependent
 context (a friend that a class template defines). Nor has a class or
@@ -16387,8 +16390,9 @@ without a source location: `__va_list_tag` on x86-64, `std::__va_list` on
 AArch64). There is a row for each function
 with a body (written, instantiated, implicit or defaulted) or defined without
 one by an attribute (section 8d), complete class,
-complete enumeration, variable outside functions that has a definition or an
-initializer, field with a default member initializer, and for each entity
+enumeration complete by definition or by a fixed underlying type, variable
+outside functions that has a definition or an initializer or is instantiated,
+field with a default member initializer, and for each entity
 that a live row refers to and that has none of these (`declared`). An
 anonymous struct or union in a class has no row: its fields are in the row of
 that class. Closures, local classes and local enumerations have none: section
@@ -16468,7 +16472,30 @@ or another `scheme` or `config`, makes the unit unknown.
 
 Only *equal* and *equal in core* claim something, and an equal row claims it
 for that function alone: it is the same function of the entities and types it
-names. *Different* means not shown equal.
+names. It does not say whether the functions it calls are emitted before it;
+`unit` does. *Different* means not shown equal.
+
+**The order of emission.** A function is `nounwind` when every function it
+calls is known not to throw, and for a callee whose type does not say so its
+body does, once it has been emitted. A strong, `weak`, `used`, `constructor` or
+`destructor` function is emitted where it is defined; one that is emitted on
+use comes after all of these, in the order of the first references. So `unit`
+holds, over the functions that have a digest:
+
+- for each call or other reference between two functions emitted where they are
+  defined, whether the one named is defined first. Nothing is written when its
+  type says that it does not throw;
+- for each set of functions emitted on use that name each other, the order of
+  its members and of the functions that name one of them;
+- the order of the `used` or `retain` functions, for two or more.
+
+The start-up lists are in `init_order` alone. A bodyless alias has a row
+but does not take part in the order of function bodies.
+
+Where the place is not known here (an explicit instantiation stands at its
+directive, an instantiation that is `used` at the end) and one of these would
+have to be written, `unit` is unknown. Moving a function above or below one
+that it has no such relation to changes nothing.
 
 **The stream.** A digest is the 128-bit FNV-1a hash of the bytes a walk over
 the definition writes. The walk has a work stack of its own and does not
@@ -16481,7 +16508,7 @@ list with its length:
 | 1 | expression | kind, flags, type, operands |
 | 2 | statement | kind, operands |
 | 3 | type | the key of the canonical type; 0, or 1 and the digest of what only the type as written holds |
-| 4 | function or variable outside the row | its key |
+| 4 | function or variable outside the row | its key; of the declaration that is named, which parameters have `pass_object_size` (with its argument and whether it is the dynamic one) or `maybe_undef` |
 | 5 | local variable, parameter or structured binding | its index in the row, with the function’s own parameters first in parameter order |
 | 6 | label | its index by first appearance, then its attributes at the first |
 | 7 | field | its key (class and name) |
@@ -16541,7 +16568,8 @@ list with its length:
   from the canonical type's, the facts that code generation, layout and the
   evaluator read from the type as it is written: the alignment
   (`Layouter::type_layout`, and `Layouter::typedef_align_attr` even when it
-  asks for the alignment the type has), `may_alias` (`Ast::type_may_alias`),
+  asks for the alignment the type has; both through `layout.rs`), `may_alias`
+  (`Ast::type_may_alias`),
   `align_value` of the first typedef-name (`Ast::typedef_align_value`), and
   before C++17 whether a function type can throw. The facts are those of the
   type and of every type it is made of (pointee, element, return type and
@@ -16606,14 +16634,28 @@ list with its length:
   and `co_yield` write the awaiter and the three calls on it, a rewritten
   comparison its semantic form, `_Generic` and `__builtin_choose_expr` the
   selected operand.
-- A function row writes the kind, type and exception specification, the
-  `FnSpec` bits that are not spelling, the visibility, how the definition is
-  emitted (`kiln_abi::emission`), how a specialization came to be (its own
-  `SpecKind` and the explicit instantiation that governs it), the attributes and `asm` label of all its
-  declarations, the parameters, an inherited constructor, the constructor
-  initializers in initialization order, the deallocation function of a
-  deleting destructor, the library function or builtin it is by the identity
-  sema stored, and the body.
+- A function row writes, from the definition, the kind, type and exception
+  specification, the `FnSpec` bits that are not spelling, the parameters, an
+  inherited constructor, the constructor initializers in initialization
+  order, the deallocation function of a deleting destructor, the stored library or builtin identity, and the body.
+- From the other declarations it writes what code generation reads there: the
+  first one's type, exception specification, `pass_object_size` and
+  `maybe_undef` parameters and whether it is defaulted; whether any of them
+  says `inline`, and whether any makes the function inline; the attributes of
+  all, those up to the definition apart from the later ones; the `asm`
+  label, which sema keeps at the first declaration. Contracts on any of them
+  make the row unknown. An instantiation also has from its pattern whether
+  that says `inline` and the attributes of `Ast::inherited_attr`.
+- It writes the visibility and whether it is written in the source, since the
+  `Ast` does not hold the command line for five settings (default, default
+  with `-fvisibility-inlines-hidden`, hidden, hidden with default types,
+  protected), each with clang 21 and 22 compatibility; how the definition is
+  emitted (`kiln_abi::emission`) under both compatibilities; and how a
+  specialization came to be (its own `SpecKind` and the explicit instantiation
+  that governs it).
+- Its symbol holds facts that no key does: the ABI tags of the entities in it
+  are written (`kiln_abi::mangle::name_facts`), and before C++17 an exception
+  specification in it makes the row unknown.
 - A **class row** writes the class key, the visibility, how the vtable is
   emitted, the attributes and alignment of all its declarations, whether it is
   the class whose key function brings the type infos of the fundamental types
@@ -16648,7 +16690,8 @@ list with its length:
   (static, explicit object, trivial, defaulted, immediate, virtual, the
   deallocation function), `vtable.rs` (`final`, inline, deleted, the
   overridden functions) and `new_delete.rs` (trivial, virtual).
-- An **enumeration row** writes the visibility, the underlying and the
+- An **enumeration row** writes whether the enumeration has a definition,
+  the visibility, the underlying and the
   promoted type, whether it is scoped and whether its type is fixed, the
   attributes, and each enumerator's name, value and attributes.
 - A **variable row** writes the type, the visibility, the specifiers of its
@@ -16662,7 +16705,8 @@ list with its length:
 - A **declared row** writes the kind and visibility; of a function the type,
   the exception specification as stored, the `FnSpec` bits that are not
   spelling, how it is emitted and how it was specialized, the attributes and
-  `asm` label, the library function or builtin it is, and for each parameter
+  `asm` label, the library function or builtin it is, the parameter facts of
+  each declaration in order, and for each parameter
   whether some declaration has a default argument (the argument itself is
   written at each call that uses it); of a variable what a variable row
   writes but the evaluation and the initializer; of a class the attributes;
@@ -16751,7 +16795,8 @@ complete list:
 - Code under a floating-point pragma, a default initializer that contains
   itself, function contracts, annotations, `ConstevalBlock`, a function with
   a dynamic exception specification, a library function that the evaluator
-  runs by a body made for it.
+  runs by a body made for it, an exception specification in a linkage name,
+  an uncertain place of emission for the unit.
 
 A reflection, as an expression or as a stored value, is the reason
 `Reflection`. A pack length or pack element, a user-defined literal and an
