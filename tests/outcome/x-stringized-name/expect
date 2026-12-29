@@ -1,0 +1,9 @@
+# A qualified name the edit rewrites inside the operand of `#`, alone and as
+# one piece of a literal. A written string is no site.
+rename old -> app
+unit different
+equal-in-core use spelled_text
+equal-in-core pieces spelled_text
+equal-in-core pasted spelled_text
+different written
+unknown NotCovered(declared) log

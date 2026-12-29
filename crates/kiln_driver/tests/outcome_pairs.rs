@@ -18,6 +18,10 @@
 //! not-live app::Box<int>
 //! ```
 //!
+//! Every pair runs without the builtin-macro literal table and with it. A
+//! line after `plain` holds only without the table, one after `table` only
+//! with it (`table equal-in-core old::g position`).
+//!
 //! A row that no line names must be equal. A name is the one before the
 //! edit; an added row has only the one after it.
 #![forbid(unsafe_code)]
@@ -133,10 +137,28 @@ fn row_line(word: &str, rest: &str) -> Line {
     }
 }
 
-fn parse_expect(text: &str) -> Expect {
+/// The command-line flag that keeps the builtin-macro literal table.
+const TABLE: &str = "-fkiln-builtin-literals";
+
+/// `line` in the mode with the literal table or without it, if it holds
+/// there.
+fn in_mode(line: &str, table: bool) -> Option<&str> {
+    let (word, rest) = line.split_once(' ').unwrap_or((line, ""));
+    match word {
+        "plain" => (!table).then_some(rest),
+        "table" => table.then_some(rest),
+        _ => Some(line),
+    }
+}
+
+fn parse_expect(text: &str, table: bool) -> Expect {
     let mut e =
         Expect { map: Map::Identity, args: Vec::new(), unit: String::new(), lines: Vec::new() };
-    for l in text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
+    if table {
+        e.args.push(TABLE.to_owned());
+    }
+    let lines = text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#'));
+    for l in lines.filter_map(|l| in_mode(l, table)) {
         let (word, rest) = l.split_once(' ').unwrap_or((l, ""));
         match word {
             "identity" => e.map = Map::Identity,
@@ -206,8 +228,7 @@ fn moved(fe: &FrontEnd<'_, '_>, from: &str, text: &str) -> Vec<DeclId> {
     found
 }
 
-fn outcome_of(fe: &FrontEnd<'_, '_>, map: &Map) -> UnitOutcome {
-    let cfg = OutcomeConfig::default();
+fn outcome_of(fe: &FrontEnd<'_, '_>, map: &Map, cfg: OutcomeConfig) -> UnitOutcome {
     let path = |s: &'static str| -> Vec<&'static str> { s.split("::").collect() };
     // The paths live as long as the test.
     let leak = |s: &str| -> &'static str { Box::leak(s.to_owned().into_boxed_str()) };
@@ -233,8 +254,9 @@ fn side(path: &Path, args: &[String], map: &Map) -> Side {
     let mut line = vec!["-fsyntax-only".to_owned(), "-std=c++20".to_owned()];
     line.extend(args.iter().cloned());
     line.push(path.to_str().unwrap().to_owned());
+    let cfg = OutcomeConfig { literal_table: args.iter().any(|a| a == TABLE) };
     let report = run_front_end("kiln++", &line, FrontEndOptions::default(), |fe| {
-        let outcome = outcome_of(fe, map);
+        let outcome = outcome_of(fe, map, cfg);
         let names = AstNames::for_keys(fe.ast, fe.sm);
         let names = outcome
             .rows
@@ -337,13 +359,12 @@ fn check(e: &Expect, unit: UnitVerdict, rows: &[(String, String, bool)]) -> Stri
 /// (P, P') as the file says, and (P', P) under the inverse map mirrored.
 /// The reason of an unknown pair is the earlier side's, so the mirrored
 /// one can carry another.
-fn pair(dir: &Path) -> String {
-    let e = parse_expect(&std::fs::read_to_string(dir.join("expect")).unwrap());
+fn pair(dir: &Path, e: &Expect) -> String {
     let (p, q) = (dir.join("before.cpp"), dir.join("after.cpp"));
     let (before, after) = (side(&p, &e.args, &e.map), side(&q, &e.args, &Map::Identity));
     let forward = compare(&before.outcome, &after.outcome);
     let found = rows(&forward, &before, &after, false);
-    let mut wrong = check(&e, forward.unit, &found);
+    let mut wrong = check(e, forward.unit, &found);
     let (first, second) = (side(&q, &e.args, &e.map.inverse()), side(&p, &e.args, &Map::Identity));
     let backward = compare(&first.outcome, &second.outcome);
     let plain = |rows: Vec<(String, String, bool)>| -> Vec<(String, String, bool)> {
@@ -365,8 +386,7 @@ fn pair(dir: &Path) -> String {
 }
 
 /// (P, P) is equal wherever it is known, and two runs give the same bytes.
-fn itself(dir: &Path) -> String {
-    let e = parse_expect(&std::fs::read_to_string(dir.join("expect")).unwrap());
+fn itself(dir: &Path, e: &Expect) -> String {
     let p = dir.join("before.cpp");
     let (one, two) = (side(&p, &e.args, &Map::Identity), side(&p, &e.args, &Map::Identity));
     let mut wrong = String::new();
@@ -397,12 +417,15 @@ fn pairs() -> Vec<PathBuf> {
     dirs
 }
 
-fn each(run: impl Fn(&Path) -> String) {
+fn each(run: impl Fn(&Path, &Expect) -> String) {
     let mut wrong = String::new();
     for dir in pairs() {
-        let w = run(&dir);
-        if !w.is_empty() {
-            let _ = writeln!(wrong, "== {}\n{w}", dir.file_name().unwrap().display());
+        let text = std::fs::read_to_string(dir.join("expect")).unwrap();
+        for (mode, table) in [("plain", false), ("table", true)] {
+            let w = run(&dir, &parse_expect(&text, table));
+            if !w.is_empty() {
+                let _ = writeln!(wrong, "== {} {mode}\n{w}", dir.file_name().unwrap().display());
+            }
         }
     }
     assert!(wrong.is_empty(), "\n{wrong}");

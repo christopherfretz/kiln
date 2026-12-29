@@ -1,0 +1,10 @@
+# The string of an `alias` or `ifunc` names an entity: the edit moves the
+# target, and the string is written anew (equal), left as it was (it names
+# nothing), or names another function or another constructor variant.
+rename old -> app
+unit different
+unknown SymbolNameString stale
+unknown SymbolNameString unnamed
+different changed
+different variant
+unknown NotCovered(class) old::S

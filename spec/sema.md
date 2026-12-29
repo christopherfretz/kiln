@@ -16287,6 +16287,68 @@ table and the module docs give each non-state field its reason.
   refused. Errors are `SnapError`s, never panics. `snap_sizes` reports
   the encoded size of each part.
 
+## 8d. Outcome digest: masks (`outcome/masks.rs`, WP-6897)
+
+A digest has a `core` and three components beside it. At a *mask site* the
+core holds tag 41, the kind of the site and its detail (which macro, which
+identifier, which string), and the value goes to the stream of the site's
+component, in walk order. A site is one that a record of the compiler
+identifies, never the content of a string or the name of a macro. What no
+record identifies is in the core, where a change makes the row different. Two
+rows whose cores are equal and that differ in a component are *equal in
+core*, and the comparison names the components.
+
+| site | record | component |
+|---|---|---|
+| `__builtin_LINE()`, `__builtin_COLUMN()` | `SourceLocExpr`, `SourceLocKind`, `SourceLocValues` | `position` |
+| the string of a file or file name | `StringMaker::SourceLoc`, role `File` or `FileName` | `position` |
+| the string of a function's name | `StringMaker::SourceLoc`, role `Function` or `PrettyFunction` | `name_text` |
+| the line and column in the object of `__builtin_source_location()` | the object is the `location` of a recorded `SourceLocValues` | `position` |
+| a string made for a contract site | `StringMaker::ContractSite` | `name_text` |
+| `__func__`, `__FUNCTION__`, `__PRETTY_FUNCTION__` | `PredefinedExpr`, `PredefinedKind` | `name_text` |
+| a literal from `__LINE__`, `__FILE__`, `__FILE_NAME__`, `__BASE_FILE__`, `__INCLUDE_LEVEL__` | the literal table (spec/ast.md §22) | `position` |
+| another literal with a token spelled in the scratch space | the source manager | `spelled_text` |
+
+- The literal table is read only with `OutcomeConfig::literal_table`, and the
+  unit must then have been parsed with it. A literal from `__COUNTER__`,
+  `__DATE__`, `__TIME__`, `__TIMESTAMP__` or `__FLT_EVAL_METHOD__` then stays
+  in the core. Without the table every literal made by a builtin macro, `#`
+  or `##` is `spelled_text`, `__COUNTER__` too. The mode is in `config`.
+- A string literal of several pieces is one value, masked whole when the
+  table lists it or any piece is spelled in the scratch space.
+- A string is classified by the literal that made it, so a pointer to it in a
+  stored constant is masked as the literal is. `__func__` in a stored
+  constant is not: no record leads from its literal to the `PredefinedExpr`.
+- A masked string's array type goes to the component with its bytes, because
+  the type holds the length. A type elsewhere that holds the length, as
+  `sizeof(__func__)` writes, is in the core.
+- The object of `__builtin_source_location()` in a stored constant is a
+  `PtrBase::Const`. When it is the object of a recorded use its line and
+  column go to `position` and its two strings are masked by their makers. It
+  has no index among the constant objects: two locations are one object when
+  they are equal, which a moved line changes. An object the evaluator made
+  for a builtin written directly in an immediate invocation of a default
+  argument has no record and is in the core.
+- A value *computed* from a site is not masked: a `constexpr` variable
+  initialized from `__LINE__` holds a plain integer. So are the line and
+  column of a contract assertion.
+- A default argument or member initializer that its uses share has a digest
+  of four components, each written to its own stream at the use.
+
+**Strings that name symbols.** The `asm` label of a declaration is its symbol
+and is written raw. The string of `alias`, `ifunc` and `weakref` is not
+written: `kiln_abi::unit_symbols` gives the function or variable of the unit
+that has the symbol, and the row holds a reference to it and which of the
+symbols of a constructor or destructor it is. A string that is the symbol of
+none, or of more than one, makes the row `SymbolNameString`. A function that
+`alias` or `ifunc` defines has a function row without a body.
+
+Measured: a function with an assertion macro that moves into a namespace and
+down two lines is equal in core with `position` and `name_text` (with the
+literal table) or `name_text` and `spelled_text` (without); its caller is
+equal. Tests: the pairs of `tests/outcome/`, each without the table and with
+it (a line of `expect` after `plain` or `table` holds in one mode).
+
 ## 9. Target (`target.rs`)
 - `pub use kiln_abi::{Arch, Target}`.
 - `target_for_types` maps `TargetTypes` to a layout target.

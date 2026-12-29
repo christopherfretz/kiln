@@ -473,10 +473,13 @@ The counter's value is state (section 10.3). The clock is fixed by the
 client for both parses or the rows differ.
 
 The object that `__builtin_source_location` points to holds the line and the
-column as integers. Which `PtrBase` that object has in a stored constant, and
-whether a record identifies it there, was **not read**. Until it is, a stored
-constant that holds such an object is in `core`: a spurious difference when
-a line moves, never a false equal.
+column as integers. In a stored constant it is a `PtrBase::Const`, and it is
+the object that `SourceLocValues::location` of the recorded use points to:
+constants are interned, so the identity of the object is the record. Its line
+and column go to `position`; its two strings have a `StringMaker`. One object
+has no record: the one the evaluator makes for a builtin written directly in
+an immediate invocation of a default argument. It is in `core`: a spurious
+difference when a line moves, never a false equal.
 
 ### 4.2 Name text
 
@@ -1151,7 +1154,8 @@ is **equal in core**: `position` differs (the line), `name_text` differs (the
 function's printed name), `spelled_text` is equal (the condition's text did
 not change). Parsed without the literal table, `__LINE__` and `__FILE__`
 are scratch-space literals and land in `spelled_text` with `#c`; the pair has
-an `expect` line for each mode.
+an `expect` line for each mode (after `plain` or `table`). The pair sets the
+file's name with `#line`, so that only the line differs.
 
 ### 9.2 DIFFERENT cases
 
@@ -1349,8 +1353,7 @@ outcomes can warn differently.
 
 ## 11. Not read, and open measurements
 
-Not read, each named where it matters: the `PtrBase` and record of a
-source-location object in a stored constant (4.1); the scope of code
+Not read, each named where it matters: the scope of code
 generation's returns-twice name test (5.4); whether the evaluator's memo
 state can affect a result (5.3); how a discarded branch of a non-template
 `if constexpr` is stored and whether code generation references into it

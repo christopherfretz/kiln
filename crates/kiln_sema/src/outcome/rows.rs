@@ -15,6 +15,7 @@ use kiln_source::SourceManager;
 use kiln_source::fx::FxHashSet;
 
 use super::local::in_function;
+use super::masks::Sites;
 use super::names::Names;
 use super::stream::{Stream, Walker, Work, Written, fact, not_covered, tag};
 use super::{
@@ -25,7 +26,7 @@ use super::{
 /// The outcome of one unit.
 pub(super) fn unit(
     ast: &Ast,
-    _sm: &SourceManager,
+    sm: &SourceManager,
     cfg: OutcomeConfig,
     map: OutcomeMap<'_>,
 ) -> UnitOutcome {
@@ -40,7 +41,7 @@ pub(super) fn unit(
     if out.unknown.is_some() {
         return out;
     }
-    let mut names = Names::new(ast, map);
+    let mut names = Names::new(ast, map, Sites::new(ast, sm, cfg));
     let visibility = VisibilityQuery::new(ast, VisibilityOptions::default());
     let mut functions = FxHashSet::default();
     let mut refs = Vec::new();
@@ -55,7 +56,7 @@ pub(super) fn unit(
             match w.function(d, &visibility) {
                 Ok(()) => {
                     refs.append(&mut w.refs);
-                    RowState::Digest(Digest { core: w.out.finish(), ..Digest::default() })
+                    RowState::Digest(w.digest())
                 }
                 Err(r) => RowState::Unknown(r),
             }
@@ -159,8 +160,10 @@ fn is_builtin_tag(ast: &Ast, d: DeclId) -> bool {
 fn row_kind(ast: &Ast, d: DeclId) -> Option<RowKind> {
     let kind = match ast.decls.get(d).kind() {
         K::Function | K::CXXMethod | K::CXXConstructor | K::CXXDestructor | K::CXXConversion => {
-            let def = ast.definition(d)?;
-            ast.decls.function(def)?.body?;
+            // `alias` and `ifunc` define a function without a body.
+            if ast.alias_definition(d).is_none() {
+                ast.decls.function(ast.definition(d)?)?.body?;
+            }
             RowKind::Function
         }
         K::CXXRecord | K::ClassTemplateSpecialization => {

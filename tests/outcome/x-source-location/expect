@@ -1,7 +1,7 @@
 # A source-location builtin takes its value at the use.
 identity
-unit different
-different use
-different other
+unit unknown
+equal-in-core use position
+equal-in-core other position
 unknown NotCovered(declared) in(const char *)
 unknown NotCovered(declared) where(int)

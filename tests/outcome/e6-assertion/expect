@@ -1,0 +1,6 @@
+# Program E6: moved text that contains an assertion.
+rename old -> app
+unit unknown
+plain equal-in-core old::half name_text spelled_text
+table equal-in-core old::half position name_text
+unknown NotCovered(declared) fail

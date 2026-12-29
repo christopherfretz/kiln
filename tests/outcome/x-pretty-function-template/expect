@@ -1,0 +1,6 @@
+# The printed name of a moved template specialization; `__func__` does not
+# hold the namespace.
+rename old -> application
+unit unknown
+equal-in-core old::show<int> name_text
+unknown NotCovered(declared) log

@@ -1,0 +1,18 @@
+# Source-location builtins in the default arguments of moved calls, and the
+# object of `__builtin_source_location()` in stored constants. A number
+# computed from one is a plain value.
+rename old -> app
+unit different
+equal-in-core old::lines position
+equal-in-core old::columns position
+equal-in-core old::objects position name_text
+equal-in-core old::currents position name_text
+equal-in-core old::constant position name_text
+different old::number
+unknown NotCovered(class) std::source_location
+unknown NotCovered(class) std::source_location::__impl
+unknown NotCovered(declared) where
+unknown NotCovered(declared) column
+unknown NotCovered(declared) file
+unknown NotCovered(declared) object
+unknown NotCovered(declared) current

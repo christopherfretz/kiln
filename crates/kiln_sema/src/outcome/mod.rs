@@ -15,6 +15,7 @@
 mod compare;
 mod expr;
 mod local;
+mod masks;
 mod names;
 mod rows;
 mod stmt;
@@ -55,8 +56,9 @@ pub enum OutcomeMap<'a> {
 /// What a caller sets for one run.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct OutcomeConfig {
-    /// The parse kept the builtin-macro literal table (spec/ast.md §22).
-    /// Not read yet: every literal is hashed by its value.
+    /// The parse kept the builtin-macro literal table (spec/ast.md §22), so
+    /// that `__LINE__` is told from `#` and `##`. Without it every literal
+    /// the preprocessor made is in [`Digest::spelled_text`].
     pub literal_table: bool,
 }
 
@@ -133,9 +135,8 @@ pub enum RowState {
     Unknown(UnknownReason),
 }
 
-/// The four components of a digest. `position`, `name_text` and
-/// `spelled_text` are 0 until their sites are masked; every such site is
-/// hashed into `core`.
+/// The four components of a digest. A masked site has a marker of its kind
+/// in `core` and its value in one of the others.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Digest {
     /// Everything but the masked sites.
