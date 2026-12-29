@@ -1,8 +1,8 @@
 ## Scope of the integration review
 
-The comparison is against main `d65d05cc9aed`. The tested tree is `4b8604b0e164`. All 490 pair directories passed for both target selections, including 65 reduced examples. System headers used the native AArch64 installation. The definition-order check reported no mismatch on an equal pair.
+The comparison is against main `d65d05cc9aed`. The tested tree is `dce07cfef69e`. All 494 pair directories passed for both target selections, including 65 reduced examples. System headers used the native AArch64 installation. The definition-order check reported no mismatch on an equal pair.
 
-All 155 outcome pair tests and 23 entry tests passed. The 179 move tests passed on `7c092df4c216` and 127 linkage tests on `5e32f7238793`, both with the same implementation. All 33 xtask tests matching `outcome`, formatting and Clippy passed. The four stringizing pairs, `move-merge-lookup` and the five unconverted member pointer pairs passed 217 extent comparisons across twenty files.
+All 157 outcome pair tests, 23 entry tests, 179 move tests and 127 linkage tests passed. All 33 xtask tests matching `outcome`, formatting and Clippy passed. The four stringizing pairs, `move-merge-lookup`, the five unconverted member pointer pairs and the four sequence pairs passed 300 extent comparisons across 28 files with four macro skips.
 
 ### Included unit heads
 
@@ -41,7 +41,7 @@ The first merge reconciles the identity API and destination checks, their driver
 
 ### Changes where units meet
 
-29 items. Paths under `outcome/` are relative to `crates/kiln_sema/src`. The identity files are under `crates/kiln_sema/src/bmi_ast/inst`. The list includes joins that a later PR inherited in its base. The last column identifies a regression check or a build requirement. A named check describes the behavior it covers. Separate removal checks are described below.
+30 items. Paths under `outcome/` are relative to `crates/kiln_sema/src`. The identity files are under `crates/kiln_sema/src/bmi_ast/inst`. The list includes joins that a later PR inherited in its base. The last column identifies a regression check or a build requirement. A named check describes the behavior it covers. Separate removal checks are described below.
 
 | File and function | Integration rule | Check |
 |---|---|---|
@@ -67,6 +67,7 @@ The first merge reconciles the identity API and destination checks, their driver
 | `outcome/local.rs` · `Ordinals::depend`, `take_asked` and `names.rs` · `new`, `note` | Queue dependencies until key completion, then resolve holders with the unit’s emission settings, including on cache hits. | `a_value_from_a_reflection_query_refers_to_its_class`, `value-class-member-type` |
 | `outcome/rows.rs` · `unit`, `split_named` | Collect the function’s emission references before adding key dependencies for liveness and coverage. A type in a value key need not be a call. | `a_row_that_holds_a_value_refers_to_its_class`, `value-class-member-array`, `value-class-member-to-base` |
 | `outcome/live.rs` · `emits_vtable`, `is_forced` and `local.rs` · local variables | Use the unit’s class emission query, skip invalid classes and retain static-local visibility without counting the variable as a block type. | `block-module-purview-virtual`, `block-failed-substitution`, `visibility-local-method` |
+| `outcome/sequence.rs` · `Walk::incomplete` (`f775ee1f1418`) | Remember the user’s direct references and enqueue each additional declaration only once. Otherwise shared default member initializers cause work proportional to the number of paths. Direct references retain their positions. | `shared_member_initializers_do_not_expand_once_per_path` compares both a two-field chain and a braced chain of depth 24 with themselves. Both read equal. |
 | `outcome/sequence.rs` · `sequence`, `positions`, `epoch_of`, `takes_a_name`, `retained_in_instances` | Pass the walk’s emission query to holder, alias and emission decisions. Two retained local methods can leave their order unknown. | `a_closure_of_a_template_is_owed_for_its_instantiations_alone`, `sequence-new-candidate` |
 | `outcome/order.rs` · `is_followed`, `order` and `rows.rs` · `unit` | Use the same query for attribute lookups and name all emission, place and row states. | `the_walker_has_no_open_pattern`, `sequence-stays-in-place` |
 | `outcome/touched.rs` · `check_touched`, `row_of`, `shares_live_key` | Derive names and row kinds from the unit configuration. Accept a duplicate key already recorded as live and distinguish missing and unknown rows. | `a_touched_entity_outside_the_list_fails` checks the report. The query signatures are required to compile. |
@@ -315,6 +316,12 @@ Commit `7c092df4c216` adds six tests in `decl_identity_move/claim.rs` and docume
 * `a_thread_local_definition_meets_a_non_thread_local_declaration` reports `OneEntity(Variable)` for an edit that kiln rejects.
 * `a_function_meets_its_own_using_declaration` and `two_imports_keep_distinct_functions_of_one_signature` report `Clash` for edits that parse. The first edit redeclares one function. The second retains two functions with distinct keys.
 * `a_repeated_import_beside_another_function_of_the_same_signature` accepts the repeated import and compares its keys with the edited program. Making `repeats` always return false changes this answer to `Clash` and fails the test.
+
+### Sequence and alignment checks
+
+* `f42eaacf3c38` adds four pairs. Each reads *unit unknown* with identical IR on x86_64 and AArch64. Omitting the name reservation in `taken_names` changes `sequence-name-taken` to equal. Ignoring `handed` when computing the epoch changes `sequence-handed-variable` to equal. Following only member initializers instead of also following the direct references changes `sequence-initializer-reference` to equal. Each was measured with that change alone. In `sequence-added-overload` the unused overload adds a declaration entry.
+* `258f7d031796` adds the named test `alignment_moves_between_variable_redeclarations` and records the limit in the deviations table and the design page §10.7. Both edits read equal on both targets despite the store to `x` changing alignment from 64 to 4 and the load of `S::x` from 4 to 64. The test checks these differences explicitly. Every equal directory pair still has to pass the IR comparison. The design page also describes the unused overload and the swap of declarations with identical sequence entries.
+* `dce07cfef69e` clarifies the test binding and corrects the changelog for #2110. The unknown result for users of `<string>` or `<iostream>` describes the earlier behaviour.
 
 ### Added integration controls
 
