@@ -83,10 +83,45 @@ impl BuiltinMacro {
     }
 }
 
-/// The table: literal location → builtin (§22.2).
+/// The recorded builtins whose results are in one literal token (§22.1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TokenBuiltins {
+    /// A bit for each of [`BuiltinMacro::ALL`], by its place there.
+    all: u16,
+    whole: bool,
+}
+
+impl TokenBuiltins {
+    /// A token with the results of `builtins`; `whole` when it is one
+    /// result and nothing else.
+    pub fn new(builtins: impl IntoIterator<Item = BuiltinMacro>, whole: bool) -> Self {
+        let bit = |b| BuiltinMacro::ALL.iter().position(|&a| a == b).map_or(0, |i| 1 << i);
+        Self { all: builtins.into_iter().map(bit).fold(0, |all, b| all | b), whole }
+    }
+
+    /// The builtins, in the order of the enum.
+    pub fn iter(self) -> impl Iterator<Item = BuiltinMacro> {
+        let all = self.all;
+        BuiltinMacro::ALL
+            .into_iter()
+            .enumerate()
+            .filter(move |(i, _)| all & (1 << i) != 0)
+            .map(|(_, b)| b)
+    }
+
+    /// Whether the token is one builtin's result and nothing else: as it
+    /// is, as the operand of `#`, or pasted to an encoding prefix.
+    pub const fn is_whole(self) -> bool {
+        self.whole
+    }
+}
+
+/// The table: literal location → builtin, and literal token → builtins
+/// (§22.2).
 #[derive(Clone, Debug, Default)]
 pub struct BuiltinLiterals {
     map: FxHashMap<Loc, BuiltinMacro>,
+    tokens: FxHashMap<Loc, TokenBuiltins>,
 }
 
 impl BuiltinLiterals {
@@ -98,6 +133,18 @@ impl BuiltinLiterals {
     /// The builtin of the literal at `loc`.
     pub fn get(&self, loc: Loc) -> Option<BuiltinMacro> {
         self.map.get(&loc).copied()
+    }
+
+    /// Enters the token at `loc` of a literal.
+    pub fn insert_token(&mut self, loc: Loc, t: TokenBuiltins) {
+        self.tokens.insert(loc, t);
+    }
+
+    /// The builtins in the literal token at `loc`: the location of a
+    /// literal of one token, or one of `Ast::string_token_locs`. `None`
+    /// for a token without one.
+    pub fn token(&self, loc: Loc) -> Option<TokenBuiltins> {
+        self.tokens.get(&loc).copied()
     }
 
     /// The number of literals entered.
@@ -121,7 +168,8 @@ impl BuiltinLiterals {
             return None;
         }
         let n = self.map.len() as u64;
-        let bytes = self.map.capacity() as u64 * (size_of::<(Loc, BuiltinMacro)>() as u64 + 1);
+        let bytes = self.map.capacity() as u64 * (size_of::<(Loc, BuiltinMacro)>() as u64 + 1)
+            + self.tokens.capacity() as u64 * (size_of::<(Loc, TokenBuiltins)>() as u64 + 1);
         Some(MemRow::new("builtin_literals", n, bytes, bytes))
     }
 }

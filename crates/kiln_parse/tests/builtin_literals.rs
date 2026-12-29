@@ -163,6 +163,53 @@ fn the_kinds_of_the_marked_literals() {
     });
 }
 
+/// The builtins in one token, and whether it is one result and nothing else.
+type TokenRow = Option<(&'static [BuiltinMacro], bool)>;
+
+/// Each token of a string literal has the builtins that are in it.
+#[test]
+fn every_token_has_its_own_builtins() {
+    use BuiltinMacro as B;
+    const MACROS: &str = "#define STR2(x) #x
+#define STR(x) STR2(x)
+#define CAT2(a, b) a##b
+#define CAT(a, b) CAT2(a, b)
+";
+    let cases: &[(&str, &[TokenRow])] = &[
+        ("__FILE__ \": \" STR2(c)", &[Some((&[B::File], true)), None, None]),
+        ("STR2(c) __FILE__ __DATE__", &[None, Some((&[B::File], true)), Some((&[B::Date], true))]),
+        ("\"\" STR(__COUNTER__)", &[None, Some((&[B::Counter], true))]),
+        ("STR(__LINE__)", &[Some((&[B::Line], true))]),
+        ("STR(STR(__LINE__))", &[Some((&[B::Line], true))]),
+        ("STR(at __LINE__)", &[Some((&[B::Line], false))]),
+        ("STR(__LINE__ at)", &[Some((&[B::Line], false))]),
+        ("STR(__LINE__ __LINE__)", &[Some((&[B::Line], false))]),
+        ("STR(__LINE__ __DATE__)", &[Some((&[B::Line, B::Date], false))]),
+        ("STR(STR(at __TIME__) __LINE__)", &[Some((&[B::Line, B::Time], false))]),
+        ("STR(CAT(1, __LINE__))", &[Some((&[B::Line], false))]),
+        ("STR(CAT(__LINE__, __COUNTER__))", &[Some((&[B::Line, B::Counter], false))]),
+        ("STR(CAT(, __LINE__))", &[Some((&[B::Line], true))]),
+        ("CAT(L, __FILE__)", &[Some((&[B::File], true))]),
+        ("CAT(u8, STR(at __LINE__))", &[Some((&[B::Line], false))]),
+        ("CAT(L, STR2(at))", &[None]),
+        ("\"written\"", &[None]),
+    ];
+    for &(text, want) in cases {
+        let src = format!("{MACROS}auto s = {text};\n");
+        with_literals(&src, true, |ast, _, _| {
+            let e = written_exprs(ast)
+                .into_iter()
+                .find(|&e| ast.exprs.get(e).kind() == ExprKind::StringLiteral)
+                .expect("a string literal");
+            let row = |l| ast.builtin_literals.token(l).map(|t| (t.iter().collect(), t.is_whole()));
+            let got: Vec<Option<(Vec<BuiltinMacro>, bool)>> =
+                ast.string_token_locs(e).map(row).collect();
+            let want: Vec<_> = want.iter().map(|t| t.map(|(b, w)| (b.to_vec(), w))).collect();
+            assert_eq!(got, want, "{text}");
+        });
+    }
+}
+
 #[test]
 fn off_by_default_nothing_is_recorded() {
     with_literals(SRC, false, |ast, lits, _| {

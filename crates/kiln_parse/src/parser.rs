@@ -3,6 +3,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 
+use kiln_ast::builtin_literals::TokenBuiltins;
 use kiln_ast::decl::DeclKind;
 use kiln_ast::types::UnaryTransformKind;
 use kiln_ast::written_refs::RefQualifier;
@@ -935,17 +936,23 @@ impl<'a, 'sm> Parser<'a, 'sm> {
     /// The builtin-macro literal table (spec/ast.md §22, WP-2821): enters
     /// the literal whose first token is at `key` when one of its tokens
     /// (at `locs`) is a builtin macro's result, or was pasted or
-    /// stringized from one. One branch when the preprocessor keeps no
-    /// table.
+    /// stringized from one, and each such token with all its builtins. One
+    /// branch when the preprocessor keeps no table.
     pub(crate) fn note_builtin_literal(&mut self, key: Loc, locs: impl IntoIterator<Item = Loc>) {
         let pp = self.src.get_mut().preprocessor();
         if !pp.builtin_literals_on() {
             return;
         }
-        if let Some(b) = locs.into_iter().find_map(|l| pp.builtin_literal_of(l))
-            && let Some(m) = builtin_macro(b)
-        {
-            self.s.ast.builtin_literals.insert(key, m);
+        let table = &mut self.s.ast.builtin_literals;
+        let mut first = None;
+        for l in locs {
+            let Some(t) = pp.builtin_token_of(l) else { continue };
+            let all = TokenBuiltins::new(t.builtins().filter_map(builtin_macro), t.whole);
+            table.insert_token(l, all);
+            first = first.or_else(|| builtin_macro(t.first));
+        }
+        if let Some(m) = first {
+            table.insert(key, m);
         }
     }
 
