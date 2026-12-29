@@ -265,7 +265,7 @@ static KEY_ONLY: &[(&str, &str, &str, usize, &str)] = &[
         "nothing: it is defined here, in the row that holds it",
     ),
     ("local.rs", "local_method", "key", 1, "nothing: it is defined here, in the row that holds it"),
-    ("order.rs", "order", "key", 3, "the keys of live function rows already written"),
+    ("order.rs", "order", "key", 4, "the keys of live function rows already written"),
     ("rows.rs", "add", "row_key", 1, "the key of a row that is there"),
     ("rows.rs", "row_key", "decl_key", 1, "whatever calls it: it is in this list by its callers"),
     ("rows.rs", "stream", "row_key", 2, "the row whose stream is requested"),

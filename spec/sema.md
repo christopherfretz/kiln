@@ -16520,7 +16520,9 @@ have a digest:
   defined, whether the one named is defined first. Nothing is written when its
   type says that it does not throw;
 - for each set of functions emitted on use that name each other, the order of
-  its members and of the functions that name one of them;
+  its members and of the functions that name one of them. An implicit
+  member has no place in it: it is declared when a lookup first asks for it,
+  also for a candidate that is not chosen, and emitted for its first use;
 - the order of the `used` or `retain` functions, for two or more.
 
 It is unknown when a live function has a place that is not known here (an

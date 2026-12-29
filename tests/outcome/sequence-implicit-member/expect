@@ -1,0 +1,6 @@
+# Reduced from real code. The copy constructor of Text is declared when a call
+# first looks for it: in isName before the edit, whose call has two candidates,
+# and in twice after it. No written declaration has another place.
+move old -> neu
+stay isDigit(unsigned char)
+unit equal

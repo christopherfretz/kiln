@@ -5,6 +5,7 @@
 
 use kiln_abi::emission::{Always, Elsewhere, Emission, Emit, NoSymbol, OnUse, Unknown};
 use kiln_ast::attr::AttrKind;
+use kiln_ast::decl::DeclFlags;
 use kiln_ast::templates::SpecKind;
 use kiln_ast::{Ast, DeclId};
 use kiln_source::fx::FxHashMap;
@@ -160,12 +161,16 @@ pub(super) fn order(
         .enumerate()
         .map(|(i, &d)| (ast.first(d), i))
         .collect();
+    // An implicit member is declared when a lookup first asks for it, by a
+    // candidate that is not chosen, too. Code generation comes to it at the
+    // first use alone, so it has no place of its own.
     let rank = |i: usize| match late.get(&all[i].first) {
         Some(&at) => (1_u8, at),
+        None if ast.decls.get(all[i].def).has(DeclFlags::IMPLICIT) => (2, 0),
         None => (0, all[i].def.index() as usize),
     };
     let sequence = |mut group: Vec<usize>| {
-        group.sort_unstable_by_key(|&i| rank(i));
+        group.sort_unstable_by_key(|&i| (rank(i), all[i].key));
         group.dedup();
         let mut s = Stream::new();
         for i in group {
