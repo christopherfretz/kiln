@@ -231,11 +231,12 @@ fn units(
 // ---------------------------------------------------------------------------
 // The pinned lists.
 
-/// A finding: the file, the generator, and the row or the edit.
+/// A finding: the file, the generator, and the row or the edit. The
+/// generator of a known violation can have the assertion, `swap:4`.
 type Key = (String, String, String);
 
-/// `<file> <generator> <row or edit> # <cause>` per line; a line that
-/// starts with `#` is a comment.
+/// `<file> <generator>[:<assertion>] <row or edit> # <cause>` per line; a
+/// line that starts with `#` is a comment.
 fn parse_list(name: &str, text: &str) -> Result<BTreeMap<Key, String>, String> {
     let mut out = BTreeMap::new();
     for (i, line) in text.lines().enumerate() {
@@ -250,7 +251,8 @@ fn parse_list(name: &str, text: &str) -> Result<BTreeMap<Key, String>, String> {
         else {
             return Err(bad("`<file> <generator> <row> # <cause>`"));
         };
-        if !GENERATORS.contains(&generator) {
+        let (name, assertion) = generator.split_once(':').unwrap_or((generator, "2"));
+        if !GENERATORS.contains(&name) || !["1", "2", "4"].contains(&assertion) {
             return Err(bad(&format!("no generator `{generator}`")));
         }
         let key = (file.to_owned(), generator.to_owned(), row.trim().to_owned());
@@ -442,16 +444,20 @@ fn judge(
         }
         for v in &f.violations {
             let Violation { assertion, row, edit, detail } = v;
-            let listed = known.get(&key(row));
             t.violations += 1;
-            t.known += usize::from(listed.is_some());
-            met.insert(key(row));
-            if let Some(cause) = listed {
-                notes.push(format!("known {file} {generator} {row} # {cause}"));
+            // A line with an assertion is for that one only.
+            let mut exact = key(row);
+            exact.1 = format!("{generator}:{assertion}");
+            let listed = known.get_key_value(&exact).or_else(|| known.get_key_value(&key(row)));
+            if let Some((k, cause)) = listed {
+                t.known += 1;
+                met.insert(k.clone());
+                notes.push(format!("known {file} {} {row} # {cause}", k.1));
                 continue;
             }
             bad.push(format!(
-                "violation of assertion {assertion}: {file} {generator} {row}\n    edit: {edit}\n    {detail}"
+                "violation of assertion {assertion}: {file} {} {row}\n    edit: {edit}\n    {detail}",
+                exact.1
             ));
         }
         for (edit, rows) in &f.misses {
@@ -473,7 +479,7 @@ fn judge(
             ran.insert((file, generator));
         }
     }
-    let in_run = |k: &Key| ran.contains(&(k.0.as_str(), k.1.as_str()));
+    let in_run = |k: &Key| ran.contains(&(k.0.as_str(), k.1.split(':').next().unwrap_or(&k.1)));
     for (file, generator, row) in known.keys().filter(|k| in_run(k) && !met.contains(*k)) {
         bad.push(format!("no longer: {file} {generator} {row}: remove it from {KNOWN}"));
     }
@@ -683,6 +689,20 @@ unequal\tM\tunknown NoKey function f
     }
 
     #[test]
+    fn a_line_with_an_assertion_is_for_that_one() {
+        let row = "violation\t2\t@_Z1fv\tM\tlisted\n";
+        let equal = "violation\t1\t@_Z1fv\tM\ta new false equal\n";
+        let known = "a.cpp rename:2 @_Z1fv # listed for assertion 2\n";
+        assert!(!judged(row, known, "").failed);
+        let r = judged(&format!("{row}{equal}"), known, "");
+        assert!(r.failed && r.text.contains("1: a.cpp rename:1 @_Z1fv"), "{}", r.text);
+        assert!(r.text.contains("2 violations, 1 of them known"), "{}", r.text);
+        assert!(judged(equal, known, "").text.contains("no longer: a.cpp rename:2 @_Z1fv"));
+        // Without one it is for every assertion.
+        assert!(!judged(&format!("{row}{equal}"), "a.cpp rename @_Z1fv # c\n", "").failed);
+    }
+
+    #[test]
     fn a_listed_finding_that_is_gone_fails_when_its_file_ran() {
         let known = "a.cpp rename @_Z1fv # a cause\n";
         assert!(judged("", known, "").text.contains("no longer: a.cpp rename @_Z1fv"));
@@ -717,6 +737,7 @@ unequal\tM\tunknown NoKey function f
         for bad in [
             "a.cpp wrap x",
             "a.cpp turn x # y",
+            "a.cpp swap:3 x # y",
             "a.cpp wrap # y",
             "a.cpp swap x # y\na.cpp swap x # z",
         ] {

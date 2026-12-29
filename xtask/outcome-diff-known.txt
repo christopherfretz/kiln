@@ -2,10 +2,13 @@
 # (docs/VALIDATION.md "Outcome differential"): a unit or a row that the
 # outcome digest calls equal and whose LLVM IR is not. One per line:
 #
-#   <file> <generator> <row> # <cause>
+#   <file> <generator>[:<assertion>] <row> # <cause>
 #
 # The run fails on a violation that is not here, and on a line whose
 # violation is gone.
+#
+# A line with an assertion (`swap:4`) is for that one only, and one without
+# for all of them. Give a new line the assertion: the run prints it.
 #
 # A <row> of `(worker)` is a pair on which the worker itself did not end
 # well.
