@@ -1,10 +1,10 @@
 # `addHash` is looked up in another namespace and found in neither.
 move model -> geo: Point
-unit unknown
-unknown NotCovered(class) hashing::Builder
-unknown NotCovered(member-initializer) hashing::Builder::h
-unknown NotCovered(class) model::Point
+unit equal
+not-live hashing::Builder
+not-live hashing::Builder::h
+not-live hashing::Builder::Builder()
+equal model::Point
 equal hashing::hashOf<model::Point>
 equal use
 equal probe
-unknown NotCovered(CXXDefaultInitExpr) hashing::Builder::Builder()

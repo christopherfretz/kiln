@@ -12,13 +12,18 @@
 //! nothing, looks nothing up and writes nothing to the [`Ast`]. No hash
 //! map order and no arena id reaches a stream.
 
+mod class;
 mod compare;
+mod decl;
 mod expr;
+mod live;
 mod local;
 mod names;
 mod rows;
 mod stmt;
 mod stream;
+#[cfg(test)]
+mod tables;
 mod value;
 
 use std::collections::BTreeMap;
@@ -74,8 +79,12 @@ pub struct UnitOutcome {
     /// The rows by row key: a hash of the row kind and the identity key of
     /// its entity under the map.
     pub rows: BTreeMap<u128, Row>,
-    /// The rows of entities that have no key, in declaration order.
+    /// The rows of entities that have no key, the live ones first.
     pub unkeyed: Vec<Row>,
+    /// The variables that need code at the start of the program, in the
+    /// order the unit starts them, by row key. In no row, and compared
+    /// apart from the unit's items.
+    pub init_order: RowState,
 }
 
 /// One entity's row.
@@ -86,8 +95,8 @@ pub struct Row {
     /// The entity's first declaration in this parse, for the caller's own
     /// reports. Never compared.
     pub decl: DeclId,
-    /// The unit's emitted code can depend on the row. True for every row
-    /// until reachability is computed.
+    /// The unit's emitted code can depend on the row: the unit emits the
+    /// entity, or a live row refers to it.
     pub live: bool,
     /// The digest, or why there is none.
     pub state: RowState,
@@ -131,6 +140,8 @@ pub enum RowState {
     Digest(Digest),
     /// It was not.
     Unknown(UnknownReason),
+    /// The row is not live, and nothing was written.
+    NotLive,
 }
 
 /// The four components of a digest. `position`, `name_text` and

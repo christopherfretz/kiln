@@ -1,0 +1,8 @@
+# The stored value of `kBytes` changes and its initializer does not.
+rename old -> app
+unit different
+different old::kBytes
+different old::bytes
+different old::Frame
+equal old::size
+equal old::limit

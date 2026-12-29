@@ -149,27 +149,34 @@ impl Walker<'_, '_> {
     }
 
     /// The key of the entity `d` names, or the row's failure.
-    fn key(&mut self, d: DeclId) -> Result<u128, UnknownReason> {
+    pub(super) fn key(&mut self, d: DeclId) -> Result<u128, UnknownReason> {
         self.names.decl_key(d).map_err(|r| UnknownReason::RefersToUnkeyable(self.ast.first(d), r))
     }
 
     fn entity(&mut self, d: DeclId) -> Written {
-        // Code generation looks these two up in the global scope by name.
+        // A call of one names the function it stands for (`Self::call`).
         if let Some(id::OPERATOR_NEW | id::OPERATOR_DELETE) = self.ast.decls.builtin_id(d) {
             return Err(fact("builtin allocation call"));
         }
+        self.reach(d);
+        self.name_entity(d)
+    }
+
+    /// An entity, by its key alone.
+    pub(super) fn name_entity(&mut self, d: DeclId) -> Written {
         let k = self.key(d)?;
-        self.refs.push(self.ast.first(d));
         self.out.byte(tag::ENTITY);
         self.out.u128(k);
         Ok(())
     }
 
-    /// A field: its key holds its class and its name. An unnamed one has
-    /// no name to tell it from the next.
+    /// A field: its key holds its class and its name. An unnamed one and a
+    /// member of an anonymous class are written by where they are.
     fn field(&mut self, d: DeclId) -> Written {
-        if self.ast.decls.get(d).name().as_ident().is_none() {
-            return Err(fact("unnamed field"));
+        self.reach_field(d);
+        if let Some((class, path)) = self.field_path(d)? {
+            self.out.byte(tag::FIELD);
+            return self.path(class, &path);
         }
         let k = self.key(d)?;
         self.out.byte(tag::FIELD);
@@ -180,6 +187,9 @@ impl Walker<'_, '_> {
     /// An enumerator: its key holds its enumeration and its name; then its
     /// value.
     fn enumerator(&mut self, d: DeclId) -> Written {
+        if let Some(e) = self.ast.decls.get(d).ctx() {
+            self.reach(e);
+        }
         let k = self.key(d)?;
         self.out.byte(tag::ENUMERATOR);
         self.out.u128(k);
@@ -337,7 +347,7 @@ impl Walker<'_, '_> {
     }
 
     /// The stored state and value of a variable's constant evaluation.
-    fn evaluation(&mut self, state: VarEvalState) -> Written {
+    pub(super) fn evaluation(&mut self, state: VarEvalState) -> Written {
         self.out.byte(tag::EVALUATION);
         match state {
             VarEvalState::NotEvaluated => {

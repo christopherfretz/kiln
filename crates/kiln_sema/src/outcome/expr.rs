@@ -32,7 +32,7 @@ impl Walker<'_, '_> {
             kinds![
                 IntegerLiteral CharacterLiteral CXXBoolLiteralExpr
                 CXXNullPtrLiteralExpr ImaginaryLiteral GNUNullExpr CXXThisExpr
-                UnaryOperator BinaryOperator ArraySubscriptExpr CallExpr
+                UnaryOperator BinaryOperator ArraySubscriptExpr
                 CXXMemberCallExpr CXXOperatorCallExpr ImplicitCastExpr
                 CStyleCastExpr CXXFunctionalCastExpr CXXStaticCastExpr
                 CXXConstCastExpr CXXReinterpretCastExpr CXXDynamicCastExpr
@@ -45,6 +45,7 @@ impl Walker<'_, '_> {
                 AtomicExpr ShuffleVectorExpr ConvertVectorExpr
                 ExtVectorElementExpr
             ] => self.node(&n),
+            K::CallExpr => self.call(e, &n),
             K::DeclRefExpr => self.decl_ref_expr(e, &n),
             K::MemberExpr => self.member_expr(e, &n),
             kinds![
@@ -116,13 +117,13 @@ impl Walker<'_, '_> {
     }
 
     /// The node's kind, its flags that are not spelling, its type.
-    fn header(&mut self, n: &ExprNode) -> Written {
+    pub(super) fn header(&mut self, n: &ExprNode) -> Written {
         let roles = expr_roles(n.kind()).flag_roles;
         self.expr_header(n.kind(), n.raw_bits() & (roles.semantic | roles.conditional_abi), n.ty())
     }
 
     /// The header, then every header word by its role.
-    fn node(&mut self, n: &ExprNode) -> Written {
+    pub(super) fn node(&mut self, n: &ExprNode) -> Written {
         self.header(n)?;
         let roles = expr_roles(n.kind());
         let words = Words { flags: n.raw_bits(), aux: u16::from(n.aux()), a: n.a(), b: n.b() };

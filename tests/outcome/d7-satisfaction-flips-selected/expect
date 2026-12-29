@@ -6,7 +6,7 @@ different probe
 removed hashing::hashOf<model::Point>
 added hashing::hashOf<geo::Point>
 added geo::addHash<geo::Point>
-unknown NotCovered(class) hashing::Builder
-unknown NotCovered(member-initializer) hashing::Builder::h
-unknown NotCovered(class) model::Point
+live-on-one-side hashing::Builder
+live-on-one-side hashing::Builder::h
+equal model::Point
 unknown NotCovered(CXXDefaultInitExpr) hashing::Builder::Builder()

@@ -12,6 +12,15 @@ pub struct Comparison {
     /// Every row of either side: the keyed ones by key, then those without
     /// a key.
     pub rows: Vec<RowPair>,
+    /// How many pairs of `rows` that are live on neither side are not
+    /// equal: added, removed or of another kind. The unit verdict does not
+    /// count them. A pair of rows of one kind is not among them; it was not
+    /// compared ([`RowVerdict::NotCompared`]).
+    pub non_live_unequal: usize,
+    /// The order in which the unit starts the variables that need code.
+    /// The unit verdict is at best [`UnitVerdict::EqualInCore`] when it
+    /// differs, and unknown when it is not known.
+    pub init_order: RowVerdict,
 }
 
 /// The verdict on a whole unit.
@@ -21,8 +30,7 @@ pub enum UnitVerdict {
     Equal,
     /// The same, with some pairs equal in core.
     EqualInCore,
-    /// Nothing live is different, added or removed, and something is not
-    /// known. The reason is the unit's own, if it has one.
+    /// Nothing live is known to be unequal, and something is not known. The reason is the unit's own, if it has one.
     Unknown(Option<UnknownReason>),
     /// Not shown equal.
     Different,
@@ -58,6 +66,11 @@ pub enum RowVerdict {
     Added,
     /// Only before the edit.
     Removed,
+    /// Live on one side only, so the other has no digest: the two units
+    /// depend on different entities. Of this one nothing is known.
+    LiveOnOneSide,
+    /// Live on neither side, so neither has a digest.
+    NotCompared,
 }
 
 /// The components beside the core in which two digests differ.
@@ -74,7 +87,12 @@ pub struct Components {
 /// Compares the outcome of a unit under an edit's name map with the
 /// outcome of the edited unit under the identity map.
 pub fn compare(before: &UnitOutcome, after: &UnitOutcome) -> Comparison {
-    let unknown = |r| Comparison { unit: UnitVerdict::Unknown(r), rows: Vec::new() };
+    let unknown = |r| Comparison {
+        unit: UnitVerdict::Unknown(r),
+        rows: Vec::new(),
+        non_live_unequal: 0,
+        init_order: RowVerdict::NotCompared,
+    };
     if let Some(r) = before.unknown.or(after.unknown) {
         return unknown(Some(r));
     }
@@ -95,15 +113,25 @@ pub fn compare(before: &UnitOutcome, after: &UnitOutcome) -> Comparison {
     rows.extend(right.map(|(_, a)| alone(a, false)));
     rows.extend(before.unkeyed.iter().map(|r| unkeyed(r, true)));
     rows.extend(after.unkeyed.iter().map(|r| unkeyed(r, false)));
-    let unit = verdict(states(before.unit, after.unit), &rows);
-    Comparison { unit, rows }
+    let non_live_unequal = rows.iter().filter(|r| !r.live && is_unequal(r.verdict)).count();
+    let init_order = match states(before.init_order, after.init_order) {
+        // The digest holds nothing but the order.
+        RowVerdict::EqualInCore(_) => RowVerdict::Different,
+        v => v,
+    };
+    let unit = verdict(states(before.unit, after.unit), init_order, &rows);
+    Comparison { unit, rows, non_live_unequal, init_order }
 }
 
 fn states(before: RowState, after: RowState) -> RowVerdict {
     match (before, after) {
-        (RowState::Unknown(r), RowState::Unknown(_) | RowState::Digest(_))
-        | (RowState::Digest(_), RowState::Unknown(r)) => RowVerdict::Unknown(r),
+        (RowState::Unknown(r), RowState::Unknown(_) | RowState::Digest(_) | RowState::NotLive)
+        | (RowState::Digest(_) | RowState::NotLive, RowState::Unknown(r)) => RowVerdict::Unknown(r),
         (RowState::Digest(b), RowState::Digest(a)) => digests(b, a),
+        (RowState::Digest(_), RowState::NotLive) | (RowState::NotLive, RowState::Digest(_)) => {
+            RowVerdict::LiveOnOneSide
+        }
+        (RowState::NotLive, RowState::NotLive) => RowVerdict::NotCompared,
     }
 }
 
@@ -152,25 +180,53 @@ fn alone(r: &Row, before: bool) -> RowPair {
 fn unkeyed(r: &Row, before: bool) -> RowPair {
     let verdict = match r.state {
         RowState::Unknown(r) => RowVerdict::Unknown(r),
-        RowState::Digest(_) => RowVerdict::Different,
+        RowState::Digest(_) | RowState::NotLive => RowVerdict::Different,
     };
     side(r, before, verdict)
 }
 
-fn verdict(items: RowVerdict, rows: &[RowPair]) -> UnitVerdict {
-    let (mut unknown, mut in_core) = (false, false);
+/// Known not to be equal.
+const fn is_unequal(v: RowVerdict) -> bool {
+    match v {
+        RowVerdict::Different | RowVerdict::Added | RowVerdict::Removed => true,
+        RowVerdict::Equal
+        | RowVerdict::EqualInCore(_)
+        | RowVerdict::Unknown(_)
+        | RowVerdict::LiveOnOneSide
+        | RowVerdict::NotCompared => false,
+    }
+}
+
+fn verdict(items: RowVerdict, init_order: RowVerdict, rows: &[RowPair]) -> UnitVerdict {
+    let mut unknown = false;
+    let mut in_core = false;
+    let mut one_side = false;
+    match init_order {
+        RowVerdict::Unknown(_) => unknown = true,
+        RowVerdict::Equal => {}
+        RowVerdict::EqualInCore(_)
+        | RowVerdict::Different
+        | RowVerdict::Added
+        | RowVerdict::Removed
+        | RowVerdict::LiveOnOneSide
+        | RowVerdict::NotCompared => in_core = true,
+    }
     for v in rows.iter().filter(|r| r.live).map(|r| r.verdict).chain([items]) {
         match v {
-            RowVerdict::Equal => {}
+            RowVerdict::Equal | RowVerdict::NotCompared => {}
             RowVerdict::EqualInCore(_) => in_core = true,
             RowVerdict::Unknown(_) => unknown = true,
+            RowVerdict::LiveOnOneSide => one_side = true,
             RowVerdict::Different | RowVerdict::Added | RowVerdict::Removed => {
                 return UnitVerdict::Different;
             }
         }
     }
+    // A row that is not known can lead to more live rows than it did.
     if unknown {
         UnitVerdict::Unknown(None)
+    } else if one_side {
+        UnitVerdict::Different
     } else if in_core {
         UnitVerdict::EqualInCore
     } else {
