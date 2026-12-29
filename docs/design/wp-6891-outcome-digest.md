@@ -883,14 +883,15 @@ for this closed list of kinds:
 
 | kind | written |
 |---|---|
-| `UnaryExprOrTypeTraitExpr` (`sizeof`, `alignof`) | the trait and the operand's *type* as a key. The number is computed from the class's layout, which is the class row's. |
+| `UnaryExprOrTypeTraitExpr` (`sizeof`, `alignof`) | the trait and the operand's *type* as a key. The number is computed from the class's layout, which is the class row's. `alignof` and `__alignof__` of an expression that names a variable or a member have that declaration's alignment, which its type does not show: then also a reference to the declaration and the alignment attributes on it and on the declarations of the entity before it. The alignment a typedef gives is not in a type's key: unknown. |
 | `CXXNoexceptExpr` | the stored boolean (`noexcept_value`) |
 | `RequiresExpr`, `ConceptSpecializationExpr` | the stored satisfaction (`ExprArena::satisfied`). Not the concept's arguments, not the requirement bodies. |
 | `TypeTraitExpr`, `ArrayTypeTraitExpr` | the stored result |
 | `CXXTypeidExpr` with an unevaluated operand | the operand's type as a key |
 | `decltype` | nothing: types are canonical in keys |
 
-A reference inside such an operand is no reference for the live set.
+A reference inside such an operand is no reference for the live set. The
+declaration that an `alignof` names is one: its alignment is the value.
 
 A `static_assert` stores no result (`StaticAssertData`,
 `crates/kiln_ast/src/decl.rs`) and has no row: when it fails the unit has an

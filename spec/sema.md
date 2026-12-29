@@ -16366,12 +16366,19 @@ list with its length:
 | 10 | text | its length, its bytes |
 | 11, 12 | integer, boolean value | signedness and type and bits; the value and type |
 | 13 | attribute | kind, the flags of its kind, operands |
-| 14, 15, 16 | local variable, parameter, function | its facts |
+| 14, 15, 16 | local variable or variable of a static compound literal, parameter, function | its facts |
 | 17 | constructor initializer | kind, target, initializer |
 | 18 | the result of an unevaluated expression | the value |
 | 19, 20 | an opaque value at its first use, and after it | its index; the expression at the first use |
 | 21 | a header word | an enumerator's number, a count, a boolean |
 | 22 | a variable's evaluation state | the state, the stored value |
+| 32, 33 | floating-point value, null pointer value | its kind, type and bits; its kind and type |
+| 34 | pointer value | past the end or not, type, offset, designated type, the union members its stored path names, what it points into |
+| 35 | member pointer value | its kind, whether the path goes to a derived class, type, member, the classes of the path |
+| 36 | aggregate value | type, bytes, padding, the active member of each union, the places of its pointers, then their values |
+| 37, 38 | an unnamed object a value points into, at its first appearance and after it | its index and what it holds; its index |
+| 39 | a default argument or default member initializer whose tree the uses share | the digest of the tree as a stream of its own |
+| 40 | one written at its use | whether sema rebuilt it, the tree |
 
 - Header words are written by their role in `kiln_ast::roles`: an operand is
   walked, an entity or type is its key, a string its bytes, a location is
@@ -16384,10 +16391,56 @@ list with its length:
   written forms, qualifiers, the using-declaration a name was found through,
   and the candidates of an overload resolution. One qualifier counts: a
   member access to a virtual function writes whether its name was qualified,
-  since such a call does not dispatch ([class.virtual]/16).
+  since such a call does not dispatch ([class.virtual]/16). The
+  using-declaration counts under an `alignof` (below).
 - An unevaluated operand is not walked: `sizeof`, `alignof` and `typeid` of
   one write its type, `noexcept`, the type traits, a requires-expression and
-  a concept-id their stored result.
+  a concept-id their stored result. `offsetof` writes its value, or with an
+  index that is not constant its steps: a number of bytes, or the size of an
+  element and the index expression.
+- `alignof` and `__alignof__` of an expression that names a declaration
+  (under parentheses, `__extension__` and the like;
+  `kiln_oven::alignof_operand_decl`) have the alignment of that declaration,
+  not only of its type (WP-6893). After the type the stream has a reference
+  to the declaration, then the operands of the alignment attributes on it and
+  on the declarations of the entity before it; a later one's do not count.
+  Through a using-declaration it is the declaration the using-declaration
+  named. A member's packing and place are its class's. An `alignof` of an
+  opaque enumeration writes the value it keeps
+  (`ExprArena::fixed_alignof`) instead. When a typedef with attributes gives
+  the type, the declaration or an `alignas(T)` its alignment the row is
+  unknown: the key of a type is its canonical type's.
+- A default argument or default member initializer is written at each use, as
+  tag 39 or 40 after the header of the use (WP-6893). The tree that the uses
+  share is walked once in a run, as a stream with indices of its own, and
+  what it names counts as named by every row that uses it. A tree that sema
+  rebuilt for one use, and one with source-location values, are written in
+  place: source-location builtins and immediate calls in them have the values
+  they have at that use.
+- An immediate call writes its stored value and then the call. In a default
+  argument or default member initializer its value is the one recorded for
+  the uses, or for the one use with source-location values.
+- A compound literal writes its initializer. An array literal of a default
+  argument or default member initializer is a static variable without a name
+  (`file_scope_compound_literal`), whose own row has no key: its facts
+  and its initializer are written where the literal stands. A stored value
+  that points into such a variable makes the row unknown
+  (`RefersToUnkeyable`), unless the row has written the variable before it.
+- A stored value that points into a temporary with an extended lifetime, a
+  template parameter object or a constant the evaluator made has no name to
+  write: the object is written at its first appearance in the stream. A
+  temporary is its type, the variable that extends it, its number among that
+  variable's temporaries and its value; a template parameter object is its
+  type and value. Two values of a union with the same bytes and another
+  active member differ, and so do two pointers to different members of one
+  union.
+- Conversions and results that depend on operand facts the operands do not
+  show are written: the two types a compound assignment converts to and
+  computes in, the member a braced list initializes in a union, the
+  initializer of the array elements after the last written one. `co_await`
+  and `co_yield` write the awaiter and the three calls on it, a rewritten
+  comparison its semantic form, `_Generic` and `__builtin_choose_expr` the
+  selected operand.
 - A function row writes the kind, type and exception specification, the
   `FnSpec` bits that are not spelling, the visibility, how the definition is
   emitted (`kiln_abi::emission`), the attributes and `asm` label of all its
@@ -16421,21 +16474,22 @@ header word that must hold an id and holds none is an `ErrorNode`.
 
 - Rows: every class, enumeration, variable, member initializer and declared
   row.
-- Expressions: `FloatingLiteral`, `StringLiteral`, `UserDefinedLiteral`,
-  `EmbedExpr`, `PredefinedExpr`, `SourceLocExpr`, `CompoundAssignOperator`,
-  `ConditionalOperator`, `CXXRewrittenBinaryOperator`, `InitListExpr`,
-  `CXXParenListInitExpr`, `CXXDefaultArgExpr`, `CXXDefaultInitExpr`,
-  `CompoundLiteralExpr`, `CXXNewExpr`, `OffsetOfExpr`, `SizeOfPackExpr`,
-  `PackIndexingExpr`, `CoawaitExpr`, `CoyieldExpr`, `StmtExpr`,
-  `AddrLabelExpr`, `ChooseExpr`, `PseudoObjectExpr`,
-  `GenericSelectionExpr`, and closures.
-- Values other than integers and booleans; a constant of an immediate call in
-  a default argument.
-- Local classes and enumerations, a typedef with a run-time array bound, a
-  reference to an unnamed field or to a variable of an enclosing function.
-- `alignof` of an expression, a call of `__builtin_operator_new` or
-  `__builtin_operator_delete`, code under a floating-point pragma, function
-  contracts, annotations, a dynamic exception specification.
+- Closures, and the local classes and enumerations of a function.
+- A typedef with a run-time array bound, a reference to an unnamed field or to
+  a variable of an enclosing function.
+- `alignof` where a typedef with attributes gives the alignment, a call of
+  `__builtin_operator_new` or `__builtin_operator_delete`, code under a
+  floating-point pragma, a default initializer that contains itself, function
+  contracts, annotations (`[[=value]]`), a dynamic exception specification.
+
+Known gap: outside `alignof`, the alignment that a typedef with attributes
+gives a variable or an access is not written, and a row that differs in it
+alone is equal.
+
+A reflection, as an expression or as a stored value, is the reason
+`Reflection`. A pack length or pack element, a user-defined literal and an
+`#embed` have no node of their own in an instantiated tree; one that is met is
+an `ErrorNode`.
 
 Measured: when the operators of an enumeration move into a namespace whose
 class template applies unary `&` to a dependent operand, every function row is
