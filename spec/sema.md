@@ -16478,7 +16478,7 @@ list with its length:
   descriptors that UBSan checks pass to their run-time library, and debug
   information, are outside the claim.
 - Implicit conversions are written, with their cast kind and type, and the
-  path of base classes, each with its type and whether it is virtual. So are a
+  path of base classes, each by its type. So are a
   `ConstantExpr`'s stored value and a local variable's stored evaluation.
 - `ParenExpr` and `SubstNonTypeTemplateParmExpr` are walked through.
 - Not written, because the typed tree does not depend on them: locations,

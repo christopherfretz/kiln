@@ -1239,18 +1239,22 @@ fn a_class_row_says_which_base_is_virtual() {
     all_of("S", &[(&one, &two)], RowVerdict::Different);
 }
 
-/// The key function is in the class row: neither unit defines the vtable,
-/// and no other fact of the class differs.
+/// The key function and whether it has a body here are in the class row. The
+/// vtable's emission says the same except in a module interface unit, which
+/// emits every vtable of its classes.
 #[test]
 fn a_class_row_writes_its_key_function() {
-    let key = |more: &str| {
-        format!(
-            "struct S {{ virtual int v(); virtual int w(); }}; {more}
-             int f(S &s) {{ return s.v(); }}"
-        )
-    };
-    let (one, two) = (key(""), key("inline int S::v() { return 1; }"));
-    all_of("S", &[(&one, &two)], RowVerdict::Different);
+    let class = "struct S { virtual int v(); virtual int w(); };";
+    let define = "int S::v() { return 1; }";
+    let used = "int f(S &s) { return s.v(); }";
+    let unit = |open: &str, define: &str| format!("{open}{class} {define} {used}");
+    let args = ["-x", "c++-module"];
+    for (args, open) in [(&[][..], ""), (&args[..], "export module m; ")] {
+        let (one, two) = (unit(open, ""), unit(open, define));
+        let told = unit_verdicts(args, &[(&one, &two)], UnitVerdict::Equal);
+        let row = |l: &str| l.trim() == "different S";
+        assert_eq!(told.lines().filter(|l| row(l)).count(), 2, "{told}");
+    }
 }
 
 /// Code generation knows the class of the C++ runtime that describes the

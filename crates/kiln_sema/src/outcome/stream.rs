@@ -328,12 +328,12 @@ impl<'a, 'n> Walker<'a, 'n> {
             Role::DeclName => return Err(fact("DeclName word")),
             Role::StringLit => self.string(id(w)?),
             Role::ConstValue => self.value(id(w)?)?,
-            // A step of a cast's path: the base, not its number.
+            // A step of a cast's path: the base, not its number. The other
+            // facts are in the row of the class that has the base.
             Role::BaseSpec => {
-                let BaseSpec { ty, loc: _, is_virtual, access: _, pack_expansion: _ } =
+                let BaseSpec { ty, loc: _, is_virtual: _, access: _, pack_expansion: _ } =
                     *self.ast.decls.base_spec(w);
                 self.ty(ty)?;
-                self.out.byte(u8::from(is_virtual));
             }
             Role::Reflection => return Err(UnknownReason::Reflection),
             Role::Lambda => return Err(fact("Lambda word")),
