@@ -1,0 +1,13 @@
+move legacy -> acme
+stay T, t, m
+unit unknown
+unknown Unkeyable(UnnamedClass) legacy::
+unknown NotCovered(class) legacy::T
+unknown NotCovered(variable) legacy::m
+unknown NotCovered(variable) legacy::t
+unknown NotCovered(class) std::tuple_element<0, legacy::T>
+unknown NotCovered(class) std::tuple_size<legacy::T>
+unknown NotCovered(variable) std::tuple_size<legacy::T>::value
+equal acme::seen
+equal legacy::T::get<0>() const
+equal legacy::f

@@ -6,6 +6,7 @@ use kiln_ast::decl::{DeclFlags, DeclKind, Defaulted, FriendKind, PayloadClass};
 use kiln_ast::linkage::LanguageLinkage;
 use kiln_ast::lookup::{LookupKind, NsLookupResult};
 use kiln_ast::names::{DeclName, DeclNameView};
+use kiln_ast::templates::SpecKind;
 use kiln_ast::{Ast, DeclId};
 use kiln_source::SourceManager;
 use kiln_source::fx::{FxHashMap, FxHashSet};
@@ -178,6 +179,21 @@ impl<'a> Selection<'a> {
 }
 
 impl<'a> DeclIdentityMove<'a> {
+    /// The entry used when comparing names in move and stay lists.
+    /// Parts of a declaration share one entry. A deduction guide or a
+    /// friend bound to its class has no independent entry. This does
+    /// not check whether the name lies in the source namespace.
+    ///
+    /// # Errors
+    ///
+    /// Rejects an invalid declaration or an excessively deep chain of parts.
+    pub fn selection_entry(ast: &Ast, d: DeclId) -> Result<Option<DeclId>, DeclIdentityMoveError> {
+        if d.index() as usize > ast.decls.len() {
+            return Err(DeclIdentityMoveError::InvalidSelection(d));
+        }
+        listed(ast, canonical_selection(ast, d))
+    }
+
     /// Validate the selection and check for competing destination identities
     /// before making keys. The destination namespace may already contain
     /// distinct overloads. Unmatched prefix components describe new namespaces.
@@ -219,7 +235,7 @@ impl<'a> DeclIdentityMove<'a> {
             sel.add_stay(d)?;
         }
         for &d in moved {
-            let Some(id) = listed(ast, canonical_selection(ast, d))? else { continue };
+            let Some(id) = Self::selection_entry(ast, d)? else { continue };
             if !stays.is_empty() && under_namespace(ast, id, &sel.retained)? {
                 return Err(DeclIdentityMoveError::ConflictingSelection(d));
             }
@@ -431,6 +447,14 @@ impl<'a> DeclIdentityMove<'a> {
                 && (follows(ast, d).is_none()
                     || !self.is_moved(d).ok_or(DeclIdentityMoveError::Unkeyable(d))?)
             {
+                continue;
+            }
+            // No named destination path passes through an unnamed namespace.
+            // Keep the existing refusal for a friend defined there.
+            if ast.in_anonymous_namespace(d) {
+                if defined_friend_owner(ast, d).is_some() {
+                    return Err(DeclIdentityMoveError::Unkeyable(d));
+                }
                 continue;
             }
             incoming.push(d);
@@ -880,9 +904,28 @@ fn defined_friend_owner(ast: &Ast, d: DeclId) -> Option<(DeclId, Tie)> {
     };
     let mut class = owner;
     for _ in 0..MAX_DEPTH {
+        // The member specialization kind lives on the first declaration,
+        // even when the friend is written in a later definition.
+        class = ast.first(class);
+        // [temp.expl.spec] A full specialization has its own definition,
+        // even when its semantic parent is an instantiated class.
+        let kind = ast
+            .spec_info(class)
+            .map(|(_, s)| s.kind)
+            .or_else(|| ast.member_spec_info(class).map(|(_, s)| s.kind));
+        if kind == Some(SpecKind::ExplicitSpecialization) {
+            break;
+        }
         if ast.described_template(class).is_some()
-            || ast.spec_info(class).is_some()
             || ast.partial_spec_info(class).is_some()
+            || matches!(
+                kind,
+                Some(
+                    SpecKind::ImplicitInstantiation
+                        | SpecKind::ExplicitInstantiationDeclaration
+                        | SpecKind::ExplicitInstantiationDefinition
+                )
+            )
         {
             return Some((owner, Tie::Bound));
         }

@@ -797,3 +797,157 @@ fn whole_namespace_move_pairs_defined_friends_and_their_callers() {
 fn whole_namespace_move_pairs_a_declared_friend_and_its_caller() {
     whole_namespace("struct S { friend int only(S); }; int use(S s) { return only(s); }", "use");
 }
+
+// [temp.expl.spec] A full specialization can define its own ordinary
+// friend. Compare each selection with the corresponding separate definition.
+#[test]
+fn a_friend_of_an_explicit_specialization_can_be_listed_separately() {
+    let dir = scratch("move-specialized-friend");
+    let path = dir.join("test.cpp");
+    for (classes, ty) in [
+        ("template<class T> struct W {}; template<> struct W<int> { FRIEND };", "W<int>"),
+        (
+            "template<class T> struct W {}; template<> struct W<int> { struct In { FRIEND }; };",
+            "W<int>::In",
+        ),
+        (
+            "template<class T> struct W { struct In; }; template<> struct W<int>::In { FRIEND };",
+            "W<int>::In",
+        ),
+    ] {
+        let short = if ty == "W<int>" { "W" } else { "In" };
+        let friend = format!("friend int g({short}) {{ return 1; }}");
+        let before = format!(
+            "namespace legacy {{ {} }} int use() {{ return g(legacy::{ty}{{}}); }}",
+            classes.replace("FRIEND", &friend)
+        );
+        for compat in [19, 22] {
+            let actual = parse(&path, &before, compat, |fe| {
+                let ast = fe.ast;
+                let g = named_decl(fe, DeclKind::Function, "g");
+                let ns = lookup(ast, ast.tu, "legacy");
+                let move_g = DeclIdentityMove::new(ast, fe.sm, RENAME, &[g], &[]).unwrap();
+                let stay_g =
+                    DeclIdentityMove::with_stays(ast, fe.sm, RENAME, &[ns], &[g], &[]).unwrap();
+                [move_g, stay_g].map(|plan| plan.declaration_key(g).unwrap())
+            });
+            for ((class_ns, fn_ns), key) in
+                [("legacy", "acme"), ("acme", "legacy")].into_iter().zip(actual)
+            {
+                let after = format!(
+                    "namespace {class_ns} {{ {} }} namespace {fn_ns} {{ int g({class_ns}::{ty}) {{ return 1; }} }} int use() {{ return {fn_ns}::g({class_ns}::{ty}{{}}); }}",
+                    classes.replace("FRIEND", "")
+                );
+                let expected = parse(&path, &after, compat, |fe| {
+                    plain(fe, named_decl(fe, DeclKind::Function, "g"))
+                });
+                assert_eq!(key, expected, "{before} -> {after}");
+            }
+        }
+    }
+}
+
+fn bound_friend_in(classes: &str) {
+    let dir = scratch("move-bound-friend");
+    let path = dir.join("test.cpp");
+    let before = format!("namespace legacy {{ {classes} }}");
+    let after = before.replace("legacy", "acme");
+    for compat in [19, 22] {
+        let expected =
+            parse(&path, &after, compat, |fe| plain(fe, named_decl(fe, DeclKind::Function, "g")));
+        parse(&path, &before, compat, |fe| {
+            let ast = fe.ast;
+            let g = named_decl(fe, DeclKind::Function, "g");
+            let ns = lookup(ast, ast.tu, "legacy");
+            let alone = DeclIdentityMove::new(ast, fe.sm, RENAME, &[g], &[]).unwrap();
+            assert_eq!(alone.declaration_key(g).unwrap(), plain(fe, g));
+            let stay = DeclIdentityMove::with_stays(ast, fe.sm, RENAME, &[ns], &[g], &[]).unwrap();
+            assert_eq!(stay.declaration_key(g).unwrap(), expected);
+        });
+    }
+}
+
+#[test]
+fn a_partial_specialization_binds_its_friend() {
+    bound_friend_in(
+        "template<class T> struct W{}; template<class T> struct W<T*> { friend int g(W) {return 1;} };",
+    );
+}
+
+#[test]
+fn a_member_class_of_a_class_template_binds_its_friend() {
+    bound_friend_in("template<class T> struct C { struct In { friend int g(In){return 1;} }; };");
+}
+
+#[test]
+fn a_listed_guide_does_not_conflict_with_its_staying_namespace() {
+    let dir = scratch("move-guide-exception");
+    let text = "namespace legacy { namespace inner {
+        template<class T> struct W { W(T); }; W(int) -> W<long>;
+    } int f() { return 1; } }";
+    parse(&dir.join("test.cpp"), text, 22, |fe| {
+        let ast = fe.ast;
+        let ns = lookup(ast, ast.tu, "legacy");
+        let inner = lookup(ast, ns, "inner");
+        let guide = ast
+            .decls
+            .ids()
+            .find(|&d| {
+                let n = ast.decls.get(d);
+                n.kind() == DeclKind::CXXDeductionGuide
+                    && !n.has(kiln_ast::decl::DeclFlags::IMPLICIT)
+            })
+            .unwrap();
+        let with = checked(fe, &[ns, guide], &[inner], &[]).unwrap();
+        let without = checked(fe, &[ns], &[inner], &[]).unwrap();
+        for d in ast.decls.ids() {
+            assert_eq!(with.declaration_key(d), without.declaration_key(d));
+        }
+    });
+}
+
+#[test]
+fn unnamed_namespace_members_have_no_destination_competitors() {
+    let dir = scratch("move-unnamed-followers");
+    let unnamed = |item: &str| format!("namespace legacy {{ namespace {{ {item} }} }}");
+    for item in [
+        unnamed("template<class T> struct V { V(T) {} }; int u() { V v(1); return 0; }"),
+        unnamed(
+            "template<class T> struct V { V(T) {} }; V(int) -> V<long>; int u() { V v(1); return 0; }",
+        ),
+        unnamed("static union { int a; float b; };"),
+        unnamed("struct P { int x; int y; }; P s{1,2}; auto [a,b] = s;"),
+        "namespace legacy { namespace {
+             struct T { int v; template<unsigned long> int get() const { return v; } };
+         } }
+         namespace std { template<class> struct tuple_size;
+             template<unsigned long,class> struct tuple_element;
+             template<> struct tuple_size<legacy::T> { static constexpr int value=1; };
+             template<> struct tuple_element<0,legacy::T> { using type=int; }; }
+         namespace legacy { namespace { T t{1}; auto [m]=t; } }"
+            .to_owned(),
+    ] {
+        let before = format!("{item} namespace legacy {{ inline int f() {{return 1;}} }}");
+        let after = before.replace("legacy", "acme");
+        let keys = |text: &str, project: bool| {
+            parse(&dir.join("test.cpp"), text, 22, |fe| {
+                let ast = fe.ast;
+                let plan = project.then(|| {
+                    let ns = lookup(ast, ast.tu, "legacy");
+                    let plan = DeclIdentityMove::new(ast, fe.sm, RENAME, &[ns], &[]).unwrap();
+                    let f = lookup(ast, ns, "f");
+                    assert_ne!(plan.declaration_key(f).unwrap(), plain(fe, f));
+                    plan
+                });
+                ast.decls
+                    .ids()
+                    .map(|d| match &plan {
+                        Some(plan) => plan.declaration_key(d).ok(),
+                        None => decl_identity_key(ast, fe.sm, d, None),
+                    })
+                    .collect::<Vec<_>>()
+            })
+        };
+        assert_eq!(keys(&before, true), keys(&after, false), "{item}");
+    }
+}

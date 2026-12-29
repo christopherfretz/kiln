@@ -317,33 +317,43 @@ impl Members<'_> {
         })
     }
 
+    // Resolve spellings before normalizing. In particular, the name of
+    // a binding is not the name of its decomposition.
+    fn entries(&self, ids: impl IntoIterator<Item = DeclId>) -> Vec<DeclId> {
+        let mut entries: Vec<_> = ids
+            .into_iter()
+            .filter_map(|d| DeclIdentityMove::selection_entry(self.ast, d).unwrap())
+            .collect();
+        entries.sort_unstable();
+        entries.dedup();
+        entries
+    }
+
     /// What the namespace `scope` declares, specializations aside.
     fn of(&self, scope: &str) -> Vec<DeclId> {
-        self.firsts()
-            .filter(|&d| {
-                let n = self.ast.decls.get(d);
-                let entity = matches!(
-                    n.kind(),
-                    DeclKind::Namespace
-                        | DeclKind::CXXRecord
-                        | DeclKind::Enum
-                        | DeclKind::Function
-                        | DeclKind::Var
-                        | DeclKind::Typedef
-                        | DeclKind::TypeAlias
-                        | DeclKind::ClassTemplate
-                        | DeclKind::FunctionTemplate
-                        | DeclKind::VarTemplate
-                        | DeclKind::TypeAliasTemplate
-                        | DeclKind::Concept
-                );
-                entity
-                    && !n.flags().contains(DeclFlags::IMPLICIT)
-                    && self.ast.spec_info(d).is_none()
-                    && self.scope(d).is_some_and(|s| s == scope)
-                    && self.independent(d)
-            })
-            .collect()
+        self.entries(self.firsts().filter(|&d| {
+            let n = self.ast.decls.get(d);
+            let entity = matches!(
+                n.kind(),
+                DeclKind::Namespace
+                    | DeclKind::CXXRecord
+                    | DeclKind::Enum
+                    | DeclKind::Function
+                    | DeclKind::Var
+                    | DeclKind::Typedef
+                    | DeclKind::TypeAlias
+                    | DeclKind::ClassTemplate
+                    | DeclKind::FunctionTemplate
+                    | DeclKind::VarTemplate
+                    | DeclKind::TypeAliasTemplate
+                    | DeclKind::Concept
+            );
+            entity
+                && !n.flags().contains(DeclFlags::IMPLICIT)
+                && self.ast.spec_info(d).is_none()
+                && self.scope(d).is_some_and(|s| s == scope)
+                && self.independent(d)
+        }))
     }
 
     /// What is declared in the namespace `scope` and in those inside it,
@@ -390,7 +400,7 @@ impl Members<'_> {
             })
             .collect();
         assert!(!found.is_empty(), "{text} in {from}");
-        found
+        self.entries(found)
     }
 
     /// Select a namespace intact, including its unnamed members. Only a
@@ -424,9 +434,10 @@ impl Members<'_> {
         let mut open = names.map_or_else(
             || {
                 if !stay.is_empty() && !self.has_namespace(to) {
-                    self.firsts()
-                        .filter(|&d| self.is_namespace(d) && self.names.decl_key(d) == from)
-                        .collect()
+                    self.entries(
+                        self.firsts()
+                            .filter(|&d| self.is_namespace(d) && self.names.decl_key(d) == from),
+                    )
                 } else {
                     self.of(from)
                 }
