@@ -21,7 +21,8 @@ use kiln_ast::{Ast, AttrId, DeclId, ExprId, QualType, StmtId};
 use kiln_source::fx::{FxHashMap, FxHashSet};
 use kiln_source::symbol::Symbol;
 
-use super::rows::row_kind;
+use super::class::named_class;
+use super::rows::{is_predeclared_tag, row_kind};
 use super::stream::{Walker, Work, Written, fact, id, tag};
 use super::value::Objects;
 use super::{Uncovered, UnknownReason};
@@ -976,7 +977,9 @@ pub(super) fn in_function(ast: &Ast, d: DeclId) -> bool {
 pub(crate) struct Ordinals {
     members: OnceCell<FxHashMap<DeclId, u32>>,
     owners: RefCell<FxHashMap<DeclId, FxHashMap<DeclId, u32>>>,
-    /// The local types [`Self::get`] was asked for, by first declaration.
+    /// What the row of a key depends on and the key does not say, by first
+    /// declaration: the local types [`Self::get`] was asked for, and the
+    /// entities [`Self::depend`] was told of.
     asked: RefCell<Vec<DeclId>>,
 }
 
@@ -1070,8 +1073,32 @@ impl Ordinals {
         Some(Ok((owner, 0, ordinal)))
     }
 
-    /// The local types [`Self::get`] was asked for since the last call, with
-    /// an ordinal or not.
+    /// The key holds a value whose symbol name follows from facts of `d` that
+    /// the key leaves out: its row, or the one `d` is written in, has them.
+    pub(crate) fn depend(&self, ast: &Ast, d: DeclId) {
+        let d = named_class(ast, d);
+        if !is_predeclared_tag(ast, d) {
+            self.asked.borrow_mut().extend(holder(ast, d));
+        }
+    }
+
+    /// The key holds an object of type `q`. It has the bytes. Which members
+    /// and bases they are, and of which types, the row of the class says. A
+    /// local class is asked for with the key of its type.
+    pub(crate) fn depend_on_class(&self, ast: &Ast, q: QualType) {
+        let mut q = ast.types.canonical(q);
+        while let Some(element) = ast.types.element(q) {
+            q = ast.types.canonical(element);
+        }
+        if let Some(class) = ast.types.as_record(q)
+            && !embedded(ast, class)
+        {
+            self.depend(ast, class);
+        }
+    }
+
+    /// What [`Self::asked`] has since the last call. A local type is there
+    /// with an ordinal or not.
     pub(super) fn take_asked(&self) -> Vec<DeclId> {
         self.asked.take()
     }

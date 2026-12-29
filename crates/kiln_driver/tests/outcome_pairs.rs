@@ -3761,6 +3761,88 @@ fn every_user_of_a_default_argument_defines_its_closures() {
     refer_to(nested, "h<", &["f1", "f2"]);
 }
 
+/// A row whose key or stream has a value in a template argument refers to
+/// what the symbol name of the value follows from and its key does not say:
+/// the class of an object, the declaration a pointer or reference is to, and
+/// the classes a converted pointer to member passes.
+#[test]
+fn a_row_that_holds_a_value_refers_to_its_class() {
+    const S: &str = "struct S { int x = 0; int y = 5; }; template <S V> int f() { return 1; }
+        template <S V> struct Box;";
+    let one =
+        |rest: &str, row: &str, wanted: &[&str]| refer_to(&format!("{S} {rest}"), row, wanted);
+    // From the row's own key, from the stream, and for the second user from
+    // the table of keys.
+    one("int g() { return f<S{}>(); }", "f<", &["S"]);
+    one("int g() { return f<S{}>(); } int h() { return f<S{}>(); }", "g", &["S"]);
+    one("int g() { return f<S{}>(); } int h() { return f<S{}>(); }", "h", &["S"]);
+    one("void h(Box<S{}> *); void g() { h(nullptr); }", "h", &["S"]);
+    // From a stream that two rows share.
+    let shared = "int d(int a = f<S{}>()) { return a; } int g() { return d(); }
+        int h() { return d(); }";
+    one(shared, "g", &["S"]);
+    one(shared, "h", &["S"]);
+    // The class of an element, and of an object that a value points to.
+    one(
+        "struct A { S s[2]; }; template <A V> int a() { return 1; } int g() { return a<A{}>(); }",
+        "a<",
+        &["A"],
+    );
+    one(
+        "template <const S *P> int p() { return 1; } template <S V> int q() { return p<&V>(); }
+         int g() { return q<S{}>(); }",
+        "p<",
+        &["S"],
+    );
+    one(
+        "extern S s; template <int *P> int p() { return 1; } int g() { return p<&s.y>(); }",
+        "p<",
+        &["s"],
+    );
+    one(
+        "extern S s; template <int &P> int p() { return 1; } int g() { return p<s.y>(); }",
+        "p<",
+        &["s"],
+    );
+    one(
+        "struct R { int *p; }; extern S s; template <R V> int r() { return 1; }
+         int g() { return r<R{&s.y}>(); }",
+        "r<",
+        &["R", "s"],
+    );
+    one(
+        "struct A { int a; }; struct M : A, S {}; struct D : A, M {};
+         template <int D::*P> int m() { return 1; }
+         int g() { return m<static_cast<int D::*>(&S::y)>(); }",
+        "m<",
+        &["S", "M", "D"],
+    );
+}
+
+/// The key of a pointer or reference to a subobject has the offset, which
+/// the symbol name spells: a member before it that grows makes another
+/// entity. A pair of `tests/outcome/` cannot say so, since both entities
+/// print as `f<&t.b>`.
+#[test]
+fn a_moved_subobject_changes_the_unit() {
+    for (param, arg) in [("int *", "&t.b"), ("int &", "t.b")] {
+        let text = |member: &str| {
+            format!(
+                "struct T {{ {member}; int b; }}; extern T t;
+                 template <{param}P> int f() {{ return 1; }} int g() {{ return f<{arg}>(); }}"
+            )
+        };
+        let (one, two) = (text("int a"), text("int a[2]"));
+        for target in ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"] {
+            let target = format!("--target={target}");
+            let args = [target.as_str()];
+            let wrong = unit_verdicts(&args, &[(&one, &two)], UnitVerdict::Different)
+                + &unit_verdicts(&args, &[(&one, &one)], UnitVerdict::Equal);
+            assert!(wrong.is_empty(), "\n{wrong}");
+        }
+    }
+}
+
 /// The definition of a type that a row names is owed by a row that is
 /// itself unknown, or by none for a type without one. The pair
 /// `block-named-unheld` has one that no row holds.
