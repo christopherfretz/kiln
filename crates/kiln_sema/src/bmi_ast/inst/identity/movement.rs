@@ -53,7 +53,17 @@ pub enum DeclIdentityMoveError {
         /// Declaration already occupying the corresponding identity.
         existing: DeclId,
     },
-    /// The identity, or a competing destination declaration, cannot be encoded.
+    /// A selected namespace would merge into one that differs in `inline`.
+    /// No reopening can declare the result ([namespace.def.general]).
+    DestinationInlineMismatch {
+        /// The moving namespace.
+        incoming: DeclId,
+        /// The namespace at its destination.
+        existing: DeclId,
+    },
+    /// The identity, or a competing destination declaration, cannot be
+    /// encoded. Also a moving unnamed namespace whose destination has one:
+    /// they would be one namespace, and its members have no keys.
     Unkeyable(DeclId),
 }
 
@@ -61,6 +71,8 @@ pub enum DeclIdentityMoveError {
 ///
 /// The inputs name declarations in this parse. Selecting a namespace moves
 /// its entire subtree except for entities passed to [`Self::with_stays`].
+/// A namespace that exists at the destination takes in the moving members,
+/// each checked as if it were selected alone.
 /// Unnamed and inline namespaces inherit the move without individual
 /// selections. Selecting an entity moves all its redeclarations,
 /// nested declarations and specializations. A listed retained specialization
@@ -410,9 +422,9 @@ impl<'a> DeclIdentityMove<'a> {
             if let Some(ns) = kiln_abi::mangle::local_extern_ns(ast, d) {
                 blocks.entry((ast.first(ns), ast.decls.get(d).name())).or_default().push(d);
             }
-            // A selected namespace must land at an unoccupied path. Its
-            // descendants then cannot compete with a pre-image name there.
-            // A defined friend can instead land beside its selected class.
+            // Members of a selected namespace can only compete with what
+            // its destination holds, so they are checked when it exists.
+            // A defined friend can land beside its selected class.
             if !namespace_level(self.ast, d)
                 || canonical_selection(ast, d) != d
                 || ast.spec_info(d).is_some()
@@ -428,17 +440,83 @@ impl<'a> DeclIdentityMove<'a> {
             }
             incoming.push(d);
         }
-        for d in incoming {
-            self.check_destination(d, &blocks)?;
+        incoming.reverse();
+        let mut members = None;
+        while let Some(d) = incoming.pop() {
+            let Some(scope) = self.check_destination(d, &blocks)? else { continue };
+            let members = members.get_or_insert_with(|| self.namespace_members());
+            self.merge_members(d, scope, members, &mut incoming)?;
         }
         Ok(())
     }
 
+    /// The members of each named namespace of the source, and the unnamed
+    /// namespace of every namespace that has one.
+    fn namespace_members(&self) -> NamespaceMembers {
+        let ast = self.ast;
+        let mut all = NamespaceMembers::default();
+        let mut in_source = FxHashMap::default();
+        for d in ast.decls.ids() {
+            if canonical_selection(ast, d) != d
+                || ast.spec_info(d).is_some()
+                || ast.partial_spec_info(d).is_some()
+            {
+                continue;
+            }
+            let Some(parent) = identity_parent(ast, d).map(|p| ast.first(p)) else { continue };
+            if ast.is_anonymous_namespace(d) {
+                all.unnamed.insert(parent, d);
+            }
+            let in_source = *in_source.entry(parent).or_insert_with(|| {
+                is_ns(ast.decls.get(parent).kind())
+                    && namespace_path(ast, parent).is_some_and(|p| p.starts_with(self.rename.from))
+            });
+            if in_source {
+                all.members.entry(parent).or_default().push(d);
+            }
+        }
+        all
+    }
+
+    /// The namespace `d` lands in the existing `scope`: queue the members
+    /// that move with it for the check a selected declaration gets.
+    fn merge_members(
+        &self,
+        d: DeclId,
+        scope: DeclId,
+        all: &NamespaceMembers,
+        incoming: &mut Vec<DeclId>,
+    ) -> Result<(), DeclIdentityMoveError> {
+        let ast = self.ast;
+        if ast.is_inline_namespace(d) != ast.is_inline_namespace(scope) {
+            return Err(DeclIdentityMoveError::DestinationInlineMismatch {
+                incoming: d,
+                existing: scope,
+            });
+        }
+        for &m in all.members.get(&d).into_iter().flatten().rev() {
+            // A member selected on its own is in the queue already.
+            if self.moved.contains(&m)
+                || !self.is_moved(m).ok_or(DeclIdentityMoveError::Unkeyable(m))?
+            {
+                continue;
+            }
+            if !ast.is_anonymous_namespace(m) {
+                incoming.push(m);
+            } else if all.unnamed.contains_key(&scope) {
+                return Err(DeclIdentityMoveError::Unkeyable(m));
+            }
+        }
+        Ok(())
+    }
+
+    /// Check what `d` meets at its destination. Returns the namespace that
+    /// a moving namespace merges into.
     fn check_destination(
         &self,
         d: DeclId,
         blocks: &BlockExterns,
-    ) -> Result<(), DeclIdentityMoveError> {
+    ) -> Result<Option<DeclId>, DeclIdentityMoveError> {
         let ast = self.ast;
         let kind = ast.decls.get(d).kind();
         let ns = ast.enclosing_namespace_by_ctx(d);
@@ -446,14 +524,14 @@ impl<'a> DeclIdentityMove<'a> {
         let tail =
             path.strip_prefix(self.rename.from).ok_or(DeclIdentityMoveError::Unkeyable(d))?;
         let effective = self.rename.to.iter().chain(tail).copied();
+        let scope = self.existing_namespace(d, effective)?;
         if kind == DeclKind::Namespace {
-            if let Some(existing) = self.existing_namespace(d, effective)? {
-                return Err(DeclIdentityMoveError::DestinationCollision { incoming: d, existing });
-            }
-        } else if let Some(scope) = self.existing_namespace(d, effective)? {
+            return Ok(scope);
+        }
+        if let Some(scope) = scope {
             self.check_destination_name(d, scope, blocks)?;
         }
-        Ok(())
+        Ok(None)
     }
 
     fn existing_namespace<'p>(
@@ -498,7 +576,11 @@ impl<'a> DeclIdentityMove<'a> {
     ) -> Result<(), DeclIdentityMoveError> {
         let ast = self.ast;
         let node = ast.decls.get(incoming);
-        let candidates = match ast.lookup_ns_qualified(scope, node.name(), LookupKind::All) {
+        let name = occupied_name(ast, incoming);
+        if name.is_empty() {
+            return Ok(());
+        }
+        let candidates = match ast.lookup_ns_qualified(scope, name, LookupKind::All) {
             NsLookupResult::NotFound => Vec::new(),
             NsLookupResult::Found(v) => v,
             NsLookupResult::Ambiguous(_) => {
@@ -507,15 +589,23 @@ impl<'a> DeclIdentityMove<'a> {
         };
         // Hidden friends and module-invisible declarations in the direct
         // scope can occupy an identity even when qualified lookup omits them.
-        let local = ast.lookup_local(scope, node.name());
-        let hidden = blocks.get(&(scope, node.name())).into_iter().flatten().copied();
+        let local = ast.lookup_local(scope, name);
+        let hidden = blocks.get(&(scope, name)).into_iter().flatten().copied();
         let candidates =
             candidates.into_iter().map(|entry| entry.decl).chain(local.iter()).chain(hidden);
+        let source = identity_parent(ast, incoming).map(|p| ast.first(p));
         let mut seen = FxHashSet::default();
         let mut incoming_shape = None;
         for candidate in candidates {
             let existing = canonical_selection(ast, ast.strip_shadow(candidate));
             if existing == incoming || !seen.insert(existing) {
+                continue;
+            }
+            // A using at the destination can find what moves there now.
+            // Two such siblings already are distinct entities of one scope.
+            if identity_parent(ast, existing).map(|p| ast.first(p)) == source
+                && self.is_moved(existing).ok_or(DeclIdentityMoveError::Unkeyable(existing))?
+            {
                 continue;
             }
             let kind = ast.decls.get(existing).kind();
@@ -537,6 +627,25 @@ impl<'a> DeclIdentityMove<'a> {
         }
         Ok(())
     }
+}
+
+#[derive(Default)]
+struct NamespaceMembers {
+    members: FxHashMap<DeclId, Vec<DeclId>>,
+    unnamed: FxHashMap<DeclId, DeclId>,
+}
+
+/// The name under which `d` can meet another entity of its scope. An
+/// unnamed enumeration has its first enumerator's ([dcl.enum]).
+fn occupied_name(ast: &Ast, d: DeclId) -> DeclName {
+    let node = ast.decls.get(d);
+    if !node.name().is_empty() || node.kind() != DeclKind::Enum {
+        return node.name();
+    }
+    ast.decls
+        .members(d)
+        .find(|&m| ast.decls.get(m).kind() == DeclKind::EnumConstant)
+        .map_or(DeclName::EMPTY, |m| ast.decls.get(m).name())
 }
 
 struct BlockHost {
