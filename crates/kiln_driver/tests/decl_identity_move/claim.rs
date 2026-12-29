@@ -298,139 +298,86 @@ fn specializations(
     special.map(|(d, kind)| (kind, key(d))).collect()
 }
 
+/// The edited unit's kind of the declaration that has the key which the
+/// refused specialization would have under the move.
+fn refused(before: &str, compat: u8, incoming: &str, existing: &str) -> SpecKind {
+    let dir = scratch("claim-specialization");
+    let path = dir.join("test.cpp");
+    let key = parse(&path, before, compat, |fe| {
+        let ast = fe.ast;
+        let names = AstNames::for_keys(ast, fe.sm);
+        let plan =
+            DeclIdentityMove::new(ast, fe.sm, super::RENAME, &[namespace(fe, "legacy")], &[]);
+        let Err(super::DeclIdentityMoveError::DestinationCollision {
+            incoming: a,
+            existing: b,
+            kind: DestinationCollisionKind::SpecializationMayRebind { primary },
+        }) = plan
+        else {
+            panic!("{before}: {plan:?}")
+        };
+        assert_eq!([names.decl_key(a), names.decl_key(b)], [incoming, existing], "{before}");
+        let special = if ast.spec_info(a).is_some() { a } else { b };
+        assert_eq!(ast.spec_info(special).unwrap().1.template, primary);
+        // What is there already keeps its key.
+        let rename = (special == a).then_some(super::RENAME);
+        decl_identity_key(ast, fe.sm, special, rename).unwrap()
+    });
+    parse(&path, &before.replace("legacy", "acme"), compat, |fe| {
+        specializations(fe, None).into_iter().find(|(_, k)| *k == key).unwrap().0
+    })
+}
+
 /// An explicit specialization does not merge beside another template of
 /// its name. Accepted, its key would stand in the edited unit for an
 /// instantiation with another body.
 #[test]
 fn a_specialization_does_not_meet_another_template() {
-    let dir = scratch("claim-specialization");
-    let path = dir.join("test.cpp");
     let spec = "legacy::f<int *>(int *)";
     let there = "acme::f<int *>(int *)";
-    let cases = [
+    let ns =
+        |name: &str, members: &[&str]| format!("namespace {name} {{ {} }} ", members.join(" "));
+    let [other_v, one_v] = [OTHER, ONE].map(|t| format!("inline {}", ns("v", &[t])));
+    let outside = "template<> int legacy::f(int *) { return 3; }";
+    let rebound = [
         // The specialization arrives.
-        (
-            format!("namespace acme {{ {OTHER} }} namespace legacy {{ {ONE} {SPECIAL} }}"),
-            spec,
-            "acme::f",
-            true,
-        ),
-        (
-            format!("namespace acme {{ {OTHER} }} namespace legacy {{ {ONE} {SPECIAL} {USE} }}"),
-            spec,
-            "acme::f",
-            true,
-        ),
-        (
-            format!(
-                "namespace acme {{ {OTHER} }} namespace legacy {{ {ONE} }} template<> int legacy::f(int *);"
-            ),
-            spec,
-            "acme::f",
-            true,
-        ),
-        // The other template does, before or after the specialization.
-        (
-            format!("namespace legacy {{ {OTHER} }} namespace acme {{ {ONE} {SPECIAL} }}"),
-            "legacy::f",
-            there,
-            true,
-        ),
-        (
-            format!("namespace acme {{ {ONE} {SPECIAL} }} namespace legacy {{ {OTHER} }}"),
-            "legacy::f",
-            there,
-            false,
-        ),
+        (ns("acme", &[OTHER]) + &ns("legacy", &[ONE, SPECIAL]), spec, "acme::f"),
+        (ns("acme", &[OTHER]) + &ns("legacy", &[ONE, SPECIAL, USE]), spec, "acme::f"),
+        (ns("acme", &[OTHER]) + &ns("legacy", &[ONE]) + outside, spec, "acme::f"),
+        // The other template does.
+        (ns("legacy", &[OTHER]) + &ns("acme", &[ONE, SPECIAL]), "legacy::f", there),
         // One of the templates is in an inline namespace.
+        (ns("acme", &[&other_v]) + &ns("legacy", &[ONE, SPECIAL]), spec, "acme::v::f"),
+        (ns("acme", &[&other_v]) + &ns("legacy", &[ONE]) + outside, spec, "acme::v::f"),
+        (ns("legacy", &[&other_v]) + &ns("acme", &[ONE, SPECIAL]), "legacy::v::f", there),
         (
-            format!(
-                "namespace acme {{ inline namespace v {{ {OTHER} }} }} namespace legacy {{ {ONE} {SPECIAL} }}"
-            ),
-            spec,
-            "acme::v::f",
-            true,
-        ),
-        (
-            format!(
-                "namespace acme {{ inline namespace v {{ {OTHER} }} }} namespace legacy {{ {ONE} }} template<> int legacy::f(int *);"
-            ),
-            spec,
-            "acme::v::f",
-            true,
-        ),
-        (
-            format!(
-                "namespace legacy {{ inline namespace v {{ {OTHER} }} }} namespace acme {{ {ONE} {SPECIAL} }}"
-            ),
-            "legacy::v::f",
-            there,
-            true,
-        ),
-        (
-            format!(
-                "namespace acme {{ {OTHER} }} namespace legacy {{ inline namespace v {{ {ONE} }} {SPECIAL} }}"
-            ),
+            ns("acme", &[OTHER]) + &ns("legacy", &[&one_v, SPECIAL]),
             "legacy::v::f<int *>(int *)",
             "acme::f",
-            true,
         ),
         (
-            format!(
-                "namespace legacy {{ {OTHER} }} namespace acme {{ inline namespace v {{ {ONE} }} {SPECIAL} }}"
-            ),
+            ns("legacy", &[OTHER]) + &ns("acme", &[&one_v, SPECIAL]),
             "legacy::f",
             "acme::v::f<int *>(int *)",
-            true,
         ),
         // `v` is inline at the destination only.
         (
-            format!(
-                "namespace acme {{ inline namespace v {{}} }} namespace legacy {{ namespace v {{ {OTHER} }} }} namespace acme {{ {ONE} {SPECIAL} }}"
-            ),
+            ns("acme", &["inline namespace v {}"])
+                + &ns("legacy", &[&ns("v", &[OTHER])])
+                + &ns("acme", &[ONE, SPECIAL]),
             "legacy::v::f",
             there,
-            true,
         ),
     ];
-    for (before, incoming, existing, rebinds) in cases {
-        for compat in [22, 19] {
-            let written = parse(&path, &before, compat, |fe| {
-                let ast = fe.ast;
-                let names = AstNames::for_keys(ast, fe.sm);
-                let ns = namespace(fe, "legacy");
-                let refused = DeclIdentityMove::new(ast, fe.sm, super::RENAME, &[ns], &[]);
-                let Err(super::DeclIdentityMoveError::DestinationCollision {
-                    incoming: a,
-                    existing: b,
-                    kind: DestinationCollisionKind::SpecializationMayRebind { primary },
-                }) = refused
-                else {
-                    panic!("{before}: {refused:?}")
-                };
-                assert_eq!(
-                    [names.decl_key(a), names.decl_key(b)],
-                    [incoming, existing],
-                    "{before}"
-                );
-                let special = if ast.spec_info(a).is_some() { a } else { b };
-                assert_eq!(ast.spec_info(special).unwrap().1.template, primary);
-                // What is there already keeps its key.
-                let rename = (special == a).then_some(super::RENAME);
-                decl_identity_key(ast, fe.sm, special, rename).unwrap()
-            });
-            // What an accepted plan would have promised.
-            let after = before.replace("legacy", "acme");
-            let holder = parse(&path, &after, compat, |fe| {
-                specializations(fe, None).into_iter().find(|(_, key)| *key == written).unwrap().0
-            });
-            let kind = if rebinds {
-                SpecKind::ImplicitInstantiation
-            } else {
-                SpecKind::ExplicitSpecialization
-            };
-            assert_eq!(holder, kind, "{before}");
+    for compat in [22, 19] {
+        for (before, incoming, existing) in &rebound {
+            let holder = refused(before, compat, incoming, existing);
+            assert_eq!(holder, SpecKind::ImplicitInstantiation, "{before}");
         }
+        // A template that arrives after the specialization does not take it.
+        let after = ns("acme", &[ONE, SPECIAL]) + &ns("legacy", &[OTHER]);
+        let holder = refused(&after, compat, "legacy::f", there);
+        assert_eq!(holder, SpecKind::ExplicitSpecialization);
     }
 }
 
