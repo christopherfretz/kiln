@@ -35,7 +35,9 @@ mod qualifier;
 mod target;
 mod unit;
 mod written;
-pub use movement::{DeclIdentityMove, DeclIdentityMoveError, DestinationCollisionKind};
+pub use movement::{
+    DeclIdentityMove, DeclIdentityMoveError, DestinationCollisionKind, MergedEntity,
+};
 pub use target::{IdentityTarget, NoIdentityTarget, decl_identity_target};
 
 const ENT_IDENTITY: u8 = b'I';
@@ -325,12 +327,13 @@ fn checked_rename(
     Ok(rename)
 }
 
+/// `None` when a part of the signature has no encoding. An error when its
+/// placement cannot be decided.
 fn encode_overload_signature<'a>(
     ast: &'a Ast,
     d: DeclId,
     movement: &'a DeclIdentityMove<'a>,
-    unavailable: DeclIdentityMoveError,
-) -> Result<Box<[u8]>, DeclIdentityMoveError> {
+) -> Result<Option<Box<[u8]>>, DeclIdentityMoveError> {
     let mut cx = IdentityCx::new(ast, None, Some(movement));
     let d = ast.pattern_friend_declared(d).unwrap_or(d);
     let template = ast.template_info(d);
@@ -342,14 +345,33 @@ fn encode_overload_signature<'a>(
     }
     cx.work.push(Work::FnSig { pattern, templated: template.is_some(), overload_only: true });
     cx.reverse_from(mark);
-    cx.run().ok_or(match (cx.unknown_placement, cx.why) {
-        (Some(d), _) => DeclIdentityMoveError::Unkeyable(d),
-        (None, Some(UnkeyableReason::UndecidedQualifier { ns, name })) => {
-            DeclIdentityMoveError::UndecidedQualifier { ns, name }
-        }
-        (None, _) => unavailable,
-    })?;
-    Ok(cx.out.into_boxed_slice())
+    if cx.run().is_none() {
+        return match (cx.unknown_placement, cx.why) {
+            (Some(d), _) => Err(DeclIdentityMoveError::Unkeyable(d)),
+            (None, Some(UnkeyableReason::UndecidedQualifier { ns, name })) => {
+                Err(DeclIdentityMoveError::UndecidedQualifier { ns, name })
+            }
+            (None, _) => Ok(None),
+        };
+    }
+    Ok(Some(cx.out.into_boxed_slice()))
+}
+
+/// The class template or partial specialization that defines the friend
+/// `pattern`. Its parameters can be in the signature even when the friend
+/// has no head of its own, so the key names it.
+fn template_friend_owner(ast: &Ast, pattern: DeclId) -> Option<DeclId> {
+    let definition = ast.definition(pattern).unwrap_or(pattern);
+    ast.decls
+        .function(definition)
+        .filter(|f| f.body.is_some())
+        .and_then(|_| ast.decls.lexical_ctx(definition))
+        .filter(|&owner| {
+            ast.semantic_parent(pattern) != Some(owner)
+                && ast.decls.get(owner).kind().payload() == PayloadClass::Record
+                && (ast.described_template(owner).is_some()
+                    || ast.partial_spec_info(owner).is_some())
+        })
 }
 
 /// A block-scope function or extern variable targets the innermost
@@ -700,20 +722,7 @@ impl<'a> IdentityCx<'a> {
 
     fn step_function(&mut self, pattern: DeclId, templated: bool, moved: Option<bool>) {
         let ast = self.ast;
-        let definition = ast.definition(pattern).unwrap_or(pattern);
-        // A friend defined in a class template can have that class's
-        // parameters in its signature even when it has no head of its own.
-        let friend_owner = ast
-            .decls
-            .function(definition)
-            .filter(|f| f.body.is_some())
-            .and_then(|_| ast.decls.lexical_ctx(definition))
-            .filter(|&owner| {
-                ast.semantic_parent(pattern) != Some(owner)
-                    && ast.decls.get(owner).kind().payload() == PayloadClass::Record
-                    && (ast.described_template(owner).is_some()
-                        || ast.partial_spec_info(owner).is_some())
-            });
+        let friend_owner = template_friend_owner(ast, pattern);
         self.out.push(u8::from(friend_owner.is_some()));
         let mark = self.work.len();
         if let Some(owner) = friend_owner {

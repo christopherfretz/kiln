@@ -1,7 +1,7 @@
 //! WP-6920: a moving using-declaration can repeat one of its destination
 //! ([namespace.udecl]: where multiple declarations are allowed).
 
-use super::merge::{answer, answers, moves_to, named, namespace};
+use super::merge::{answer, answers, lands, moves_to, named, namespace};
 use super::{
     DeclIdentityMove, DefinitionCandidates, RENAME, WrittenRefId, definition_candidates,
     definition_candidates_after_move, parse, plain, scratch,
@@ -98,32 +98,30 @@ namespace legacy { using o::h; int f() { return h(1); } }
     }
 }
 
-/// The names agree and what they stand for does not: one of the two was
-/// written before an overload.
+/// Two equal using-declarations have one key also when an overload was
+/// written between them. Two routes to different entities collide.
 #[test]
-fn different_targets_are_a_collision() {
-    let refused = "different targets using legacy::h / using acme::h";
+fn only_a_different_route_can_collide() {
+    lands(
+        "move-repeated-grown",
+        true,
+        &[
+            "namespace o { int h(int); } namespace legacy { using o::h; } \
+             namespace o { int h(long); } namespace acme { using o::h; }",
+            "namespace o { int h(int); } namespace acme { using o::h; } \
+             namespace o { int h(long); } namespace legacy { using o::h; }",
+        ],
+    );
     answers(
         "move-repeated-different",
         true,
         &[
-            (
-                "namespace o { int h(int); } namespace legacy { using o::h; } \
-                 namespace o { int h(long); } namespace acme { using o::h; }",
-                refused,
-            ),
-            (
-                "namespace o { int h(int); } namespace acme { using o::h; } \
-                 namespace o { int h(long); } namespace legacy { using o::h; }",
-                refused,
-            ),
-            // The destination names the same set as well, but its later
-            // using-declaration is the one that a lookup finds.
+            // The first set matches even though lookup now finds only the second.
             (
                 "namespace o { int h(int); } namespace legacy { using o::h; } \
                  namespace acme { using o::h; } \
                  namespace o { int h(long); } namespace acme { using o::h; }",
-                refused,
+                "accepted",
             ),
             // One set, by two routes: not a repetition, and no new entity.
             (

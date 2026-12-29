@@ -53,7 +53,7 @@
 mod inst;
 pub use inst::{
     DeclIdentityMove, DeclIdentityMoveError, DestinationCollisionKind, IdentityTarget,
-    NamespaceRename, NoIdentityTarget, UnkeyableReason, decl_identity_key,
+    MergedEntity, NamespaceRename, NoIdentityTarget, UnkeyableReason, decl_identity_key,
     decl_identity_key_or_reason, decl_identity_target,
 };
 pub(crate) use inst::{encode_args_mapped, encode_decl_mapped, encode_type_mapped};

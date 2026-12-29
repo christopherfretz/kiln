@@ -3503,24 +3503,6 @@ same; otherwise the unit verdict is unknown. It is one digest of
 
 A unit without rows has the same `config` as one with rows.
 
-The rows are made under the command line's own options too. What a symbol's
-visibility is, whether and where a function or a vtable is emitted, and
-whether a destructor is registered depend on `-fvisibility=`,
-`-fvisibility-inlines-hidden`, `-fvisibility-ms-compat`, `-fclang-compat=`
-and `-fno-c++-static-destructors`. The walker asks the same queries as code
-generation, with the values that `unit_codegen_options` gives. So under
-`-fvisibility=hidden` a variable of a namespace with
-`visibility("default")` is different from one of a plain namespace. The
-visibility of an undefined symbol is that of the declaration a use names;
-when the declarations of an entity give different ones, its row is unknown
-with `NotCovered(visibility)`.
-
-Two outcomes are promised to have an equal `config` only when both runs have
-the same command line. Other differences between two command lines may make
-them not comparable, also where the generated code is the same; they never
-make them equal. A client that wants a verdict uses one command line for both
-sides.
-
 `config` fails closed. The LLVM passes, their flags and the command lines of
 `opt` and `llc` are made from the parsed command line (`Args`) and the
 toolchain alone, and `config` takes `Args` apart field by field: a field is
@@ -3543,13 +3525,18 @@ comparable. Not read are:
 An option that is read and changes nothing for a unit still makes its
 outcomes not comparable: the verdict is then unknown, never wrong.
 
-**`unit`.** One digest of the items that no row describes, including the
-order of function emission where code depends on it (spec/sema.md 8c).
-An alias or ifunc with a row has its target and attributes in that row.
-The unit holds file-scope assembly, declarations changed by `#pragma weak`
-or `#pragma redefine_extname` with the key and new name, libraries from
-`#pragma comment(lib, ...)` and the ordered pragmas recorded by the run.
-No position is in it.
+**`unit`.** One digest of the items that no row describes, each kind in the
+order of the unit: the strings of file-scope `asm` declarations; the symbols
+that an `alias` or `ifunc` attribute, or `#pragma weak alias = target`, makes
+of a function declaration, with its key, which of the two it is, the target
+and all that the row of a defined function holds before the body (the type,
+linkage, visibility, weak, the `asm` label, the section and the other
+attributes, wherever a declaration or a pragma gives them); the
+declarations that `#pragma weak` or `#pragma redefine_extname` changed, with
+the key and the new name; the libraries of `#pragma comment(lib, ...)`; and,
+when the run recorded them, the ordered pragmas with their kinds and names.
+No position is in it. A variable that an `alias` makes a symbol of has facts
+that nothing writes yet: it makes `unit` unknown (`NotCovered(variable)`).
 
 A pragma that names a symbol can change no declaration: `#pragma weak f`
 where nothing declares `f`, `#pragma redefine_extname` of a function already
@@ -3572,7 +3559,6 @@ be looked up with `UnitOutcome::entity` of that side's outcome.
 | `UnitImportsModule` | the unit imports a module or a header unit |
 | `CMode` | the unit is C |
 | `ReservedNamespace` | the map's source or target is `std` or inside it |
-| `NodePlaces` | `-fsanitize=` turns on a check of undefined behaviour that reports and does not trap, `-fcoverage-mapping` is on, or `-fmason-metadata` asks for link-time metadata at any level: the output has the places of nodes (`OutcomeConfig::node_places`) |
 | `MapRejected` | the key encoder refuses the map |
 
 The first that holds, in this order, is the reason: a fatal error that cuts
@@ -3600,15 +3586,6 @@ whose types another build laid out differently are an `OutcomeBytesError`,
 never an outcome. An outcome of another build whose types are the same is
 read, and its `config` makes it not comparable.
 
-**The touched set (WP-6909).** `ParsedUnit::touched_set` is for the
-differential of the digest (docs/VALIDATION.md "Outcome differential"). It
-takes the outcome of the unit under `OutcomeMap::Identity`, then generates
-code from the same parse, with the options that the outcome was taken for
-and `CodegenOptions::record_touched`, and holds what code generation touched
-against the live rows (`check_touched`, spec/sema.md §9b). `TouchedSet` owns
-its data. It is `None` for a unit with an error or one cut short, and an
-error when no code can be generated.
-
 **First difference.** `row_stream` walks one row again, by its key, and
 keeps the bytes that its digest is the hash of with the node that wrote each
 part. `first_difference` returns the first offset at which two such streams
@@ -3629,8 +3606,8 @@ through the entry.
 
 ### Declaration identities for partial namespace moves (WP-5220)
 
-The driver reexports `DeclIdentityMove`, `DeclIdentityMoveError` and
-`DestinationCollisionKind` for clients that compare two parses across a partial namespace move
+The driver reexports `DeclIdentityMove`, `DeclIdentityMoveError`,
+`DestinationCollisionKind` and `MergedEntity` for clients that compare two parses across a partial namespace move
 (spec/ast.md §18.12.9). Prepare the move against the original parse using
 its declaration IDs. To move a namespace with exceptions, pass those
 entities to `DeclIdentityMove::with_stays` (WP-6903). A stay can be a
@@ -3638,10 +3615,11 @@ single overload, such as `f(char)`. Read its definition-time candidates with
 `definition_candidates_after_move`, or encode an individual target or
 introducer with the plan. Compare the opaque keys to keys from the
 revised parse using the same compiler, language and target configuration.
-A namespace can move into one that exists: the two merge (WP-6917), and
-both can have the same using-declaration (WP-6920).
+A namespace can merge into one that exists (WP-6917). Both can contain
+the same using-declaration.
 A preparation error reports a conflicting or ambiguous destination or
-missing placement evidence. To inspect every selected specialization
+missing placement evidence. An accepted plan promises equal keys only for
+an edited unit that parses, and does not say that it does. To inspect every selected specialization
 whose placement owner stays behind without failing on the first one,
 call `DeclIdentityMove::specializations_without_template` (WP-5390).
 

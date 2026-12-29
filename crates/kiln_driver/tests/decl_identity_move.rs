@@ -1163,7 +1163,14 @@ static_assert(legacy::fget(acme::FT<int>{{}}, 1) == 1);
 #[path = "decl_identity_move/merge.rs"]
 mod merge;
 
-#[path = "decl_identity_move/friend_grid.rs"]
-mod friend_grid;
+#[path = "decl_identity_move/grid.rs"]
+mod grid;
+
 #[path = "decl_identity_move/repeated_usings.rs"]
 mod repeated_usings;
+
+#[path = "decl_identity_move/claim.rs"]
+mod claim;
+
+#[path = "decl_identity_move/friend_grid.rs"]
+mod friend_grid;

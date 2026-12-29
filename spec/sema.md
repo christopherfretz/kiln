@@ -16360,14 +16360,13 @@ map and the parse after it the identity, so an entity has one key on both
 sides. A row has a kind, its declaration in this parse (to report, never
 compared), a `live` flag, and a digest, a reason, or neither when it is not
 live.
-A move can merge a namespace into one that exists (spec/ast.md §18.12.9). The
-entities keep partners by key. A caller whose name finds more functions after
-the merge, and selects the same one, stays equal: `acme::there()` in
-`tests/outcome/move-merge-nested`.
-A using-declaration has no row, and a stream does not say through which one
-a name was found. So where both namespaces have `using o::h;` and the merge
-leaves two in one (WP-6920), the functions that call `h` are equal
-(`tests/outcome/move-merge-repeated-using`).
+A move can merge a namespace into one that exists (spec/ast.md §18.12.9).
+Measured in `tests/outcome/move-merge-nested`, the keys pair across the
+merge. The row of `acme::there()` stays *equal*, though its call to
+`detail::f(2L)` finds one function before the edit and two after it.
+A using-declaration has no row. In `move-merge-repeated-using` a repeated
+using-declaration leaves the callers equal. In `move-merge-lookup`
+lookup selects a different overload and the caller reads different.
 A digest has the components `core`, `position`, `name_text` and
 `spelled_text`; section 8d says what the last three hold.
 

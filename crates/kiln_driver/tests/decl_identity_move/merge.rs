@@ -9,7 +9,8 @@ use super::{
 };
 use kiln_ast::decl::DeclKind;
 use kiln_ast::dump::AstNames;
-use kiln_driver::DestinationCollisionKind::{DifferentTargets, Redundant};
+use kiln_driver::DestinationCollisionKind::{OneEntity, SpecializationMayRebind};
+use kiln_driver::MergedEntity;
 use kiln_driver::front_end::FrontEnd;
 
 pub(super) fn namespace(fe: &FrontEnd<'_, '_>, path: &str) -> DeclId {
@@ -40,7 +41,10 @@ fn listed(fe: &FrontEnd<'_, '_>, path: &str) -> Vec<DeclId> {
     ast.decls
         .ids()
         .filter(|&d| {
-            ast.decls.get(d).kind() != DeclKind::Namespace
+            !matches!(
+                ast.decls.get(d).kind(),
+                DeclKind::Namespace | DeclKind::ParmVar | DeclKind::ImplicitParam
+            ) && !kiln_ast::templates::is_template_parm_kind(ast.decls.get(d).kind())
                 && ast.spec_info(d).is_none()
                 && ast.semantic_parent(d).is_some_and(below)
         })
@@ -62,8 +66,12 @@ pub(super) fn answer(fe: &FrontEnd<'_, '_>, moved: &[DeclId], stays: &[DeclId]) 
         Err(Error::DestinationCollision { incoming, existing, kind }) => {
             let kind = match kind {
                 Clash => "clash",
-                Redundant => "redundant",
-                DifferentTargets => "different targets",
+                OneEntity(MergedEntity::Function) => "one function",
+                OneEntity(MergedEntity::Variable) => "one variable",
+                OneEntity(MergedEntity::ClassOrEnum) => "one class or enum",
+                OneEntity(MergedEntity::TypedefName) => "one typedef-name",
+                OneEntity(MergedEntity::NamespaceAlias) => "one alias",
+                SpecializationMayRebind { .. } => "specialization",
             };
             format!("{kind} {} / {}", name(incoming), name(existing))
         }
@@ -94,7 +102,8 @@ pub(super) fn answers(name: &str, list: bool, cases: &[(&str, &str)]) {
     }
 }
 
-type Keys = BTreeMap<String, Option<Box<[u8]>>>;
+/// The keys of the entities of each name, sorted.
+type Keys = BTreeMap<String, Vec<Option<Box<[u8]>>>>;
 
 /// The keys of the entities of a parse by name, under `plan` or as they
 /// are.
@@ -112,6 +121,12 @@ fn keys(fe: &FrontEnd<'_, '_>, plan: Option<&DeclIdentityMove<'_>>) -> Keys {
                     | DeclKind::Function
                     | DeclKind::FunctionTemplate
                     | DeclKind::Var
+                    | DeclKind::VarTemplate
+                    | DeclKind::Typedef
+                    | DeclKind::TypeAlias
+                    | DeclKind::TypeAliasTemplate
+                    | DeclKind::Concept
+                    | DeclKind::NamespaceAlias
                     | DeclKind::CXXRecord
                     | DeclKind::ClassTemplate
                     | DeclKind::Enum
@@ -124,12 +139,32 @@ fn keys(fe: &FrontEnd<'_, '_>, plan: Option<&DeclIdentityMove<'_>>) -> Keys {
             .map_or_else(|| decl_identity_key(ast, fe.sm, d, None), |p| p.declaration_key(d).ok());
         // A class and a function can share a name, and so can a
         // using-declaration and what it names.
-        let name = format!("{kind:?} {}", names.decl_key(d));
-        if let Some(other) = keys.insert(name.clone(), key.clone()) {
-            assert_eq!(other, key, "{name}");
+        let mut name = format!("{kind:?} {}", names.decl_key(d));
+        // Two using-declarations can share a name and refer to the same
+        // function through different namespaces. Keep both routes.
+        if let Some(q) = ast.using_qualifier(d)
+            && let kiln_ast::types::Nns::Namespace { ns, .. } = ast.types.nns_view(q)
+        {
+            name.push_str(" via ");
+            name.push_str(&names.decl_key(ns));
         }
+        add(&mut keys, name, [key]);
     }
     keys
+}
+
+/// Adds entities to a name. Two entities can print the same name: the
+/// friends `f(T)` that two class templates define. Two namespaces that
+/// merge, and a using-declaration and its repetition, share one key.
+fn add(keys: &mut Keys, name: String, more: impl IntoIterator<Item = Option<Box<[u8]>>>) {
+    let repeats = name.starts_with("Using ") || name.starts_with("Namespace ");
+    let all = keys.entry(name).or_default();
+    for key in more {
+        if !repeats || !all.contains(&key) {
+            all.push(key);
+        }
+    }
+    all.sort();
 }
 
 /// Moves the namespace `legacy` of `before` except for `stays`, and
@@ -149,9 +184,7 @@ pub(super) fn moves_to(name: &str, before: &str, stays: &[&str], after: &str) {
             for (name, key) in keys(fe, Some(&plan)) {
                 let stays = stays.iter().any(|s| name == format!("Function {s}"));
                 let name = if stays { name } else { name.replace("legacy", "acme") };
-                if let Some(other) = moved.insert(name.clone(), key.clone()) {
-                    assert_eq!(other, key, "two keys for {name}");
-                }
+                add(&mut moved, name, key);
             }
             moved
         });
@@ -161,9 +194,19 @@ pub(super) fn moves_to(name: &str, before: &str, stays: &[&str], after: &str) {
             after.remove("Namespace legacy");
         }
         assert_eq!(moved, after);
-        let known: Vec<_> = moved.values().flatten().collect();
+        let known: Vec<_> = moved.values().flatten().flatten().collect();
         let distinct: std::collections::BTreeSet<_> = known.iter().collect();
         assert_eq!(known.len(), distinct.len());
+    }
+}
+
+/// [`moves_to`] for programs whose edited unit differs in the namespace's
+/// name alone. The list of the members gets the answer of the namespace
+/// where `list` says so.
+pub(super) fn lands(name: &str, list: bool, programs: &[&str]) {
+    for before in programs {
+        moves_to(name, before, &[], &before.replace("legacy", "acme"));
+        answers(name, list, &[(before, "accepted")]);
     }
 }
 
@@ -207,11 +250,11 @@ fn only_a_competing_member_is_a_collision() {
         &[
             (
                 "namespace legacy { int g(); } namespace acme { int g(); }",
-                "clash legacy::g() / acme::g()",
+                "one function legacy::g() / acme::g()",
             ),
             (
                 "namespace acme { int g(); } namespace legacy { int g(); }",
-                "clash legacy::g() / acme::g()",
+                "one function legacy::g() / acme::g()",
             ),
             (
                 "namespace acme { int g(long); struct S; } namespace legacy { int g(int); }",
@@ -219,12 +262,12 @@ fn only_a_competing_member_is_a_collision() {
             ),
             (
                 "namespace legacy { struct S; } namespace acme { struct S; }",
-                "clash legacy::S / acme::S",
+                "one class or enum legacy::S / acme::S",
             ),
             // The friend is a member that lookup does not find.
             (
                 "namespace legacy { int f(); } namespace acme { struct H { friend int f(); }; }",
-                "clash legacy::f() / acme::f()",
+                "one function legacy::f() / acme::f()",
             ),
             // One entity, whatever its namespaces ([dcl.link]).
             (
@@ -233,16 +276,16 @@ fn only_a_competing_member_is_a_collision() {
             ),
             (
                 "namespace legacy { struct S; } namespace acme { inline namespace v { struct S; } }",
-                "clash legacy::S / acme::v::S",
+                "accepted",
             ),
             // The same thing said twice is one key too.
             (
                 "namespace legacy { using T = int; } namespace acme { typedef int T; }",
-                "redundant legacy::T / acme::T",
+                "one typedef-name legacy::T / acme::T",
             ),
             (
                 "namespace legacy { struct S; using T = S*; } namespace acme { using T = legacy::S*; }",
-                "redundant legacy::T / acme::T",
+                "one typedef-name legacy::T / acme::T",
             ),
             (
                 "namespace legacy { using T = int; } namespace acme { using T = long; }",
@@ -250,7 +293,7 @@ fn only_a_competing_member_is_a_collision() {
             ),
             (
                 "namespace o {} namespace legacy { namespace n = o; } namespace acme { namespace n = o; }",
-                "redundant legacy::n / acme::n",
+                "one alias legacy::n / acme::n",
             ),
             (
                 "namespace o {} namespace p {} namespace legacy { namespace n = o; } \
@@ -261,10 +304,9 @@ fn only_a_competing_member_is_a_collision() {
     );
 }
 
-/// [dcl.enum] An unnamed enumeration has its first enumerator's name, and
-/// its key holds that. Both forms of the move accepted equal keys.
+/// [dcl.enum] Every enumerator of an unscoped enumeration also names a member of the namespace.
 #[test]
-fn an_unnamed_enumeration_competes_by_its_first_enumerator() {
+fn an_unscoped_enumeration_introduces_its_enumerators() {
     answers(
         "move-merge-unnamed-enum",
         true,
@@ -274,8 +316,10 @@ fn an_unnamed_enumeration_competes_by_its_first_enumerator() {
                 "clash legacy:: / acme::A",
             ),
             ("namespace legacy { enum { A }; } namespace acme { enum { B }; }", "accepted"),
-            // The keys differ. The edited unit does not compile.
-            ("namespace legacy { enum E { A }; } namespace acme { int A; }", "accepted"),
+            (
+                "namespace legacy { enum E { A }; } namespace acme { int A; }",
+                "clash legacy::E / acme::A",
+            ),
         ],
     );
 }
@@ -325,7 +369,7 @@ fn a_using_declaration_of_a_destination_member_moves_beside_it() {
             (
                 "namespace acme { int h(char); } namespace legacy { using acme::h; int h(int); } \
                  namespace acme { int h(int); }",
-                "clash legacy::h(int) / acme::h(int)",
+                "one function legacy::h(int) / acme::h(int)",
             ),
             (
                 "namespace o { struct R; } namespace acme { using o::R; } \
@@ -382,28 +426,28 @@ fn distinct_entities_of_one_name_keep_distinct_keys() {
             (
                 "namespace acme { inline namespace v { int f(int); } } \
                  namespace legacy { int f(int); }",
-                "ambiguous legacy::f(int) in acme with acme::v::f(int)",
+                "accepted",
             ),
             (
                 "namespace acme { namespace { int f(char); } } namespace legacy { int f(int); }",
-                "ambiguous legacy::f(int) in acme with acme::(anonymous namespace)::f(char)",
+                "accepted",
             ),
             (
                 "namespace o { int f(char); } namespace acme { using namespace o; } \
                  namespace legacy { int f(int); }",
-                "ambiguous legacy::f(int) in acme with o::f(char)",
+                "accepted",
             ),
-            // Of several, the one declared first.
+            // What a directive shows is no member, ambiguous or not.
             (
                 "namespace o { int f; } namespace p { int f; } \
                  namespace acme { using namespace p; using namespace o; } \
                  namespace legacy { int f(int); }",
-                "ambiguous legacy::f(int) in acme with o::f",
+                "accepted",
             ),
             (
                 "namespace o { int f(int); } namespace acme { inline namespace v { using o::f; } } \
                  namespace legacy { int f(int); }",
-                "ambiguous legacy::f(int) in acme with using acme::v::f",
+                "accepted",
             ),
             (
                 "namespace acme { typedef struct {} st; } namespace legacy { int st(); }",
@@ -446,10 +490,9 @@ fn what_moves_along_is_not_in_the_way() {
         )],
     );
     let dir = scratch("move-merge-sibling-stays");
-    for (using, wanted) in [
-        ("using namespace legacy;", "ambiguous legacy::g(char) in acme with legacy::g(int)"),
-        ("using legacy::g;", "accepted"),
-    ] {
+    for (using, wanted) in
+        [("using namespace legacy;", "accepted"), ("using legacy::g;", "accepted")]
+    {
         parse(&dir.join("test.cpp"), &format!("{two} namespace acme {{ {using} }}"), 22, |fe| {
             let stay = named(fe, "legacy::g(int)", |k| k == DeclKind::Function);
             assert_eq!(answer(fe, &[namespace(fe, "legacy")], &[stay]), wanted);
@@ -472,7 +515,7 @@ int main();
         &[
             (
                 "namespace legacy::detail::deep { int a(); } namespace acme::detail::deep { int a(); }",
-                "clash legacy::detail::deep::a() / acme::detail::deep::a()",
+                "one function legacy::detail::deep::a() / acme::detail::deep::a()",
             ),
             (
                 "namespace legacy { int detail(); } namespace acme::detail {}",
@@ -490,10 +533,10 @@ int main();
     );
 }
 
-/// [namespace.def.general] A namespace is inline from its first
-/// declaration or not at all.
+/// [namespace.def.general] A reopening can leave out `inline`, and cannot
+/// add it.
 #[test]
-fn inline_namespaces_merge_only_with_inline_ones() {
+fn an_inline_namespace_merges_only_with_an_inline_one() {
     let inline = "
 namespace acme { inline namespace v1 { int a(); } }
 namespace legacy { inline namespace v1 { int b(); } }
@@ -507,35 +550,35 @@ namespace legacy { inline namespace v1 { int b(); } }
                 "namespace acme { namespace v1 {} } namespace legacy { inline namespace v1 {} }",
                 "inline legacy::v1 / acme::v1",
             ),
-            (
-                "namespace acme { inline namespace v1 {} } namespace legacy { namespace v1 {} }",
-                "inline legacy::v1 / acme::v1",
-            ),
             ("namespace acme {} inline namespace legacy {}", "inline legacy / acme"),
         ],
     );
+    lands(
+        "move-merge-inline-reopened",
+        false,
+        &["namespace acme { inline namespace v1 { int a(); } } \
+           namespace legacy { namespace v1 { int b(); } }"],
+    );
 }
 
-/// Two unnamed namespaces would be one, and their members have no keys to
-/// compare. One alone lands as before.
+/// What an unnamed namespace holds has no key, so none can be wrong.
 #[test]
-fn an_unnamed_namespace_does_not_merge() {
+fn unnamed_namespaces_merge_without_keys() {
     let unnamed = |ns: &str, f: &str| format!("namespace {ns} {{ namespace {{ int {f}(); }} }}");
-    answers(
+    lands(
         "move-merge-unnamed",
         false,
         &[
-            (
-                &format!("{} {}", unnamed("legacy", "a"), unnamed("acme", "b")),
-                "unkeyable legacy::(anonymous namespace)",
-            ),
-            (&format!("{} namespace acme {{ int b(); }}", unnamed("legacy", "a")), "accepted"),
-            (&format!("namespace legacy {{ int a(); }} {}", unnamed("acme", "b")), "accepted"),
+            &format!("{} {}", unnamed("legacy", "a"), unnamed("acme", "b")),
+            &format!("{} namespace acme {{ int b(); }}", unnamed("legacy", "a")),
+            &format!("namespace legacy {{ int a(); }} {}", unnamed("acme", "b")),
         ],
     );
 }
 
-/// Something else than a namespace has the path of the destination.
+/// [namespace.def.general] A definition reopens a member of the scope, or
+/// else a namespace of its inline namespace set. It cannot reopen what an
+/// alias names, and ignores what a using-directive shows.
 #[test]
 fn an_alias_or_a_used_namespace_is_no_destination() {
     answers(
@@ -548,13 +591,16 @@ fn an_alias_or_a_used_namespace_is_no_destination() {
                 "clash legacy / acme",
             ),
             (
-                "namespace legacy { int f(); } namespace x { namespace acme {} } using namespace x;",
-                "ambiguous legacy in  with x::acme",
-            ),
-            (
                 "namespace legacy::d { int f(); } namespace acme { inline namespace v { namespace d {} } }",
                 "ambiguous legacy::d in acme with acme::v::d",
             ),
+        ],
+    );
+    lands(
+        "move-merge-directive-path",
+        false,
+        &[
+            "namespace legacy { int f(); } namespace x { namespace acme { int g(); } } using namespace x;",
         ],
     );
 }
@@ -577,7 +623,7 @@ namespace acme { int f(long); int f(int); int f(unsigned char); }
         let ns = [namespace(fe, "legacy")];
         let stay = named(fe, "legacy::f(char)", |k| k == DeclKind::Function);
         assert_eq!(answer(fe, &ns, &[stay]), "accepted");
-        assert_eq!(answer(fe, &ns, &[]), "clash legacy::f(char) / acme::f(char)");
+        assert_eq!(answer(fe, &ns, &[]), "one function legacy::f(char) / acme::f(char)");
     });
 }
 
@@ -602,9 +648,9 @@ template <class T> auto q(T t) -> decltype(acme::f(t));
             keys(fe, Some(&plan))
         });
         let after = parse(&path, &after, compat, |fe| keys(fe, None));
-        assert_eq!(moved["Using p::f"], after["Using p::f"]);
+        assert_eq!(moved["Using p::f via acme"], after["Using p::f via acme"]);
         let q = "FunctionTemplate q";
-        assert!(moved[q].is_some() && after[q].is_some());
+        assert!(moved[q][0].is_some() && after[q][0].is_some());
         assert_ne!(moved[q], after[q]);
     }
 }
@@ -709,7 +755,7 @@ fn direct_tags_and_values_can_share_a_name() {
             ),
             (
                 "namespace o { int x; } namespace acme { using namespace o; } namespace legacy { int x; }",
-                "clash legacy::x / o::x",
+                "accepted",
             ),
             (
                 "namespace acme { using S = int; } namespace legacy { void S(int){} }",
@@ -721,13 +767,12 @@ fn direct_tags_and_values_can_share_a_name() {
 
 #[test]
 fn an_inline_typedef_does_not_repeat_a_direct_alias() {
-    answers(
+    lands(
         "move-indirect-repeat",
         true,
-        &[(
+        &[
             "namespace acme { inline namespace v { typedef int T; } } namespace legacy { using T = int; }",
-            "clash legacy::T / acme::v::T",
-        )],
+        ],
     );
 }
 
@@ -757,13 +802,12 @@ fn a_using_declaration_tests_its_class_and_its_overload_separately() {
 
 #[test]
 fn a_class_in_an_inline_namespace_is_not_a_direct_tag() {
-    answers(
+    lands(
         "move-inline-tag",
         true,
-        &[(
+        &[
             "namespace acme { inline namespace v { struct S {}; } } namespace legacy { void S(int){} }",
-            "clash legacy::S(int) / acme::v::S",
-        )],
+        ],
     );
 }
 
@@ -780,31 +824,16 @@ fn a_class_template_competes_with_a_function() {
 }
 
 #[test]
-fn an_unnamed_namespace_can_make_a_function_ambiguous_or_a_variable_clash() {
-    answers(
+fn an_unnamed_namespace_has_no_competing_member() {
+    lands(
         "move-unnamed-name",
         true,
         &[
-            (
-                "namespace acme { inline namespace { void f(char){} } } namespace legacy { void f(int){} }",
-                "ambiguous legacy::f(int) in acme with acme::(anonymous namespace)::f(char)",
-            ),
-            (
-                "namespace acme { namespace { void f(int){} } } namespace legacy { void f(int){} }",
-                "ambiguous legacy::f(int) in acme with acme::(anonymous namespace)::f(int)",
-            ),
-            (
-                "namespace acme { namespace { int a = 2; } } namespace legacy { inline int a = 1; }",
-                "clash legacy::a / acme::(anonymous namespace)::a",
-            ),
-            (
-                "namespace acme { namespace { struct a {}; } } namespace legacy { struct a {}; }",
-                "clash legacy::a / acme::(anonymous namespace)::a",
-            ),
-            (
-                "namespace acme { namespace { enum E { a }; } } namespace legacy { int a; }",
-                "clash legacy::a / acme::(anonymous namespace)::a",
-            ),
+            "namespace acme { inline namespace { void f(char){} } } namespace legacy { void f(int){} }",
+            "namespace acme { namespace { void f(int){} } } namespace legacy { void f(int){} }",
+            "namespace acme { namespace { int a = 2; } } namespace legacy { inline int a = 1; }",
+            "namespace acme { namespace { struct a {}; } } namespace legacy { struct a {}; }",
+            "namespace acme { namespace { enum E { a }; } } namespace legacy { int a; }",
         ],
     );
 }
@@ -823,13 +852,12 @@ fn overloads_can_come_from_two_nested_inline_namespaces() {
 
 #[test]
 fn a_namespace_reached_through_another_path_does_not_land_here() {
-    answers(
+    lands(
         "move-path-tail",
         false,
-        &[(
+        &[
             "namespace legacy { namespace d { void f(){} } namespace sub { namespace d { void g(){} } } } namespace acme { using namespace legacy::sub; }",
-            "ambiguous legacy::d in acme with legacy::sub::d",
-        )],
+        ],
     );
 }
 
@@ -923,4 +951,294 @@ fn introducing_an_entire_visible_overload_set_does_not_compare_it_with_itself() 
             ),
         ],
     );
+}
+
+#[test]
+fn a_shared_direct_target_does_not_clear_other_targets() {
+    answers(
+        "a_shared_direct_target_does_not_clear_other_targets",
+        true,
+        &[
+            (
+                "namespace acme{void f(int){}} namespace b{void f(int){}} namespace o{using acme::f;using b::f;} namespace legacy{using o::f;}",
+                "clash using legacy::f / acme::f(int)",
+            ),
+            (
+                "namespace acme{void f(int){}} namespace o{inline namespace v{using acme::f;}void f(int){}} namespace legacy{using o::f;}",
+                "clash using legacy::f / acme::f(int)",
+            ),
+        ],
+    );
+}
+
+#[test]
+fn an_enum_introduces_its_name_and_each_unscoped_value() {
+    answers(
+        "an_enum_introduces_its_name_and_each_unscoped_value",
+        true,
+        &[
+            (
+                "namespace acme{struct E {};}namespace legacy{enum E{A};}",
+                "clash legacy::E / acme::E",
+            ),
+            ("namespace acme{int B;} namespace legacy{enum {A,B};}", "clash legacy:: / acme::B"),
+            (
+                "namespace acme{void f();} namespace legacy{enum E{f};}",
+                "clash legacy::E / acme::f()",
+            ),
+            (
+                "namespace acme{int A;} namespace legacy{enum E:int;enum E:int{A};}",
+                "clash legacy::E / acme::A",
+            ),
+            ("namespace acme{int A;} namespace legacy{enum class E{A};}", "accepted"),
+        ],
+    );
+}
+
+#[test]
+fn using_enum_introduces_only_the_enumerators() {
+    answers(
+        "using_enum_introduces_only_the_enumerators",
+        true,
+        &[
+            (
+                "namespace o{enum class E1{A};enum class E2{A};}namespace acme{using enum o::E2;}namespace legacy{using enum o::E1;}",
+                "clash legacy::E1 / acme::E2",
+            ),
+            (
+                "namespace o{enum class E{A};} namespace acme{int E;} namespace legacy{using enum o::E;}",
+                "accepted",
+            ),
+            (
+                "namespace o{enum class E{A};} namespace acme{using enum o::E;} namespace legacy{using enum o::E;}",
+                "accepted",
+            ),
+            (
+                "namespace legacy{enum class E{A};inline int A=1;}namespace acme{using enum legacy::E;}",
+                "clash legacy::A / acme::E",
+            ),
+            (
+                "namespace o{enum class E{A};} namespace acme{int A;} namespace legacy{using enum o::E;}",
+                "clash legacy::E / acme::A",
+            ),
+        ],
+    );
+}
+
+/// The key of a using-declaration does not say what it names. Both have
+/// that key in the edited unit too.
+#[test]
+fn a_repeat_is_checked_before_a_moving_sibling() {
+    lands(
+        "a_repeat_is_checked_before_a_moving_sibling",
+        true,
+        &[
+            "namespace legacy{void h(int);}namespace p{using legacy::h;}namespace acme{using p::h;}namespace o{void h(long);}namespace p{using o::h;}namespace legacy{using p::h;}",
+            "namespace legacy{void h(int);}namespace acme{using legacy::h;}namespace legacy{void h(long);using legacy::h;}",
+            "namespace o{void h(int);}namespace legacy{using o::h;}namespace o{void h(long);}namespace acme{using o::h;}",
+        ],
+    );
+}
+
+#[test]
+fn a_repeat_can_match_any_declaration() {
+    answers(
+        "a_repeat_can_match_any_declaration",
+        true,
+        &[
+            (
+                "namespace o{void h(int);}namespace acme{using o::h;}namespace o{void h(long);}namespace acme{using o::h;}namespace legacy{using o::h;}",
+                "accepted",
+            ),
+            (
+                "namespace o{void h(int);}namespace acme{using o::h;}namespace legacy{using o::h;}namespace o{void h(long);}namespace acme{using o::h;}",
+                "accepted",
+            ),
+            (
+                "namespace o{void h(int);}namespace p{using o::h;}namespace acme{using p::h;}namespace legacy{using o::h;}",
+                "accepted",
+            ),
+            (
+                "namespace o{int h(long){return 1;}}namespace acme{using o::h;int h(int){return 2;}}namespace legacy{using o::h;int f(){return h(1);}}",
+                "accepted",
+            ),
+        ],
+    );
+}
+
+#[test]
+fn a_changed_qualifier_can_create_a_repeat_in_another_scope() {
+    lands(
+        "a_changed_qualifier_can_create_a_repeat_in_another_scope",
+        false,
+        &[
+            "namespace acme{void f(char);}namespace legacy{void f(int);}namespace p{using acme::f;using legacy::f;}",
+        ],
+    );
+}
+
+#[test]
+fn indirect_overloads_have_keys_of_their_own() {
+    lands(
+        "indirect_overloads_have_keys_of_their_own",
+        true,
+        &[
+            "namespace o{void f(int);}namespace acme{using namespace o;}namespace legacy{void f(int);}",
+            "namespace o{template<class T>void f(T);}namespace acme{using namespace o;}namespace legacy{void f(int);}",
+            "namespace acme{inline namespace v{void f(char);}}namespace legacy{void f(int);}",
+        ],
+    );
+}
+
+#[test]
+fn a_listed_parameter_is_not_a_namespace_member() {
+    let dir = scratch("listed-param");
+    parse(
+        &dir.join("unit.cpp"),
+        "namespace legacy{template<class T> void f(T);} namespace acme{}",
+        22,
+        |fe| {
+            let t = named(fe, "legacy::T", |k| k == DeclKind::TemplateTypeParm);
+            assert_eq!(answer(fe, &[t], &[]), "unkeyable legacy::T");
+        },
+    );
+}
+
+#[test]
+fn moving_side_and_indirect_overload_keys() {
+    for (tag, before) in [
+        ("merge-inline_move", "namespace acme{int x;}namespace legacy{inline namespace v{int x;}}"),
+        (
+            "merge-dir_move",
+            "namespace o{int x;}namespace acme{int x;}namespace legacy{using namespace o;}",
+        ),
+        (
+            "merge-s5",
+            "namespace o{void h(int);}namespace acme{using o::h;}namespace o{void h(long);}namespace acme{using o::h;}namespace legacy{using o::h;}",
+        ),
+        (
+            "merge-s6",
+            "namespace o{void h(int);}namespace acme{using o::h;}namespace legacy{using o::h;}namespace o{void h(long);}namespace acme{using o::h;}",
+        ),
+        (
+            "merge-s7",
+            "namespace o{void h(int);}namespace p{using o::h;}namespace acme{using p::h;}namespace legacy{using o::h;}",
+        ),
+        (
+            "merge-s9",
+            "namespace o{int h(long){return 1;}}namespace acme{using o::h;int h(int){return 2;}}namespace legacy{using o::h;int f(){return h(1);}}",
+        ),
+        (
+            "merge-using_enum",
+            "namespace o{enum class E{A};} namespace acme{int E;} namespace legacy{using enum o::E;}",
+        ),
+        (
+            "merge-directive",
+            "namespace o{void f(char);} namespace acme{using namespace o;} namespace legacy{void f(int){}}",
+        ),
+        (
+            "merge-unnamed",
+            "namespace acme{namespace{void f(char);}} namespace legacy{void f(int){}}",
+        ),
+        (
+            "merge-inline",
+            "namespace acme{inline namespace v{void f(char);}} namespace legacy{void f(int){}}",
+        ),
+    ] {
+        moves_to(tag, before, &[], &before.replace("legacy", "acme"));
+    }
+}
+
+/// Removing any one form from the table of introductions must be visible.
+#[test]
+fn each_named_arrival_occupies_its_name() {
+    let dir = scratch("named-arrivals");
+    for decl in [
+        "void n();",
+        "template<class T> void n(T);",
+        "int n;",
+        "template<class T> int n;",
+        "struct n {};",
+        "template<class T> struct n {};",
+        "typedef char n;",
+        "using n = char;",
+        "template<class T> using n = T;",
+        "template<class T> concept n = true;",
+        "namespace n = o;",
+        "enum n { value };",
+        "using o::n;",
+        "using enum o::E;",
+        "struct S { int i; }; S s; auto [n] = s;",
+        "static union {int n;};",
+    ] {
+        // A class clashes with another tag. A typedef clashes with a value.
+        let there = if decl.starts_with("struct n") || decl.starts_with("enum n") {
+            "struct n {};"
+        } else {
+            "typedef int n;"
+        };
+        let src = format!(
+            "namespace o {{ int n; enum class E {{n}}; }} namespace acme {{ {there} }} namespace legacy {{ {decl} }}"
+        );
+        for compat in [22, 19] {
+            parse(&dir.join("unit.cpp"), &src, compat, |fe| {
+                for moved in [vec![namespace(fe, "legacy")], listed(fe, "legacy")] {
+                    let result = answer(fe, &moved, &[]);
+                    assert!(result.starts_with("clash "), "{src}: {result}");
+                }
+            });
+        }
+    }
+}
+
+#[test]
+fn a_direct_clash_remains_beside_an_indirect_name() {
+    answers(
+        "strongest-conflict",
+        true,
+        &[
+            (
+                "namespace acme {inline namespace v{int a;} int b;} namespace legacy {enum E{a,b};}",
+                "clash legacy::E / acme::b",
+            ),
+            // What cannot stand together outranks what becomes one.
+            (
+                "namespace acme {enum E:int; int a;} namespace legacy {enum E:int{a};}",
+                "clash legacy::E / acme::a",
+            ),
+            (
+                "namespace acme {enum E:int; int b;} namespace legacy {enum E:int{a};}",
+                "one class or enum legacy::E / acme::E",
+            ),
+        ],
+    );
+}
+
+#[test]
+fn a_repeat_need_not_name_the_set_of_an_earlier_one() {
+    lands(
+        "last-repeat",
+        true,
+        &["namespace o {void h(int);} namespace acme {using o::h;}
+           namespace o {void h(char);} namespace acme {using o::h;}
+           namespace o {void h(long);} namespace legacy {using o::h;}"],
+    );
+}
+
+/// Different qualifiers keep these introductions distinct even though
+/// they share a target. The other overload has a different signature.
+#[test]
+fn a_repeat_requires_the_same_key() {
+    let src = "namespace o {void h(int);} namespace p {using o::h; void h(char);}
+               namespace acme {using p::h;} namespace legacy {using o::h;}";
+    answers("distinct-qualifiers", true, &[(src, "accepted")]);
+    moves_to("distinct-qualifier-keys", src, &[], &src.replace("legacy", "acme"));
+}
+
+/// Both names already belonged to one scope before the move. Treating
+/// them as indirect competitors would report a spurious ambiguity.
+#[test]
+fn a_directive_showing_two_moving_siblings_is_harmless() {
+    let src = "namespace legacy {struct X {}; int X;} namespace acme {using namespace legacy;}";
+    answers("siblings-through-directive", true, &[(src, "accepted")]);
 }
