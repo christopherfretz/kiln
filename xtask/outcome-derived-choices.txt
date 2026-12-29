@@ -21,7 +21,6 @@ crates/kiln_codegen/src/module.rs no_builtin_here as_ident # choice, a name in t
 crates/kiln_codegen/src/module.rs qualified_name decl_name # the text of a type's name
 crates/kiln_codegen/src/module.rs record_ty_name decl_name # the text of a type's name
 crates/kiln_codegen/src/module.rs unnamed_global_from decl_name # the text of a private symbol's name
-crates/kiln_codegen/src/new_delete.rs decl_named as_ident # the test itself; its callers are listed
 crates/kiln_codegen/src/new_delete.rs emit_delete_call_n is_std_enum "align_val_t" # choice, a name in `std`: ReservedNamespace
 crates/kiln_codegen/src/new_delete.rs emit_new_delete_cleanup is_std_enum "align_val_t" # choice, a name in `std`: ReservedNamespace
 crates/kiln_codegen/src/new_delete.rs in_std in_std_namespace # the test itself; its callers are listed
@@ -33,8 +32,6 @@ crates/kiln_codegen/src/recursion.rs is_trivially_recursive decl_name # choice, 
 crates/kiln_codegen/src/sve.rs emit_sve_alias as_ident # text of a diagnostic or a note
 crates/kiln_codegen/src/sve.rs sve_run as_ident # text of a diagnostic or a note
 crates/kiln_codegen/src/tbaa.rs tbaa_type_uncached in_std "byte" # choice, a name in `std`: ReservedNamespace
-crates/kiln_codegen/src/vtable.rs is_abi_fundamental_type_info decl_named "__cxxabiv1" # choice, the table of the page: no rule covers it yet
-crates/kiln_codegen/src/vtable.rs is_abi_fundamental_type_info decl_named "__fundamental_type_info" # choice, the table of the page: no rule covers it yet
 crates/kiln_oven/src/compile/class.rs method_call as_operator # choice, the name is in the identity key (`operator=`)
 crates/kiln_oven/src/compile/fast.rs ice_wrapper in_std # choice, a name in `std`: ReservedNamespace
 crates/kiln_oven/src/compile/fast.rs ice_wrapper is_named "is_constant_evaluated" # choice, a name in `std`: ReservedNamespace

@@ -259,7 +259,26 @@ fn an_option_that_code_generation_reads_separates_outcomes() {
         assert_eq!(plain.config, other.config, "{not_read}");
         assert_eq!(compare(&plain, &other).unit, UnitVerdict::Equal, "{not_read}");
     }
-    // An option of a pass that another option adds.
+    // Nor the input's name.
+    let main = s.write("another-name.cpp", text);
+    assert_eq!(plain.config, outcome(&["-std=c++20", X86, &main]).config);
+    // Nor whether the unit has rows.
+    let error = of_text(&s, "int f() { return missing; }\n", &[X86]);
+    assert_eq!((error.unknown, error.config), (Some(UnknownReason::UnitHasErrors), plain.config));
+    // Nor whether the entry or the walker finds that it has none.
+    let into_std = OutcomeMap::Namespace(NamespaceRename { from: &["a"], to: &["std"] });
+    let line = ["-std=c++20", X86, &main];
+    let rejected = on(&line, FrontEndOptions::default(), |fe| unit_outcome(fe, into_std));
+    assert!(rejected.unknown.is_some());
+    assert_eq!(rejected.config, plain.config);
+}
+
+/// Options of a pass count when the command line enables that pass.
+#[test]
+fn an_option_of_an_enabled_pass_separates_outcomes() {
+    const X86: &str = "--target=x86_64-unknown-linux-gnu";
+    let s = Scratch::new("outcome-pass-options");
+    let text = "int f(int a) { return a + 1; }\n";
     for (pass, option) in [
         ("-fsanitize=address", "-fsanitize-address-use-after-return=always"),
         ("-fsanitize=address", "-fno-sanitize-address-use-after-scope"),
@@ -279,18 +298,6 @@ fn an_option_that_code_generation_reads_separates_outcomes() {
         let not_read = of_text(&s, text, &[X86, pass, "-fcolor-diagnostics"]);
         assert_eq!(compare(&one, &not_read).unit, UnitVerdict::Equal, "{pass}");
     }
-    // Nor the input's name.
-    let main = s.write("another-name.cpp", text);
-    assert_eq!(plain.config, outcome(&["-std=c++20", X86, &main]).config);
-    // Nor whether the unit has rows.
-    let error = of_text(&s, "int f() { return missing; }\n", &[X86]);
-    assert_eq!((error.unknown, error.config), (Some(UnknownReason::UnitHasErrors), plain.config));
-    // Nor whether the entry or the walker finds that it has none.
-    let into_std = OutcomeMap::Namespace(NamespaceRename { from: &["a"], to: &["std"] });
-    let line = ["-std=c++20", X86, &main];
-    let rejected = on(&line, FrontEndOptions::default(), |fe| unit_outcome(fe, into_std));
-    assert!(rejected.unknown.is_some());
-    assert_eq!(rejected.config, plain.config);
 }
 
 /// The items of a unit that have no entity.

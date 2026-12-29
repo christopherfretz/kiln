@@ -3,7 +3,7 @@
 //! known not to throw, which the body of a callee says only once it has
 //! been emitted; and `llvm.used` is ordered. Start-up lists are in `init_order`.
 
-use kiln_abi::emission::{Always, Emission, Emit, NoSymbol};
+use kiln_abi::emission::{Always, Elsewhere, Emission, Emit, NoSymbol, OnUse, Unknown};
 use kiln_ast::attr::AttrKind;
 use kiln_ast::templates::SpecKind;
 use kiln_ast::{Ast, DeclId};
@@ -56,12 +56,42 @@ impl Place {
             Emission::Always(Always::Strong | Always::Weak | Always::Retained) if written => {
                 Self::Defined
             }
-            Emission::OnUse(_) => Self::Used,
+            Emission::OnUse(
+                OnUse::WeakOdr
+                | OnUse::Inline
+                | OnUse::NotUserProvided
+                | OnUse::ImplicitInstantiation
+                | OnUse::Internal
+                | OnUse::ModuleImplementation,
+            ) => Self::Used,
             Emission::NoSymbol(NoSymbol::Immediate | NoSymbol::Deleted) => Self::Never,
-            Emission::Always(_)
-            | Emission::Elsewhere(_)
-            | Emission::NoSymbol(_)
-            | Emission::Unknown(_) => Self::Unsure,
+            Emission::Always(
+                Always::Strong | Always::Weak | Always::Retained | Always::WeakOdr,
+            )
+            | Emission::Elsewhere(
+                Elsewhere::NoDefinition
+                | Elsewhere::PureNoBody
+                | Elsewhere::ExplicitInstDeclaration
+                | Elsewhere::GnuInline
+                | Elsewhere::CInlineDefinition
+                | Elsewhere::ImportedModuleUnit
+                | Elsewhere::KeyFunctionElsewhere,
+            )
+            | Emission::NoSymbol(
+                NoSymbol::FailedSubstitution
+                | NoSymbol::DeclarationOnly
+                | NoSymbol::Dependent
+                | NoSymbol::Builtin
+                | NoSymbol::NotDynamic
+                | NoSymbol::Incomplete,
+            )
+            | Emission::Unknown(
+                Unknown::Invalid
+                | Unknown::NoTemplateLink
+                | Unknown::Attribute
+                | Unknown::Module
+                | Unknown::AnonymousSubobject,
+            ) => Self::Unsure,
         }
     }
 }
@@ -104,9 +134,12 @@ pub(super) fn order(ast: &Ast, all: &[Emitted], out: &mut Stream) -> Result<(), 
                 continue;
             }
             match (f.place, all[callee].place) {
-                (Place::Never, _) | (_, Place::Never) | (Place::Used, Place::Defined) => {}
+                (Place::Never, Place::Never | Place::Unsure | Place::Used | Place::Defined)
+                | (Place::Unsure | Place::Used | Place::Defined, Place::Never)
+                | (Place::Used, Place::Defined) => {}
                 (Place::Defined, Place::Defined) if all[callee].nothrow => {}
-                (Place::Unsure, _) | (_, Place::Unsure) => return unsure(),
+                (Place::Unsure, Place::Unsure | Place::Used | Place::Defined)
+                | (Place::Used | Place::Defined, Place::Unsure) => return unsure(),
                 (Place::Defined, Place::Defined) => {
                     pairs.push((f.key, all[callee].key, rank(callee) < rank(caller)));
                 }

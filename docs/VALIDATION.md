@@ -870,9 +870,11 @@ compared by its content, and the lists whose order no program can observe
 elements. Source positions in the IR do count. Under a map that moves
 something, a name is compared by what it stands for: each substitution of a
 mangled name is replaced by what it refers to, and only the path that the map
-names is compared as the other one (`xtask/outcome-diff/src/names.rs`). In
-the pairs of the unit tests, two symbols of one side that get one name by
-that are an error.
+names is compared as the other one (`xtask/outcome-diff/src/names.rs`). The
+pairs of the unit tests are held to more: only the names of the first side are
+changed, by full path, and of a move only the declarations that it names, or
+all but the ones that stay. Two symbols of one side that get one name by that
+are an error, and so is a map whose names the check cannot read.
 
 Two pinned lists hold what is known. `xtask/outcome-diff-known.txt` has the
 violations of 1, 2 and 4, each with its cause. `xtask/outcome-diff-misses.txt`
@@ -893,7 +895,9 @@ A shard of 8 takes one to four minutes on eight processors. No job of the CI
 runs it, neither for a change nor in a sweep: run it by hand after a change
 to the digest, to its walker or to code generation.
 `cargo test -p xtask` holds the walker's source lint
-(`xtask/src/outcome_lint.rs`), which is part of every change's checks.
+(`xtask/src/outcome_lint.rs`), which is part of every change's checks. It
+refuses what it cannot tell from an open pattern; the lines of the walker that
+owe a cure are in `xtask/outcome-open-patterns.txt`.
 
 ## Differential testing against clang
 

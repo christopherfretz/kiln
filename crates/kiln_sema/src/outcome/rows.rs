@@ -77,8 +77,12 @@ pub(super) fn unit(
             Err(r) => RowState::Unknown(r),
         };
         let key = add(&mut out, &mut names, Row { kind, decl: d, live: true, state });
+        let has_digest = match state {
+            RowState::Digest(_) => true,
+            RowState::Unknown(_) | RowState::NotLive => false,
+        };
         if kind == RowKind::Function
-            && matches!(state, RowState::Digest(_))
+            && has_digest
             && let Some(key) = key
             // An alias has a row but no body that could infer nounwind.
             && let Some(def) = options.emission[0].fn_body(d)

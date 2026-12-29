@@ -48,8 +48,11 @@
 //! common key space in both orders.
 //!
 //! Of a pair whose unit is equal the LLVM IR is compared too, item by item
-//! at `-O0`, under the map: only the two paths that it names are compared as
-//! one, and two symbols of one side must not get one name by that.
+//! at `-O0`. In the names of the first side the map is applied to full
+//! paths, and only to what moves: a rename to what is below the namespace, a
+//! move to the declarations that it names, or to all but the ones that stay,
+//! with what is in them. No other name is changed, none of the second side
+//! is, and two symbols of one side must not get one name by that.
 //!
 //! A row that no line names must be equal, or live on neither side and not
 //! compared; an `equal` line says that there is such a live row. In a pair
@@ -67,6 +70,7 @@ use std::fmt::Write as _;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 
 use kiln_abi::vtable::{VTableError, vtable_layout};
@@ -881,28 +885,15 @@ fn ir_agrees(dir: &Path, e: &Expect) -> Result<String, Lacks> {
     Ok(ir_difference(&ir_of(&p)?, &ir_of(&q)?, &e.map))
 }
 
-/// What differs in two IR texts under the map. Of all names only the two
-/// paths of the map are compared as one. Two symbols of one side that this
-/// gives one name could stand for each other, so that is a difference too.
+/// What differs in two IR texts when the names of the first are changed as
+/// the map says. Two symbols of one side that this gives one name could
+/// stand for each other, so that is a difference too.
 fn ir_difference(before: &str, after: &str, map: &Map) -> String {
-    let path = |p: &str| p.split("::").map(str::to_owned).collect::<Vec<_>>();
-    let mut before = before.to_owned();
-    let names = match map {
-        Map::Identity => ir::Names::Same,
-        Map::Rename { from, to } | Map::Move { from, to, names: _, stay: _, there: _ } => {
-            let (from, to) = (path(from), path(to));
-            let same_length = from.len() == to.len()
-                && from[..from.len() - 1] == to[..to.len() - 1]
-                && from.last().unwrap().len() == to.last().unwrap().len();
-            if same_length && matches!(map, Map::Rename { .. }) {
-                before = ir::renamed(&before, from.last().unwrap(), to.last().unwrap());
-                ir::Names::Same
-            } else {
-                ir::Names::Moved(ir::Moved::new(&from, &to))
-            }
-        }
-    };
-    let (before, after) = (ir::items(&before, &names), ir::items(after, &names));
+    let (names, as_it_is) = path_map(map).map_or((ir::Names::Same, ir::Names::Same), |moved| {
+        let same = ir::Moved(Rc::new(|path, _| path.to_owned()));
+        (ir::Names::Moved(moved), ir::Names::Moved(same))
+    });
+    let (before, after) = (ir::items(before, &names), ir::items(after, &as_it_is));
     let mut out = String::new();
     for (side, items) in [("before", &before), ("after", &after)] {
         let mut by_name: BTreeMap<&str, &str> = BTreeMap::new();
@@ -916,6 +907,123 @@ fn ir_difference(before: &str, after: &str, map: &Map) -> String {
         let _ = writeln!(out, "IR: {d}");
     }
     out
+}
+
+/// What the map of an `expect` file makes of a full path in the IR of the
+/// first side.
+fn path_map(map: &Map) -> Option<ir::Moved> {
+    let (from, to, names, stay) = match map {
+        Map::Identity => return None,
+        Map::Rename { from, to } => (from, to, None, &[][..]),
+        Map::Move { from, to, names, stay, there: _ } => (from, to, names.as_deref(), &stay[..]),
+    };
+    assert!(!from.is_empty() && !to.is_empty(), "a map of the global namespace");
+    let read = |list: &[String]| -> Vec<Named> {
+        list.iter().flat_map(|text| Named::read(from, text)).collect()
+    };
+    let (names, stay) = (names.map(read), read(stay));
+    let (from, to) = (from.clone(), to.clone());
+    Some(ir::Moved(Rc::new(move |path, types| {
+        let is_in = |list: &[Named]| list.iter().any(|n| n.holds(path, types));
+        match ir::Moved::below(path, &from) {
+            Some(rest) if names.as_deref().is_none_or(is_in) && !is_in(&stay) => {
+                format!("{to}{rest}")
+            }
+            Some(_) | None => path.to_owned(),
+        }
+    })))
+}
+
+/// A declaration that a move names, as a path of a mangled name.
+#[derive(Debug)]
+struct Named {
+    path: String,
+    /// The codes of the parameters' types, when the name has parameters.
+    parameters: Option<String>,
+}
+
+impl Named {
+    /// What `text` names in `from`. An operator with one symbol and two
+    /// codes gives both. What cannot be told apart in a mangled name by this
+    /// reading is refused: a guess could hide a difference.
+    fn read(from: &str, text: &str) -> Vec<Self> {
+        let text = text.replace("(anonymous namespace)", "_GLOBAL__N_1");
+        let word = |s: &str| {
+            !s.is_empty() && s.chars().all(|c| c.is_alphanumeric() || c == '_' || c == '$')
+        };
+        let (scope, last) = text.rsplit_once("::").map_or(("", &*text), |(s, l)| (s, l));
+        let (last, parameters) = match last.split_once('(') {
+            Some((name, types)) if word(name) && name != "operator" => {
+                let types = types.strip_suffix(')').unwrap_or_else(|| panic!("{text:?}"));
+                (name, Some(parameter_codes(types)))
+            }
+            Some(_) | None => (last, None),
+        };
+        let codes = match last.strip_prefix("operator") {
+            Some(symbol) if !word(last) => operator_codes(symbol),
+            Some(_) | None => vec![last.to_owned()],
+        };
+        let is_read = scope.split("::").all(|c| scope.is_empty() || word(c))
+            && codes.iter().all(|c| word(c.trim_start_matches('\'')));
+        assert!(is_read, "the IR check cannot read the name {text:?} of a move");
+        let scope = if scope.is_empty() { from.to_owned() } else { format!("{from}::{scope}") };
+        let one = |c| Self { path: format!("{scope}::{c}"), parameters: parameters.clone() };
+        codes.into_iter().map(one).collect()
+    }
+
+    /// Whether `path` is this declaration or in it; `types` are those of a
+    /// function.
+    fn holds(&self, path: &str, types: Option<&str>) -> bool {
+        let Some(rest) = ir::Moved::below(path, &self.path) else { return false };
+        let Some(parameters) = &self.parameters else { return true };
+        let plain = types.filter(|_| rest.is_empty() || rest.starts_with('['));
+        plain.unwrap_or_else(|| panic!("the IR check cannot tell which overload {path} is of"))
+            == parameters
+    }
+}
+
+/// The codes of a parameter list of builtin types.
+fn parameter_codes(list: &str) -> String {
+    let code = |t: &str| match t {
+        "" | "void" => "v",
+        "bool" => "b",
+        "char" => "c",
+        "signed char" => "a",
+        "unsigned char" => "h",
+        "short" => "s",
+        "unsigned short" => "t",
+        "int" => "i",
+        "unsigned int" => "j",
+        "long" => "l",
+        "unsigned long" => "m",
+        "float" => "f",
+        "double" => "d",
+        other => panic!("the IR check cannot read the parameter type {other:?} of a move"),
+    };
+    list.split(',').map(|t| code(t.trim())).collect()
+}
+
+/// The components of a mangled name that `operator<symbol>` can be.
+fn operator_codes(symbol: &str) -> Vec<String> {
+    let codes: &[&str] = match symbol {
+        "+" => &["pl", "ps"],
+        "-" => &["mi", "ng"],
+        "*" => &["ml", "de"],
+        "&" => &["an", "ad"],
+        "/" => &["dv"],
+        "|" => &["or"],
+        "<<" => &["ls"],
+        ">>" => &["rs"],
+        "==" => &["eq"],
+        "!=" => &["ne"],
+        "<" => &["lt"],
+        ">" => &["gt"],
+        "<=" => &["le"],
+        ">=" => &["ge"],
+        "<=>" => &["ss"],
+        other => panic!("the IR check cannot read `operator{other}` of a move"),
+    };
+    codes.iter().map(|c| format!("'{c}")).collect()
 }
 
 fn pairs(root: &Path) -> Vec<PathBuf> {
@@ -1093,6 +1201,132 @@ fn the_ir_check_keeps_the_other_namespaces() {
     assert!(write("b::g() - a::g()").contains("@_ZN3old1fEv: "));
 }
 
+/// What the IR check says of a pair of these texts, and whether the digest
+/// has the verdicts of `expect` for it.
+fn ir_check(name: &str, expect: &str, before: &str, after: &str) -> (String, bool) {
+    let s = scratch::scratch(name);
+    write_pair(&s, &[("expect", expect), ("before.cpp", before), ("after.cpp", after)]);
+    let e = expect_of(&s);
+    (ir_agrees(&s, &e).unwrap(), pair(&s, &e).unwrap().is_empty())
+}
+
+/// A move with a list of names moves those. What the edit makes of another
+/// name of the two namespaces is a difference, and one that stays is none.
+#[test]
+fn the_ir_check_moves_only_the_names_of_a_list() {
+    // `k` moves, and `use` names another entity: `old`'s, then `app`'s.
+    let retargeted = |app: &str, old: &str, use_of: &str| {
+        let unit = |k: &str, of: &str| {
+            format!(
+                "namespace app {{ {app} }}\nnamespace old {{ {old} }}\n\
+                 namespace {k} {{ inline void k() {{}} }}\n{}\n",
+                use_of.replace('K', k).replace("OF", of)
+            )
+        };
+        (unit("old", "old"), unit("app", "app"))
+    };
+    let expect = "move old -> app: k\nunit equal\n";
+    for (what, declared, use_of, symbol) in [
+        ("call", "int g();", "int use() { K::k(); return OF::g(); }", "1gEv"),
+        ("variable", "extern int v;", "int use() { K::k(); return OF::v; }", "1vE"),
+        ("parameter", "struct S;", "void use(OF::S*) { K::k(); }", "@_Z3useP"),
+        ("type", "struct S { int i; };", "OF::S s; void use() { K::k(); }", "::S"),
+    ] {
+        let (before, after) = retargeted(declared, declared, use_of);
+        let (found, as_expected) = ir_check("outcome-pair-list", expect, &before, &after);
+        assert!(found.starts_with("IR: ") && found.contains(symbol), "{what}: {found}");
+        assert!(!as_expected, "{what}: the digest says equal");
+    }
+    // Both namespaces keep an `f`, and only `k` moves.
+    let unit = |k: &str| {
+        format!(
+            "namespace old {{ inline int f() {{ return 1; }} }}\n\
+             namespace app {{ inline int f() {{ return 2; }} }}\n\
+             namespace {k} {{ inline void k() {{ static int n; ++n; }} }}\n\
+             int use() {{ {k}::k(); return old::f() - app::f(); }}\n"
+        )
+    };
+    let kept = ir_check("outcome-pair-list", expect, &unit("old"), &unit("app"));
+    assert_eq!(kept, (String::new(), true));
+    let crossed = unit("app").replace("old::f() - app::f()", "app::f() - old::f()");
+    let (found, as_expected) = ir_check("outcome-pair-list", expect, &unit("old"), &crossed);
+    assert!(found.contains("@_Z3usev: ") && !as_expected, "{found}");
+}
+
+/// A rename changes the prefix of a full path: a component of the same name
+/// in another namespace is another one, whatever the lengths are.
+#[test]
+fn the_ir_check_renames_a_full_path() {
+    for to in ["app", "newer"] {
+        let unit = |a: &str, b: &str| {
+            format!(
+                "namespace a {{ namespace {a} {{ inline void k() {{}} }} }}\n\
+                 namespace b {{ namespace old {{ int g(); }} namespace {to} {{ int g(); }} }}\n\
+                 int use() {{ a::{a}::k(); return b::{b}::g(); }}\n"
+            )
+        };
+        let expect = format!("rename a::old -> a::{to}\nunit equal\n");
+        let check = |b| ir_check("outcome-pair-path", &expect, &unit("old", "old"), &unit(to, b));
+        assert_eq!(check("old"), (String::new(), true), "{to}");
+        let (found, as_expected) = check(to);
+        assert!(found.contains("@_Z3usev: ") && !as_expected, "{to}: {found}");
+    }
+}
+
+/// What a move leaves behind keeps its path, also one overload of several
+/// and one in a nested namespace.
+#[test]
+fn the_ir_check_keeps_what_stays() {
+    for (stay, declared, call, symbol) in [
+        ("g", "int g();", "g()", "1gEv"),
+        ("f(char)", "int f(char); int f(int);", "f('a')", "1fEc"),
+        ("in::g()", "namespace in { int g(); }", "in::g()", "2in1gEv"),
+    ] {
+        let unit = |k: &str, of: &str| {
+            format!(
+                "namespace old {{ {declared} }}\nnamespace app {{ {declared} }}\n\
+                 namespace {k} {{ inline void k() {{}} }}\n\
+                 int use() {{ {k}::k(); return {of}::{call}; }}\n"
+            )
+        };
+        let expect = format!("move old -> app\nstay {stay}\nunit equal\n");
+        let s = scratch::scratch("outcome-pair-stays");
+        let check = |of: &str| {
+            let (before, after) = (unit("old", "old"), unit("app", of));
+            write_pair(&s, &[("expect", &expect), ("before.cpp", &before), ("after.cpp", &after)]);
+            ir_agrees(&s, &expect_of(&s)).unwrap()
+        };
+        assert_eq!(check("old"), "", "{stay}");
+        let found = check("app");
+        assert!(found.starts_with("IR: ") && found.contains(symbol), "{stay}: {found}");
+    }
+}
+
+/// A name that the check cannot read or place is an error, not a guess.
+#[test]
+fn the_ir_check_refuses_a_name_it_cannot_read() {
+    let map = |stay: &str| Map::Move {
+        from: "old".to_owned(),
+        to: "app".to_owned(),
+        names: None,
+        stay: vec![stay.to_owned()],
+        there: Vec::new(),
+    };
+    let refused = |stay: &str, ir: &str| {
+        let run = || ir_difference(ir, ir, &map(stay));
+        std::panic::catch_unwind(run).is_err()
+    };
+    let plain = "declare void @_ZN3old1fEc()\n";
+    for stay in ["Box<int>", "f(Box)", "operator()", "f(char", ""] {
+        assert!(refused(stay, plain), "{stay}");
+    }
+    assert!(!refused("f(char)", plain));
+    // The parameters of a template's specialization follow its result, and
+    // a type has none.
+    assert!(refused("f(char)", "declare void @_ZN3old1fIiEEvc()\n"));
+    assert!(refused("f(char)", "%\"struct.old::f\" = type { i8 }\n"));
+}
+
 #[test]
 fn the_ir_check_refuses_two_symbols_with_one_name() {
     let ir = "define void @_ZN3old1fEv() {\n  ret void\n}\n\
@@ -1104,8 +1338,8 @@ fn the_ir_check_refuses_two_symbols_with_one_name() {
         stay: Vec::new(),
         there: Vec::new(),
     };
-    assert_eq!(ir_difference(ir, ir, &map("other")), "");
-    let one = "@_ZN3old1fEv and @_ZN3app1fEv are one name";
+    assert_eq!(ir_difference(ir, &ir.replace("3old", "5other"), &map("other")), "");
+    let one = "@_ZN3old1fEv and @_ZN3app1fEv are one name before the edit";
     assert!(ir_difference(ir, ir, &map("app")).contains(one));
     let rename = Map::Rename { from: "old".to_owned(), to: "app".to_owned() };
     assert!(ir_difference(ir, ir, &rename).contains("are one name before the edit"));
