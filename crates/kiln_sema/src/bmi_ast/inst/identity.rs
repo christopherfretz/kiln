@@ -31,6 +31,7 @@ use super::{
 mod cycle_tests;
 mod expressions;
 mod movement;
+mod qualifier;
 mod target;
 mod written;
 pub use movement::{DeclIdentityMove, DeclIdentityMoveError};
@@ -46,6 +47,7 @@ const TY_DECLTYPE: u8 = 17;
 const TY_DEPENDENT_NAME: u8 = 18;
 const TY_DEPENDENT_TEMPLATE: u8 = 19;
 const TY_PLACEHOLDER: u8 = 20;
+const NNS_NAMESPACE: u8 = 1;
 const ARG_EXPRESSION: u8 = b'E';
 const ARG_TEMPLATE_EXPANSION: u8 = b'X';
 /// Linkage tag for a non-`static`, non-`[[clang::internal_linkage]]` `const`
@@ -122,6 +124,15 @@ pub enum UnkeyableReason {
     /// expression form the encoder does not key (spec/ast.md §18.12.9
     /// lists them), or a cyclic reference.
     Unsupported,
+    /// Under a namespace map only: `ns::name` finds declarations the map
+    /// does not place in one namespace, so it decides neither the mapped nor
+    /// the original path for the qualifier (spec/ast.md §18.12.9, WP-6908).
+    UndecidedQualifier {
+        /// The namespace the qualifier names.
+        ns: DeclId,
+        /// The name looked up in it.
+        name: DeclName,
+    },
 }
 
 /// Active recursion node on the explicit work stack, guarding against cyclic
@@ -312,8 +323,12 @@ fn encode_overload_signature<'a>(
     }
     cx.work.push(Work::FnSig { pattern, templated: template.is_some(), overload_only: true });
     cx.reverse_from(mark);
-    cx.run().ok_or_else(|| {
-        cx.unknown_placement.map_or(unavailable, DeclIdentityMoveError::Unkeyable)
+    cx.run().ok_or_else(|| match (cx.unknown_placement, cx.why) {
+        (Some(d), _) => DeclIdentityMoveError::Unkeyable(d),
+        (None, Some(UnkeyableReason::UndecidedQualifier { ns, name })) => {
+            DeclIdentityMoveError::UndecidedQualifier { ns, name }
+        }
+        (None, _) => unavailable,
     })?;
     Ok(cx.out.into_boxed_slice())
 }
@@ -782,7 +797,7 @@ impl<'a> IdentityCx<'a> {
         match self.ast.types.nns_view(nns) {
             Nns::Global => self.out.push(0),
             Nns::Namespace { ns, .. } => {
-                self.out.push(1);
+                self.out.push(NNS_NAMESPACE);
                 self.work.push(Work::Ent { d: ns, moved: None });
             }
             Nns::NamespaceAlias { alias, ns, .. } => {
