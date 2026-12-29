@@ -110,7 +110,14 @@ fn is_root(ast: &Ast, d: DeclId, kind: RowKind, handed_over: &FxHashSet<DeclId>)
     match kind {
         RowKind::Function => emits_function(ast, d),
         RowKind::Class => match ast.vtable_emission(d, opts) {
-            Emission::Always(_) | Emission::Unknown(_) => true,
+            Emission::Always(_)
+            | Emission::Unknown(
+                Unknown::Invalid
+                | Unknown::NoTemplateLink
+                | Unknown::Attribute
+                | Unknown::Module
+                | Unknown::AnonymousSubobject,
+            ) => true,
             Emission::OnUse(_) | Emission::Elsewhere(_) | Emission::NoSymbol(_) => false,
         },
         // Code generation emits every alias at namespace scope, an unused
@@ -162,7 +169,8 @@ fn emits_without_row(ast: &Ast, d: DeclId) -> bool {
 /// The variables that need code at the start of the program, by row key and
 /// group, in the order the unit starts them. Then the functions with a
 /// `constructor` or `destructor` attribute and their priorities, in the
-/// order they are defined.
+/// order they are defined, which is the order they run in only if each is
+/// emitted at its definition.
 pub(super) fn init_order(ast: &Ast, names: &mut Names<'_>) -> RowState {
     let em = Emit::new(ast, EmissionOpts::default());
     let sequence = start_sequence(em, StaticDestructors::All);
@@ -182,10 +190,12 @@ pub(super) fn init_order(ast: &Ast, names: &mut Names<'_>) -> RowState {
     s.byte(tag::LIST);
     s.u64(functions.len() as u64);
     for f in functions {
-        let CtorDtorFunction { decl, constructor, destructor, instantiated } = f;
-        // Its place is that of the first use.
-        if instantiated {
-            return RowState::Unknown(fact("instantiated constructor or destructor function"));
+        let CtorDtorFunction { decl, constructor, destructor, at_definition } = f;
+        // Its place can be that of the first use, which is in no row.
+        if !at_definition {
+            return RowState::Unknown(fact(
+                "constructor or destructor function not emitted at its definition",
+            ));
         }
         let first = ast.first(decl);
         match row_key(names, RowKind::Function, first) {

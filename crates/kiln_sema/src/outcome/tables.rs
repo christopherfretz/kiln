@@ -231,6 +231,13 @@ static KEY_ONLY: &[(&str, &str, &str, usize, &str)] = &[
         1,
         "nothing: of a function without a definition only that it can throw is read, and with a definition the row is unknown",
     ),
+    (
+        "live.rs",
+        "init_order",
+        "row_key",
+        2,
+        "`is_root` or a use, if the unit emits the variable; `is_root` for the function, which is emitted at its definition",
+    ),
     ("local.rs", "entity", "name_entity", 1, "reached on the line before"),
     ("local.rs", "name_entity", "key", 1, "whatever calls it: it is in this list by its callers"),
     (
@@ -259,7 +266,9 @@ static KEY_ONLY: &[(&str, &str, &str, usize, &str)] = &[
     ),
     ("local.rs", "local_method", "key", 1, "nothing: it is defined here, in the row that holds it"),
     ("order.rs", "order", "key", 3, "the keys of live function rows already written"),
-    ("rows.rs", "row_key", "decl_key", 1, "the key of a row that is there"),
+    ("rows.rs", "add", "row_key", 1, "the key of a row that is there"),
+    ("rows.rs", "row_key", "decl_key", 1, "whatever calls it: it is in this list by its callers"),
+    ("rows.rs", "stream", "row_key", 2, "the row whose stream is requested"),
     (
         "rows.rs",
         "unit_item",
@@ -326,7 +335,8 @@ mod tests {
     /// The calls in `text` of the functions that write a key, each with the
     /// function around it.
     fn key_sites(text: &str) -> Vec<(String, &'static str)> {
-        const WRITERS: [&str; 5] = ["name_entity", "name_type", "key", "decl_key", "type_key"];
+        const WRITERS: [&str; 6] =
+            ["name_entity", "name_type", "key", "decl_key", "type_key", "row_key"];
         let word = |c: char| c.is_alphanumeric() || c == '_';
         let mut around = String::new();
         let mut found = Vec::new();
@@ -339,9 +349,14 @@ mod tests {
                 name.clone_into(&mut around);
             }
             for w in WRITERS {
-                // A call or a mention as a value; not the definition.
+                // A call or a mention as a value; not the definition, not an
+                // import. A free function has nothing before its name.
                 let uses = line.match_indices(w).filter(|&(i, _)| {
-                    line[..i].ends_with(['.', ':']) && !line[i + w.len()..].starts_with(word)
+                    let (before, after) = (&line[..i], &line[i + w.len()..]);
+                    let free = w == "row_key" && !before.ends_with(word);
+                    (before.ends_with(['.', ':']) || free && !before.ends_with("fn "))
+                        && !line.starts_with("use ")
+                        && !after.starts_with(word)
                 });
                 found.extend(uses.map(|_| (around.clone(), w)));
             }
@@ -373,10 +388,21 @@ mod tests {
     fn a_key_site_is_found() {
         let text = "fn a(&mut self) {\n self.name_type(q)?; // self.name_type(q)\n}\n\
                     fn b<T>() { x.map(Self::name_entity); self.key(d); type_key_of(q) }\n\
-                    fn name_type(&mut self) {}";
+                    fn name_type(&mut self) {}\n\
+                    use super::rows::row_key;\n\
+                    fn row_key(d: DeclId) {}\n\
+                    fn c() { match row_key(d) {} }\n\
+                    fn e() { x.map(rows::row_key); arrow_key(d); row_keys(d) }";
         let sites = key_sites(text);
         let sites: Vec<_> = sites.iter().map(|(f, w)| (f.as_str(), *w)).collect();
-        assert_eq!(sites, [("a", "name_type"), ("b", "name_entity"), ("b", "key")]);
+        let wanted = [
+            ("a", "name_type"),
+            ("b", "name_entity"),
+            ("b", "key"),
+            ("c", "row_key"),
+            ("e", "row_key"),
+        ];
+        assert_eq!(sites, wanted);
     }
 
     #[test]

@@ -1647,6 +1647,14 @@ fn a_member_function_needs_its_class() {
         ),
         wider("struct S { int a; void f(); }; void S::f() {}"),
         wider("struct S { int a; void f(); }; void g(S &s) { s.f(); }"),
+        wider("struct S { int a; void f(); }; S *s(); void g() { s()->f(); }"),
+        wider("struct S { int a; void f(); }; struct D : S {}; void g(D &d) { d.f(); }"),
+        wider("struct S { int a; S(); S(int); }; void g() { S(1); }"),
+        wider("struct S { int a; void f(); }; void h(void (S::*)()); void g() { h(&S::f); }"),
+        wider(
+            "struct S { int a; void f(); }; struct D : S {}; constexpr void (D::*p)() = &S::f;
+             void g(D &d) { (d.*p)(); }",
+        ),
         wider("struct S { int a; S(); }; S::S() {}"),
         wider("struct S { int a; operator int(); }; S::operator int() { return 1; }"),
         wider("struct Q { int a; }; struct S { Q q; void f(); }; void S::f() {}"),
@@ -1719,34 +1727,38 @@ fn the_order_of_declarations_does_not_change_the_unit() {
     all_of("f", &[(&to("G3"), &to("G4"))], RowVerdict::Different);
 }
 
+/// The outcome of `text`, and `llvm.global_ctors` and `llvm.global_dtors`
+/// of the module that code generation makes of it.
+fn start_up(dir: &Path, name: &str, text: &str) -> (UnitOutcome, Vec<String>) {
+    let kilnpp = Path::new(env!("CARGO_BIN_EXE_kiln")).with_file_name("kiln++");
+    let p = dir.join(name);
+    std::fs::write(&p, format!("{text}\n")).unwrap();
+    let ir = Command::new(&kilnpp)
+        .args(["-std=c++20", "-Wno-everything", "-S", "-emit-llvm", "-O0", "-o", "-"])
+        .arg(&p)
+        .output()
+        .unwrap();
+    assert!(ir.status.success(), "{text}");
+    let ir = String::from_utf8(ir.stdout).unwrap();
+    let lists = ir
+        .lines()
+        .filter(|l| l.starts_with("@llvm.global_ctors") || l.starts_with("@llvm.global_dtors"))
+        .map(|l| l.replace(name, ""))
+        .collect();
+    (side(&alone(&p, &["-Wno-everything"]), &Map::Identity).unwrap().outcome, lists)
+}
+
 /// The functions that a `constructor` or `destructor` attribute runs are in
 /// `init_order`, in the order code generation lists them.
 #[test]
 fn constructor_functions_are_in_the_order_of_initialization() {
-    let kilnpp = Path::new(env!("CARGO_BIN_EXE_kiln")).with_file_name("kiln++");
     let dir = scratch::scratch("outcome-constructors");
-    let line = ["-Wno-everything"];
-    let run = |name: &str, text: &str| {
-        let p = dir.join(name);
-        std::fs::write(&p, format!("{text}\n")).unwrap();
-        let ir = Command::new(&kilnpp)
-            .args(["-std=c++20", "-Wno-everything", "-S", "-emit-llvm", "-O0", "-o", "-"])
-            .arg(&p)
-            .output()
-            .unwrap();
-        assert!(ir.status.success(), "{text}");
-        let ir = String::from_utf8(ir.stdout).unwrap();
-        let lists: Vec<String> = ir
-            .lines()
-            .filter(|l| l.starts_with("@llvm.global_ctors") || l.starts_with("@llvm.global_dtors"))
-            .map(|l| l.replace(name, ""))
-            .collect();
-        (side(&alone(&p, &line), &Map::Identity).unwrap().outcome, lists)
-    };
+    let run = |name: &str, text: &str| start_up(&dir, name, text);
     let c = "__attribute__((constructor))";
     let d = "__attribute__((destructor))";
     let first = format!("{c} void a() {{}}");
     let functions = [
+        format!("inline void f() {{ struct L {{ {c} static void b() {{}} }}; }}"),
         format!("{c} void b() {{}}"),
         format!("{c} inline void b() {{}}"),
         format!("{c} static void b() {{}}"),
@@ -1756,6 +1768,13 @@ fn constructor_functions_are_in_the_order_of_initialization() {
         format!("{c} {d} void b() {{}}"),
         format!("template<class T> void t(T) {{}} template<> {c} void t(int) {{}}"),
         format!("extern \"C\" {{ {c} void b() {{}} }}"),
+        format!("inline namespace n {{ {c} void b() {{}} }}"),
+        format!("struct S {{ static void b(); }}; {c} void S::b() {{}}"),
+        format!("struct S {{ {c} void b() {{}} }};"),
+        format!("struct S {{ {c} friend void b(); }}; void b() {{}}"),
+        format!(
+            "template<class T> struct S; template<> struct S<int> {{ {c} static void b() {{}} }};"
+        ),
     ];
     for f in &functions {
         let (one, in_one) = run("before.cpp", &format!("{first} {f}"));
@@ -1782,18 +1801,97 @@ fn constructor_functions_are_in_the_order_of_initialization() {
     let (two, in_two) = run("after.cpp", &format!("{v} {first}"));
     assert_eq!(in_one, in_two);
     assert_eq!(compare(&one, &two).unit, UnitVerdict::Equal);
-    // An instantiation is listed where it is first used.
+    // Instantiations and friends are listed at first use.
     for text in [
         format!("template<class T> {c} void t(T) {{}} void f() {{ t(1); }}"),
         format!(
             "template<class T> struct S {{ {c} static void m() {{}} }};
              void f() {{ S<int>::m(); }}"
         ),
+        format!("struct S {{ {c} friend void m(S *) {{}} }}; void f(S *s) {{ m(s); }}"),
     ] {
         let (one, _) = run("before.cpp", &text);
         let c = compare(&one, &one);
         assert!(matches!(c.init_order, RowVerdict::Unknown(_, _)), "{text}\n{c:?}");
         assert!(matches!(c.unit, UnitVerdict::Unknown(_)), "{text}\n{c:?}");
+    }
+}
+
+/// The uses of two functions with a `constructor` or `destructor` attribute
+/// change places. Of functions that are listed where they are defined that
+/// changes nothing. A friend that a class defines and an instantiation are
+/// listed where they are first used, which no row says: unknown.
+#[test]
+fn an_order_that_follows_the_uses_is_unknown() {
+    let dir = scratch::scratch("outcome-uses");
+    let run = |name: &str, text: &str| start_up(&dir, name, text);
+    let uses = |unit: &str, one: &str, two: &str| {
+        let text = |x: &str, y: &str| format!("{unit} {x} {y}");
+        (text(one, two), text(two, one))
+    };
+    for a in ["constructor", "destructor", "constructor(200)"] {
+        let c = format!("__attribute__(({a}))");
+        let members = format!("{c} static void m() {{}} {c} static void n() {{}}");
+        let by_definition = [
+            uses(
+                &format!("struct S {{ {members} }};"),
+                "void f() { S::m(); }",
+                "void k() { S::n(); }",
+            ),
+            uses(
+                &format!(
+                    "inline namespace i {{ {c} inline void m() {{}} {c} inline void n() {{}} }}"
+                ),
+                "void f() { m(); }",
+                "void k() { n(); }",
+            ),
+        ];
+        for (before, after) in &by_definition {
+            let ((one, in_one), (two, in_two)) =
+                (run("before.cpp", before), run("after.cpp", after));
+            assert_eq!(in_one.len(), 1, "{before}");
+            assert_eq!(in_one, in_two, "{before}");
+            assert_eq!(compare(&one, &two).unit, UnitVerdict::Equal, "{before}");
+        }
+        let by_use = [
+            uses(
+                &format!("struct T {{ {c} friend void m(T *) {{}} {c} friend void n(T *) {{}} }};"),
+                "void f(T *t) { m(t); }",
+                "void k(T *t) { n(t); }",
+            ),
+            uses(
+                &format!(
+                    "struct T {{ {c} friend void m(T *) {{}} }}; struct U {{ {c} friend void n(U *) {{}} }};"
+                ),
+                "void f(T *t) { m(t); }",
+                "void k(U *t) { n(t); }",
+            ),
+            uses(
+                &format!(
+                    "template<class X> struct T {{ {c} friend void m(T *) {{}} {c} friend void n(T *) {{}} }};"
+                ),
+                "void f(T<int> *t) { m(t); }",
+                "void k(T<int> *t) { n(t); }",
+            ),
+            uses(
+                &format!("template<class X> struct S {{ {members} }};"),
+                "void f() { S<int>::m(); }",
+                "void k() { S<int>::n(); }",
+            ),
+            uses(
+                &format!("template<int> {c} void t() {{}}"),
+                "void f() { t<1>(); }",
+                "void k() { t<2>(); }",
+            ),
+        ];
+        for (before, after) in &by_use {
+            let ((one, in_one), (two, in_two)) =
+                (run("before.cpp", before), run("after.cpp", after));
+            assert_ne!(in_one, in_two, "{before}");
+            let c = compare(&one, &two);
+            assert!(matches!(c.init_order, RowVerdict::Unknown(_, _)), "{before}\n{c:?}");
+            assert!(matches!(c.unit, UnitVerdict::Unknown(_)), "{before}\n{c:?}");
+        }
     }
 }
 
@@ -2027,7 +2125,6 @@ fn a_row_is_live_when_the_unit_can_emit_it_or_refers_to_it() {
             live("int o; extern int x __attribute__((alias(\"o\")));"),
             live("extern \"C\" int o() { return 1; } int x() __attribute__((alias(\"o\")));"),
             live("inline int x = 1; extern int o __attribute__((alias(\"x\")));"),
-            live("__attribute__((cpu_specific(generic))) void x() {}"),
             live("inline int x = 1; int f() { return x; }"),
             live("struct x { int m; }; int f(x *(*p)[2]) { return 1; }"),
             live("struct x { int m; }; struct Q { x a[2]; }; Q q1;"),
@@ -2047,6 +2144,40 @@ fn a_row_is_live_when_the_unit_can_emit_it_or_refers_to_it() {
         ],
         RowVerdict::Equal,
     );
+    // The attribute is one of x86.
+    rows_are(
+        "x",
+        &["--target=x86_64-unknown-linux-gnu"],
+        &[live("__attribute__((cpu_specific(generic))) void x() {}")],
+        RowVerdict::Equal,
+    );
+}
+
+/// The rows without a digest are counted, those that have no key too.
+#[test]
+fn the_live_rows_without_a_digest_are_counted() {
+    let dir = scratch::scratch("outcome-live-unknown");
+    let count = |text: &str| {
+        let p = dir.join("unit.cpp");
+        std::fs::write(&p, format!("{text}\n")).unwrap();
+        let o = side(&alone(&p, &["-Wno-everything"]), &Map::Identity).unwrap().outcome;
+        let unkeyed = o.unkeyed.iter().filter(|r| r.live).count();
+        (o.live_unknown(), unkeyed)
+    };
+    // Internal names and pointers have keys and values here. An unnamed
+    // class has no key, and the variable that names it has no digest.
+    assert_eq!(count("int o; int g() { return o; }"), (0, 0));
+    assert_eq!(count("int o; int *v = &o;"), (0, 0));
+    assert_eq!(count("__attribute__((used)) static void s() {}"), (0, 0));
+    assert_eq!(count("unsigned long f() { return sizeof([] { return 1; }); }"), (1, 0));
+    let used = "struct { int a; } obj __attribute__((used));";
+    assert_eq!(count(used), (2, 1));
+    assert_eq!(
+        count(&format!("{used} unsigned long f() {{ return sizeof([] {{ return 1; }}); }}")),
+        (3, 1)
+    );
+    assert_eq!(count("int o; int *v = &o; static void s() {} void f() { s(); }"), (0, 0));
+    assert_eq!(count("static void t() {}"), (0, 0));
 }
 
 /// A dispatcher has code and no body: it is in the outcome.
@@ -3645,10 +3776,10 @@ fn a_forced_local_member_makes_the_row_around_it_live() {
         {
             let a = format!("int sink; {}", text.replace('@', member));
             let mut expect = format!("identity\nunit different\ndifferent {row}");
-            // The place of an instantiated constructor function is not known.
-            if member == started && text.starts_with("template") {
+            // An instantiation or a member inside a closure has no fixed place.
+            if member == started && (text.starts_with("template") || text.contains("[]")) {
                 expect += "\ninit-order unknown \
-                           NotCovered(instantiated constructor or destructor function)";
+                           NotCovered(constructor or destructor function not emitted at its definition)";
             }
             let wrong = inline_pair(&a, &a.replace(one, two), &expect);
             assert!(wrong.is_empty(), "{wrong}");
