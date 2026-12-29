@@ -186,6 +186,9 @@ pub(super) fn classes(spelling: &str, options: &ParseOptions) -> BTreeSet<NameCl
             set.extend(classes);
         }
     }
+    if spelling.starts_with(lookups::UBSAN_PREFIX) {
+        set.insert(NameClass::SpecialDeclaration);
+    }
     set
 }
 

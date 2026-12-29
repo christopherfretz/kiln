@@ -160,6 +160,14 @@ fn classify_includes_all_reasons() {
         ("+", LookedUp(Lookup::Member)),
         ("-", LookedUp(Lookup::Member)),
         ("=", LookedUp(Lookup::Member)),
+        ("()", LookedUp(Lookup::Member)),
+        ("&", LookedUp(Lookup::Member)),
+        ("&", LookedUp(Lookup::Unqualified)),
+        ("!", LookedUp(Lookup::Unqualified)),
+        ("!=", LookedUp(Lookup::Namespace)),
+        ("__asan_handle_no_return", SpecialDeclaration),
+        ("__ubsan_handle_add_overflow", SpecialDeclaration),
+        ("__ubsan_handle_type_mismatch_v1_abort", SpecialDeclaration),
         ("main", SpecialDeclaration),
         ("handle_contract_violation", SpecialDeclaration),
         ("contracts", SpecialDeclaration),
@@ -199,6 +207,9 @@ fn classify_includes_all_reasons() {
     ] {
         assert!(classify(name, &opts).contains(&class), "{name} {class:?}");
     }
+    assert!(classify("__ubsan_handleX", &opts).is_empty());
+    let prefixes: Vec<_> = lookups().filter(|r| r.is_prefix()).map(|r| r.spelling).collect();
+    assert_eq!(prefixes, ["__ubsan_handle_"]);
     for row in lookups() {
         assert!(classify(row.spelling, &opts).contains(&row.class));
         assert!(std::path::Path::new("..").join(row.site).is_file(), "{row:?}");
@@ -403,17 +414,9 @@ fn non_lookup(site: &str, name: &str) -> bool {
     )
 }
 
-#[test]
-fn literal_name_sites_are_accounted_for() {
-    use std::collections::BTreeSet;
+fn visit_sources(roots: &[&str], mut visit: impl FnMut(&str, &str)) {
     use std::path::PathBuf;
-    let sites: BTreeSet<_> =
-        kiln_parse::fixed_names::lookups().map(|row| (row.site, row.spelling)).collect();
-    let mut dirs = ["kiln_sema/src", "kiln_oven/src", "kiln_codegen/src", "kiln_abi/src"]
-        .map(PathBuf::from)
-        .to_vec();
-    let mut checked = 0;
-    let mut missing = BTreeSet::new();
+    let mut dirs: Vec<_> = roots.iter().map(PathBuf::from).collect();
     while let Some(dir) = dirs.pop() {
         for entry in std::fs::read_dir(PathBuf::from("..").join(&dir)).unwrap() {
             let path = dir.join(entry.unwrap().file_name());
@@ -436,6 +439,21 @@ fn literal_name_sites_are_accounted_for() {
                 .filter(|l| !l.starts_with("//"))
                 .collect::<Vec<_>>()
                 .join("\n");
+            visit(site, &code);
+        }
+    }
+}
+
+#[test]
+fn literal_name_sites_are_accounted_for() {
+    use std::collections::BTreeSet;
+    let sites: BTreeSet<_> =
+        kiln_parse::fixed_names::lookups().map(|row| (row.site, row.spelling)).collect();
+    let mut checked = 0;
+    let mut missing = BTreeSet::new();
+    visit_sources(
+        &["kiln_sema/src", "kiln_oven/src", "kiln_codegen/src", "kiln_abi/src"],
+        |site, code| {
             for (pos, _) in code.match_indices('"') {
                 let Some((name, _)) = code[pos + 1..].split_once('"') else { continue };
                 if name.is_empty() || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
@@ -457,8 +475,104 @@ fn literal_name_sites_are_accounted_for() {
                     missing.insert(format!("{site}: {name}"));
                 }
             }
-        }
-    }
+        },
+    );
     assert!(missing.is_empty(), "missing fixed lookup sites: {missing:#?}");
     assert!(checked > 80);
+}
+
+/// Count calls, including dispatchers that also take a written operator.
+/// Review a changed count for new fixed names before updating the inventory.
+/// `operator` is the `DeclName` constructor. Include the free `rewritten_of`
+/// function as well as method calls.
+#[test]
+fn operator_lookup_sites() {
+    use kiln_parse::fixed_names::{Lookup, lookups};
+    use std::collections::BTreeMap;
+    const CALLS: &[&str] = &[
+        "act_on_binary",
+        "act_on_call",
+        "act_on_subscript",
+        "act_on_subscript_args",
+        "act_on_unary",
+        "add_member_opers",
+        "alloc_fns",
+        "arrow_base",
+        "binary_operator",
+        "cleanup_delete_lookup",
+        "coro_find_new",
+        "coro_type_aware_ignored",
+        "declare_global_op",
+        "declares_arrow",
+        "find_global_op",
+        "global_op_lookup",
+        "global_op_redecl_candidates",
+        "lookup_operator_name",
+        "lookup_operator_name_provenance",
+        "member_arrow_base",
+        "note_dependent_oper",
+        "oper_lookup_names",
+        "oper_set",
+        "oper_set_inner",
+        "operator",
+        "operator_coawait",
+        "operator_coawait_with_ord",
+        "overloaded_arrow",
+        "overloaded_arrow_in",
+        "overloaded_arrow_set",
+        "overloaded_operator",
+        "rebuild_operator_arrow",
+        "rewritten_of",
+        "should_add_reversed_eqeq",
+        "try_overloaded_operator",
+        "visit_binary",
+    ];
+    let mut actual = BTreeMap::new();
+    visit_sources(&["kiln_sema/src"], |site, code| {
+        let mut counts = BTreeMap::new();
+        for (i, _) in code.match_indices('(') {
+            let before = code[..i].trim_end();
+            let name =
+                before.rsplit(|c: char| !c.is_ascii_alphanumeric() && c != '_').next().unwrap();
+            if CALLS.binary_search(&name).is_ok()
+                && !before[..before.len() - name.len()].trim_end().ends_with("fn")
+            {
+                *counts.entry(name).or_insert(0) += 1;
+            }
+        }
+        if !counts.is_empty() {
+            let calls =
+                counts.iter().map(|(name, n)| format!("{name}:{n}")).collect::<Vec<_>>().join(" ");
+            actual.insert(site.strip_prefix("kiln_sema/src/").unwrap().to_owned(), calls);
+        }
+    });
+    let mut expected = BTreeMap::new();
+    for line in include_str!("fixed_names/operator_sites.txt").lines() {
+        let mut parts = line.split(" | ");
+        let site = parts.next().unwrap();
+        let calls = parts.next().unwrap();
+        assert!(expected.insert(site.to_owned(), calls.to_owned()).is_none());
+        for group in parts {
+            let mut words = group.split_ascii_whitespace();
+            let scope = match words.next().unwrap() {
+                "member" => Lookup::Member,
+                "unqualified" => Lookup::Unqualified,
+                "global" => Lookup::Global,
+                "namespace" => Lookup::Namespace,
+                other => panic!("unknown scope {other}"),
+            };
+            for name in words {
+                assert!(
+                    lookups().any(|row| row.site.strip_prefix("kiln_sema/src/") == Some(site)
+                        && row.spelling == name
+                        && row.class == NameClass::LookedUp(scope)),
+                    "{site} {scope:?} {name}"
+                );
+            }
+        }
+    }
+    for (site, calls) in &actual {
+        assert_eq!(expected.get(site), Some(calls), "audit operator calls in {site}");
+    }
+    assert_eq!(actual.len(), expected.len(), "obsolete operator sites");
 }

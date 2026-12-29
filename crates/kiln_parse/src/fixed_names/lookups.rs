@@ -8,7 +8,7 @@ use kiln_ast::class::CmpCategory;
 /// same spelling, even with different lookup rules.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FixedLookup {
-    /// Unqualified spelling.
+    /// Unqualified spelling, or the prefix when [`Self::is_prefix`] is true.
     pub spelling: &'static str,
     /// A lookup scope or `SpecialDeclaration` for recognition by name.
     pub class: NameClass,
@@ -16,7 +16,16 @@ pub struct FixedLookup {
     pub site: &'static str,
 }
 
-use Lookup::{Global, Member, Std, StdMeta, StdRanges, Unqualified};
+pub(super) const UBSAN_PREFIX: &str = "__ubsan_handle_";
+
+impl FixedLookup {
+    /// Whether this row stands for names starting with the given spelling.
+    pub fn is_prefix(self) -> bool {
+        self.spelling == UBSAN_PREFIX
+    }
+}
+
+use Lookup::{Global, Member, Namespace, Std, StdMeta, StdRanges, Unqualified};
 use NameClass::{LookedUp, SpecialDeclaration as Special};
 
 // Group by source and operation. Splitting these static groups needs
@@ -169,16 +178,62 @@ const GROUPS: &[(NameClass, &str, &str)] = &[
         "kiln_codegen/src/builtins.rs",
         "__sigsetjmp _setjmp getcontext savectx setjmp sigsetjmp vfork",
     ),
-    // Synthesized operators that have no selection row of their own.
-    // For expansion iterators the non-member lookup includes ADL.
-    (LookedUp(Unqualified), "kiln_sema/src/expansion.rs", "+ -"),
-    (LookedUp(Member), "kiln_sema/src/expansion.rs", "+ -"),
+    // Fixed operators. A role and a lookup scope describe different facts.
+    // INVOKE, including the fallback through *t1, and pointer reconstruction.
+    (LookedUp(Member), "kiln_sema/src/templ/builtins/traits/invocable.rs", "() *"),
+    (LookedUp(Unqualified), "kiln_sema/src/templ/builtins/traits/invocable.rs", "*"),
+    (LookedUp(Member), "kiln_sema/src/templ/nttp.rs", "&"),
+    (LookedUp(Unqualified), "kiln_sema/src/templ/nttp.rs", "&"),
+    (LookedUp(Member), "kiln_sema/src/splice_object.rs", "&"),
+    (LookedUp(Unqualified), "kiln_sema/src/splice_object.rs", "&"),
+    // Synthesized calls can invoke a callable data member.
+    (LookedUp(Member), "kiln_sema/src/decl.rs", "()"),
+    (LookedUp(Member), "kiln_sema/src/meta/iterate.rs", "()"),
+    (LookedUp(Member), "kiln_sema/src/coroutine.rs", "()"),
+    (LookedUp(Member), "kiln_sema/src/range_for.rs", "()"),
+    (LookedUp(Member), "kiln_parse/src/consteval_block.rs", "()"),
+    // Range iteration and expansion statements.
+    (LookedUp(Member), "kiln_sema/src/range_for.rs", "!= == ++ *"),
+    (LookedUp(Unqualified), "kiln_sema/src/range_for.rs", "!= == ++ *"),
+    (LookedUp(Member), "kiln_sema/src/expansion.rs", "+ - != == ++ *"),
+    (LookedUp(Unqualified), "kiln_sema/src/expansion.rs", "+ - != == ++ *"),
+    // Dependent range-for capture also runs with recording disabled.
+    (LookedUp(Unqualified), "kiln_sema/src/written_refs_tokenless.rs", "!= == ++ *"),
+    (LookedUp(Member), "kiln_sema/src/written_refs_tokenless.rs", "!= == ++ *"),
+    // Rewritten candidates, correspondence checks and comparison with zero.
+    // The non-bool extension admits an unscoped enum result for !.
+    (LookedUp(Member), "kiln_sema/src/overload/oper.rs", "== != <=> < > <= >="),
+    (LookedUp(Unqualified), "kiln_sema/src/overload/oper.rs", "== <=> < > <= >= !"),
+    (LookedUp(Namespace), "kiln_sema/src/overload/oper.rs", "!="),
+    // Repeated searches when recording correspondence and failed awaits.
+    (LookedUp(Unqualified), "kiln_sema/src/written_refs_oper.rs", "== co_await"),
+    (LookedUp(Member), "kiln_sema/src/written_refs_oper.rs", "== !="),
+    (LookedUp(Namespace), "kiln_sema/src/written_refs_oper.rs", "!="),
+    (LookedUp(Unqualified), "kiln_sema/src/class/compare/default.rs", "== != <=> < > <= >="),
+    (LookedUp(Member), "kiln_sema/src/class/compare/analyze.rs", "== != <=> < > <= >="),
+    (LookedUp(Unqualified), "kiln_sema/src/class/compare/analyze.rs", "== != <=> < > <= >="),
+    (LookedUp(Member), "kiln_sema/src/class/compare/synth.rs", "== != <=> < > <= >="),
+    (LookedUp(Unqualified), "kiln_sema/src/class/compare/synth.rs", "== != <=> < > <= >="),
+    (LookedUp(Member), "kiln_sema/src/class/compare/three_way.rs", "== <"),
+    (LookedUp(Unqualified), "kiln_sema/src/class/compare/three_way.rs", "== <"),
+    (LookedUp(Member), "kiln_sema/src/templ/builtins/traits/cxx26.rs", "< > <= >= <=>"),
+    (LookedUp(Unqualified), "kiln_sema/src/templ/builtins/traits/cxx26.rs", "< > <= >= <=>"),
+    (LookedUp(Member), "kiln_sema/src/templ/builtins/traits/special.rs", "== ="),
+    (LookedUp(Unqualified), "kiln_sema/src/templ/builtins/traits/special.rs", "=="),
     (LookedUp(Member), "kiln_sema/src/templ/builtins/traits.rs", "="),
-    (LookedUp(Member), "kiln_sema/src/templ/builtins/traits/special.rs", "="),
     (LookedUp(Member), "kiln_sema/src/class/special/implicit.rs", "="),
     (LookedUp(Member), "kiln_sema/src/class/special/eligible.rs", "="),
     (LookedUp(Member), "kiln_sema/src/class/special/deletion.rs", "="),
     (LookedUp(Member), "kiln_sema/src/class/special/define.rs", "="),
+    // Awaiters, frames, global builtins, matching deletes and deleting destructors.
+    (LookedUp(Member), "kiln_sema/src/coroutine.rs", "co_await new delete"),
+    (LookedUp(Unqualified), "kiln_sema/src/coroutine.rs", "co_await"),
+    (LookedUp(Global), "kiln_sema/src/coroutine.rs", "new delete"),
+    (LookedUp(Global), "kiln_sema/src/builtins.rs", "new delete"),
+    (LookedUp(Global), "kiln_sema/src/new_delete.rs", "new new[] delete delete[]"),
+    (LookedUp(Member), "kiln_sema/src/new_delete.rs", "delete delete[]"),
+    (LookedUp(Global), "kiln_sema/src/overload/alloc.rs", "new new[] delete delete[]"),
+    (LookedUp(Member), "kiln_sema/src/overload/alloc.rs", "new new[] delete delete[]"),
     (Special, "kiln_codegen/src/class.rs", "="),
     // The replacement handler and default invoker are tested by their
     // mangled names. A rename of a signature component matters too.
@@ -214,6 +269,8 @@ const GROUPS: &[(NameClass, &str, &str)] = &[
         "__cxa_rethrow __cxa_begin_catch __cxa_get_exception_ptr",
     ),
     (Special, "kiln_codegen/src/cleanup.rs", "__cxa_free_exception __cxa_end_catch"),
+    (Special, "kiln_codegen/src/ubsan.rs", "__asan_handle_no_return"),
+    (Special, "kiln_codegen/src/ubsan.rs", UBSAN_PREFIX),
     (Special, "kiln_codegen/src/dyncast.rs", "__cxa_bad_cast __dynamic_cast __cxa_bad_typeid"),
     (Special, "kiln_codegen/src/new_delete.rs", "__cxa_throw_bad_array_new_length"),
     (
@@ -266,7 +323,7 @@ const GROUPS: &[(NameClass, &str, &str)] = &[
     (LookedUp(Unqualified), "kiln_sema/src/range_for.rs", "begin end"),
     (LookedUp(Unqualified), "kiln_sema/src/struct_bind.rs", "get"),
 ];
-/// Iterate fixed lookups and special declaration names outside the roles.
+/// Iterate fixed lookups and special declaration names, including prefix rows.
 pub fn lookups() -> impl Iterator<Item = FixedLookup> {
     let groups = GROUPS.iter().flat_map(|&(class, site, names)| {
         names.split_ascii_whitespace().map(move |spelling| FixedLookup { spelling, class, site })
