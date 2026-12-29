@@ -199,7 +199,7 @@ impl Walker<'_, '_> {
         let x = &self.ast.exprs;
         let operand = match x.trait_type_arg(e) {
             Some(t) => t,
-            None => x.get(x.operand(e)).ty(),
+            None => x.get(ExprId::new(n.a())).ty(),
         };
         self.result(n, x.fixed_alignof(e).unwrap_or(0))?;
         self.ty(operand)

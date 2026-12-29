@@ -1,0 +1,8 @@
+# Another partial specialization is chosen.
+rename old -> app
+unit different
+different old::width
+removed Traits<int *>
+removed Traits<int *>::width
+added Traits<int>
+added Traits<int>::width

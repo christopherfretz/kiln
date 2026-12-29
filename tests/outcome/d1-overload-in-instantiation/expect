@@ -1,0 +1,6 @@
+# A rename into a namespace that holds a better match.
+rename old -> app
+unit different
+different old::emit<int>
+added app::put(int)
+removed old::put(double)

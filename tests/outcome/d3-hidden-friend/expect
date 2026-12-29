@@ -1,0 +1,5 @@
+# A hidden friend loses to a moved function.
+move tools -> lib: rank(lib::Id, int)
+unit different
+different app::order<lib::Id>
+unknown NotCovered(class) lib::Id
