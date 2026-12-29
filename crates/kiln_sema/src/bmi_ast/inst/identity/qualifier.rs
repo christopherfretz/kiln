@@ -1,5 +1,6 @@
 //! Namespace qualifiers of names in a key, under a namespace map.
 
+use kiln_ast::expr::ExprKind;
 use kiln_ast::ids::NnsId;
 use kiln_ast::names::DeclName;
 use kiln_ast::types::{Nns, TemplateName, TypeView};
@@ -31,9 +32,21 @@ impl IdentityCx<'_> {
             return Some(());
         };
         let found = ast.unresolved_found_pairs(expr).map(|(d, shadow)| shadow.unwrap_or(d));
-        let moved = self.qualifier_moves(ns, ast.unresolved_name(expr), found)?;
+        let name = if ast.exprs.get(expr).kind() == ExprKind::UnresolvedLookupExpr {
+            ast.unresolved_name(expr)
+        } else {
+            ast.dependent_member_name(expr)
+        };
+        let moved = self.qualifier_moves(ns, name, found)?;
         self.push_qualifier_part(nns, Part::At(moved));
         Some(())
+    }
+
+    /// The placement of a qualifier whose key records no found declaration:
+    /// that of the namespace itself, when that decides.
+    pub(super) fn bare_qualifier_part(&mut self, nns: NnsId) -> Option<Part> {
+        let Some(ns) = self.mapped_namespace(nns) else { return Some(Part::Own) };
+        self.placed_qualifier(ns, DeclName::EMPTY, std::iter::empty()).map(Part::At)
     }
 
     /// Encode one component of a qualifier with the bytes of `step_nns`, the
@@ -118,7 +131,7 @@ impl IdentityCx<'_> {
     /// followed. So the members found decide, wherever `ns` itself goes. A
     /// using-directive is no entity of a map: it goes with a moving `ns`, but
     /// if `ns` stays while something found through it moves, the edited name
-    /// can be written either way.
+    /// can be written either way. Nothing found decides nothing.
     fn qualifier_moves(
         &mut self,
         ns: DeclId,
@@ -144,10 +157,12 @@ impl IdentityCx<'_> {
         let undecided = UnkeyableReason::UndecidedQualifier { ns, name };
         let has_destination = self.has_destination(ns);
         let mut member = None;
-        let mut directive_moves = false;
+        // Without a member, a staying `ns` decides when something was found
+        // and all of it stays.
+        let mut others_stay = None;
         for (d, moves) in found {
             if !is_namespace_member(ast, d, ns)? {
-                directive_moves |= moves;
+                others_stay = Some(others_stay.unwrap_or(true) && !moves);
             } else if member.replace(moves).is_some_and(|m| m != moves) {
                 return self.fail(undecided);
             }
@@ -158,7 +173,7 @@ impl IdentityCx<'_> {
             None if !has_destination => Some(false),
             None => {
                 let moves = self.map_moves(ns)?;
-                if directive_moves && !moves { self.fail(undecided) } else { Some(moves) }
+                if moves || others_stay == Some(true) { Some(moves) } else { self.fail(undecided) }
             }
         }
     }

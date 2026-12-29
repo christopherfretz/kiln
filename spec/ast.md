@@ -19085,8 +19085,10 @@ the declarations found in it go, wherever `N` itself goes:
 - Otherwise the map does not decide, and the key is refused with
   `UndecidedQualifier { ns, name }`, the namespace the qualifier names and
   the name looked up: a set of which a part moves, a moving declaration
-  found by a using-directive of a staying `N`, and a moving member of an
-  inline namespace when `N` lies above the source path. `UnkeyableReason`,
+  found by a using-directive of a staying `N`, a moving member of an
+  inline namespace when `N` lies above the source path, and a qualifier
+  without a recorded lookup (then `name` can be empty) when `N` stays below
+  the source path. `UnkeyableReason`,
   `NoKeyReason` and `DeclIdentityMoveError` have this variant.
   `DeclIdentityMove::new` reports it when the destination check needs the
   signature.
