@@ -32,6 +32,8 @@ mod cycle_tests;
 mod expressions;
 mod movement;
 mod target;
+#[cfg_attr(not(test), expect(dead_code, reason = "the outcome walker is built separately"))]
+pub(crate) mod unit;
 mod written;
 pub use movement::{DeclIdentityMove, DeclIdentityMoveError};
 pub use target::{IdentityTarget, NoIdentityTarget, decl_identity_target};
@@ -53,6 +55,8 @@ const ARG_TEMPLATE_EXPANSION: u8 = b'X';
 /// solely from `[basic.link]/3.2`. Distinct from external C++ (`2`), C (`1`),
 /// and no language linkage (`0`), matching Itanium ABI `L` discrimination.
 const LINKAGE_INTERNAL_CONST_VAR: u8 = 3;
+/// Internal linkage outside the cross-unit const exception, in unit keys only.
+const LINKAGE_INTERNAL: u8 = 4;
 
 /// Fail-closed output byte cap for cross-parse client identity keys (32 KiB).
 /// Sized to ~2-4x the heaviest real-world template/libstdc++ identities
@@ -200,6 +204,8 @@ pub(super) enum Work {
 /// locations.
 pub(super) struct IdentityCx<'a> {
     pub(super) ast: &'a Ast,
+    /// Accept identities whose uniqueness only holds within one translation unit.
+    unit_scope: bool,
     rename: Option<NamespaceRename<'a>>,
     movement: Option<&'a DeclIdentityMove<'a>>,
     /// The entity whose placement prevents a signature comparison.
@@ -333,6 +339,7 @@ impl<'a> IdentityCx<'a> {
     ) -> Self {
         Self {
             ast,
+            unit_scope: false,
             rename,
             movement,
             unknown_placement: None,
@@ -566,7 +573,9 @@ impl<'a> IdentityCx<'a> {
         let template = ast.template_info(signature_decl);
         let pattern = template.and_then(|t| t.pattern).unwrap_or(signature_decl);
         let function = ast.decls.get(pattern).kind().is_function();
-        let Some((linkage, linkage_tag)) = identity_decl_linkage(ast, kind, d, pattern) else {
+        let Some((linkage, linkage_tag)) =
+            identity_decl_linkage(ast, kind, d, pattern, self.unit_scope)
+        else {
             return self.fail(if ast.in_anonymous_namespace(ast.first(d)) {
                 UnkeyableReason::UnnamedNamespace
             } else {
@@ -906,6 +915,7 @@ impl<'a> IdentityCx<'a> {
         probe.active.clone_from(&self.active);
         probe.requirements.clone_from(&self.requirements);
         probe.inst_ancestors.clone_from(&self.inst_ancestors);
+        probe.unit_scope = self.unit_scope;
         probe.allow_inst_builtin = self.allow_inst_builtin;
         probe.work.push(Work::Ent { d: owner, moved: None });
         match probe.run() {
@@ -974,6 +984,7 @@ impl<'a> IdentityCx<'a> {
         let pattern = template.and_then(|t| t.pattern).unwrap_or(signature_decl);
         let pattern_kind = ast.decls.get(pattern).kind();
         let mut probe = IdentityCx::new(ast, None, None);
+        probe.unit_scope = self.unit_scope;
         probe.allow_inst_builtin = false;
         let head =
             template.or_else(|| ast.described_template(pattern).and_then(|t| ast.template_info(t)));
@@ -1037,7 +1048,7 @@ impl<'a> IdentityCx<'a> {
 
     fn write_identity_namespace(&mut self, ns: DeclId, moved: Option<bool>) -> Option<()> {
         let ast = self.ast;
-        let Some(path) = namespace_path(ast, ns) else {
+        let Some(path) = namespace_path_in(ast, ns, self.unit_scope) else {
             return self.fail(
                 if ast.is_anonymous_namespace(ns) || ast.in_anonymous_namespace(ns) {
                     UnkeyableReason::UnnamedNamespace
@@ -1060,7 +1071,12 @@ impl<'a> IdentityCx<'a> {
         self.out.push(ENT_NAMESPACE);
         put_u32(&mut self.out, u32::try_from(prefix.len() + suffix.len()).ok()?);
         for component in prefix.iter().chain(suffix) {
-            self.identity_symbol_text(component)?;
+            // No identifier or validated rename component has length zero.
+            if self.unit_scope && component.is_empty() {
+                put_bytes(&mut self.out, b"");
+            } else {
+                self.identity_symbol_text(component)?;
+            }
         }
         Some(())
     }
@@ -1746,6 +1762,7 @@ fn identity_decl_linkage(
     kind: DeclKind,
     d: DeclId,
     pattern: DeclId,
+    unit_scope: bool,
 ) -> Option<(LanguageLinkage, u8)> {
     // [basic.link]/3 excludes variable templates from the namespace
     // const rule. The Var pattern alone looks like an ordinary const
@@ -1767,7 +1784,7 @@ fn identity_decl_linkage(
     };
     if formal == Linkage::Internal && linkage != LanguageLinkage::C {
         if !is_named_namespace_const_var(ast, owner) {
-            return None;
+            return unit_scope.then_some((linkage, LINKAGE_INTERNAL));
         }
         return Some((linkage, LINKAGE_INTERNAL_CONST_VAR));
     }
@@ -1819,7 +1836,11 @@ fn is_named_namespace_const_var(ast: &Ast, d: DeclId) -> bool {
     node.ty().is_some_and(|ty| is_const_non_volatile(ast, ty))
 }
 
-fn namespace_path(ast: &Ast, mut ns: DeclId) -> Option<Vec<&str>> {
+fn namespace_path(ast: &Ast, ns: DeclId) -> Option<Vec<&str>> {
+    namespace_path_in(ast, ns, false)
+}
+
+fn namespace_path_in(ast: &Ast, mut ns: DeclId, unit_scope: bool) -> Option<Vec<&str>> {
     let mut path = Vec::new();
     let mut seen = FxHashSet::default();
     while ns != ast.tu {
@@ -1830,7 +1851,15 @@ fn namespace_path(ast: &Ast, mut ns: DeclId) -> Option<Vec<&str>> {
         if n.kind() != DeclKind::Namespace {
             return None;
         }
-        path.push(ast.symbols().as_str(n.name().as_ident()?));
+        path.push(if unit_scope && ast.is_anonymous_namespace(ns) {
+            ""
+        } else {
+            let name = ast.symbols().as_str(n.name().as_ident()?);
+            if unit_scope && name.is_empty() {
+                return None;
+            }
+            name
+        });
         ns = ast.semantic_parent(ns)?;
     }
     path.reverse();
