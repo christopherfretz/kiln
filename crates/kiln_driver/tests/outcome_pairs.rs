@@ -2204,6 +2204,14 @@ fn a_changed_fact_changes_a_declared_row() {
 /// The unit verdict on pairs of whole programs, in both orders, and what is
 /// wrong with it.
 fn unit_verdicts(args: &[&str], cases: &[(&str, &str)], wanted: UnitVerdict) -> String {
+    check_units(args, cases, |c| c.unit == wanted)
+}
+
+fn check_units(
+    args: &[&str],
+    cases: &[(&str, &str)],
+    accept: impl Fn(&Comparison) -> bool,
+) -> String {
     let dir = scratch::scratch("outcome-units");
     let line = [&["-Wno-everything"], args].concat();
     let write = |name: &str, text: &str| {
@@ -2216,7 +2224,7 @@ fn unit_verdicts(args: &[&str], cases: &[(&str, &str)], wanted: UnitVerdict) -> 
         let (b, a) = (write("before.cpp", before), write("after.cpp", after));
         for (one, two, order) in [(&b, &a, ""), (&a, &b, " in the other order")] {
             let c = compare(&one.outcome, &two.outcome);
-            if c.unit == wanted {
+            if accept(&c) {
                 continue;
             }
             let _ = writeln!(wrong, "{:?}{order}\n    {before}\n    {after}", c.unit);
@@ -4404,10 +4412,26 @@ fn a_closure_of_a_template_is_owed_for_its_instantiations_alone() {
             })
         })
         .collect();
-    let same: Vec<(&str, &str)> = texts.iter().map(|(b, _)| (&**b, &**b)).collect();
+    // With two instantiations, the order of the retained members is
+    // unknown even for the same program. Their rows must still agree.
+    let (retained, mut same): (Vec<_>, Vec<_>) = texts
+        .iter()
+        .map(|(b, _)| (b.as_str(), b.as_str()))
+        .partition(|(b, _)| b.contains("<long>") && b.contains("__attribute__((used))"));
+    assert_eq!(retained.len(), 4);
+    let plain = "template<class T> int g() { return [] { return 1; }(); }
+                 int f() { return g<int>() + g<long>(); }";
+    same.push((plain, plain));
     let edited: Vec<(&str, &str)> = texts.iter().map(|(b, a)| (&**b, &**a)).collect();
     let mut wrong = String::new();
     for std in ["-std=c++20", "-std=c++23", "-std=c++26"] {
+        wrong += &check_units(&[std], &retained, |c| {
+            let reason = UnknownReason::NotCovered(Uncovered::Fact(
+                "order of retained members of instantiated local classes",
+            ));
+            c.unit == UnitVerdict::Unknown(Some((EditSide::Before, reason)))
+                && c.rows.iter().all(|r| !r.live || r.verdict == RowVerdict::Equal)
+        });
         wrong += &unit_verdicts(&[std], &same, UnitVerdict::Equal);
         wrong += &unit_verdicts(&[std], &edited, UnitVerdict::Different);
     }
