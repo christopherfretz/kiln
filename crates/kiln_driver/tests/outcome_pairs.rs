@@ -47,6 +47,14 @@
 //! the map. For stays with template arguments, an unnamed namespace in
 //! the source or a removed row, the member list need not describe the
 //! inverse. Compare those projected outcomes in both orders instead.
+//! The other order gives the same verdicts mirrored, unless `reverse`
+//! lines say what it gives. They are then all of its lines, with the names
+//! and the direction of the edit:
+//!
+//! ```text
+//! reverse unit equal           the unit verdict of the other order
+//! reverse equal old::f         a row's, and so on
+//! ```
 //!
 //! A row that no line names must be equal, or live on neither side and not
 //! compared; an `equal` line says that there is such a live row. In a pair
@@ -142,6 +150,33 @@ struct Expect {
     init_order: String,
     non_live_unequal: usize,
     lines: Vec<Line>,
+    /// What the other order gives where it is not the mirrored verdicts.
+    reverse: Option<Box<Self>>,
+}
+
+impl Expect {
+    fn new() -> Self {
+        Self {
+            map: Map::Identity,
+            args: Vec::new(),
+            unit: String::new(),
+            init_order: "equal".to_owned(),
+            non_live_unequal: 0,
+            lines: Vec::new(),
+            reverse: None,
+        }
+    }
+
+    /// Takes a line that says a verdict.
+    fn verdict_line(&mut self, line: &str) {
+        let (word, rest) = line.split_once(' ').unwrap_or((line, ""));
+        match word {
+            "unit" => rest.clone_into(&mut self.unit),
+            "init-order" => rest.clone_into(&mut self.init_order),
+            "non-live-unequal" => self.non_live_unequal = rest.parse().expect("a number"),
+            _ => self.lines.push(row_line(word, rest)),
+        }
+    }
 }
 
 /// `A -> B`, or `A B`.
@@ -226,14 +261,7 @@ fn in_mode(line: &str, table: bool) -> Option<&str> {
 }
 
 fn parse_expect(text: &str, table: bool) -> Expect {
-    let mut e = Expect {
-        map: Map::Identity,
-        args: Vec::new(),
-        unit: String::new(),
-        init_order: "equal".to_owned(),
-        non_live_unequal: 0,
-        lines: Vec::new(),
-    };
+    let mut e = Expect::new();
     let mut staying = Vec::new();
     if table {
         e.args.push(TABLE.to_owned());
@@ -257,10 +285,10 @@ fn parse_expect(text: &str, table: bool) -> Expect {
             }
             "stay" => staying.extend(names(rest)),
             "args" => e.args.extend(rest.split_whitespace().map(str::to_owned)),
-            "unit" => rest.clone_into(&mut e.unit),
-            "init-order" => rest.clone_into(&mut e.init_order),
-            "non-live-unequal" => e.non_live_unequal = rest.parse().expect("a number"),
-            _ => e.lines.push(row_line(word, rest)),
+            "reverse" => {
+                e.reverse.get_or_insert_with(|| Box::new(Expect::new())).verdict_line(rest);
+            }
+            _ => e.verdict_line(l),
         }
     }
     if let Map::Move { from: _, to: _, names: _, stay, there: _ } = &mut e.map {
@@ -740,13 +768,14 @@ fn check(
     wrong
 }
 
-/// (P, P') as the file says, and (P', P) under the inverse map mirrored.
+/// (P, P') as the file says, and (P', P) under the inverse map mirrored, or
+/// as the `reverse` lines of the file say.
 /// The reason of an unknown pair is the earlier side's, so the mirrored
 /// one can carry another.
 fn pair(dir: &Path, e: &Expect) -> Result<String, Lacks> {
     let (p, q) = inputs(dir, e);
     if let Some(reason) = e.unit.strip_prefix("refused ") {
-        assert!(e.lines.is_empty(), "a refused move has no rows");
+        assert!(e.lines.is_empty() && e.reverse.is_none(), "a refused move has no rows");
         let error = try_side(&p, &e.map)?.expect_err("expected a refused move");
         eprintln!("{}: {error:?}", dir.display());
         assert!(
@@ -776,6 +805,13 @@ fn pair(dir: &Path, e: &Expect) -> Result<String, Lacks> {
         (after, before)
     };
     let backward = compare(&first.outcome, &second.outcome);
+    if let Some(reverse) = &e.reverse {
+        let found = rows(&backward, &second, &first, true);
+        for l in check(reverse, &backward, &found, &foreign(&second)).lines() {
+            let _ = writeln!(wrong, "the other order: {l}");
+        }
+        return Ok(wrong);
+    }
     let plain = |rows: Vec<(String, String, bool)>| -> Vec<(String, String, bool)> {
         let word = |v: String| if v.starts_with("unknown") { "unknown".to_owned() } else { v };
         rows.into_iter().map(|(n, v, l)| (n, word(v), l)).collect()
@@ -1708,6 +1744,28 @@ fn the_place_of_an_annotated_field_is_in_its_class_row() {
         "identity\nunit equal-in-core\nequal-in-core S position\nequal f",
     );
     assert!(wrong.is_empty(), "{wrong}");
+}
+
+/// The body of an instantiated generic lambda keeps a mark on what refers to
+/// the function around it, which is no dependence.
+#[test]
+fn a_generic_lambda_that_uses_an_init_capture_has_a_row() {
+    let unit = |capture: &str, body: &str| {
+        format!("int g(int n) {{ return [{capture}](auto x) {{ return {body}; }}(1); }}")
+    };
+    for (capture, body) in [
+        ("m = n", "m + x"),
+        ("&m = n", "m + x"),
+        ("m = n", "[&] { return m; }() + x"),
+        ("n", "n + x"),
+    ] {
+        let before = unit(capture, body);
+        for (after, verdict) in [(before.clone(), "equal"), (unit(capture, "x"), "different")] {
+            let expect = format!("identity\nunit {verdict}\n{verdict} g");
+            let wrong = inline_pair(&before, &after, &expect);
+            assert!(wrong.is_empty(), "{wrong}");
+        }
+    }
 }
 
 /// A unit or a map that the comparison says nothing about, and why.

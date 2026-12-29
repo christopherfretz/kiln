@@ -16655,7 +16655,7 @@ header word that must hold an id and holds none is an `ErrorNode`.
 | `MapRejected(r)` | the key encoder refuses the map: it is malformed, or an entity with a row or named by one is in the rename's target already. Such an edit is a move (`DeclIdentityMove`) |
 | `NodePlaces` | the caller says that the output has the places of nodes (section 8d) |
 | `UnitHasErrors`, `UnitCutShort` | for the caller, which knows how the run ended |
-| `Unkeyable(r)` | the entity has no identity key |
+| `Unkeyable(r)` | the entity has no identity key; under a map also when the map does not place a qualifier in it (`UndecidedQualifier`, spec/ast.md §18.12.9) |
 | `RefersToUnkeyable(d, r)` | the row names `d`, which has none |
 | `DuplicateKey` | two entities of the unit have one row key |
 | `Reflection` | a reflection expression or value |
@@ -16800,8 +16800,8 @@ core*, and the comparison names the components.
   have the place of any node or definition. The `Ast` does not say that they
   are on: a caller whose command line asks for one of them sets
   `OutcomeConfig::node_places`, and the unit is `NodePlaces`. The driver's
-  entry does so for the first two; link-time metadata, like debug
-  information, is outside of what it answers for (spec/driver.md). This also
+  entry does so for all three (spec/driver.md): an outcome says nothing about
+  a link, but this metadata is in the unit's own output. This also
   holds the names of types in the type descriptors of the UBSan checks, which
   a renamed namespace changes. A caller that does not set the field gets
   `equal` for a function whose checks report another line or type name.

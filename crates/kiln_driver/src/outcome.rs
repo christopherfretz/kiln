@@ -31,9 +31,9 @@ use crate::toolchain::LangStd;
 /// (`FrontEndOptions::default()` is enough). With `-fkiln-builtin-literals`
 /// on the command line `__LINE__` and the like are told from `#` and `##`.
 /// A unit with an error, one that was cut short, one in C, one that imports
-/// a module, one whose command line asks for checks that report or for a
-/// coverage mapping, and a map into or out of `std` give an outcome without
-/// rows whose
+/// a module, one whose command line asks for checks that report, for a
+/// coverage mapping or for link-time metadata, and a map into or out of
+/// `std` give an outcome without rows whose
 /// [`UnitOutcome::unknown`] is the reason.
 #[must_use]
 pub fn unit_outcome(fe: &FrontEnd<'_, '_>, map: OutcomeMap<'_>) -> UnitOutcome {
@@ -112,7 +112,11 @@ fn walker_config(fe: &FrontEnd<'_, '_>, options: &CodegenOptions) -> OutcomeConf
     let reports = kinds.intersect(SanitizerSet::TRAPPING_SUPPORTED).without(trap);
     OutcomeConfig {
         literal_table: fe.args.builtin_literals,
-        node_places: !reports.is_empty() || options.coverage.mapping,
+        // The metadata's options are not in `options`: code generation gets
+        // them from the end of the parse.
+        node_places: !reports.is_empty()
+            || options.coverage.mapping
+            || fe.args.codegen.mason_meta.is_some(),
     }
 }
 
@@ -380,9 +384,9 @@ fn code_generation(s: &mut Settings, o: &CodegenOptions) {
         ident: _,
         // A function of the target, which is read whole.
         target_attr: _,
-        // Debug information and link-time metadata, which an outcome says
-        // nothing about.
+        // Debug information, which an outcome says nothing about.
         debug: _,
+        // A unit with link-time metadata has no rows (`walker_config`).
         mason_meta: _,
         // Checks of kiln itself.
         check_start_order: _,

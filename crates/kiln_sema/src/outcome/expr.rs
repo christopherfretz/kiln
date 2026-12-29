@@ -3,8 +3,9 @@
 use kiln_abi::emission::EmissionOpts;
 use kiln_abi::{CallSpellingContext, call_spelling_uses_dependent_lookup_in};
 use kiln_ast::expr::{
-    CoawaitParts, CompoundAssignExtra, DeclRefExtra, ExprKind as K, ExprNode, InitListExtra,
-    NewExtra, OffsetofStep, SourceLocKind, SourceLocValues, TraitKind, TypeidOperand,
+    CoawaitParts, CompoundAssignExtra, DeclRefExtra, ExprDeps, ExprKind as K, ExprNode,
+    InitListExtra, NewExtra, OffsetofStep, SourceLocKind, SourceLocValues, TraitKind,
+    TypeidOperand,
 };
 use kiln_ast::fp::FpOverride;
 use kiln_ast::ids::ListId;
@@ -70,7 +71,9 @@ impl Walker<'_, '_> {
     pub(super) fn expr(&mut self, e: ExprId) -> Written {
         let x = &self.ast.exprs;
         let n = *x.get(e);
-        if !n.deps().is_none() {
+        // An instantiated generic lambda keeps the mark of a reference to a
+        // variable or init-capture of the function around it: no dependence.
+        if n.deps().bits() & !ExprDeps::LOCAL.bits() != 0 {
             return Err(UnknownReason::ErrorNode);
         }
         if x.fp_round(e).is_some() || x.fp_env(e) {

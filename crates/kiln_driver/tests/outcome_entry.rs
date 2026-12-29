@@ -208,11 +208,22 @@ fn an_option_that_code_generation_reads_separates_outcomes() {
         let unit = compare(&plain, &other).unit;
         assert!(matches!(unit, UnitVerdict::Unknown(_)), "{read}: {unit:?}");
     }
-    // A check that reports writes the places of nodes, which no row has.
-    let reports = of_text(&s, text, &["-fsanitize=undefined"]);
-    assert_eq!(reports.unknown, Some(UnknownReason::NodePlaces));
-    assert_ne!(plain.config, reports.config);
-    assert!(matches!(compare(&plain, &reports).unit, UnitVerdict::Unknown(_)));
+    // The output has the places of nodes, which no row has.
+    for places in [
+        &["-fsanitize=undefined"][..],
+        &["-fprofile-instr-generate", "-fcoverage-mapping"],
+        &["-fmason-metadata"],
+        &["-fmason-metadata=min"],
+    ] {
+        let other = of_text(&s, text, places);
+        assert_eq!(other.unknown, Some(UnknownReason::NodePlaces), "{places:?}");
+        for (a, b) in [(&plain, &other), (&other, &other)] {
+            let unit = compare(a, b).unit;
+            assert!(matches!(unit, UnitVerdict::Unknown(_)), "{places:?}: {unit:?}");
+        }
+    }
+    let off = of_text(&s, text, &["-fmason-metadata", "-fno-mason-metadata"]);
+    assert_eq!(compare(&plain, &off).unit, UnitVerdict::Equal);
     for not_read in [
         "-Wall",
         "-g",

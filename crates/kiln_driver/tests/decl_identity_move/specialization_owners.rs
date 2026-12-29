@@ -617,7 +617,8 @@ fn assert_exhaustive_one_to_one(ast: &Ast, sm: &kiln_source::SourceManager) {
             | Err(
                 DeclIdentityMoveError::DestinationCollision { .. }
                 | DeclIdentityMoveError::DestinationAmbiguous { .. }
-                | DeclIdentityMoveError::DestinationInlineMismatch { .. },
+                | DeclIdentityMoveError::DestinationInlineMismatch { .. }
+                | DeclIdentityMoveError::UndecidedQualifier { .. },
             ) => {
                 assert_eq!(query_res, Ok(Vec::new()), "{d:?}");
             }
