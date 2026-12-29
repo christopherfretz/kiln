@@ -1,0 +1,5 @@
+move old -> app
+stay Keep
+unit equal
+not-live old::(anonymous namespace)::h()
+not-live old::f()

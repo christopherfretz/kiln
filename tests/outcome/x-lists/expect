@@ -1,0 +1,12 @@
+# The member a union list initializes, the array filler, an aggregate in parentheses.
+identity
+unit different
+different active
+different filled
+different paren
+different designated
+equal Item
+equal Item::Item(int)
+not-live Other
+equal Pair
+equal Word

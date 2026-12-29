@@ -1,0 +1,5 @@
+# No body of A<0>::f is emitted, so its callers do not depend on the place
+# of the explicit instantiation declaration.
+# The order of the declarations differs, so the unit is unknown.
+identity
+unit unknown

@@ -1,0 +1,7 @@
+# Another prospective destructor is selected.
+rename old -> app
+unit different
+different old::Slot<char>
+removed old::Slot<char>::~Slot()
+added app::Slot<char>::~Slot()
+equal old::use

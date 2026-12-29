@@ -29,6 +29,7 @@ use kiln_source::Loc;
 use crate::expr::LV;
 use crate::fir::{Blk, Fir, Op, V};
 use crate::module::{Cg, R, err};
+use crate::touched::{Own, Symbol};
 
 /// clang's `SanitizerHandler`: the runtime entry point of a check and
 /// the `llvm.ubsantrap` immediate (its index in clang's handler list).
@@ -226,7 +227,7 @@ impl Cg<'_> {
     /// A private `unnamed_addr` global `@N` holding `init`.
     fn ub_global(&mut self, init: Value, constant: bool) -> GlobalId {
         let ty = self.m.const_type(init);
-        let g = self.m.add_global("", ty);
+        let g = self.add_global(Symbol::Own(Own::Sanitizer), "", ty);
         let _ = self.m.set_initializer(g, Some(init));
         let san = self.ub_global_sanitizer();
         let gv = self.m.global_mut(g);
@@ -612,7 +613,7 @@ impl Cg<'_> {
             {
                 let params: Vec<LTy> = args.iter().map(|&a| self.f.fir.ty(&self.m, a)).collect();
                 let ty = self.m.types.function(LTy::VOID, &params, false);
-                let f = match self.m.add_function(&name, ty) {
+                let f = match self.add_function(Symbol::Own(Own::Sanitizer), &name, ty) {
                     Ok(f) => f,
                     Err(e) => return err(None, format!("cannot declare `{name}`: {e:?}")),
                 };
@@ -1019,7 +1020,7 @@ impl Cg<'_> {
         } else {
             let params = [LTy::I64, LTy::I64, LTy::I8, LTy::I8];
             let fty = self.m.types.function(LTy::I64, &params, true);
-            match self.m.add_function(name, fty) {
+            match self.add_function(Symbol::Own(Own::Sanitizer), name, fty) {
                 Ok(f) => f,
                 Err(e) => return err(None, format!("cannot declare `{name}`: {e:?}")),
             }

@@ -24,10 +24,11 @@ use kiln_sema::target::Target;
 use kiln_source::{SourceManager, Span};
 
 use crate::args::{Action, Args, AsmKind, DriverMode, Input, LinkOptKind};
+use crate::features::TargetFeatures;
 use crate::link::Command;
 use crate::pp_cmd::{Job, PpInputs, SharedDeps, SharedSkips};
 use crate::time_trace::{self, InputTrace};
-use crate::toolchain::{StdLib, Tool, Toolchain};
+use crate::toolchain::{LangStd, StdLib, Tool, Toolchain};
 use crate::{Io, input_std, make_engine, print_version, report_output_error, write_output};
 
 /// How far the codegen path goes.
@@ -166,7 +167,7 @@ pub fn opt_pipeline(flag: Option<&str>) -> Option<&'static str> {
 /// 1 at `-O`/`-O1`/`-Og`, 2 at `-O2`/`-Os`/`-Oz`, else 3.
 /// [basic.indet]/1 (P2795R5): C++26 automatic variables start with their
 /// erroneous value (spec/codegen.md §7r).
-fn default_auto_var_init(std: &crate::toolchain::LangStd) -> AutoVarInit {
+fn default_auto_var_init(std: &LangStd) -> AutoVarInit {
     if std.cplusplus && std.lex >= kiln_lex::Std::Cxx26 {
         AutoVarInit::Zero
     } else {
@@ -262,6 +263,112 @@ fn codegen_flag_options(a: &Args, cpu: Option<String>, x86: bool) -> CodegenOpti
         ..CodegenOptions::default()
     };
     opts.set_visibility_options(visibility_options(a));
+    opts
+}
+
+/// The [`CodegenOptions`] of the unit `path` in the language `std` that its
+/// command line `a` and the toolchain set. What only the unit's parse knows
+/// is left at its default: the main file's id, the ranges the preprocessor
+/// skipped, the link-time metadata.
+pub(crate) fn unit_codegen_options(
+    a: &Args,
+    std: &LangStd,
+    tc: &Toolchain,
+    feats: &TargetFeatures,
+    path: &str,
+) -> CodegenOptions {
+    let x86 = !tc.target.is_aarch64();
+    let fp = a.fp_model();
+    let mut opts = CodegenOptions {
+        source_filename: if path == "-" { "-".to_owned() } else { path.to_owned() },
+        c: std.c,
+        gnu89_inline: a.predef.gnu89_inline_for(std),
+        exceptions: a.predef.exceptions.unwrap_or(std.cplusplus),
+        dynamic_exception_specs: std.cplusplus && std.lex < kiln_lex::Std::Cxx17,
+        rtti: a.predef.rtti.unwrap_or(std.cplusplus),
+        ident: ident(),
+        outline_atomics: a
+            .outline_atomics
+            .or_else(|| tc.aarch64_outline_atomics_default().then_some(true)),
+        target_features: feats.extra.clone(),
+        target_cpu_features: feats.x86_cpu_features.clone(),
+        target_features_written: feats.x86_written.clone(),
+        target_attr: Some(if tc.target.is_aarch64() {
+            crate::features::target_attr_parser as kiln_codegen::TargetAttrParser
+        } else {
+            crate::features::x86_target_attr_features
+        }),
+        // clang 19's `vscale_range` also needs NEON (its `SveMode`).
+        sve: feats.sve
+            && (a.predef.clang_compat == ClangCompat::Clang22
+                || feats.enabled().iter().any(|f| f == "neon")),
+        sve_vector_bits: feats.sve_vector_bits,
+        complex_range: a.complex_range(),
+        fp: fp.opts,
+        fp_denormal: fp.denormal,
+        opt_level: opt_level(a.opt_flag.as_deref()),
+        opt_size: opt_size(a.opt_flag.as_deref()),
+        strict_aliasing: a.strict_aliasing.unwrap_or(true),
+        llvm_major: tc.llvm_major(),
+        // spec/contracts.md §6.3: kiln's default handler unless the
+        // standard library ships its own (with its `<contracts>`).
+        contract_default_handler: !tc.stdlib_ships_contracts(a.stdlib.unwrap_or_default()),
+        omit_frame_pointer: a.omit_frame_pointer,
+        omit_leaf_frame_pointer: a.omit_leaf_frame_pointer,
+        auto_var_init: a.auto_var_init.unwrap_or(default_auto_var_init(std)),
+        auto_var_init_max_size: a
+            .auto_var_init_max_size
+            .unwrap_or(kiln_codegen::AUTO_VAR_INIT_MAX_SIZE),
+        auto_var_init_implicit: a.auto_var_init.is_none(),
+        reloc: match a.predef.pic.unwrap_or(PicModel::Pie(2)) {
+            PicModel::None => RelocModel::Static,
+            PicModel::Pic(l) => RelocModel::Pic(l),
+            PicModel::Pie(l) => RelocModel::Pie(l),
+        },
+        semantic_interposition: a.semantic_interposition,
+        direct_access_external_data: a.direct_access_external_data,
+        cxx_modules: std.cplusplus && std.lex >= kiln_lex::Std::Cxx20,
+        debug: kiln_codegen::DebugOptions {
+            main_file: if path == "-" { String::new() } else { path.to_owned() },
+            language: kiln_codegen::DebugOptions::language_for(
+                std.cplusplus,
+                std.lex >= kiln_lex::Std::Cxx11,
+                std.lex >= kiln_lex::Std::Cxx14,
+            ),
+            flags: a.debug.record_command_line.then(|| recorded_command_line(a)),
+            ..a.debug.options(
+                &a.work_dir.current().map(|d| d.display().to_string()).unwrap_or_default(),
+                a.debug.split().then(|| dwo_name(a, path)),
+            )
+        },
+        verify_odr_uses: a.verify_odr_uses(),
+        ..codegen_flag_options(a, feats.cpu.clone(), x86)
+    };
+    // WP-941: coverage, and the debug locations gcov needs (clang
+    // `LocTrackingOnly` when no `-g` is given).
+    opts.coverage = coverage_options(a, path);
+    if opts.coverage.gcov.is_some() && opts.debug.kind == kiln_codegen::DebugInfoKind::None {
+        opts.debug.kind = kiln_codegen::DebugInfoKind::LocTrackingOnly;
+    }
+    // UBSan's `shift-base` depends on the language (WP-675).
+    opts.sanitize.cplusplus = std.cplusplus;
+    opts.sanitize.cxx20 = std.cplusplus && std.lex >= kiln_lex::Std::Cxx20;
+    opts.elide_constructors = a.elide_constructors.unwrap_or(true);
+    opts.bad_array_new_length =
+        std.cplusplus && std.lex >= kiln_lex::Std::Cxx11 && a.new_bound_check.unwrap_or(true);
+    // WP-1651: GCC's unit-local `type_info` name marker, for
+    // libstdc++'s `type_info` comparison.
+    opts.rtti_local_name_marker = std.cplusplus
+        && a.rtti_local_marker.unwrap_or(a.stdlib.unwrap_or_default() == StdLib::LibStdCxx);
+    opts.check_new = a.check_new;
+    opts.contract_checks = a.contract_checks;
+    // WP-1032: the ignorelists the driver validated.
+    opts.ignorelist =
+        a.sanitize.ignorelist(opts.sanitize.kinds, &tc.resource_dir, opts.clang_compat >= 22);
+    // WP-1863: the coverage allowlists and ignorelists.
+    opts.coverage_lists = a
+        .sanitize
+        .coverage_lists(&a.sanitize(!tc.target.is_aarch64(), "").0, opts.clang_compat >= 22);
     opts
 }
 
@@ -659,112 +766,14 @@ impl CodegenJob<'_> {
         }
         let mut module = None;
         if engine.error_count() == 0 {
-            let fp = a.fp_model();
-            let mut opts = CodegenOptions {
-                source_filename: if job.path == "-" { "-".to_owned() } else { job.path.to_owned() },
-                c: job.std.c,
-                gnu89_inline: a.predef.gnu89_inline_for(&job.std),
-                exceptions: a.predef.exceptions.unwrap_or(job.std.cplusplus),
-                dynamic_exception_specs: job.std.cplusplus && job.std.lex < kiln_lex::Std::Cxx17,
-                rtti: a.predef.rtti.unwrap_or(job.std.cplusplus),
-                ident: ident(),
-                outline_atomics: a
-                    .outline_atomics
-                    .or_else(|| job.toolchain.aarch64_outline_atomics_default().then_some(true)),
-                target_features: feats.extra.clone(),
-                target_cpu_features: feats.x86_cpu_features.clone(),
-                target_features_written: feats.x86_written.clone(),
-                target_attr: Some(if job.toolchain.target.is_aarch64() {
-                    crate::features::target_attr_parser as kiln_codegen::TargetAttrParser
-                } else {
-                    crate::features::x86_target_attr_features
-                }),
-                // clang 19's `vscale_range` also needs NEON (its `SveMode`).
-                sve: feats.sve
-                    && (a.predef.clang_compat == ClangCompat::Clang22
-                        || feats.enabled().iter().any(|f| f == "neon")),
-                sve_vector_bits: feats.sve_vector_bits,
-                complex_range: a.complex_range(),
-                fp: fp.opts,
-                fp_denormal: fp.denormal,
-                opt_level: opt_level(a.opt_flag.as_deref()),
-                opt_size: opt_size(a.opt_flag.as_deref()),
-                strict_aliasing: a.strict_aliasing.unwrap_or(true),
-                llvm_major: job.toolchain.llvm_major(),
-                // spec/contracts.md §6.3: kiln's default handler unless the
-                // standard library ships its own (with its `<contracts>`).
-                contract_default_handler: !job
-                    .toolchain
-                    .stdlib_ships_contracts(a.stdlib.unwrap_or_default()),
-                omit_frame_pointer: a.omit_frame_pointer,
-                omit_leaf_frame_pointer: a.omit_leaf_frame_pointer,
-                auto_var_init: a.auto_var_init.unwrap_or(default_auto_var_init(&job.std)),
-                auto_var_init_max_size: a
-                    .auto_var_init_max_size
-                    .unwrap_or(kiln_codegen::AUTO_VAR_INIT_MAX_SIZE),
-                auto_var_init_implicit: a.auto_var_init.is_none(),
-                reloc: match a.predef.pic.unwrap_or(PicModel::Pie(2)) {
-                    PicModel::None => RelocModel::Static,
-                    PicModel::Pic(l) => RelocModel::Pic(l),
-                    PicModel::Pie(l) => RelocModel::Pie(l),
-                },
-                semantic_interposition: a.semantic_interposition,
-                direct_access_external_data: a.direct_access_external_data,
-                cxx_modules: job.std.cplusplus && job.std.lex >= kiln_lex::Std::Cxx20,
-                debug: kiln_codegen::DebugOptions {
-                    main_file: if job.path == "-" { String::new() } else { job.path.to_owned() },
-                    main_id,
-                    language: kiln_codegen::DebugOptions::language_for(
-                        job.std.cplusplus,
-                        job.std.lex >= kiln_lex::Std::Cxx11,
-                        job.std.lex >= kiln_lex::Std::Cxx14,
-                    ),
-                    flags: a.debug.record_command_line.then(|| recorded_command_line(a)),
-                    ..a.debug.options(
-                        &a.work_dir.current().map(|d| d.display().to_string()).unwrap_or_default(),
-                        a.debug.split().then(|| dwo_name(a, job.path)),
-                    )
-                },
-                verify_odr_uses: a.verify_odr_uses(),
-                ..codegen_flag_options(a, feats.cpu.clone(), x86)
-            };
-            // WP-941: coverage, and the debug locations gcov needs (clang
-            // `LocTrackingOnly` when no `-g` is given).
-            opts.coverage = coverage_options(a, job.path);
+            let mut opts = unit_codegen_options(a, &job.std, job.toolchain, &feats, job.path);
+            opts.debug.main_id = main_id;
             if let Some(s) = &skipped {
                 let s = s.take();
                 opts.coverage.skipped = s.skipped;
                 opts.coverage.expanded = s.expanded;
             }
-            if opts.coverage.gcov.is_some() && opts.debug.kind == kiln_codegen::DebugInfoKind::None
-            {
-                opts.debug.kind = kiln_codegen::DebugInfoKind::LocTrackingOnly;
-            }
-            // UBSan's `shift-base` depends on the language (WP-675).
-            opts.sanitize.cplusplus = job.std.cplusplus;
-            opts.sanitize.cxx20 = job.std.cplusplus && job.std.lex >= kiln_lex::Std::Cxx20;
-            opts.elide_constructors = a.elide_constructors.unwrap_or(true);
-            opts.bad_array_new_length = job.std.cplusplus
-                && job.std.lex >= kiln_lex::Std::Cxx11
-                && a.new_bound_check.unwrap_or(true);
-            // WP-1651: GCC's unit-local `type_info` name marker, for
-            // libstdc++'s `type_info` comparison.
-            opts.rtti_local_name_marker = job.std.cplusplus
-                && a.rtti_local_marker.unwrap_or(a.stdlib.unwrap_or_default() == StdLib::LibStdCxx);
-            opts.check_new = a.check_new;
-            opts.contract_checks = a.contract_checks;
             opts.mason_meta = mason_meta;
-            // WP-1032: the ignorelists the driver validated.
-            opts.ignorelist = a.sanitize.ignorelist(
-                opts.sanitize.kinds,
-                &job.toolchain.resource_dir,
-                opts.clang_compat >= 22,
-            );
-            // WP-1863: the coverage allowlists and ignorelists.
-            opts.coverage_lists = a.sanitize.coverage_lists(
-                &a.sanitize(!job.toolchain.target.is_aarch64(), "").0,
-                opts.clang_compat >= 22,
-            );
             // Sema sets the level on each evaluation it runs; a unit that
             // ran none still folds at its level (WP-416).
             tu.oven.set_clang_compat(opts.clang_compat);
@@ -3224,6 +3233,103 @@ mod tests {
         Toolchain {
             gcc_origin: GccOrigin::Search,
             ..Toolchain::new(crate::toolchain::Target::host(), None, None, None)
+        }
+    }
+
+    /// No option changes what the LLVM tools get without a change of what
+    /// the outcome digest reads of the command line (spec/driver.md
+    /// "Outcome entry"). The options are those of the driver that have a
+    /// pass, a flag of one or an argument of `opt` or `llc`.
+    #[test]
+    fn what_reaches_llvm_is_in_the_outcome_config() {
+        const BASES: &[&[&str]] = &[
+            &[],
+            &["-O2"],
+            &["-fsanitize=address"],
+            &["-fsanitize=memory"],
+            &["-fsanitize=hwaddress"],
+            &["-fsanitize-coverage=edge"],
+            &["-fprofile-instr-generate"],
+            &["--coverage"],
+            &["-flto"],
+            &["-flto=thin"],
+        ];
+        const OPTIONS: &[&str] = &[
+            "-O0",
+            "-O1",
+            "-O3",
+            "-Os",
+            "-Oz",
+            "-Og",
+            "-fno-pic",
+            "-fPIC",
+            "-ffunction-sections",
+            "-fdata-sections",
+            "-ffp-contract=fast",
+            "-ffast-math",
+            "-mcmodel=large",
+            "-mcmodel=medium",
+            "-march=x86-64-v3",
+            "-mbranches-within-32B-boundaries",
+            "-mtls-dialect=gnu2",
+            "-moutline",
+            "-mno-outline",
+            "-fstack-reuse=none",
+            "-flto",
+            "-flto=thin",
+            "-fsplit-lto-unit",
+            "-fsanitize=address",
+            "-fsanitize=thread",
+            "-fsanitize=memory",
+            "-fsanitize=undefined",
+            "-fsanitize-recover=all",
+            "-fno-sanitize-recover=all",
+            "-fsanitize-recover=address",
+            "-fsanitize-recover=memory",
+            "-fsanitize-address-use-after-return=always",
+            "-fsanitize-address-use-after-return=never",
+            "-fsanitize-address-use-after-scope",
+            "-fno-sanitize-address-use-after-scope",
+            "-fsanitize-memory-track-origins",
+            "-fsanitize-memory-track-origins=1",
+            "-fsanitize-coverage=trace-pc-guard",
+            "-fsanitize-coverage=trace-cmp,trace-div,trace-gep",
+            "-fsanitize-coverage=stack-depth",
+            "-fsanitize-coverage-stack-depth-callback-min=8",
+            "-fprofile-instr-generate",
+            "-fprofile-update=atomic",
+            "--coverage",
+            "-ftest-coverage",
+            "-fprofile-arcs",
+        ];
+        let facts = IrFacts { coro: true, always_inline: true, entry_instrumentation: true };
+        for target in ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"] {
+            let target = format!("--target={target}");
+            // What the tools get, and what the digest reads.
+            let both = |more: &[&str]| {
+                let line = [&["-c", "a.cpp", &target][..], more].concat();
+                let a = args(&line);
+                let tc = crate::quiet_toolchain_of(&a);
+                let mut tools = ir_passes(&a, &tc, facts).unwrap_or_default();
+                tools.push(llc(&a, &tc, Phase::Object, "-".to_owned(), "a.cpp"));
+                if a.codegen.lto.is_some() {
+                    tools.push(lto_writer(&a, &tc, "-".to_owned()));
+                }
+                let tools: Vec<_> = tools.into_iter().map(|c| (c.tool, c.args)).collect();
+                (format!("{tools:?}"), crate::outcome::command_line_text(&a))
+            };
+            let mut reached = std::collections::BTreeSet::new();
+            for &base in BASES {
+                let (tools, read) = both(base);
+                for &option in OPTIONS {
+                    let (with, read_with) = both(&[base, &[option]].concat());
+                    if with != tools {
+                        reached.insert(option);
+                        assert_ne!(read, read_with, "{target} {base:?} {option}");
+                    }
+                }
+            }
+            assert!(reached.len() > OPTIONS.len() / 2, "{target}: {reached:?}");
         }
     }
 

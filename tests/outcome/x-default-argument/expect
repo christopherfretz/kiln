@@ -1,0 +1,7 @@
+# A call that differs in a defaulted argument alone.
+identity
+unit different
+different use
+different twice
+equal keep(int, int)
+equal put(int, int)

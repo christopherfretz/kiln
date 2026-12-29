@@ -1,0 +1,4 @@
+# Discovery order of the same two call-operator specializations is immaterial
+# to each row. The order of the declarations differs, so the unit is unknown.
+identity
+unit unknown

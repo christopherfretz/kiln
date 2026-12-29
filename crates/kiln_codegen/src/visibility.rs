@@ -3,6 +3,7 @@
 //! `shouldAssumeDSOLocal`. `getLVForDecl` is the finished-unit query
 //! `kiln_ast::visibility` (spec/ast.md §29.3), shared with tooling clients.
 
+use kiln_abi::emission::EmissionOpts;
 use kiln_ast::visibility::{VisibilityOptions, VisibilityQuery};
 use kiln_ast::{Ast, DeclId, QualType};
 use kiln_llvm::{Linkage, Module, Visibility};
@@ -39,6 +40,17 @@ pub fn visibility_options(opts: &CodegenOptions) -> VisibilityOptions {
         value: ast_vis(opts.visibility),
         ty: ast_vis(opts.type_visibility),
         inlines_hidden: opts.inlines_hidden,
+        clang_compat: opts.clang_compat,
+    }
+}
+
+/// The emission rules' inputs from the code generation options: under
+/// them [`kiln_abi::emission::Emit`] answers as this crate's own query
+/// does.
+pub const fn emission_opts(opts: &CodegenOptions) -> EmissionOpts {
+    EmissionOpts {
+        c: opts.c.is_some(),
+        gnu89_inline: opts.gnu89_inline,
         clang_compat: opts.clang_compat,
     }
 }

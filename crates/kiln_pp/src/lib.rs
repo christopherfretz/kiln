@@ -53,8 +53,8 @@ pub mod state;
 mod tok;
 
 pub use builtin::{
-    Builtin, BuiltinPositionClass, CoordinateBuiltinKind, FeatureQueries, NoFeatures,
-    StatefulBuiltinKind, TargetQuery,
+    Builtin, BuiltinPositionClass, BuiltinToken, CoordinateBuiltinKind, FeatureQueries, NoFeatures,
+    Shape, StatefulBuiltinKind, TargetQuery, TokenClass,
 };
 pub use callbacks::{
     FileChange, ModuleFileRead, NoCallbacks, PpCallbacks, PragmaInfo, PragmaIntroducer,

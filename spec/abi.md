@@ -95,6 +95,16 @@ pub fn vtable_blocks(&str) -> BTreeSet<String>;          // a set, `Original map
   session laid out while they were incomplete (no definition, or not yet
   at `}`): sema lays out a class still being defined over its cache and
   keeps only its complete bases and members (WP-428, sema-class.md §6.5).
+- **Recorded layout reads** (WP-6909). While a `LayoutReads` lives, its
+  thread notes every class that a `Layouter` lays out, those inside another
+  class too, and every class whose stored layout `LayoutCache::get` gives
+  (the printer of names reads one for a subobject, `&s.b`), each with the
+  entity named by `set_reader` at the first read. A `Layouter` starts
+  empty, so its first question about a class is noted. One resumed with
+  `with_cache` does not note the classes of its cache. A client that keeps
+  a layout longer than its session notes the later uses itself
+  (`LayoutReads::note`). `LayoutReads::take` gives what was noted since the
+  last call and goes on without it. Used by spec/codegen.md §11.
 - **Complete classes only.** `ensure_layout` returns `None` for a class
   that is incomplete ([basic.types.general]/5): it has no definition, or
   its definition has not reached `}` (`DefinitionBits::COMPLETE` is
@@ -179,7 +189,7 @@ asked by this table's walk (`type_info`), by the Oven's `alignof`
 (`typedef_attributed`: only when it holds does the Oven ask the ABI
 instead of its canonical type table), by Sema's over-aligned array
 element check and by codegen's known pointee alignment
-(`typedef_align_attr`). The walk follows every sugar node and goes
+(`Layouter::typedef_align_attr`). The walk follows every sugar node and goes
 through a cv-qualified array to its base and through an array to its
 element (`alignof(const T)`, `alignof(T[2])` for an aligned array
 typedef `T`). A type substituted for a template type parameter of a
@@ -217,8 +227,8 @@ first declaration (clang 19 `TagType::getDecl`); a typedef's sugar the
 typedef declaration it names (a field declared with an 8-aligned `R`
 stays 8-aligned after `typedef int R __attribute__((aligned(16)));`,
 and a plain `typedef int R;` after the 8-aligned one names an 8-aligned
-`R`; `Ast::layout_attributed_typedef` and codegen's
-`typedef_align_attr` walk the same declarations); a variable's
+`R`; `Ast::layout_attributed_typedef` and
+`Layouter::typedef_align_attr` walk the same declarations); a variable's
 `alignof` the declaration its name finds, and its global the definition
 (else the latest declaration; codegen `entity_var_align`). Sema folds a
 class or enumeration redeclaration after the complete definition into
@@ -858,6 +868,8 @@ points, thunks and method indices are clang's.
   query is refuelled to the builders' full step budget (`Classes::refuel`),
   so a session returns exactly what the free functions return, each of
   which runs in a fresh session. Codegen holds one per module.
+  `requested` gives the classes with a vtable group, a construction group
+  or a VTT in it, in declaration order (WP-6909).
 
 ### 8.6 Landed (WP-079): class lowering, argument passing, mangling, member pointers
 - **Record lowering** (`irtype.rs`, clang `CGRecordLowering`):
@@ -2662,6 +2674,41 @@ answer type, the rule order, the
 vtable mapping, the closed `Unknown` list, the USED contract for pure
 virtual functions and the differential test are in
 `spec/landed/abi/WP-3867.md`.
+
+`early_local_class` says for a local class whether code generation does
+something for it before anything uses it: it emits the members of a class in
+a module purview, a member with `used`, `constructor` or `destructor`, and
+reserves the symbol names of an unnamed class with a member body. Code
+generation and the outcome digest (spec/sema.md section 9a) both call it.
+
+`Emit::emitted_at_definition(d)` (WP-6896) says whether code generation emits
+the definition `d` when it comes to the declaration `d` is in, whatever uses
+it. It holds for a definition that is `Always` emitted, was not made by an
+instantiation, and is either listed in a namespace, a linkage specification or
+an export block, or a member function in the body of a class that is listed
+there, nested in such a class, or local to a function there and not inside a
+closure. Of two such functions with a `constructor` or `destructor` attribute
+the one with the lower id comes first in `llvm.global_ctors` or
+`llvm.global_dtors`. `false` promises nothing about the place. A friend defined
+in its class has this answer, although `fn_emission` is `Always(Retained)` with
+one of these attributes: code generation can emit it only at its first use. The
+differential test compares the order with the emitted lists.
+
+Two limits apply to `true`. For a function with either attribute in a
+nested class of a local class, when the nested class is defined out of
+line at block scope, code generation can emit the function on use or
+omit it. In this program the query answers `true` for `b` and the emitted
+list is `a, z, b`.
+
+```cpp
+#define C __attribute__((constructor))
+C void a() {}
+void f() { struct L { struct In; }; struct L::In { C static void b() {} }; L::In::b(); }
+C void z() {}
+```
+
+The query can also answer `true` for a C++ member whose `constructor`
+attribute code generation ignores.
 
 For an externally linked member class of an implicitly instantiated
 class template, an explicit instantiation that first completes the class

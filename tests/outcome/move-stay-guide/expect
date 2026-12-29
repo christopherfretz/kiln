@@ -1,0 +1,8 @@
+move legacy -> acme
+stay W
+# The declaration sequences differ.
+unit unknown
+equal legacy::W<int>
+equal legacy::W<int>::W(int)
+equal legacy::f
+equal use

@@ -3450,17 +3450,176 @@ lookup on the edited program `P'`:
   `crates/kiln_driver/tests/exact_path_wrap_diff.rs`,
   `crates/kiln_driver/tests/exact_path_matrix.rs`.
 
+### Outcome entry (WP-6895)
+
+`kiln_driver::outcome` (`crates/kiln_driver/src/outcome.rs`) gives the
+outcome digest of a front-end run: per entity of the unit, a digest of what
+the front end decided about it, under a name map. A client that moves a
+declaration or renames a namespace compares the unit before the edit with
+the unit after it.
+
+```rust
+pub fn unit_outcome(fe: &FrontEnd<'_, '_>, map: OutcomeMap<'_>) -> UnitOutcome;
+pub fn compare(before: &UnitOutcome, after: &UnitOutcome) -> Comparison;
+pub fn row_stream(fe: &FrontEnd<'_, '_>, map: OutcomeMap<'_>, key: u128)
+    -> Result<RowStream, NoRowStream>;
+pub fn first_difference(before: &RowStream, after: &RowStream)
+    -> Option<StreamDifference>;
+```
+
+The unit before the edit takes the edit's map (`OutcomeMap::Namespace` for a
+renamed namespace, `OutcomeMap::Move` for some declarations of one), the
+unit after it `OutcomeMap::Identity`. The module re-exports the types of
+`kiln_sema::outcome`.
+
+`OutcomeMap::Namespace` is for a destination that the unit before the edit
+does not have. When an entity of a row, or one that a row refers to, is
+already in the destination namespace or below it, the key encoder cannot
+keep it apart from what the rename brings there, and the unit is unknown
+with `MapRejected(RenameCollision)`. A populated destination needs the
+`move` form: `OutcomeMap::Move` with a `DeclIdentityMove` that names the
+namespace, or the moved declarations. It checks the destination for competing
+entities and accepts it when there are none.
+
+**What is read.** The entry is called inside the closure of
+`run_front_end`. It reads `ast`, `sm`, `target`, `lang`, `parse_options`,
+`ordered_pragmas`, `unit_end`, the errors of the run and its parsed command
+line. It writes nothing and instantiates nothing. No option of
+`FrontEndOptions` has to be set: the default options are enough.
+
+**`config`.** Two outcomes are comparable only when their `config` is the
+same; otherwise the unit verdict is unknown. It is one digest of
+
+- the kiln build (`version::build_id`) and the walker's scheme;
+- every option of the command line that is not in the list below, by its
+  parsed value;
+- what those become with the toolchain and the machine: the language and its
+  year, the target description, the target features, the evaluator's limits,
+  the back end, and the options of code generation, as the compiler driver
+  sets them for the same command line (one function, `unit_codegen_options`,
+  serves both);
+- whether the run recorded the literal table (`builtin_literals`) and the
+  ordered pragmas (`decl_extents`), since each changes what a digest holds.
+
+A unit without rows has the same `config` as one with rows.
+
+`config` fails closed. The LLVM passes, their flags and the command lines of
+`opt` and `llc` are made from the parsed command line (`Args`) and the
+toolchain alone, and `config` takes `Args` apart field by field: a field is
+read, or it is named in the function `command_line` as not read. A new option
+does not compile until it is one of the two. So
+`-fsanitize-address-use-after-return=`, `-fsanitize-memory-track-origins` or
+`-fprofile-update=atomic`, which only the passes see, make two outcomes not
+comparable. Not read are:
+
+- the words of the command line as given (each option is also a field of its
+  own), and the name and directories of the process;
+- the inputs, search directories, macros, `-include` files, and precompiled
+  header and module files: what they change in the program is in the rows;
+- the output's name and kind, and dependency files;
+- diagnostics, reports and dumps, `-fno-access-control`, and limits whose
+  excess is an error;
+- recorded tables, and checks of kiln itself;
+- debug information, which an outcome says nothing about.
+
+An option that is read and changes nothing for a unit still makes its
+outcomes not comparable: the verdict is then unknown, never wrong.
+
+**`unit`.** One digest of the items that no row describes, each kind in the
+order of the unit: the strings of file-scope `asm` declarations; the symbols
+that an `alias` or `ifunc` attribute, or `#pragma weak alias = target`, makes
+of a function declaration, with its key, which of the two it is, the target
+and all that the row of a defined function holds before the body (the type,
+linkage, visibility, weak, the `asm` label, the section and the other
+attributes, wherever a declaration or a pragma gives them); the
+declarations that `#pragma weak` or `#pragma redefine_extname` changed, with
+the key and the new name; the libraries of `#pragma comment(lib, ...)`; and,
+when the run recorded them, the ordered pragmas with their kinds and names.
+No position is in it. A variable that an `alias` makes a symbol of has facts
+that nothing writes yet: it makes `unit` unknown (`NotCovered(variable)`).
+
+A pragma that names a symbol can change no declaration: `#pragma weak f`
+where nothing declares `f`, `#pragma redefine_extname` of a function already
+defined, or a `#pragma unused` of a name that is not local. When the run did
+not record the pragmas, such a pragma makes `unit` unknown
+(`NotCovered(pragma that changed no declaration)`); the rows stay. So a
+pragma added to a unit never reads equal, and no option is needed for that.
+
+**Verdicts.** `RowVerdict::Unknown` and `UnitVerdict::Unknown` hold with the
+reason the side it is of, `EditSide::Before` or `EditSide::After`. A `DeclId`
+in the reason (`RefersToUnkeyable`) is a declaration of that side's parse, to
+be looked up with `UnitOutcome::entity` of that side's outcome.
+
+**Unknown units.** The outcome has no row, and `unknown` holds the reason:
+
+| reason | when |
+|---|---|
+| `UnitHasErrors` | the run reported an error |
+| `UnitCutShort` | `unit_end` is not `Complete`, seen only with `call_on_cut_short` |
+| `UnitImportsModule` | the unit imports a module or a header unit |
+| `CMode` | the unit is C |
+| `ReservedNamespace` | the map's source or target is `std` or inside it |
+| `MapRejected` | the key encoder refuses the map |
+
+The first that holds, in this order, is the reason: a fatal error that cuts
+a unit short gives `UnitHasErrors`. The tree of a unit with an error, or of
+one cut short, is not walked.
+
+**Plain data.** `UnitOutcome` owns its data and leaves the closure as the
+run's value. The ids in it (`Row::decl`) mean something only in their own
+parse. `UnitOutcome::entity` gives for each the printed qualified name with
+template arguments and parameters (the key printer, spec/ast.md §20.5, in
+the names of its own parse) and the file and byte offset of the name of the
+first declaration; for an instantiation, of the name in its pattern; in a
+macro expansion, of the invocation. A `RowPair` holds the row key. The name
+is for people and is no identity: it has at most `EntityInfo::MAX_NAME`
+(1024) bytes, and a longer one is cut and ends in `...`. Its cost follows
+what is printed, not the number of paths through a type that names another
+many times.
+
+**Bytes.** `UnitOutcome::to_bytes` and `UnitOutcome::from_bytes` carry an
+outcome between two processes of one kiln build, so the two sides of a
+comparison can be parsed in different jobs. Equal outcomes have equal bytes,
+and two runs on unchanged source write the same bytes. Bytes that are cut
+off or changed (a 128-bit digest ends them), that another scheme wrote, or
+whose types another build laid out differently are an `OutcomeBytesError`,
+never an outcome. An outcome of another build whose types are the same is
+read, and its `config` makes it not comparable.
+
+**First difference.** `row_stream` walks one row again, by its key, and
+keeps the bytes that its digest is the hash of with the node that wrote each
+part. `first_difference` returns the first offset at which two such streams
+differ and, on each side, the nodes that hold the byte there, from the
+innermost outward to the row's own entity: each with its kind, its place and
+its id. For a child that only one side has (a `for` without a condition, an
+`if` without an `else`) the innermost node on the other side is the
+statement that lacks it. A `RowStream` is owned data too. Kinds and places
+can be read after both parses are gone. The ids can be followed only while
+their parses are alive: a client that needs the nodes of both sides starts
+the second run inside the closure of the first, and takes the first side's
+stream before it, because a `FrontEnd` cannot be shared with another run's
+closure.
+
+Tests: `crates/kiln_driver/tests/outcome_entry.rs`, and the pairs of
+`tests/outcome/`, which `crates/kiln_driver/tests/outcome_pairs.rs` runs
+through the entry.
+
 ### Declaration identities for partial namespace moves (WP-5220)
 
-The driver reexports `DeclIdentityMove` and `DeclIdentityMoveError` for
-clients that compare two parses across a partial namespace move
+The driver reexports `DeclIdentityMove`, `DeclIdentityMoveError`,
+`DestinationCollisionKind` and `MergedEntity` for clients that compare two parses across a partial namespace move
 (spec/ast.md §18.12.9). Prepare the move against the original parse using
-its declaration IDs. Read its definition-time candidates with
+its declaration IDs. To move a namespace with exceptions, pass those
+entities to `DeclIdentityMove::with_stays` (WP-6903). A stay can be a
+single overload, such as `f(char)`. Read its definition-time candidates with
 `definition_candidates_after_move`, or encode an individual target or
 introducer with the plan. Compare the opaque keys to keys from the
 revised parse using the same compiler, language and target configuration.
+A namespace can merge into one that exists (WP-6917). Both can contain
+the same using-declaration.
 A preparation error reports a conflicting or ambiguous destination or
-missing placement evidence. To inspect every selected specialization
+missing placement evidence. An accepted plan promises equal keys only for
+an edited unit that parses, and does not say that it does. To inspect every selected specialization
 whose placement owner stays behind without failing on the first one,
 call `DeclIdentityMove::specializations_without_template` (WP-5390).
 

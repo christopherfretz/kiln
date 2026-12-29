@@ -1,0 +1,5 @@
+# A braced list for another member of a union, of the same type.
+identity
+unit different
+different use
+equal Word

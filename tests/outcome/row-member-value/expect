@@ -1,0 +1,5 @@
+# The declaration in the class is no definition, but a use folds its value.
+identity
+unit different
+different S::v
+equal g

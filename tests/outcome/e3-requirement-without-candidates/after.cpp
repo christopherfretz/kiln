@@ -1,0 +1,12 @@
+namespace hashing {
+struct Builder { unsigned long h = 0; };
+template<class T>
+concept HasAddHash = requires(Builder& hb, const T& v) { addHash(hb, v); };
+template<class T> unsigned long hashOf(const T& v) requires HasAddHash<T> {
+  Builder hb; addHash(hb, v); return hb.h;
+}
+template<class T> unsigned long hashOf(const T&) { return sizeof(T); }
+}
+namespace geo { struct Point { int x, y; }; }
+unsigned long use(const geo::Point& p) { return hashing::hashOf(p); }
+bool probe() { return hashing::HasAddHash<geo::Point>; }

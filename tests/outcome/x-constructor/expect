@@ -1,0 +1,8 @@
+# Another constructor of the same class.
+identity
+unit different
+different make
+different list
+equal Box
+removed Box::Box(int)
+added Box::Box(long)

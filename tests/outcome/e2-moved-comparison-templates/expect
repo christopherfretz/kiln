@@ -1,0 +1,8 @@
+# Moved templates join the candidates of `a < b`; deduction fails for each.
+move util -> base: None, Opt, operator<
+unit equal
+not-live util::None
+equal base::Str
+equal base::operator<(base::Str, base::Str)
+equal base::less
+equal use

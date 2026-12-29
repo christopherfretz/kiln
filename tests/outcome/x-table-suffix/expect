@@ -1,0 +1,18 @@
+# A string literal operator gets the string and its length. The length is a
+# number at the string's first token, and with the literal table no place: a
+# number is one only as the result of a builtin itself.
+identity
+unit different
+plain equal-in-core longer spelled_text
+table different longer
+plain equal-in-core as_long spelled_text
+table equal-in-core as_long position
+plain equal-in-core line spelled_text
+table different line
+plain equal-in-core text spelled_text
+table different text
+equal-in-core text_as_long spelled_text
+plain equal-in-core prefixed spelled_text
+table different prefixed
+different second
+equal operator""_s

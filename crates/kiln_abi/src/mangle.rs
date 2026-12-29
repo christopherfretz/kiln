@@ -139,6 +139,34 @@ pub struct AnonIds {
     /// objects (`PtrBase::Const`, WP-4293), keeping distinct internal
     /// specializations apart within a TU without colliding.
     const_objects: FxHashMap<ConstValueId, u32>,
+    /// What the name being written holds ([`name_facts`]); `None`
+    /// everywhere else.
+    facts: Option<Box<NameFacts>>,
+}
+
+/// What a linkage name holds that is a fact of no canonical type in it
+/// ([`name_facts`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct NameFacts {
+    /// The ABI tags in the order they are written, each with the number of
+    /// entity names (namespaces are not counted) begun before its own.
+    pub abi_tags: Vec<(u32, String)>,
+    /// A function type in the name has an exception specification written.
+    pub exception_spec: bool,
+    /// The entity names begun so far.
+    names: u32,
+}
+
+/// What the linkage name of function or variable `d` holds beside the
+/// identities it is made of: the ABI tags of the entities it names, its own
+/// implicit ones included, and whether an exception specification is
+/// written in it. Before C++17 a canonical function type has none, but the
+/// signature of a function template keeps the one that depends on a
+/// template parameter.
+pub fn name_facts(ast: &Ast, d: DeclId) -> NameFacts {
+    let mut anon = AnonIds { facts: Some(Box::default()), ..AnonIds::default() };
+    mangle_decl(ast, &mut anon, d);
+    anon.facts.map(|f| *f).unwrap_or_default()
 }
 
 /// Where the names mangled with a table differ from clang's, or may:
@@ -3866,6 +3894,15 @@ impl<'a, 'b> Mangler<'a, 'b> {
             self.used_tags.extend(own.into_iter().flat_map(|t| t.split(',')));
             return;
         }
+        // A trial's text is thrown away.
+        let noted = self.trials == 0;
+        let ordinal = match &mut self.anon.facts {
+            Some(f) if noted => {
+                f.names += 1;
+                f.names - 1
+            }
+            _ => 0,
+        };
         let own = abi_tags(ast, d);
         let extra = match &self.extra_tags {
             Some((ds, _)) if ds.contains(&d) => self.extra_tags.take().map(|(_, e)| e),
@@ -3879,6 +3916,9 @@ impl<'a, 'b> Mangler<'a, 'b> {
         list.sort_unstable();
         list.dedup();
         for t in list {
+            if noted && let Some(f) = &mut self.anon.facts {
+                f.abi_tags.push((ordinal, t.to_owned()));
+            }
             self.used_tags.push(t);
             self.emitted_tags.push(t);
             self.out.push('B');
@@ -6224,6 +6264,11 @@ impl<'a, 'b> Mangler<'a, 'b> {
     /// types have none, but a retained written prototype can have one.
     fn function_type_exception(&mut self, q: QualType, spec: ExcSpec) {
         let ast = self.ast;
+        if (spec.is_nothrow() || self.dependent_exception(spec))
+            && let Some(f) = &mut self.anon.facts
+        {
+            f.exception_spec = true;
+        }
         match spec {
             ExcSpec::DependentNoexcept(p) => {
                 if let Some(e) = ast.types.expr_origin(q.ty(), p) {

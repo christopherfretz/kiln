@@ -1,0 +1,5 @@
+# The members of the string are instantiated in another unit.
+identity
+args -fvisibility-inlines-hidden
+unit equal
+equal f

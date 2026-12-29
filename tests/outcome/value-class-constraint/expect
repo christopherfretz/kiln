@@ -1,0 +1,5 @@
+# The key encoder does not write this constraint.
+identity
+unit unknown
+unknown Unkeyable(Unsupported) f<int>(int)
+unknown RefersToUnkeyable(Unsupported) g()

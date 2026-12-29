@@ -1,0 +1,8 @@
+# A masked site is not equal to a written value, nor to a site of another
+# kind.
+identity
+unit different
+different line
+different file
+different builtin
+different column

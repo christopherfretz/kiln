@@ -1,0 +1,9 @@
+move legacy -> acme
+stay i
+unit equal
+unknown Unkeyable(UnnamedClass) legacy::
+unknown Unkeyable(UnnamedClass) legacy::(anonymous union at after.cpp:3:8)
+unknown Unkeyable(UnnamedClass) legacy::(anonymous union at after.cpp:3:8)::(anonymous union at after.cpp:3:8)()
+unknown Unkeyable(UnnamedClass) legacy::(anonymous union at before.cpp:3:8)
+unknown Unkeyable(UnnamedClass) legacy::(anonymous union at before.cpp:3:8)::(anonymous union at before.cpp:3:8)()
+not-live legacy::f

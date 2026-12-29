@@ -1,0 +1,5 @@
+# m and f are instantiated at the end of the unit, in the order in which a
+# function that nothing uses names them.
+# The order of the declarations differs, so the unit is unknown.
+identity
+unit unknown

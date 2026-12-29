@@ -1,0 +1,3 @@
+# The initializer of x emits f and h before g needs h.
+identity
+unit unknown

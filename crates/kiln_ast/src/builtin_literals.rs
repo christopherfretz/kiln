@@ -83,10 +83,83 @@ impl BuiltinMacro {
     }
 }
 
-/// The table: literal location → builtin (§22.2).
+/// A place that a builtin macro gives (§22.1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PlaceMacro {
+    /// `__LINE__`.
+    Line,
+    /// `__FILE__`.
+    File,
+    /// `__FILE_NAME__`.
+    FileName,
+    /// `__BASE_FILE__`.
+    BaseFile,
+    /// `__INCLUDE_LEVEL__`.
+    IncludeLevel,
+}
+
+/// How a token was made from one place and nothing else (§22.1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Shape {
+    /// The builtin's result itself.
+    Raw,
+    /// `#` of that result alone.
+    Str,
+    /// An encoding prefix pasted on the result itself.
+    PrefixRaw,
+    /// An encoding prefix pasted on `#` of the result.
+    PrefixStr,
+}
+
+/// What a token that the preprocessor made says as a literal (§22.1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TokenClass {
+    /// Every byte of it is a function of one place, and this is which.
+    Place(PlaceMacro, Shape),
+    /// The characters that `#` spelled.
+    Text,
+    /// Neither.
+    Core,
+}
+
+/// What the preprocessor recorded of one literal token that it made
+/// (§22.1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TokenBuiltins {
+    /// A bit for each of [`BuiltinMacro::ALL`], by its place there.
+    all: u16,
+    class: TokenClass,
+}
+
+impl TokenBuiltins {
+    /// A token of `class` with the results of `builtins` in it.
+    pub fn new(builtins: impl IntoIterator<Item = BuiltinMacro>, class: TokenClass) -> Self {
+        let bit = |b| BuiltinMacro::ALL.iter().position(|&a| a == b).map_or(0, |i| 1 << i);
+        Self { all: builtins.into_iter().map(bit).fold(0, |all, b| all | b), class }
+    }
+
+    /// The builtins, in the order of the enum.
+    pub fn iter(self) -> impl Iterator<Item = BuiltinMacro> {
+        let all = self.all;
+        BuiltinMacro::ALL
+            .into_iter()
+            .enumerate()
+            .filter(move |(i, _)| all & (1 << i) != 0)
+            .map(|(_, b)| b)
+    }
+
+    /// What the token says as a literal.
+    pub const fn class(self) -> TokenClass {
+        self.class
+    }
+}
+
+/// The table: literal location → builtin, and literal token → what it is
+/// made of (§22.2).
 #[derive(Clone, Debug, Default)]
 pub struct BuiltinLiterals {
     map: FxHashMap<Loc, BuiltinMacro>,
+    tokens: FxHashMap<Loc, TokenBuiltins>,
 }
 
 impl BuiltinLiterals {
@@ -98,6 +171,19 @@ impl BuiltinLiterals {
     /// The builtin of the literal at `loc`.
     pub fn get(&self, loc: Loc) -> Option<BuiltinMacro> {
         self.map.get(&loc).copied()
+    }
+
+    /// Enters the token at `loc` of a literal.
+    pub fn insert_token(&mut self, loc: Loc, t: TokenBuiltins) {
+        self.tokens.insert(loc, t);
+    }
+
+    /// What the literal token at `loc` is made of: the location of a
+    /// literal of one token, or one of `Ast::string_token_locs`. `None`
+    /// for a token without a record: a written one, one that `##` made of
+    /// tokens without a record, or a feature query's result.
+    pub fn token(&self, loc: Loc) -> Option<TokenBuiltins> {
+        self.tokens.get(&loc).copied()
     }
 
     /// The number of literals entered.
@@ -117,11 +203,12 @@ impl BuiltinLiterals {
 
     /// The `-fkiln-memory-report` row, when anything is entered.
     pub fn mem_row(&self) -> Option<MemRow> {
-        if self.map.is_empty() {
+        if self.map.is_empty() && self.tokens.is_empty() {
             return None;
         }
-        let n = self.map.len() as u64;
-        let bytes = self.map.capacity() as u64 * (size_of::<(Loc, BuiltinMacro)>() as u64 + 1);
+        let n = (self.map.len() + self.tokens.len()) as u64;
+        let bytes = self.map.capacity() as u64 * (size_of::<(Loc, BuiltinMacro)>() as u64 + 1)
+            + self.tokens.capacity() as u64 * (size_of::<(Loc, TokenBuiltins)>() as u64 + 1);
         Some(MemRow::new("builtin_literals", n, bytes, bytes))
     }
 }

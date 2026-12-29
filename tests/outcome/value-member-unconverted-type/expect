@@ -1,0 +1,5 @@
+# The pointer to member occurs only in the type of a parameter.
+identity
+args -std=c++23
+unit equal
+not-live S

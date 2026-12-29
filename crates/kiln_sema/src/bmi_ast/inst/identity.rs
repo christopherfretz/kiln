@@ -31,9 +31,13 @@ use super::{
 mod cycle_tests;
 mod expressions;
 mod movement;
+mod qualifier;
 mod target;
+mod unit;
 mod written;
-pub use movement::{DeclIdentityMove, DeclIdentityMoveError};
+pub use movement::{
+    DeclIdentityMove, DeclIdentityMoveError, DestinationCollisionKind, MergedEntity,
+};
 pub use target::{IdentityTarget, NoIdentityTarget, decl_identity_target};
 
 const ENT_IDENTITY: u8 = b'I';
@@ -46,6 +50,8 @@ const TY_DECLTYPE: u8 = 17;
 const TY_DEPENDENT_NAME: u8 = 18;
 const TY_DEPENDENT_TEMPLATE: u8 = 19;
 const TY_PLACEHOLDER: u8 = 20;
+const NNS_NAMESPACE: u8 = 1;
+const NNS_ALIAS: u8 = 2;
 const ARG_EXPRESSION: u8 = b'E';
 const ARG_TEMPLATE_EXPANSION: u8 = b'X';
 /// Linkage tag for a non-`static`, non-`[[clang::internal_linkage]]` `const`
@@ -53,6 +59,8 @@ const ARG_TEMPLATE_EXPANSION: u8 = b'X';
 /// solely from `[basic.link]/3.2`. Distinct from external C++ (`2`), C (`1`),
 /// and no language linkage (`0`), matching Itanium ABI `L` discrimination.
 const LINKAGE_INTERNAL_CONST_VAR: u8 = 3;
+/// Internal linkage outside the cross-unit const exception, in unit keys only.
+const LINKAGE_INTERNAL: u8 = 4;
 
 /// Fail-closed output byte cap for cross-parse client identity keys (32 KiB).
 /// Sized to ~2-4x the heaviest real-world template/libstdc++ identities
@@ -87,7 +95,7 @@ pub struct NamespaceRename<'a> {
 /// the key needs rather than the declaration asked about: a member of a
 /// local class is `Local`, a function taking a class of an unnamed
 /// namespace by value is `UnnamedNamespace`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, kiln_snap::Snap)]
 pub enum UnkeyableReason {
     /// A block-scope entity or a function parameter, or a member of a
     /// local class ([basic.scope.block]).
@@ -122,6 +130,15 @@ pub enum UnkeyableReason {
     /// expression form the encoder does not key (spec/ast.md §18.12.9
     /// lists them), or a cyclic reference.
     Unsupported,
+    /// Under a namespace map only: `ns::name` finds declarations the map
+    /// does not place in one namespace, so it decides neither the mapped nor
+    /// the original path for the qualifier (spec/ast.md §18.12.9, WP-6908).
+    UndecidedQualifier {
+        /// The namespace the qualifier names.
+        ns: DeclId,
+        /// The name looked up in it.
+        name: DeclName,
+    },
 }
 
 /// Active recursion node on the explicit work stack, guarding against cyclic
@@ -155,7 +172,11 @@ pub(super) enum Work {
     Expr(ExprId),
     OptExpr(Option<ExprId>),
     Nns(NnsId),
-    UsingScope(NnsId),
+    /// The written qualifier of using-declaration or using-shadow `of`.
+    UsingScope {
+        nns: NnsId,
+        of: DeclId,
+    },
     Head(TemplateParamListId),
     TemplateName(TemplateNameId),
     WrittenName(DeclId),
@@ -200,6 +221,8 @@ pub(super) enum Work {
 /// locations.
 pub(super) struct IdentityCx<'a> {
     pub(super) ast: &'a Ast,
+    /// Accept identities whose uniqueness only holds within one translation unit.
+    unit_scope: Option<&'a crate::outcome::Ordinals>,
     rename: Option<NamespaceRename<'a>>,
     movement: Option<&'a DeclIdentityMove<'a>>,
     /// The entity whose placement prevents a signature comparison.
@@ -265,11 +288,7 @@ pub fn decl_identity_key_or_reason(
     d: DeclId,
     rename: Option<NamespaceRename<'_>>,
 ) -> Result<Box<[u8]>, UnkeyableReason> {
-    let rename = rename.filter(|r| r.from != r.to);
-    if rename.is_some_and(|r| !valid_rename(r)) {
-        return Err(UnkeyableReason::InvalidRename);
-    }
-    encode(ast, d, rename, None)
+    encode(ast, d, checked_rename(rename)?, None)
 }
 
 fn valid_rename(r: NamespaceRename<'_>) -> bool {
@@ -295,12 +314,26 @@ fn encode<'a>(
     Ok(cx.out.into_boxed_slice())
 }
 
+pub(crate) use unit::{encode_args_mapped, encode_decl_mapped, encode_type_mapped};
+
+/// `rename` when it changes something, or the refusal of an invalid one.
+fn checked_rename(
+    rename: Option<NamespaceRename<'_>>,
+) -> Result<Option<NamespaceRename<'_>>, UnkeyableReason> {
+    let rename = rename.filter(|r| r.from != r.to);
+    if rename.is_some_and(|r| !valid_rename(r)) {
+        return Err(UnkeyableReason::InvalidRename);
+    }
+    Ok(rename)
+}
+
+/// `None` when a part of the signature has no encoding. An error when its
+/// placement cannot be decided.
 fn encode_overload_signature<'a>(
     ast: &'a Ast,
     d: DeclId,
     movement: &'a DeclIdentityMove<'a>,
-    unavailable: DeclIdentityMoveError,
-) -> Result<Box<[u8]>, DeclIdentityMoveError> {
+) -> Result<Option<Box<[u8]>>, DeclIdentityMoveError> {
     let mut cx = IdentityCx::new(ast, None, Some(movement));
     let d = ast.pattern_friend_declared(d).unwrap_or(d);
     let template = ast.template_info(d);
@@ -312,10 +345,33 @@ fn encode_overload_signature<'a>(
     }
     cx.work.push(Work::FnSig { pattern, templated: template.is_some(), overload_only: true });
     cx.reverse_from(mark);
-    cx.run().ok_or_else(|| {
-        cx.unknown_placement.map_or(unavailable, DeclIdentityMoveError::Unkeyable)
-    })?;
-    Ok(cx.out.into_boxed_slice())
+    if cx.run().is_none() {
+        return match (cx.unknown_placement, cx.why) {
+            (Some(d), _) => Err(DeclIdentityMoveError::Unkeyable(d)),
+            (None, Some(UnkeyableReason::UndecidedQualifier { ns, name })) => {
+                Err(DeclIdentityMoveError::UndecidedQualifier { ns, name })
+            }
+            (None, _) => Ok(None),
+        };
+    }
+    Ok(Some(cx.out.into_boxed_slice()))
+}
+
+/// The class template or partial specialization that defines the friend
+/// `pattern`. Its parameters can be in the signature even when the friend
+/// has no head of its own, so the key names it.
+fn template_friend_owner(ast: &Ast, pattern: DeclId) -> Option<DeclId> {
+    let definition = ast.definition(pattern).unwrap_or(pattern);
+    ast.decls
+        .function(definition)
+        .filter(|f| f.body.is_some())
+        .and_then(|_| ast.decls.lexical_ctx(definition))
+        .filter(|&owner| {
+            ast.semantic_parent(pattern) != Some(owner)
+                && ast.decls.get(owner).kind().payload() == PayloadClass::Record
+                && (ast.described_template(owner).is_some()
+                    || ast.partial_spec_info(owner).is_some())
+        })
 }
 
 /// A block-scope function or extern variable targets the innermost
@@ -333,6 +389,7 @@ impl<'a> IdentityCx<'a> {
     ) -> Self {
         Self {
             ast,
+            unit_scope: None,
             rename,
             movement,
             unknown_placement: None,
@@ -418,7 +475,7 @@ impl<'a> IdentityCx<'a> {
                             }
                         }
                         Work::Nns(nns) => self.step_nns(nns)?,
-                        Work::UsingScope(nns) => self.step_using_scope(nns)?,
+                        Work::UsingScope { nns, of } => self.step_using_scope(nns, of)?,
                         Work::Head(head) => self.step_head(head)?,
                         Work::TemplateName(name) => self.step_template_name(name)?,
                         Work::WrittenName(d) => self.step_written_name(d)?,
@@ -513,7 +570,26 @@ impl<'a> IdentityCx<'a> {
         let start_steps = self.steps;
         let start_unmemo = self.unmemoizable_hits;
         let mark = self.work.len();
-        if is_shadow {
+        if let Some(ordinals) = self.unit_scope
+            && let Some(local) = ordinals.get(ast, canonical)
+        {
+            // The owner remains work on this stack: a member's body can
+            // itself contain a local class or a closure.
+            let (owner, slot, ordinal) = match local {
+                Ok(id) => id,
+                Err(why) => return self.fail(why),
+            };
+            self.out.extend_from_slice(&[b'B', ast.decls.get(canonical).kind() as u8]);
+            self.work.push(Work::Ent { d: owner, moved: None });
+            self.work.push(Work::U32(slot));
+            self.work.push(Work::U32(ordinal));
+        } else if let Some((class, ordinal)) =
+            self.unit_scope.and_then(|index| index.unnamed_member(ast, canonical))
+        {
+            self.out.extend_from_slice(&[b'R', ast.decls.get(canonical).kind() as u8]);
+            self.work.push(Work::Ent { d: class, moved });
+            self.work.push(Work::U32(ordinal));
+        } else if is_shadow {
             self.push_identity_decl(canonical, moved)?;
         } else if let Some(lambda) = ast.closure_lambda(canonical) {
             self.push_identity_closure(canonical, lambda)?;
@@ -566,7 +642,9 @@ impl<'a> IdentityCx<'a> {
         let template = ast.template_info(signature_decl);
         let pattern = template.and_then(|t| t.pattern).unwrap_or(signature_decl);
         let function = ast.decls.get(pattern).kind().is_function();
-        let Some((linkage, linkage_tag)) = identity_decl_linkage(ast, kind, d, pattern) else {
+        let Some((linkage, linkage_tag)) =
+            identity_decl_linkage(ast, kind, d, pattern, self.unit_scope.is_some())
+        else {
             return self.fail(if ast.in_anonymous_namespace(ast.first(d)) {
                 UnkeyableReason::UnnamedNamespace
             } else {
@@ -624,7 +702,7 @@ impl<'a> IdentityCx<'a> {
             return Some(());
         }
         if kind == DeclKind::Using {
-            self.work.push(Work::UsingScope(ast.using_qualifier(d)?));
+            self.work.push(Work::UsingScope { nns: ast.using_qualifier(d)?, of: d });
             return Some(());
         }
         if linkage == LanguageLinkage::C {
@@ -644,20 +722,7 @@ impl<'a> IdentityCx<'a> {
 
     fn step_function(&mut self, pattern: DeclId, templated: bool, moved: Option<bool>) {
         let ast = self.ast;
-        let definition = ast.definition(pattern).unwrap_or(pattern);
-        // A friend defined in a class template can have that class's
-        // parameters in its signature even when it has no head of its own.
-        let friend_owner = ast
-            .decls
-            .function(definition)
-            .filter(|f| f.body.is_some())
-            .and_then(|_| ast.decls.lexical_ctx(definition))
-            .filter(|&owner| {
-                ast.semantic_parent(pattern) != Some(owner)
-                    && ast.decls.get(owner).kind().payload() == PayloadClass::Record
-                    && (ast.described_template(owner).is_some()
-                        || ast.partial_spec_info(owner).is_some())
-            });
+        let friend_owner = template_friend_owner(ast, pattern);
         self.out.push(u8::from(friend_owner.is_some()));
         let mark = self.work.len();
         if let Some(owner) = friend_owner {
@@ -717,7 +782,9 @@ impl<'a> IdentityCx<'a> {
         let mark = self.work.len();
         self.work.push(Work::Ent { d: parent, moved });
         match using_kind {
-            DeclKind::Using => self.work.push(Work::UsingScope(ast.using_qualifier(using)?)),
+            DeclKind::Using => {
+                self.work.push(Work::UsingScope { nns: ast.using_qualifier(using)?, of: d });
+            }
             DeclKind::UsingEnum => {}
             _ => return None,
         }
@@ -731,7 +798,7 @@ impl<'a> IdentityCx<'a> {
         Some(())
     }
 
-    fn step_using_scope(&mut self, nns: NnsId) -> Option<()> {
+    fn step_using_scope(&mut self, nns: NnsId, of: DeclId) -> Option<()> {
         let ast = self.ast;
         // Keep lookup through alias and non-enclosing namespace
         // components. An ordinary namespace ancestor is already in
@@ -739,24 +806,29 @@ impl<'a> IdentityCx<'a> {
         let mut extra = Vec::new();
         let mut seen = FxHashSet::default();
         let mut inner = nns;
+        let last = self.using_qualifier_part(nns, of)?;
+        let mut outer = last;
         seen.insert(inner);
         while let Some(prefix) = ast.types.nns_prefix(inner) {
             if !seen.insert(prefix) {
                 return None;
             }
-            match ast.types.nns_view(prefix) {
-                Nns::Global => {}
-                Nns::Namespace { ns, .. }
-                    if self.identity_nns_parent(inner) == Some(ast.first(ns)) => {}
-                _ => extra.push(prefix),
+            let written = match ast.types.nns_view(prefix) {
+                Nns::Global => false,
+                Nns::Namespace { ns, .. } => self.identity_nns_parent(inner) != Some(ast.first(ns)),
+                _ => true,
+            };
+            outer = self.outer_qualifier_part(prefix, inner, outer, written)?;
+            if written {
+                extra.push((prefix, outer));
             }
             inner = prefix;
         }
         let mark = self.work.len();
-        self.work.push(Work::Nns(nns));
+        self.push_qualifier_part(nns, last);
         self.work.push(Work::U32(u32::try_from(extra.len()).ok()?));
-        for part in extra.into_iter().rev() {
-            self.work.push(Work::Nns(part));
+        for (part, moved) in extra.into_iter().rev() {
+            self.push_qualifier_part(part, moved);
         }
         self.reverse_from(mark);
         Some(())
@@ -782,11 +854,11 @@ impl<'a> IdentityCx<'a> {
         match self.ast.types.nns_view(nns) {
             Nns::Global => self.out.push(0),
             Nns::Namespace { ns, .. } => {
-                self.out.push(1);
+                self.out.push(NNS_NAMESPACE);
                 self.work.push(Work::Ent { d: ns, moved: None });
             }
             Nns::NamespaceAlias { alias, ns, .. } => {
-                self.out.push(2);
+                self.out.push(NNS_ALIAS);
                 self.work.push(Work::Ent { d: alias, moved: None });
                 self.work.push(Work::Ent { d: ns, moved: None });
             }
@@ -906,6 +978,7 @@ impl<'a> IdentityCx<'a> {
         probe.active.clone_from(&self.active);
         probe.requirements.clone_from(&self.requirements);
         probe.inst_ancestors.clone_from(&self.inst_ancestors);
+        probe.unit_scope = self.unit_scope;
         probe.allow_inst_builtin = self.allow_inst_builtin;
         probe.work.push(Work::Ent { d: owner, moved: None });
         match probe.run() {
@@ -974,6 +1047,7 @@ impl<'a> IdentityCx<'a> {
         let pattern = template.and_then(|t| t.pattern).unwrap_or(signature_decl);
         let pattern_kind = ast.decls.get(pattern).kind();
         let mut probe = IdentityCx::new(ast, None, None);
+        probe.unit_scope = self.unit_scope;
         probe.allow_inst_builtin = false;
         let head =
             template.or_else(|| ast.described_template(pattern).and_then(|t| ast.template_info(t)));
@@ -1037,7 +1111,7 @@ impl<'a> IdentityCx<'a> {
 
     fn write_identity_namespace(&mut self, ns: DeclId, moved: Option<bool>) -> Option<()> {
         let ast = self.ast;
-        let Some(path) = namespace_path(ast, ns) else {
+        let Some(path) = namespace_path_in(ast, ns, self.unit_scope.is_some()) else {
             return self.fail(
                 if ast.is_anonymous_namespace(ns) || ast.in_anonymous_namespace(ns) {
                     UnkeyableReason::UnnamedNamespace
@@ -1060,7 +1134,12 @@ impl<'a> IdentityCx<'a> {
         self.out.push(ENT_NAMESPACE);
         put_u32(&mut self.out, u32::try_from(prefix.len() + suffix.len()).ok()?);
         for component in prefix.iter().chain(suffix) {
-            self.identity_symbol_text(component)?;
+            // No identifier or validated rename component has length zero.
+            if self.unit_scope.is_some() && component.is_empty() {
+                put_bytes(&mut self.out, b"");
+            } else {
+                self.identity_symbol_text(component)?;
+            }
         }
         Some(())
     }
@@ -1401,9 +1480,26 @@ impl<'a> IdentityCx<'a> {
         }
     }
 
+    /// Tells the outcome digest which entities say what the symbol name of a
+    /// value spells and its key does not: the class of an object, and of a
+    /// converted pointer to member the classes whose layouts give the offset.
+    fn note_value(&self, v: ConstValueId) {
+        let Some(unit) = self.unit_scope else { return };
+        let ast = self.ast;
+        unit.depend_on_class(ast, ast.consts.ty(v));
+        if let Some(Scalar::MemberPtr { member, path, .. }) = ast.consts.scalar(v)
+            && !path.is_empty()
+        {
+            for d in ast.semantic_parent(member).into_iter().chain(path.iter().copied()) {
+                unit.depend(ast, d);
+            }
+        }
+    }
+
     fn step_value(&mut self, v: ConstValueId) -> Option<()> {
         let ast = self.ast;
         let store = &ast.consts;
+        self.note_value(v);
         if let Ok(c) = carried_value(store, v) {
             put_value(&mut self.out, &c);
             return Some(());
@@ -1485,6 +1581,26 @@ impl<'a> IdentityCx<'a> {
         let ast = self.ast;
         let store = &ast.consts;
         let mark = self.work.len();
+        // The type of the object decides whether the symbol name has a
+        // conversion or a path to a subobject.
+        if let Some(unit) = self.unit_scope {
+            match base {
+                PtrBase::Decl(x) if ast.templates.param_object_value(x).is_some() => {}
+                PtrBase::Decl(x) | PtrBase::Function(x) => unit.depend(ast, x),
+                PtrBase::Temporary(t) => {
+                    if let Some(ty) = ast.decls.get(t).ty() {
+                        unit.depend_on_class(ast, ty);
+                    }
+                }
+                // The key has the type of a constant and its value.
+                PtrBase::Const(_)
+                | PtrBase::TypeInfo(_)
+                | PtrBase::StringLit { .. }
+                | PtrBase::Label { .. }
+                | PtrBase::Absolute
+                | PtrBase::LabelDiff { .. } => {}
+            }
+        }
         match base {
             PtrBase::Decl(x) => {
                 if let Some(pv) = ast.templates.param_object_value(x) {
@@ -1746,6 +1862,7 @@ fn identity_decl_linkage(
     kind: DeclKind,
     d: DeclId,
     pattern: DeclId,
+    unit_scope: bool,
 ) -> Option<(LanguageLinkage, u8)> {
     // [basic.link]/3 excludes variable templates from the namespace
     // const rule. The Var pattern alone looks like an ordinary const
@@ -1767,7 +1884,7 @@ fn identity_decl_linkage(
     };
     if formal == Linkage::Internal && linkage != LanguageLinkage::C {
         if !is_named_namespace_const_var(ast, owner) {
-            return None;
+            return unit_scope.then_some((linkage, LINKAGE_INTERNAL));
         }
         return Some((linkage, LINKAGE_INTERNAL_CONST_VAR));
     }
@@ -1819,7 +1936,11 @@ fn is_named_namespace_const_var(ast: &Ast, d: DeclId) -> bool {
     node.ty().is_some_and(|ty| is_const_non_volatile(ast, ty))
 }
 
-fn namespace_path(ast: &Ast, mut ns: DeclId) -> Option<Vec<&str>> {
+fn namespace_path(ast: &Ast, ns: DeclId) -> Option<Vec<&str>> {
+    namespace_path_in(ast, ns, false)
+}
+
+fn namespace_path_in(ast: &Ast, mut ns: DeclId, unit_scope: bool) -> Option<Vec<&str>> {
     let mut path = Vec::new();
     let mut seen = FxHashSet::default();
     while ns != ast.tu {
@@ -1830,7 +1951,15 @@ fn namespace_path(ast: &Ast, mut ns: DeclId) -> Option<Vec<&str>> {
         if n.kind() != DeclKind::Namespace {
             return None;
         }
-        path.push(ast.symbols().as_str(n.name().as_ident()?));
+        path.push(if unit_scope && ast.is_anonymous_namespace(ns) {
+            ""
+        } else {
+            let name = ast.symbols().as_str(n.name().as_ident()?);
+            if unit_scope && name.is_empty() {
+                return None;
+            }
+            name
+        });
         ns = ast.semantic_parent(ns)?;
     }
     path.reverse();

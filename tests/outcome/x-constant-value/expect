@@ -1,0 +1,6 @@
+# A stored value that differs under the same tree.
+identity
+unit different
+different size
+different use
+equal Tag<2>

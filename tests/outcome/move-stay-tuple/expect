@@ -1,0 +1,14 @@
+move legacy -> acme
+stay T, t, m
+unit unknown
+init-order unknown RefersToUnkeyable(UnnamedClass)
+unknown Unkeyable(UnnamedClass) legacy::
+equal legacy::T
+unknown RefersToUnkeyable(UnnamedClass) legacy::m
+not-live legacy::t
+not-live std::tuple_element<0, legacy::T>
+not-live std::tuple_size<legacy::T>
+not-live std::tuple_size<legacy::T>::value
+not-live acme::seen
+equal legacy::T::get<0>() const
+not-live legacy::f

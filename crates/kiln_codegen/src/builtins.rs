@@ -11,7 +11,6 @@ use kiln_abi::Arch;
 use kiln_ast::decl::builtin as id;
 use kiln_ast::decl::{DeclKind, builtin::attr};
 use kiln_ast::expr::{BinaryOp, CastKind, ExprKind, UnaryOp};
-use kiln_ast::names::{DeclName, OverloadedOperator};
 use kiln_ast::{Ast, DeclId, ExprId, QualType};
 use kiln_llvm::{
     Attr, AttrKind, AttrList, BinOp, CallOpts, CastOp, Flags, FloatPredicate, FuncId, IntPredicate,
@@ -21,6 +20,7 @@ use kiln_llvm::{
 use crate::fir::{Fir, Op, V};
 use crate::func::{Addr, CallArg};
 use crate::module::{Cg, R, err};
+use crate::touched::{Own, Symbol};
 use kiln_llvm::intrinsics::TargetMem;
 
 /// The builtin `e` calls directly, if it is a call of one: its declaration
@@ -1747,7 +1747,7 @@ impl Cg<'_> {
         // The prepass found it where a default argument is written, which is
         // not its size in a use with source-location values (WP-5556).
         let located = self.srcloc.is_some() && self.folds.located.contains(&a);
-        if let Some(&n) = self.folds.obj_size.get(&(a, t)).filter(|_| !located) {
+        if let Some(n) = self.folds.object_size(a, t).filter(|_| !located) {
             return V::C(self.m.const_int(rt, i128::from(n)));
         }
         if let Some(d) = self.ps_param_ref(a)
@@ -2124,39 +2124,9 @@ impl Cg<'_> {
         self.pointee_layout(p).1
     }
 
-    /// The alignment of the first typedef in the sugar of `q` (clang
-    /// `getAs<TypedefType>`) when that typedef carries an `aligned`
-    /// attribute (`getMaxAlignment` is nonzero).
+    /// [`kiln_abi::layout::Layouter::typedef_align_attr`].
     pub(crate) fn typedef_align_attr(&mut self, q: QualType) -> Option<u64> {
-        let ast = self.ast;
-        let mut q = q;
-        loop {
-            if let kiln_ast::types::TypeView::Attributed {
-                kind: kiln_ast::types::TypeAttrKind::Aligned,
-                ..
-            } = ast.types.view(q.ty())
-            {
-                return ast.types.attributed_alignment(q.ty()).map(u64::from);
-            }
-            if let kiln_ast::types::TypeView::Typedef { decl, .. } = ast.types.view(q.ty()) {
-                // The named declaration and those before it (WP-2830).
-                let aligned = ast.self_and_prev(decl).any(|r| {
-                    ast.decls.cold.alignment.get(r).is_some()
-                        || ast
-                            .lists
-                            .iter::<kiln_ast::AttrId>(ast.attrs.of_decl(r))
-                            .any(|a| ast.attrs.get(a).kind == kiln_ast::attr::AttrKind::ALIGNED)
-                });
-                return aligned.then(|| self.size_align(q).1);
-            }
-            // A function or variable template's substituted argument is
-            // canonical (`Ast::layout_desugar_once`, as clang instantiates).
-            let d = ast.layout_desugar_once(q);
-            if d.ty() == q.ty() {
-                return None;
-            }
-            q = d;
-        }
+        self.tys.layouter().typedef_align_attr(q)
     }
 
     /// Whether a math library builtin that may set `errno` lowers to its
@@ -2239,7 +2209,7 @@ impl Cg<'_> {
         if let Some(f) = self.m.get_function(name) {
             return Ok((f, extra));
         }
-        let f = match self.m.add_function(name, sig.fn_ty) {
+        let f = match self.add_function(Symbol::Own(Own::LibraryBuiltin), name, sig.fn_ty) {
             Ok(f) => f,
             Err(x) => {
                 return err(Some(ast.decls.get(d).loc()), format!("cannot declare {name}: {x:?}"));
@@ -2268,17 +2238,7 @@ impl Cg<'_> {
         let callee = ast.exprs.callee(e);
         let fty = ast.exprs.get(callee).ty();
         let fty = ast.types.pointee(fty).unwrap_or(fty);
-        let op = if b == id::OPERATOR_DELETE {
-            OverloadedOperator::Delete
-        } else {
-            OverloadedOperator::New
-        };
-        let canon = ast.types.canonical(fty);
-        let found = ast.lookup_local(ast.tu, DeclName::operator(op)).iter().find(|&f| {
-            ast.decls.get(f).kind() == DeclKind::Function
-                && ast.decls.get(f).ty().is_some_and(|t| ast.types.canonical(t) == canon)
-        });
-        let Some(f) = found else {
+        let Some(f) = ast.builtin_allocation_function(e) else {
             return err(self.loc_of(e), "no global allocation function for the builtin");
         };
         let params: Vec<QualType> =

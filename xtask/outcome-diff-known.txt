@@ -1,0 +1,59 @@
+# The violations that `cargo xtask outcome-diff` is known to find
+# (docs/VALIDATION.md "Outcome differential"): a unit or a row that the
+# outcome digest calls equal and whose LLVM IR is not. One per line:
+#
+#   <file> <generator>[:<assertion>] <row> # <cause>
+#
+# The run fails on a violation that is not here, and on a line whose
+# violation is gone.
+#
+# A line with an assertion (`swap:4`) is for that one only, and one without
+# for all of them. Give a new line the assertion: the run prints it.
+#
+# A <row> of `(worker)` is a pair on which the worker itself did not end
+# well.
+tests/conformance/basic.scope.pdecl/elaborated-type-local-class-member-run.cpp swap @_Z5blockv # `nounwind` is inferred from the callees defined earlier in the unit
+tests/conformance/cpp.include/pch-defaulted-cmp-template-run.cpp literal @_ZNK1n1LI1EEeqERKS2_ # `nounwind` is inferred from the callees defined earlier in the unit
+tests/conformance/cpp.pragma/ir-clang-attribute-friend-target.cpp swap @_Z2eq1MS_ # `nounwind` is inferred from the callees defined earlier in the unit
+tests/conformance/cpp.pragma/ir-clang-attribute-friend-target.cpp swap @_Zeq1MS_ # `nounwind` is inferred from the callees defined earlier in the unit
+tests/conformance/dcl.attr.param/maybe-undef-ir.cpp swap @_Z2g1i # `maybe_undef` counts on the latest declaration only
+tests/conformance/dcl.attr.param/pass-object-size-order-ir.cpp literal @_Z3usePii # the argument of `pass_object_size` is not in the row
+tests/conformance/dcl.contract.func/declarations.cpp shift @_Z1gi # the contract is on an earlier declaration than the definition
+tests/conformance/dcl.contract.func/declarations.cpp shift @_ZN1S2stEi # the contract is on an earlier declaration than the definition
+tests/conformance/dcl.contract.func/declarations.cpp swap @_ZN1S2stEi # the contract is on an earlier declaration than the definition
+tests/conformance/dcl.contract.func/dump-function.cpp shift @_ZN4test1gEi # the contract is on an earlier declaration than the definition
+tests/conformance/dcl.contract.func/dump-function.cpp swap @_ZN4test1gEi # the contract is on an earlier declaration than the definition
+tests/conformance/dcl.fct.default/block-scopes-instantiated-run.cpp swap @_Z12ambiguous_ifi # `nounwind` is inferred from the callees defined earlier in the unit
+tests/conformance/dcl.link/concatenated-language-string-run.cpp swap @main # `nounwind` is inferred from the callees defined earlier in the unit
+tests/conformance/except.spec/ir-dependent-noexcept-mangling-cxx11.cpp literal @_Z10f_box_instI1SEv3BoxIDOgtstPvLi0EEFvvEES4_ # before C++17 an exception specification is in the mangled name only
+tests/conformance/except.spec/ir-dependent-noexcept-mangling-cxx11.cpp literal @_Z3usev # before C++17 an exception specification is in the mangled name only
+tests/conformance/except.spec/ir-dependent-noexcept-mangling-cxx14.cpp literal @_Z10f_box_instI1SEv3BoxIDOgtstPvLi0EEFvvEES4_ # before C++17 an exception specification is in the mangled name only
+tests/conformance/except.spec/ir-dependent-noexcept-mangling-cxx14.cpp literal @_Z3usev # before C++17 an exception specification is in the mangled name only
+tests/conformance/expr.const/builtins-lib-redecl-run.cpp swap @strlen # the attributes of a library function are those of its first use
+tests/conformance/expr.typeid/ir-abi-type-info-vtable-one-global.cpp rename @_ZTI1E # a class of `__cxxabiv1` is known by its name
+tests/conformance/expr.typeid/ir-abi-type-info-vtable-one-global.cpp wrap:4 @_ZTVN10__cxxabiv117__array_type_infoE # a class of `__cxxabiv1` is known by its name
+tests/conformance/expr.typeid/ir-abi-type-info-vtable-one-global.cpp wrap:4 @_ZTVN10__cxxabiv121__vmi_class_type_infoE # a class of `__cxxabiv1` is known by its name
+tests/conformance/expr.typeid/ir-fundamental-type-info-hidden.cpp rename @_ZTIN10qqqqqqqqqq23__fundamental_type_infoE # a class of `__cxxabiv1` is known by its name
+tests/conformance/expr.typeid/ir-fundamental-type-info-hidden.cpp wrap:4 @_ZTIDh # a class of `__cxxabiv1` is known by its name
+tests/conformance/expr.typeid/ir-fundamental-type-info-inline-dtor.cpp rename @_ZTIN10qqqqqqqqqq23__fundamental_type_infoE # a class of `__cxxabiv1` is known by its name
+tests/conformance/expr.typeid/ir-fundamental-type-info-inline-dtor.cpp wrap:4 @_ZTIDh # a class of `__cxxabiv1` is known by its name
+tests/conformance/expr.typeid/ir-fundamental-type-info-key-function.cpp rename @_ZTIN10qqqqqqqqqq23__fundamental_type_infoE # the type infos that a class of the name `__cxxabiv1::__fundamental_type_info` brings
+tests/conformance/expr.typeid/ir-fundamental-type-info-key-function.cpp wrap:4 @_ZTIPKc # the type infos that a class of the name `__cxxabiv1::__fundamental_type_info` brings
+tests/conformance/expr.typeid/ir-fundamental-type-info-linkage-spec.cpp rename @_ZTIN10qqqqqqqqqq23__fundamental_type_infoE # a class of `__cxxabiv1` is known by its name
+tests/conformance/expr.typeid/ir-fundamental-type-info-visibility.cpp rename @_ZTIN10qqqqqqqqqq23__fundamental_type_infoE # a class of `__cxxabiv1` is known by its name
+tests/conformance/expr.typeid/ir-fundamental-type-info-visibility.cpp wrap:4 @_ZTIDh # a class of `__cxxabiv1` is known by its name
+tests/conformance/expr.typeid/ir-fundamental-type-info-x86-64.cpp rename @_ZTIN10qqqqqqqqqq23__fundamental_type_infoE # a class of `__cxxabiv1` is known by its name
+tests/conformance/expr.typeid/ir-fundamental-type-info-x86-64.cpp wrap:4 @_ZTIDh # a class of `__cxxabiv1` is known by its name
+tests/conformance/ext.clang.pass.object.size/ir-pass-object-size-fold.cpp literal @_Z4passPcU17pass_object_size0S_U17pass_object_size3 # the argument of `pass_object_size` is not in the row
+tests/conformance/ext.clang.pass.object.size/ir-pass-object-size-fold.cpp literal @_Z5formsiP1Sb # the argument of `pass_object_size` is not in the row
+tests/conformance/ext.clang.pass.object.size/pass-object-size-lenient-xfail.cpp literal @_Z7lenientP1S # the argument of `pass_object_size` is not in the row
+tests/conformance/ext.gnu.constructor/constructor-run.cpp swap @llvm.global_ctors # the order of `constructor` functions of one priority
+tests/conformance/ext.gnu.model/model-ir-x86_64.cpp swap @g # a global that an earlier use made has no code model
+tests/conformance/module.unit/block-extern-attachment-ir.cpp swap @_ZW2m36use_fnv # `nounwind` is inferred from the callees defined earlier in the unit
+tests/conformance/namespace.def/redeclaration-mangling.cpp wrap @_ZN1A1I1R1S1sEv # an asm label spells the mangled name of the class that moved
+tests/conformance/namespace.udecl/redeclared-after-using-block-beside-run.cpp swap @_Z5afterv # `nounwind` is inferred from the callees defined earlier in the unit
+tests/conformance/over.match.ctor/conversion-function-beside-better-lvalue-cxx17-run.cpp swap @_ZN1DC2Ev # `nounwind` is inferred from the callees defined earlier in the unit
+tests/conformance/over.match.funcs/template-id-implicit-object-const-only.cpp literal @_ZN1D1hILi2EEEiv # `nounwind` is inferred from the callees defined earlier in the unit
+tests/conformance/temp.expl.spec/function-specialization-inherited-default-run.cpp swap @_Z4callv # `nounwind` is inferred from the callees defined earlier in the unit
+tests/conformance/temp.expl.spec/function-specialization-inherited-default-run.cpp swap @main # `nounwind` is inferred from the callees defined earlier in the unit
+tests/conformance/temp.local/injected-class-name-concept-template-template-arg-run.cpp swap (worker) # the front end panics on the swapped program, which is invalid

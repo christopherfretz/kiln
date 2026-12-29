@@ -1,0 +1,6 @@
+# A satisfaction result changes and the selected function does not.
+move model -> geo: Point
+unit equal
+not-live hashing::Builder
+not-live hashing::Builder::h
+equal model::Point

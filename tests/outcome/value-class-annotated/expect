@@ -1,0 +1,6 @@
+# The same text. The value makes the class live, and its row has the position
+# of the annotation.
+identity
+args -std=c++23
+unit equal-in-core
+equal-in-core S position

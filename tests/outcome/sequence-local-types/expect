@@ -1,0 +1,3 @@
+# The keys of what is in a function follow the function.
+move old -> app: f
+unit equal

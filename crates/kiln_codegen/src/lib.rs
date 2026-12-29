@@ -68,11 +68,12 @@ mod sve;
 mod target_features;
 mod tbaa;
 mod tls;
+mod touched;
 mod try_catch;
 mod ubsan;
 mod va_arg;
 mod visibility;
-pub use visibility::visibility_options;
+pub use visibility::{emission_opts, visibility_options};
 mod vla;
 mod vtable;
 mod x86;
@@ -100,6 +101,7 @@ use kiln_oven::Oven;
 use kiln_source::Loc;
 pub use mason_defs::MasonDefStats;
 pub use mason_meta::{MasonMetaLevel, MasonMetaOptions, StdlibSummary};
+pub use touched::{Own, Touched};
 
 /// Options controlling code generation.
 #[derive(Clone, Debug)]
@@ -428,6 +430,9 @@ pub struct CodegenOptions {
     /// it was used, must not answer `NotUsed`. Each fault is an error
     /// `drv_verify_odr_uses`.
     pub verify_odr_uses: bool,
+    /// Return with the module which entities of the unit it was made from
+    /// ([`Touched`], [`emit_recording`]). Nothing that is emitted changes.
+    pub record_touched: bool,
 }
 
 /// The kind of LTO a module is compiled for (clang
@@ -931,6 +936,7 @@ impl Default for CodegenOptions {
             lto_module_flags: true,
             mason_meta: None,
             verify_odr_uses: false,
+            record_touched: false,
         }
     }
 }
@@ -1003,7 +1009,35 @@ pub fn emit_with_stats(
     opts: &CodegenOptions,
     sm: Option<&kiln_source::SourceManager>,
 ) -> (Result<Module, CodegenError>, Vec<kiln_diag::Diag>, Option<MasonDefStats>) {
-    let folds = fold::prepass(ast, oven, target);
+    let Emitted { module, diags, mason, .. } = emit_recording(ast, oven, target, opts, sm);
+    (module, diags, mason)
+}
+
+/// What [`emit_recording`] returns.
+#[derive(Debug)]
+pub struct Emitted {
+    /// The module.
+    pub module: Result<Module, CodegenError>,
+    /// The diagnostics of code generation.
+    pub diags: Vec<kiln_diag::Diag>,
+    /// As in [`emit_with_stats`].
+    pub mason: Option<MasonDefStats>,
+    /// What the module was made from, with
+    /// [`CodegenOptions::record_touched`].
+    pub touched: Option<Touched>,
+}
+
+/// [`emit_with_stats`], also returning what the module was made from.
+pub fn emit_recording(
+    ast: &mut Ast,
+    oven: &mut Oven,
+    target: &Target,
+    opts: &CodegenOptions,
+    sm: Option<&kiln_source::SourceManager>,
+) -> Emitted {
+    // Constant folding lays classes out before the generator starts.
+    let layouts = opts.record_touched.then(kiln_abi::LayoutReads::start);
+    let folds = fold::prepass(ast, oven, target, layouts.is_some());
     // The mangler reads data member descriptions from the AST
     // (spec/reflection.md §8.3).
     if oven.dms_count() > 0 {
@@ -1024,10 +1058,12 @@ pub fn emit_with_stats(
     let void_ptr = ast.types.pointer_to(kiln_ast::QualType::VOID);
     let mut cg = module::Cg::new(&*ast, &folds, target, opts, void_ptr);
     cg.sm = sm;
+    cg.touched = layouts.map(|l| Box::new(touched::Recorder::new(l)));
     if let Some(sm) = sm {
         cg.start_debug_info(sm);
     }
-    cg.run_with_stats()
+    let (module, diags, mason, touched) = cg.run_with_stats();
+    Emitted { module, diags, mason, touched }
 }
 
 #[cfg(test)]

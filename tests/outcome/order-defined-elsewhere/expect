@@ -1,0 +1,4 @@
+# Functions that another unit defines: under an explicit instantiation
+# declaration, GNU inline, and a class whose key function is not here.
+rename old app
+unit equal

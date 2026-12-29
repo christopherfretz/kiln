@@ -13423,7 +13423,9 @@ context-free defaults (`NoEnv`):
   first member holding the pointee.
 
 `PrintOptions { style, max_depth: 10, max_elems: 32, include_type: true,
-enum_cast: false }` are the defaults (`PrintOptions::DEFAULT`).
+enum_cast: false }` are the defaults (`PrintOptions::DEFAULT`). `max_length`
+(no limit by default) stops an object's elements once the whole output is
+longer; the text is then cut by the caller, and not exact.
 
 `ConstStore::print_exact(..) -> bool` prints the same text and answers
 whether it is exact: false when some part printed as a placeholder (an
@@ -19029,13 +19031,85 @@ meaning as in `NamespaceRename`. The declaration IDs are pre-edit IDs.
 Selecting a namespace moves its entire subtree. Selecting a declaration
 selects its canonical entity, including all redeclarations, nested
 members, and specializations. Selecting a typedef that names an anonymous
-tag for linkage or selecting that tag moves both together. A friend defined
-in a moved class follows
-the class's placement through its entity anchor (§4.4, [temp.friend]).
+tag for linkage or selecting that tag moves both together. A member
+defined outside its class follows the class through its semantic parent.
+A structured binding selects its declaration, including all other
+bindings and any tuple holding variables ([dcl.struct.bind]). Selecting
+an injected member of a namespace-scope anonymous union selects the
+union, its object and all its members ([class.union.anon]). For example,
+listing `b` in `auto [a,b] = source;` also checks the destination of `a`.
+
+A deduction guide follows the template it names ([temp.deduct.guide]).
+A friend function or function template defined by a class has no
+independent placement when its definition lies inside a declaration
+with template parameters, at any depth ([temp.pre], [temp.friend]).
+A class template, a partial specialization and a member template have
+parameters. An explicit specialization's `template<>` has none.
+Every friend declaration produced by instantiating a class also follows
+the class. A list entry for such a friend or a guide is accepted and
+has no effect. Otherwise a defined friend follows its class unless
+listed separately. A body,
+`= default` and `= delete` each define a function ([dcl.fct.def.general]).
+Selecting `S` alone in
+`struct S { int x; friend bool operator==(const S&, const S&) = default; friend int del(S) = delete; };`
+moves both friends, with or without a call to the comparison.
+
+A full explicit specialization has its own definition ([temp.expl.spec]).
+For `template<> struct W<int> { friend int g(W) { return 1; } };`
+in `legacy`, moving just `g` gives the key of `acme::g(legacy::W<int>)`.
+Moving the namespace with a stay for `g` gives `legacy::g(acme::W<int>)`.
+The same holds for a friend defined in `template<> struct W<int>::In`
+at namespace scope. In contrast, in
+`template<class T> struct C { template<class U> struct M {}; template<> struct M<int> { friend int g(M) { return 1; } }; };`
+listing `g` alone leaves every key unchanged. Its definition lies inside
+`C`. In `template<class T> struct W { friend int g(W) { return 1; } }; template struct W<int>;`
+listing the generated `g(W<int>)` alone also leaves every key unchanged.
+
+`DeclIdentityMove::selection_entry` gives the shared entry of a declaration
+and its parts, or no entry for a guide or a friend bound to its class.
+
+In `namespace legacy { struct S { friend int get(S) { extern int counter; return counter; } }; }`,
+moving only `get` to `acme` gives the keys of `acme::get(legacy::S)` and
+`acme::counter`. Moving the namespace but listing `get` as a stay gives
+`legacy::get(acme::S)` and `legacy::counter`. In both cases the keys
+match an independent parse with the function defined outside the class.
+The list is taken literally. In `move-stay-friend-violated` the map
+keeps `get` in `legacy` but the edit moves it with `S`. The comparison
+reports both `get` and `counter` removed and added.
+
 A partial or other specialization listed as retained keeps its
 pre-edit placement, as do its members and the instances of a retained
 partial specialization ([temp.spec]). Selecting a specialization to move
 also requires its primary or originating partial specialization to move.
+
+**Exceptions to a namespace move (WP-6903).**
+`DeclIdentityMove::with_stays(ast, sm, rename, moved, stays, retained_specializations)`
+applies the same rule with exceptions. With empty `stays` it is exactly
+`new`. A stay names one namespace-level entity by any redeclaration.
+It keeps its placement, including its nested declarations and its own
+specializations. For example, moving `old::pkg` can leave
+`old::pkg::detail::Keep` and its members behind. An unnamed namespace
+inside `pkg` follows the move, even though it has no selectable path.
+A declaration in an unnamed namespace has no namespace path to check
+at the destination. In
+`namespace legacy { namespace { struct X { friend int g(X) { return 1; } }; } }`
+moving `legacy` to `acme` gives every declaration the key found in the
+edited parse. The friend has no key on either side. The same holds
+with a block `extern` and a lambda in the body, a deleted friend, a
+defaulted comparison used or unused, a friend template, a called
+friend of a class template and a friend in a nested class.
+Likewise, retaining `f(char)` leaves `f(int)` and `f(unsigned char)`
+moving. This changes placement only, not which declarations admit keys.
+
+A stay outside a selected namespace or of a class member alone gives
+`InvalidStay`. A friend declared in the class and defined in the namespace may stay
+independently. An unnamed namespace or a declaration inside one gives
+`StayInUnnamedNamespace`. Selecting the same entity to move and stay,
+including through redeclarations, or moving part of a staying namespace
+gives `ConflictingSelection`. Individual specializations belong in
+`retained_specializations` as before (`StayIsSpecialization` if passed
+in `stays`).
+
 `DeclIdentityMove::new` keeps its single-error
 `DeclIdentityMoveError::SpecializationWithoutTemplate(DeclId)` result
 when a selected specialization's placement owner stays behind. To
@@ -19069,6 +19143,57 @@ a key. Exhausting the placement walk's depth limit gives `Unkeyable`
 when encoding an entity or when preparation needs its placement.
 `entity_key` follows the introductions described below.
 
+**Namespace qualifiers under a map (WP-6908).** The key of an unresolved
+name (`in::k` in `decltype(in::k(t))`) holds the name and its qualifier,
+not the declarations found. Under a `DeclIdentityMove` or a
+`NamespaceRename` a qualifier that names namespace `N` (the global
+namespace included) in a lookup of `k` is placed by the closure of the two,
+taken at the end of the unit. The closure holds each declaration of `k` that
+is a member of `N`, of an inline namespace of it, or of a namespace that
+using-directives reach from `N`, transitively and without the hiding of
+[namespace.qual]. An enumerator of an unscoped enumeration is a member of
+the enumeration's namespace ([dcl.enum]); a hidden friend counts too. A
+using-declaration counts as itself and as each declaration it names. The
+routes of the closure are the other namespaces on the ways to those
+declarations: nominated by a using-directive, or inline and entered.
+
+- Every declaration of the closure moves, and the map moves `N` itself and
+  every namespace on a route: `N` is written at its mapped path.
+- Every declaration of the closure moves, and each is a direct member of `N`
+  that no using-declaration introduces: `N` is written at its mapped path,
+  also when a plan lists the members and not `N`.
+- No declaration of the closure moves, there is one, and the map does not
+  move `N` itself: `N` keeps its spelling.
+- Anything else refuses the key with `UndecidedQualifier { ns, name }`, the
+  namespace the qualifier names and the name looked up. `UnkeyableReason`,
+  `NoKeyReason` and `DeclIdentityMoveError` have this variant.
+  `DeclIdentityMove::new` reports it when the destination check needs the
+  signature.
+
+The lookup result an expression records does not enter: a canonical
+`decltype` or array bound keeps the expression of its first equivalent use
+([temp.over.link]), which can have found other declarations. So a key is
+also refused where the name's own lookup found only moving declarations and
+the closure holds one that stays. Measured with `k(T)` listed and `k(T *)`
+staying in `legacy::in`: `f` with `decltype(in::k(t))` is refused with and
+without an earlier equivalent use, and wherever `k(T *)` is declared.
+
+The qualifier of a using-declaration is placed by what that declaration
+found, which no other declaration shares. The key of a using-shadow places
+it by what the shadow names, the key of the declaration by all it
+introduces. Members of `N` and of its inline namespaces decide: all move,
+the mapped path; all stay, the original path; a set of which a part moves
+is refused. Declarations reached only by a using-directive leave `N` at its
+own placement if the map moves `N` or none of them moves. If they move and
+`N` stays, the key is refused; only a shadow's key, which also names what it
+found, keeps the spelling of an `N` outside the source path. An outer
+component goes where the next component found in it goes.
+
+Without a map no byte differs. Two keys are equal when the names and mapped
+qualifiers are: a change of the using-directives of `N` does not show in
+them (`crates/kiln_driver/tests/decl_identity_move/qualified.rs`,
+`qualified_closure.rs`).
+
 `entity_key(d)` follows using-shadows, a using-declaration with one target,
 and namespace aliases to their targets. A typedef or type alias denoting
 a named class or enumeration also keys that target. An alias template
@@ -19080,8 +19205,7 @@ own placement and the entities encoded within its route each follow
 their selection. `definition_candidates_after_move(plan, id)` uses
 the target key for `decl_key` and the introduction key for `found_key`.
 
-Plan construction checks the pre-edit destination paths and names,
-including candidates found through inline namespaces and using-directives.
+Plan construction checks the pre-edit destination paths and names.
 It also checks directly recorded declarations hidden from qualified lookup,
 including hidden friends, block-scope extern declarations targeting
 that namespace and declarations invisible under module lookup. Under
@@ -19100,10 +19224,210 @@ identity uses them, and associated constraints ([basic.scope.scope],
 [temp.over.link]). Exception specifications and calling convention do
 not distinguish namespace-level overloads. An existing different
 overload at the destination can keep its distinct identity. An occupied
-identity or ambiguous destination returns a typed error. Missing
-identity evidence is `Unkeyable`. This correspondence compares recorded
+identity or ambiguous destination returns a typed error. An existing
+declaration whose signature cannot be written has no key, so an arriving
+one with a key never equals it. This correspondence compares recorded
 identities across parses. The client still checks the edited program's
 lookup and its other edit obligations.
+
+**Merging into an existing namespace (WP-6917).** When the selected
+namespace reaches an existing namespace, kiln checks each moving member
+as it would check a member selected alone ([namespace.def.general]).
+Members that stay are skipped. Template and function parameters are
+outside this check. A nested namespace merges recursively if its
+destination exists. Otherwise it moves as a whole.
+
+```cpp
+namespace acme { inline int there() { return 3; } }
+namespace legacy { inline int g() { return 4; } }
+int main() { return acme::there() + legacy::g() - 7; }
+```
+
+Measured in both declaration orders, moving `legacy` to `acme` gives
+`legacy::g()` the key of `acme::g()` in the edited unit. The keys of
+`acme::there()` and `main` match too. Replacing `there()` with another
+`g()` makes the move fail with `DestinationCollision`. Its `incoming` and
+`existing` fields identify the two functions.
+
+For each arriving name kiln looks up declarations in the landing
+namespace. It compares those whose canonical declaration or introducing
+using-declaration has that namespace as its home. Hidden friends and
+block-scope extern declarations with that home count. A
+declaration that the landing namespace reaches through an inline
+namespace, an unnamed namespace or a using-directive is not compared: it
+has another key, or none. The check of explicit specializations below is
+the exception. A member that introduces no name, such as the body of a
+requires-expression, is not compared either. Declarations
+moving together from one scope already coexisted, so they do not compete
+with each other, and what moves away is not there.
+
+**Measured exception for C linkage.** Move `legacy` to `acme` in this program.
+
+```cpp
+namespace other { extern "C" void f(int); }
+namespace acme { extern "C" void f(int); }
+namespace legacy { void f(int) {} }
+void call() { legacy::f(1); }
+```
+
+The check sees the first declaration in `other` and accepts the plan.
+In the edited unit the definition redeclares that C function. With the
+first two namespaces exchanged the check refuses the same move with
+`OneEntity(Function)`. Measured with `extern "C" int x;` in both
+namespaces and `int x;` arriving, the answers are acceptance and
+`OneEntity(Variable)` respectively.
+
+The check uses these introductions.
+
+- A function (including a friend), variable, binding, member of an anonymous
+  union, tag, alias, typedef, template or concept introduces its name.
+  A deduction guide follows its template and introduces no separate name.
+- An unscoped enumeration introduces its name, if any, and each enumerator
+  ([dcl.enum]). A scoped enumeration introduces only its name. Measured
+  beside `int A;`, both `enum E { A };` and `enum { B, A };` clash.
+- A using-declaration introduces every entity its shadows name
+  ([namespace.udecl]). A `using enum o::E;` introduces the enumerators,
+  leaving the name `E` free. With `enum class E { A };` in `o`, the move
+  succeeds beside `int E;` and clashes beside `int A;`.
+- A using-directive changes lookup and introduces no name here.
+
+Kiln compares each pair of introductions. The same entity can be named
+by several routes. When a using-declaration brings two functions and one
+already inhabits the destination, the other still competes with it. A
+function and a function template never compete. Two functions compete if
+their signatures under the move are the same. Two without a key, such as
+two with a parameter of a type of an unnamed namespace, compete if their
+parameter types are the same. In one scope a non-template class or
+enumeration tag can share its name with a callable or value, including
+through a using-declaration. For example, moving `struct S {};` beside
+`void S();` succeeds. A class template, alias or typedef does not get
+that rule. A typedef-name can stand beside the class or enumeration it
+names, and beside a using-declaration that brings in a typedef-name of
+the same type ([dcl.typedef]): the kinds differ, and so do the keys.
+
+Kiln refuses the plan when it classifies two compared introductions as
+one entity or as a clash, when it finds that a namespace on the path
+would be opened inside an inline namespace instead of at the path the
+keys name, when an arriving inline namespace meets one that is not
+inline, and when an explicit specialization would meet another function
+template. Each reason names the arriving declaration and the one already
+there. For a name that a using-declaration brings in, that is the
+using-declaration.
+
+| Result | When kiln refuses |
+|---|---|
+| `DestinationCollision` with `OneEntity` | The check treats the second declaration as a redeclaration of the first. `MergedEntity` says which kind: a function, a variable, a class or enumeration, a typedef-name, a namespace alias. A template counts as what it declares. Examples are two `extern int v;`, two `struct S;`, two `void f();` and two typedefs for one type. Drop one, or let the arriving one stay. |
+| `DestinationCollision` with `Clash` | The check finds conflicting introductions, for example two definitions or declarations that disagree in type, linkage, `constexpr` or template head. Rename one. |
+| `DestinationCollision` with `SpecializationMayRebind` | An explicit specialization of a function template would stand beside another function template of its name, as described below. One of `incoming` and `existing` is the specialization, the other that template, and `primary` in the kind is the template that the specialization belongs to. |
+| `DestinationAmbiguous` | A namespace on the path is no member of `scope` itself but one of its inline namespace set holds it. |
+| `DestinationInlineMismatch` | An arriving inline namespace meets one that is not inline. |
+
+Of the refusals for one arriving declaration, a clash takes precedence.
+`OneEntity` says that kiln found no disagreement. It does not compare
+default arguments, attributes, thread storage or `constinit`, or check
+whether `inline` follows a definition. Measured beside `extern int x;`,
+an arriving `thread_local int x;` gives `OneEntity(Variable)` although
+kiln rejects the edited unit. Measured in one program,
+`void f(int = 1);` beside `void f(int = 2);` gives `OneEntity`, and the
+edited unit has an error for the second default argument. It also cannot
+tell a deduced return type from a written one: `int f();` beside
+`auto f() { return 1; }` gives `OneEntity`, and the edited unit has an
+error.
+
+A friend that a class template defines has a key that names the class
+template. Measured, `template<class T> struct I { friend void f(T) {} };`
+in `acme` and the same with `J` in `legacy` keep two friends with two
+keys, and the move succeeds. If both only declare `f(T)`, the two have
+one key in the edited unit and kiln refuses with `OneEntity`. If both
+classes are instantiated for `int`, the two `f(int)` clash.
+
+A repeated using-declaration is accepted. It has the same name and
+qualifier as another one in its scope and the same key in the edited unit
+too, whatever set of entities either names. The names that each brings in
+have keys of their own. This holds as well where the move makes two keys
+equal in another scope, as in
+`namespace p { using acme::f; using legacy::f; }`.
+
+**Measured clashes involving using-declarations.** Beside
+`void f(int); using acme::f;` in `acme`, an arriving `void f(int);`
+gives `Clash` although kiln accepts the edited redeclaration. With
+`void f(int);` in each of `o` and `p`, moving `using p::f;` beside
+`using o::f;` also gives `Clash`. The edited unit parses and the two
+functions have distinct keys. Moving `using o::f;` where both imports
+already stand succeeds as a repetition.
+
+For each component of the destination path kiln follows the rule by which
+the parser reopens a namespace ([namespace.def.general]). If the scope has
+members of that name, a namespace among them is the one that is opened,
+and anything else, a namespace alias included, is a collision. If it has
+none, a namespace of that name in the inline namespace set would be
+opened. Kiln reports `DestinationAmbiguous` unless the plan moves that
+namespace too. The check treats a selected namespace as moving even
+when a member stays. If neither lookup finds a namespace, the edited
+unit opens a new one. Using-directives are not consulted. Measured, with `inline namespace v { namespace sub {} }` in
+`acme`, a later `namespace acme { namespace sub { int q; } }` declares
+`acme::v::sub::q`. Omitting `inline` when reopening an inline namespace is
+allowed. Two unnamed namespaces merge without a comparison: nothing in
+them has a key.
+
+**Measured exception for a stay.** In
+`namespace acme { inline namespace v { namespace sub { void keep(); int q; } } }`,
+move `acme::v::sub` to `acme::sub` with `keep()` staying. Kiln accepts
+the plan. The opening left for `keep()` makes the edited definition
+of `q` a member of `acme::v::sub` again. Listing only `q` for the
+same move gives `DestinationAmbiguous`.
+
+An explicit specialization of a function template does not merge beside
+another function template of its name, whatever their signatures and
+whichever of the two arrives. Which template a specialization belongs to
+follows from deduction, partial ordering and the order of the declarations
+([temp.deduct.decl]), and kiln does not repeat that. Measured, with
+`template<class T> int f(T *)` in `acme` and `template<class T> int f(T)`
+with `template<> int f(int *)` in `legacy`: the edited unit takes the
+specialization as `acme::f<int>(int *)`, of the template that was there.
+It has the old key `acme::f<int *>(int *)` as well, for an implicit
+instantiation, with the body of the primary template where the unit uses
+`f<int *>`. An accepted plan would have made two keys equal that stand for
+different definitions. This is the one refusal that looks through the
+inline namespace set, on either side, because the lookup for the template
+of a specialization does. Templates reached through a using-declaration, a
+using-directive or an unnamed namespace are not found by it. Measured,
+their programs keep every key and are accepted.
+
+An explicit instantiation such as `template int f(int *);` can go to the
+other template in the same way and is accepted. Measured in one program,
+its old key stands in the edited unit for an implicit instantiation of the
+same template as before.
+
+An accepted plan promises this, and only if the edited unit parses without
+error: a key under the move that equals a key of the edited unit belongs
+to the same declaration, and no two declarations under the move share a
+key. The two exceptions are stated above: a repeated using-declaration and
+an explicit instantiation.
+
+Where the edited unit binds a name of a declaration's signature to another
+entity than the source did, that declaration's key differs from the edited
+unit's. Measured in one program, `void h(decltype(acme::f(1))*);` with
+only `long f(long);` visible: adding `int f(int);` before it changes the
+parameter from `long *` to `int *`.
+
+Acceptance does not say that the edited unit is well-formed. For example,
+an arriving namespace `d` beside a hidden friend `d` is accepted, and the
+edited unit has an error. The check looks at no use of a name: whether a
+call, an expression or a type name in a body, an initializer or a default
+argument still means what it meant, what an unqualified dependent name
+finds when instantiated, and which function a class befriends are outside
+it. A client learns these from its own parse of the edited unit.
+
+In `move-merge-lookup`, both namespaces import `o::h(long)`. After
+the merge an unqualified `h(1)` calls the destination's `h(int)` and
+the calling function reads different. When a listed using-declaration
+lands where its target was visible through a directive, the measured
+candidate's `found_key` changes from the target to the arriving shadow
+while `decl_key` agrees, so compare entities by `decl_key`.
+
+See `merge.rs`, `claim.rs` and `grid.rs` in
+`crates/kiln_driver/tests/decl_identity_move/` and the `move-merge` pairs in `tests/outcome/`.
 
 #### 18.12.10 Identity keys of rows (WP-5445, WP-5450)
 
@@ -19156,6 +19480,35 @@ fails on, depending on which rows were encoded before. Sharing would make a
 key depend on the order of the rows, which the stability contract below
 excludes.
 
+**Unit-scope mode (WP-6894).** The outcome walker also keys declarations,
+canonical types and template argument lists under its name map for two
+parses of one translation unit. A zero first byte separates these keys
+from cross-unit keys. A distinct linkage tag admits internal names and
+a distinct path component represents each unnamed namespace. Local
+types use the lexical owner and ordinal described in spec/sema.md
+(“Outcome digest”). Unit-scope keys are never compared between units.
+The cross-unit entries and written-reference keys keep their encoding.
+
+In unit-scope mode an unnamed class or enumeration declared directly in
+a class, without a typedef name for linkage, has a distinct tag, its kind,
+the enclosing class's mapped key and a zero-based ordinal. The ordinal
+counts first declarations of such classes and enumerations together
+in declaration order within that class. Closures do not count. A nested
+type applies the same rule to its own parent. For a local class the
+parent's key already includes its block ordinal. The member type is
+defined with the class and adds no ordinal to the function. At namespace
+scope a variable's name gives its unnamed type no name for linkage.
+
+The implicit field of an anonymous union or struct in a class uses its
+record's ordinal with kind `Field` (WP-6921). Its type must be an anonymous
+record declared in the same class. The field itself advances no counter.
+In `struct C { union { int x; } u; union { int y; }; };` the first union
+has position zero and the second union and its object have position one.
+The key of `y` includes the second union's key and the name `y`. The
+injected `IndirectField` has no key of its own. The outcome stream uses
+its chain of fields. Cross-unit keys still refuse both unnamed records
+and their fields.
+
 **No-key reasons.** `NoKeyReason` has one variant per class. The first
 five describe the row, the three `Target*` ones an alias without a target,
 `NotTemplateId` and the three `Formed*` ones a row without a formed class
@@ -19189,6 +19542,7 @@ class of an unnamed namespace is `UnnamedNamespace`):
 | `RenameCollision` | under `rename`, the declaration's namespace is under the destination prefix in this parse |
 | `InvalidRename` | the rule has an empty path or component, or a component holding `::` |
 | `Unsupported` | another declaration kind, type, template argument, value or expression form §18.12.9 lists as unkeyable, or a cyclic reference |
+| `UndecidedQualifier { ns, name }` | under `rename`, the rule does not place the qualifier `ns::` of a name the key needs (§18.12.9, WP-6908) |
 
 A `REF_INEXACT` row keeps its key: only its range is inexact (§18.2.1). A
 `REF_WOULD_BE_DEPENDENT` row has the key of the definition-time binding; a
@@ -32479,6 +32833,11 @@ follow clang, which prints, for example, `S<(int *)nullptr>` and
 `1.000000e+00`, and a `Local` class of `f()` and one of `g()` both as
 `Local`. spec/types.md §12.1 states which printer prints what.
 
+`AstNames::length_limit` (WP-6895; no limit by default) is for a key that is
+shown and not compared. A key no longer than the limit is whole; a longer one
+stops soon after it, and the caller cuts it. Printing then costs what is
+written, not one step per path through a type that names another many times.
+
 `AstNames::write_component(d, out)` (WP-3881) is public for tooling
 clients that assemble qualified names component by component: it appends
 only declaration `d`'s own component (its unqualified name via
@@ -33144,21 +33503,41 @@ any piece is, with the first marked piece's builtin. `STR2(__LINE__)`
 without the indirection stringizes the name, `"__LINE__"`, and is not
 marked; nor is a pasted `CAT(4, 2)`.
 
+Each token that the preprocessor has a record of (spec/pp.md "Builtin-macro
+literal table") is entered for itself too: a marked token, and any token that
+`#` made. It has every builtin whose result is in it, however deep, and a
+*class*, which three functions of the preprocessor make:
+
+- `Place(macro, shape)`: every byte of the token is a function of one place,
+  the value of `__LINE__`, `__FILE__`, `__FILE_NAME__`, `__BASE_FILE__` or
+  `__INCLUDE_LEVEL__`. The shape says which function: `Raw`, the result
+  itself; `Str`, that result as the only operand of one `#`
+  (`STR(__LINE__)`); `PrefixRaw` and `PrefixStr`, one of these with an
+  encoding prefix pasted on (`CAT(L, __FILE__)`, `CAT(L, STR(__LINE__))`).
+- `Text`: any other token of `#` (`STR(at __LINE__)`, `STR(CAT(L,
+  __LINE__))`, `STR(STR(__LINE__))`), and one with an encoding prefix pasted
+  on, when no result of a builtin outside that list is in it.
+- `Core`: any other token: the result of another builtin, `STR(__LINE__
+  __DATE__)`, `CAT(1, __LINE__)`.
+
 ### 22.2 How it is kept
 
 Off by default. With `PpOptions::builtin_literals` (the driver's
 `-fkiln-builtin-literals`, `FrontEndOptions::builtin_literals`) the
 preprocessor keeps a map from the macro location of each token it made
-for a recorded builtin, a paste or a stringizing of a marked operand
-(each such token has an expansion entry of its own) to the builtin;
-`Preprocessor::builtin_literal_of(loc)` follows a token's
-immediate-spelling chain through argument relocations to it. The map is
+for a recorded builtin, a stringizing or a paste of a recorded operand
+(each such token has an expansion entry of its own) to its
+`BuiltinToken`: the set of all builtins, the first one and the class.
+`Preprocessor::builtin_token_of(loc)` follows a token's
+immediate-spelling chain through argument relocations alone to it, and
+`builtin_literal_of(loc)` gives the first builtin alone. The map is
 keyed by those locations, not by the scratch spelling, which is shared
 between equal texts. The parser asks it for the tokens of each integer,
 floating, character and string literal (and so of a user-defined
 literal's) and enters the literal in `Ast::builtin_literals`, keyed by
 the literal's own location (its first token), which an instantiated copy
-keeps. Off, nothing is allocated and each literal costs one branch.
+keeps, and each recorded token in the same table, keyed by the token's
+location. Off, nothing is allocated and each literal costs one branch.
 
 ### 22.3 Reading it
 
@@ -33167,7 +33546,10 @@ keeps. Off, nothing is allocated and each literal costs one branch.
 `UserDefinedLiteral`, `None` for any other expression, a written
 literal, and every literal of a unit compiled without the option.
 `BuiltinMacro::name` spells the macro; `BuiltinLiterals::iter` lists the
-table.
+literals. `BuiltinLiterals::token(loc)` gives the `TokenBuiltins` of one
+token, whose location `Ast::string_token_locs` has for a string literal:
+`iter` lists its builtins, `class` gives its class.
+The outcome digest reads it (spec/sema.md §8d).
 
 ### 22.4 Snapshots, modules
 
@@ -33186,7 +33568,9 @@ changes. Tests: `crates/kiln_parse/tests/builtin_literals.rs` (every
 builtin directly; `__LINE__`, `__FILE__` and `__COUNTER__` through a user
 macro and as arguments; pasted into an integer, a suffixed and a
 floating literal; stringized; a middle and a last string piece; written
-literals; off by default), and
+literals; the builtins and the class of each token; off by default),
+`crates/kiln_pp/src/builtin.rs` (the three functions, over tokens of every
+class), `crates/kiln_pp/tests/token_class.rs` (tokens as delivered), and
 `tests/conformance/cpp.predefined/builtin-literal-provenance.cpp`.
 
 ## 23. A friend's written form (WP-3164)

@@ -1,0 +1,8 @@
+move legacy -> acme
+stay S
+# The declaration sequences differ.
+unit unknown
+not-live legacy::S
+not-live legacy::hid
+equal legacy::f
+equal use

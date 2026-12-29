@@ -1,0 +1,6 @@
+# The inline constructor is used by nothing, so it has no code.
+identity
+args -std=gnu++23
+unit equal
+equal E
+equal f

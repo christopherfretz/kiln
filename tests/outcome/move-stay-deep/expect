@@ -1,0 +1,5 @@
+move old -> app: pkg
+stay pkg::inner::detail::keep()
+unit equal
+equal old::pkg::inner::detail::keep
+equal old::pkg::v::get

@@ -1,0 +1,5 @@
+# The neighbour of `row-instantiated-variable`: no initializer on either side.
+identity
+unit equal
+equal v<int>
+equal g

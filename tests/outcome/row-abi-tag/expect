@@ -1,0 +1,5 @@
+# The return type puts the tag of its namespace into the symbol of `f`. No
+# other row holds the text of the tag.
+identity
+unit different
+different f

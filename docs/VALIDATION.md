@@ -432,9 +432,9 @@ spec/harness.md "CI"). `ci.yml` calls the reusable workflow
 - `lints`: `ci --step lints` (the in-process lints: diag-split, Landed
   files and the static-gap inventory; then fmt, clippy);
 - `unit <group>`, one per unit group (`xtask`, `codegen`, `parse`,
-  `driver-1`, `driver-2`, `rest`): `ci --step unit --unit-group <group>`,
+  `driver-1`, `driver-2`, `driver-3`, `rest`): `ci --step unit --unit-group <group>`,
   the `cargo test --workspace` split by package (with `kiln_driver` split
-  into two shards `driver-1` and `driver-2`) to balance compile and test
+  into three shards) to balance compile and test
   runtime across hosted legs (the `xtask` group alone is the seed-corpus
   tests). `unit codegen` also runs the `ORACLE_TESTS` again under
   `KILN_ORACLE=19`, where they are already built;
@@ -507,8 +507,22 @@ time with all 75 finished test binaries passing and with every binary about
 two runs by the same factor, in the other direction. So the same job takes
 about 45 or about 62 minutes on x86_64 depending on the runner it gets, and
 a 60-minute limit fails it on the slower ones. The limit is now a
-**provisional** 90 minutes; WP-4779 remeasures all six groups, splits the
-driver groups further and sets the limit by the rule.
+**provisional** 90 minutes pending hosted measurements of all seven groups.
+
+In [run 52598216973](https://github.com/christopherfretz/kiln/actions/runs/52598216973)
+the two driver jobs took 29 and 71 minutes on arm and 54 and 76 on x86_64.
+The three groups now split after `l` and `o` by the first byte of the
+target name after ASCII lowercasing. Summing the intervals between test
+binaries in that run and allowing the larger observed setup and build
+overhead on each architecture (6.8 minutes on arm, 6.2 on x86_64)
+gives the following estimates. The timeouts below still use the earlier
+measurements.
+
+| Group | Selected tests | Projected minutes on arm | Projected minutes on x86_64 |
+|---|---|---:|---:|
+| `driver-1` | Through `l`, including `decl_identity_move` | 28 | 48 |
+| `driver-2` | `m` through `o`, including `outcome_entry` and `outcome_pairs` | 38 | 44 |
+| `driver-3` | Remaining targets, library, binaries and doctests | 44 | 46 |
 
 | job (`ci-lane.yml`, both lanes) | slowest leg | median | maximum | timeout |
 |---|---|---:|---:|---:|
@@ -577,7 +591,7 @@ remeasure and raise the timeouts with the table.
 **Cache policy.** `Swatinem/rust-cache` keeps `~/.cargo` and the
 dependency builds under one `shared-key` per architecture (`ci-arm`,
 `ci-x86_64`), so every job of a lane restores the same entry (about 12 MB,
-a couple of seconds). Only `unit driver-2` saves it (`save-if`), with
+a couple of seconds). Only `unit driver-3` saves it (`save-if`), with
 `cache-on-failure`; an exact hit is not saved again, so the entry changes
 only with `Cargo.lock`, the toolchain or the environment. Workspace
 crates are deliberately not cached (`cache-workspace-crates` stays off):
@@ -833,6 +847,96 @@ the aarch64 numbers (`scripts/libcxx-results.py --baseline <aarch64
 results>` marks the x86_64-only failures), record the run in
 docs/status/x86_64-sweep.md, and delete the branch. The first run and its
 triage are in that page.
+
+## Outcome differential
+
+The outcome digest (spec/driver.md, docs/design/wp-6891-outcome-digest.md)
+says of two versions of a unit whether the generated code can differ. Its
+oracle is the LLVM IR that kiln emits for both versions (WP-6898).
+
+- **In the unit tests**, every pair of `crates/kiln_driver/tests/outcome_pairs.rs`
+  whose verdict is `equal` must also have equal IR.
+- **Over the conformance corpus**, `cargo xtask outcome-diff` edits every
+  file of `tests/conformance` that is one valid C++ unit, and compares the
+  verdict on each edit with the IR of both sides. Five generators make the
+  edits: `shift` (lines added before the first token), `rename` (a
+  namespace, with the map that says so), `swap` (two neighbouring
+  declarations at namespace scope), `literal` (one integer literal) and
+  `wrap` (one declaration of a named namespace moved into a further
+  namespace in it, with its map). What `wrap` moves is a class, an
+  enumeration, a function, a variable, a `typedef` or alias, or a template of
+  a class, function, variable or alias, when the unit declares it once.
+
+What is asserted (the design's 5.5):
+
+1. Under `shift` and `rename`, a unit that is `equal` has the same IR items.
+2. A function whose row is `equal`, as are all rows it refers to, has the
+   same IR item. The rows it refers to are taken from the symbols its IR
+   names, so a reference that leaves no symbol is not seen.
+3. A `shift` or `rename` pair is `equal`, or `equal-in-core`.
+4. Under `swap`, `literal` and `wrap`, a pair whose IR differs is not
+   `equal`.
+
+**The touched set (WP-6909).** Those four compare a unit with an edited one,
+so they see an entity that the live rows lack only where an edit happens to
+reach it. The pass `touched` makes no edit. It generates code for every file
+of the corpus with a recording on and asserts:
+
+5. Every function and variable with a symbol in the module, every class
+   whose vtable was requested and every class whose layout was read is in a
+   live row, or inside one, or of an exempt kind, or needed by an entity
+   whose row is unknown (spec/sema.md §9b). The last are counted by the
+   reason of that row and do not fail the run: such a unit is never equal.
+6. Code generation reads no exception specification that is still deferred.
+
+`xtask/outcome-diff-touched.txt` has the known faults of both, each with its
+cause. A line is one fault: the entity, what is missing, and the entity whose
+code needed it first. Faults of a file that are the same in all of that (two
+entities can have one name) are numbered. The run fails on a fault that is
+not listed and on a listed one that is gone. A symbol that was created past the recording is a fault too. The
+pass also prints what it counted: the touched entities of each kind, the
+symbols of no entity, and the entities in a live row, inside one, exempt, or
+needed by an unknown row. For each generator the run prints how many pairs
+had the verdict `equal`: the number that "no false equal" is said of. The
+differential drops a corpus file's optimization options, so code is
+generated at `-O0`: what only an optimizing run touches is not measured.
+
+IR is compared as a set of top-level items. What the compiler numbered
+(string literals, attribute groups, metadata, types that share a name) is
+compared by its content, and the lists whose order no program can observe
+(`@llvm.used`, `@llvm.compiler.used`, `@llvm.global.annotations`) by their
+elements. Source positions in the IR do count. Under a map that moves
+something, a name is compared by what it stands for: each substitution of a
+mangled name is replaced by what it refers to, and only the path that the map
+names is compared as the other one (`xtask/outcome-diff/src/names.rs`). The
+pairs of the unit tests are held to more: only the names of the first side are
+changed, by full path, and of a move only the declarations that it names, or
+all but the ones that stay. Two symbols of one side that get one name by that
+are an error, and so is a map whose names the check cannot read.
+
+Two pinned lists hold what is known. `xtask/outcome-diff-known.txt` has the
+violations of 1, 2 and 4, each with its cause. `xtask/outcome-diff-misses.txt`
+has the pairs that miss 3: the digest says less than it could, which is no
+error. A run fails on a finding outside its list, and on a listed one that no
+longer occurs, so that a cure also shortens the list. A line of the first
+list can name the assertion after the generator (`swap:4`) and is then for
+that one only; a line without one is for all of them. The output names each
+finding in the form of the lists. `-v` lists every pair, and `differ in function
+attributes only` counts the pairs whose IR differs in nothing else.
+
+```
+cargo xtask outcome-diff --shard 3/8                      # one shard, all generators
+cargo xtask outcome-diff --generator swap --filter dcl.asm # some files, one generator
+cargo xtask outcome-diff --generator touched              # the touched set of every file
+```
+
+A shard of 8 takes one to four minutes on eight processors. No job of the CI
+runs it, neither for a change nor in a sweep: run it by hand after a change
+to the digest, to its walker or to code generation.
+`cargo test -p xtask` holds the walker's source lint
+(`xtask/src/outcome_lint.rs`), which is part of every change's checks. It
+refuses what it cannot tell from an open pattern; the lines of the walker that
+owe a cure are in `xtask/outcome-open-patterns.txt`.
 
 ## Differential testing against clang
 

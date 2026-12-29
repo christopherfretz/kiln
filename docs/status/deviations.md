@@ -533,3 +533,49 @@ symbol markings.
 |---|---|---|
 | A partial specialization matches only at the end of the unit ([temp.point]/7), with a constant member or an enumerator | `static-plain=yes` for `X<int>::m` in both | On AArch64 at `-O0` and `-O2`, g++ 14.2 ran start-up code for the member in both programs. Clang 22.1 and 19.1 did not. With the constant member and a read in place of the address, g++ 13 and 16.1 also ran start-up code for the member. |
 | A friend naming a function template specialization, a GNU attribute after a trailing return type, `.weak` in a function body, and a macro in `#pragma weak` | `static-plain=yes` for each pointer, should be `other` | For the friend and the function body, clang 22 and 19 and g++ 13, 14 and 16.1 emitted weak references. For the trailing return type and the pragma, g++ 13, 14 and 16.1 emitted weak references to `g` and `hh` respectively. The corresponding references from clang 22 and 19 were strong. |
+
+## Measured limits of namespace merge plans
+
+| Forms in spec/ast.md §18.12.9 | Measured kiln answer | Advice |
+|---|---|---|
+| A C declaration first seen in another namespace, a stay inside an inline namespace, incompatible thread storage, and same-signature functions brought together by a using-declaration | The first two moves succeed with differing keys in the edited unit. The storage conflict gives `OneEntity(Variable)` despite an error in the edit. The using cases give `Clash` for edits that parse. | Parse the edited source. For an accepted plan compare the projected keys with the edited keys as the outcome digest does (spec/sema.md, “Outcome digest”). |
+
+## Unit equal although the emitted code differs
+
+### Measured differences
+
+A variable use takes its alignment from the redeclaration it names.
+Both edits in `alignment_moves_between_variable_redeclarations` read
+*unit equal* on x86_64 and AArch64.
+
+| Edit | Difference in emitted LLVM IR |
+|---|---|
+| Move `__attribute__((aligned(64)))` from the first to the second `extern int x;` across `void g(int v) { x = v; }` | The store to `x` changes from alignment 64 to 4. |
+| Move the same attribute from the definition of `S::x` to its in-class declaration across `int g() { return S::x; }` | The load of `S::x` changes from alignment 4 to 64. |
+
+An edit that moves an alignment attribute between redeclarations of a
+variable is outside the claim of unit equality. Check the generated
+accesses. See the outcome design §10.7.
+
+### What the IR comparison normalizes
+
+`every_equal_pair_has_equal_ir` in `kiln_driver/tests/outcome_pairs.rs`
+checks directory pairs marked *unit equal* at `-O0` with LLVM passes disabled.
+It skips a missing system header and does not require matching IR for
+*equal in core*. A pair marked `ir differs` must differ in its items.
+The following are limits of that comparison, separate from the measured
+differences above. The item and name helpers live in
+`xtask/outcome-diff/src/{ir,names}.rs`.
+
+| Check | What the comparison does |
+|---|---|
+| `every_equal_pair_has_equal_ir` · `ir_of` | It replaces every occurrence of the side's directory path with `side` or, for a single file, its file name with `side.cpp`. |
+| `every_equal_pair_has_equal_ir` · `split`, `tokens` | It drops `source_filename`, blank lines, comments outside strings, trailing whitespace and the quotes around recognized names. |
+| `the_order_of_the_definitions_in_ir_is_seen` | It counts items with multiplicity and checks two separate sequences of named definitions, one for functions and one for `@` items without `external` or `extern_weak`, leaving their interleaving and other item order unchecked. |
+| `the_order_of_a_list_of_used_symbols_does_not_count` | It sorts the elements of `llvm.used`, `llvm.compiler.used` and `llvm.global.annotations`. |
+| `the_numbers_of_what_has_no_name_do_not_count`, `metadata_that_names_itself_has_a_hash` | Numbered metadata and attribute groups count only through references to their contents, with a back reference for a cycle. |
+| `a_number_in_an_internal_name_alone_does_not_count_in_ir`, `a_global_without_a_name_is_its_content` | It identifies private symbols, internal symbols in numbered families and internal `__cxx_global_` symbols by base name and content, using a hash at references and omitting them from the order check. |
+| `the_number_of_a_closure_does_not_count`, `a_type_alone_has_its_name_without_a_number` | For unnamed items and IR types it removes generated numbers (numeric globals, trailing `.N` and `$_N`), distinguishing repeated type stems by content. |
+| `the_ir_check_renames_a_full_path`, `the_ir_check_moves_only_the_names_of_a_list` | For a move it expands readable Itanium substitutions and maps paths in symbols, COMDATs and type names, including template arguments and the anonymous-namespace spelling, subject to the member and stay lists. |
+| `every_equal_pair_has_equal_ir` · `type_name_text` | In a moved `_ZTS` type-name string it compares the mapped type without the array length, trailing NUL or a leading `*` on a decoded type. |
+| `the_ir_check_refuses_two_symbols_with_one_name` | A collision between named symbols on either side after mapping counts as a difference. |

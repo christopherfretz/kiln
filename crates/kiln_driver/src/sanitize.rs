@@ -74,6 +74,32 @@ pub struct SanitizeFlags {
     pub x18_reserved: bool,
 }
 
+impl SanitizeFlags {
+    /// Every option as text, for a digest of the command line
+    /// ([`crate::outcome`]). The files are named; code generation's options
+    /// hold what is in them.
+    pub(crate) fn settings(&self) -> String {
+        let Self {
+            lists,
+            ignorelists,
+            // Not an option.
+            work_dir: _,
+            no_default_ignorelists,
+            use_after_scope,
+            use_after_return,
+            track_origins,
+            shared_libsan,
+            coverage,
+            coverage_lists,
+            stack_depth_callback_min,
+            x18_reserved,
+        } = self;
+        let lists = (lists, ignorelists, no_default_ignorelists, coverage, coverage_lists);
+        let passes = (use_after_scope, use_after_return, track_origins, stack_depth_callback_min);
+        format!("{lists:?}{passes:?}{shared_libsan:?}{x18_reserved:?}")
+    }
+}
+
 /// The resolved sanitizer state.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Sanitize {

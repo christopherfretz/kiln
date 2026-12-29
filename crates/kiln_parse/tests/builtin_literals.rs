@@ -9,7 +9,7 @@
 use std::sync::Arc;
 
 use kiln_ast::Ast;
-use kiln_ast::builtin_literals::BuiltinMacro;
+use kiln_ast::builtin_literals::{BuiltinMacro, PlaceMacro, Shape, TokenBuiltins, TokenClass};
 use kiln_ast::dump::{DumpOptions, dump, written_exprs};
 use kiln_ast::expr::ExprKind;
 use kiln_diag::{DiagEngine, DiagOptions, Level, MemorySink};
@@ -161,6 +161,121 @@ fn the_kinds_of_the_marked_literals() {
         assert_eq!(kind_of(26), Some(ExprKind::IntegerLiteral), "pasted with a suffix");
         assert_eq!(kind_of(27), Some(ExprKind::FloatingLiteral), "pasted into a floating literal");
     });
+}
+
+/// The builtins in one token, and what the token says as a literal.
+type TokenRow = Option<(&'static [BuiltinMacro], TokenClass)>;
+
+/// Each token of a literal that the preprocessor recorded has the builtins
+/// that are in it and its class.
+#[test]
+fn every_token_has_its_own_builtins() {
+    use BuiltinMacro as B;
+    use PlaceMacro as P;
+    const MACROS: &str = "#define STR2(x) #x
+#define STR(x) STR2(x)
+#define CAT2(a, b) a##b
+#define CAT(a, b) CAT2(a, b)
+#define CAT3(a, b, c) a##b##c
+#define WIDE(x) CAT3(L, x, )
+#define ID(x) x
+#define OPT(...) #__VA_OPT__(__VA_ARGS__)
+#define WIDE_OPT2(...) #__VA_OPT__(L ## __VA_ARGS__)
+#define WIDE_OPT(...) WIDE_OPT2(__VA_ARGS__)
+";
+    const TEXT: TokenRow = Some((&[], TokenClass::Text));
+    const LINE: &[B] = &[B::Line];
+    const FILE: &[B] = &[B::File];
+    let place = |b: &'static [B], k, shape| Some((b, TokenClass::Place(k, shape)));
+    let text = |b: &'static [B]| Some((b, TokenClass::Text));
+    let core = |b: &'static [B]| Some((b, TokenClass::Core));
+    let file = place(FILE, P::File, Shape::Raw);
+    let line = place(LINE, P::Line, Shape::Str);
+    let cases: &[(&str, &[TokenRow])] = &[
+        ("__FILE__ \": \" STR2(c)", &[file, None, TEXT]),
+        ("STR2(c) __FILE__ __DATE__", &[TEXT, file, core(&[B::Date])]),
+        ("ID(ID(__FILE__))", &[file]),
+        ("__FILE_NAME__", &[place(&[B::FileName], P::FileName, Shape::Raw)]),
+        ("__BASE_FILE__", &[place(&[B::BaseFile], P::BaseFile, Shape::Raw)]),
+        ("STR(__FILE__)", &[place(FILE, P::File, Shape::Str)]),
+        ("\"\" STR(__COUNTER__)", &[None, core(&[B::Counter])]),
+        ("STR(__LINE__)", &[line]),
+        ("STR(__INCLUDE_LEVEL__)", &[place(&[B::IncludeLevel], P::IncludeLevel, Shape::Str)]),
+        ("OPT(__LINE__)", &[line]),
+        ("ID(OPT(ID(__LINE__)))", &[line]),
+        ("STR(STR(__LINE__))", &[text(LINE)]),
+        ("STR(CAT(L, __FILE__))", &[text(FILE)]),
+        ("STR(at __LINE__)", &[text(LINE)]),
+        ("STR(__LINE__ at)", &[text(LINE)]),
+        ("STR(__LINE__ __LINE__)", &[text(LINE)]),
+        ("STR(__LINE__ __DATE__)", &[core(&[B::Line, B::Date])]),
+        ("STR(STR(at __TIME__) __LINE__)", &[core(&[B::Line, B::Time])]),
+        ("STR(CAT(1, __LINE__))", &[text(LINE)]),
+        ("STR(CAT(L, __LINE__))", &[text(LINE)]),
+        ("WIDE_OPT(__LINE__)", &[text(LINE)]),
+        ("STR(CAT(x, __COUNTER__))", &[core(&[B::Counter])]),
+        ("STR(CAT(__LINE__, __COUNTER__))", &[core(&[B::Line, B::Counter])]),
+        ("STR(CAT(, __LINE__))", &[line]),
+        ("CAT(L, __FILE__)", &[place(FILE, P::File, Shape::PrefixRaw)]),
+        ("CAT(u8, STR(__LINE__))", &[place(LINE, P::Line, Shape::PrefixStr)]),
+        ("CAT(u8, STR(at __LINE__))", &[text(LINE)]),
+        ("CAT(L, STR2(at))", &[TEXT]),
+        ("CAT(L, \"written\")", &[None]),
+        ("\"written\"", &[None]),
+    ];
+    for &(text, want) in cases {
+        let src = format!("{MACROS}auto s = {text};\n");
+        with_literals(&src, true, |ast, _, _| {
+            let e = written_exprs(ast)
+                .into_iter()
+                .find(|&e| ast.exprs.get(e).kind() == ExprKind::StringLiteral)
+                .expect("a string literal");
+            let row = |l| ast.builtin_literals.token(l).map(|t| (t.iter().collect(), t.class()));
+            let got: Vec<Option<(Vec<BuiltinMacro>, TokenClass)>> =
+                ast.string_token_locs(e).map(row).collect();
+            let want: Vec<_> = want.iter().map(|t| t.map(|(b, c)| (b.to_vec(), c))).collect();
+            assert_eq!(got, want, "{text}");
+        });
+    }
+}
+
+/// A number is a place as the result of a builtin itself, and in the core
+/// when anything is pasted to it.
+#[test]
+fn every_number_has_its_class() {
+    use TokenClass::{Core, Place};
+    let line = Some(Place(PlaceMacro::Line, Shape::Raw));
+    for (text, class) in [
+        ("__LINE__", line),
+        ("ID(ID(__LINE__))", line),
+        ("CAT(, __LINE__)", line),
+        ("CAT(__LI, NE__)", line),
+        ("__INCLUDE_LEVEL__", Some(Place(PlaceMacro::IncludeLevel, Shape::Raw))),
+        ("__COUNTER__", Some(Core)),
+        ("__FLT_EVAL_METHOD__", Some(Core)),
+        ("CAT(1, __LINE__)", Some(Core)),
+        ("CAT(__LINE__, u)", Some(Core)),
+        ("CAT(1., __LINE__)", Some(Core)),
+        ("CAT(__LINE__, __LINE__)", Some(Core)),
+        ("CAT(4, 2)", None),
+        ("__has_builtin(__builtin_trap)", None),
+        ("42", None),
+    ] {
+        let src = format!(
+            "#define ID(x) x\n#define CAT2(a, b) a##b\n#define CAT(a, b) CAT2(a, b)\n\
+             auto n = {text};\n"
+        );
+        with_literals(&src, true, |ast, _, _| {
+            let numbers = [ExprKind::IntegerLiteral, ExprKind::FloatingLiteral];
+            let got: Vec<_> = written_exprs(ast)
+                .into_iter()
+                .map(|e| ast.exprs.get(e))
+                .filter(|n| numbers.contains(&n.kind()))
+                .map(|n| ast.builtin_literals.token(n.loc()).map(TokenBuiltins::class))
+                .collect();
+            assert_eq!(got, [class], "{text}");
+        });
+    }
 }
 
 #[test]

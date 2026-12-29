@@ -1,0 +1,6 @@
+# The call names another static function with the same type.
+identity
+unit different
+different d::Holder::step<unsigned long>(unsigned long &, char *, char *, unsigned long)
+live-on-one-side d::State::make(const char *, unsigned long)
+live-on-one-side d::State::other(const char *, unsigned long)

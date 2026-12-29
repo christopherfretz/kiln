@@ -1,0 +1,9 @@
+# Every call keeps its callee. How many candidates its lookup found, and so
+# whether it would stay unresolved with a dependent argument, is no outcome.
+# The order of the declarations differs, so the unit is unknown.
+move old -> app: f(unsigned char), f(int)
+unit unknown
+equal calls
+equal old::f(unsigned char)
+equal old::f(int)
+equal old::f(char)

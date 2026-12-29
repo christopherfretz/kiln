@@ -1,0 +1,9 @@
+# A temporary with an extended lifetime, and the cleanups of a full-expression.
+identity
+unit different
+different extended
+different statement
+different constant
+equal T
+equal T::T(int)
+equal T::~T()

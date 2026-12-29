@@ -1,0 +1,10 @@
+# Another conversion function, and another cast.
+identity
+unit different
+different use
+different bits
+equal Base
+equal Derived
+equal Reading
+removed Reading::operator int() const
+added Reading::operator long() const

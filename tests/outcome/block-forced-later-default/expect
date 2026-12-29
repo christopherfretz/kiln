@@ -1,0 +1,8 @@
+# The default argument is on a later declaration. No row of g is equal.
+identity
+unit unknown
+unknown NotCovered(emitted block-scope definition held by no row) (lambda at after.cpp:2:16)::operator()() const::L
+unknown NotCovered(emitted block-scope definition held by no row) (lambda at after.cpp:2:16)::operator()() const::L::k()
+unknown NotCovered(emitted block-scope definition held by no row) (lambda at before.cpp:2:16)::operator()() const::L
+unknown NotCovered(emitted block-scope definition held by no row) (lambda at before.cpp:2:16)::operator()() const::L::k()
+unknown NotCovered(emitted block-scope definition held by no row) g(int)

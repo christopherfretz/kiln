@@ -1,0 +1,6 @@
+# An aggregate whose default member initializer differs.
+identity
+unit different
+different use
+equal Size
+different Size::h

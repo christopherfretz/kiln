@@ -1,0 +1,6 @@
+# The function is hidden on both sides, as an inline one. What is in it is not.
+identity
+args -fvisibility-inlines-hidden
+unit different
+ir differs
+different N::S::f()

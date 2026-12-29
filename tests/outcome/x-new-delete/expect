@@ -1,0 +1,20 @@
+# Other allocation and deallocation functions, and other forms of new.
+identity
+unit different
+different placed
+different array
+different init
+different drop
+different global
+equal Node
+removed Node::operator delete(void *)
+equal Pool
+removed operator delete(void *, Pool &, int)
+added operator delete(void *, Pool &, long)
+equal operator delete(void *, unsigned long)
+added operator delete[](void *)
+equal operator delete[](void *, unsigned long)
+equal operator new(unsigned long)
+removed operator new(unsigned long, Pool &, int)
+added operator new(unsigned long, Pool &, long)
+equal operator new[](unsigned long)

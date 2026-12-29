@@ -1,0 +1,8 @@
+# The moved `rank(Id, int)` is a better match than the hidden friend.
+move tools -> lib: rank(lib::Id, int)
+unit different
+different app::order<lib::Id>
+equal lib::Id
+live-on-one-side lib::rank(lib::Id, long)
+equal tools::rank
+equal use

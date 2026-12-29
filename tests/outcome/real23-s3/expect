@@ -1,0 +1,5 @@
+move legacy -> acme: proj
+# accepted by: records (the log: accepted 1 changed text of a printed macro argument)
+# the image's '#' operand text really differs; 'unit equal' would be a false equal: the verdict must name the component
+unit equal-in-core
+equal-in-core legacy::proj::run spelled_text

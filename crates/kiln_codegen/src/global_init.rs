@@ -15,8 +15,8 @@
 //! globals ([class.temporary]/6).
 
 use kiln_abi::mangle::{self, Structor};
-use kiln_abi::startup::{self, StartPhase, Started};
-use kiln_ast::attr::{AttrKind as AstAttr, AttrNode};
+use kiln_abi::startup::{self, StartPhase, Started, ctor_dtor_priority};
+use kiln_ast::attr::AttrKind as AstAttr;
 use kiln_ast::decl::DeclKind;
 use kiln_ast::expr::{CastKind, ExprFlags, ExprKind};
 use kiln_ast::{DeclId, ExprId, QualType};
@@ -30,6 +30,7 @@ use crate::cleanup::{Cleanup, JumpDest};
 use crate::fir::{Fir, Op, V};
 use crate::func::{Addr, Fx};
 use crate::module::{Cg, R, err, gval};
+use crate::touched::{Own, Symbol};
 
 /// `DelayedCXXInitPosition` value of a variable whose initializer has
 /// been emitted.
@@ -137,7 +138,7 @@ impl Cg<'_> {
         let ast = self.ast;
         let runs_init = |d: DeclId| {
             let init = ast.decls.var(d).and_then(|v| v.init);
-            init.is_some_and(|e| self.folds.get_var(ast, d, e).is_none())
+            init.is_some_and(|e| self.folds.needs_code(ast, d, e))
         };
         let runs_dtor = |d: DeclId| {
             ast.decls.get(d).ty().is_some_and(|ty| {
@@ -158,7 +159,7 @@ impl Cg<'_> {
     /// An internal `void(params)` function in `.text.startup`.
     fn startup_function(&mut self, name: &str, params: &[LTy]) -> R<FuncId> {
         let fty = self.m.types.function(LTy::VOID, params, false);
-        let f = match self.m.add_function(name, fty) {
+        let f = match self.add_function(Symbol::Own(Own::Startup), name, fty) {
             Ok(f) => f,
             Err(e) => return err(None, format!("bad initialization function: {e:?}")),
         };
@@ -280,6 +281,10 @@ impl Cg<'_> {
     /// of global `g` of variable `d`, which initializes it when
     /// `perform` and registers its destructor.
     pub(crate) fn emit_var_init_fn(&mut self, d: DeclId, g: GlobalId, perform: bool) -> R<()> {
+        self.code_of(d, |cg| cg.gen_var_init_fn(d, g, perform))
+    }
+
+    fn gen_var_init_fn(&mut self, d: DeclId, g: GlobalId, perform: bool) -> R<()> {
         let ast = self.ast;
         let first = ast.first(d);
         if self.gi.delayed.get(&first) == Some(&DONE) {
@@ -359,26 +364,11 @@ impl Cg<'_> {
         self.em().init_priority(d)
     }
 
-    /// The priority of GNU attribute `k` (`CONSTRUCTOR` / `DESTRUCTOR`)
-    /// on function `d`: `d`'s own first, then an earlier declaration's
-    /// (clang `getAttr` on the merged declaration).
-    pub(crate) fn ctor_dtor_priority(&self, d: DeclId, k: AstAttr) -> Option<u32> {
-        let ast = self.ast;
-        let of = |r: DeclId| {
-            ast.lists
-                .iter::<kiln_ast::AttrId>(ast.attrs.of_decl(r))
-                .map(|a| ast.attrs.get(a))
-                .find(|a| a.kind == k && a.flags & AttrNode::PRIORITY_DEPENDENT == 0)
-                .map(|a| a.a)
-        };
-        of(d).or_else(|| ast.redecls_of(d).find_map(of))
-    }
-
     /// Whether function `d` is a GNU `constructor` or `destructor`, which
     /// clang's `DeclMustBeEmitted` emits even when unused.
     pub(crate) fn is_ctor_dtor_fn(&self, d: DeclId) -> bool {
-        self.ctor_dtor_priority(d, AstAttr::CONSTRUCTOR).is_some()
-            || self.ctor_dtor_priority(d, AstAttr::DESTRUCTOR).is_some()
+        ctor_dtor_priority(self.ast, d, AstAttr::CONSTRUCTOR).is_some()
+            || ctor_dtor_priority(self.ast, d, AstAttr::DESTRUCTOR).is_some()
     }
 
     /// clang `EmitGlobalFunctionDefinition`: the `@llvm.global_ctors` /
@@ -386,10 +376,10 @@ impl Cg<'_> {
     /// function `d`, defined as `f` (`AttrDocs` "constructor, destructor";
     /// WP-807).
     pub(crate) fn add_ctor_dtor_entries(&mut self, d: DeclId, f: FuncId) {
-        if let Some(p) = self.ctor_dtor_priority(d, AstAttr::CONSTRUCTOR) {
+        if let Some(p) = ctor_dtor_priority(self.ast, d, AstAttr::CONSTRUCTOR) {
             self.gi.ctors.push((DONE, p, f, None));
         }
-        if let Some(p) = self.ctor_dtor_priority(d, AstAttr::DESTRUCTOR) {
+        if let Some(p) = ctor_dtor_priority(self.ast, d, AstAttr::DESTRUCTOR) {
             self.gi.dtors.push((p, f));
         }
     }
@@ -507,7 +497,7 @@ impl Cg<'_> {
         if let Some(g) = self.m.get_global("__dso_handle") {
             return g;
         }
-        let g = self.m.add_global("__dso_handle", LTy::I8);
+        let g = self.add_global(Symbol::Own(Own::Runtime), "__dso_handle", LTy::I8);
         self.m.global_mut(g).visibility = Visibility::Hidden;
         g
     }
@@ -620,7 +610,7 @@ impl Cg<'_> {
         }
         let index = self.gi.local_index.get(&first).copied().unwrap_or(0);
         let name = mangle::mangle_guard(ast, &mut self.anon, first, index);
-        let guard = self.m.add_global(&name, ty);
+        let guard = self.add_global(Symbol::Variable(first), &name, ty);
         let zero = self.m.const_int(ty, 0);
         let _ = self.m.set_initializer(guard, Some(zero));
         let (lin, dso, vis, comdat, tls) = {
@@ -764,7 +754,7 @@ impl Cg<'_> {
             // Re-entered while emitting its own initializer: the
             // placeholder the finished global replaces.
             let pt = self.mty(ty);
-            let g = self.m.add_global(&name, pt);
+            let g = self.add_global(Symbol::Variable(vfirst), &name, pt);
             self.m.global_mut(g).linkage = Linkage::Internal;
             self.gi.temps.insert(t, g);
             return Ok(g);
@@ -815,7 +805,7 @@ impl Cg<'_> {
             self.m.retype_global_to_end(g, lt);
             g
         } else {
-            let g = self.m.add_global(&name, lt);
+            let g = self.add_global(Symbol::Variable(vfirst), &name, lt);
             self.gi.temps.insert(t, g);
             g
         };
@@ -1187,7 +1177,11 @@ impl Cg<'_> {
         if fns.is_empty() {
             return Ok(());
         }
-        let g = self.m.add_global(&format!("{name}__in_chrg"), LTy::I8);
+        let g = self.add_global(
+            Symbol::Own(Own::ModuleInitializer),
+            &format!("{name}__in_chrg"),
+            LTy::I8,
+        );
         let zero8 = self.m.const_int(LTy::I8, 0);
         if let Err(e) = self.m.set_initializer(g, Some(zero8)) {
             return err(None, format!("bad module initializer guard: {e:?}"));
@@ -1265,7 +1259,7 @@ impl Cg<'_> {
             Err(e) => return err(None, format!("bad @{name}: {e:?}")),
         };
         let ty = self.m.const_type(init);
-        let g = self.m.add_global(name, ty);
+        let g = self.add_global(Symbol::Own(Own::SymbolList), name, ty);
         if let Err(e) = self.m.set_initializer(g, Some(init)) {
             return err(None, format!("bad @{name}: {e:?}"));
         }

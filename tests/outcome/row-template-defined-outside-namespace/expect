@@ -1,0 +1,7 @@
+# A template that is no member is outside a class at each declaration. One that
+# is defined only after the use leaves the specialization external.
+identity
+# The declaration sequences differ.
+unit unknown
+equal v<int>
+equal g

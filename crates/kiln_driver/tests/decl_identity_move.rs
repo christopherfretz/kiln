@@ -15,6 +15,7 @@ use kiln_ast::names::DeclName;
 use kiln_ast::templates::SpecKind;
 use kiln_ast::written_refs::{RefLookup, WrittenRefId};
 use kiln_ast::{Ast, DeclId};
+use kiln_driver::DestinationCollisionKind::Clash;
 use kiln_driver::front_end::{FrontEnd, FrontEndOptions, run_front_end};
 use kiln_driver::{
     DeclIdentityMove, DeclIdentityMoveError, DefinitionCandidates, NamespaceRename,
@@ -878,7 +879,11 @@ namespace acme { int f(legacy::Shared) { return 13; } }
                 }
                 assert_eq!(
                     DeclIdentityMove::new(ast, fe.sm, RENAME, &ids, &[]).err(),
-                    Some(DeclIdentityMoveError::DestinationCollision { incoming, existing }),
+                    Some(DeclIdentityMoveError::DestinationCollision {
+                        incoming,
+                        existing,
+                        kind: Clash
+                    }),
                 );
             });
         }
@@ -953,7 +958,7 @@ export inline int from_import() { return acme::conflict(0) + acme::distinct(0); 
             );
             assert_eq!(
                 DeclIdentityMove::new(ast, fe.sm, RENAME, &[incoming], &[]).unwrap_err(),
-                DeclIdentityMoveError::DestinationCollision { incoming, existing }
+                DeclIdentityMoveError::DestinationCollision { incoming, existing, kind: Clash }
             );
 
             let incoming = lookup(ast, source, "distinct");
@@ -1011,6 +1016,7 @@ namespace acme {
                 Some(DeclIdentityMoveError::DestinationCollision {
                     incoming: ast.first(f("legacy")),
                     existing: ast.first(f("acme")),
+                    kind: Clash,
                 })
             );
         });
@@ -1029,6 +1035,7 @@ inline namespace y {{ namespace dest {{}} }}
                 Some(DeclIdentityMoveError::DestinationAmbiguous {
                     incoming: d,
                     scope: lookup(ast, ast.tu, "target"),
+                    existing: lookup(ast, lookup(ast, lookup(ast, ast.tu, "target"), "x"), "dest"),
                 })
             );
         });
@@ -1038,11 +1045,20 @@ inline namespace y {{ namespace dest {{}} }}
 #[path = "decl_identity_move/written.rs"]
 mod written;
 
+#[path = "decl_identity_move/qualified.rs"]
+mod qualified;
+
+#[path = "decl_identity_move/qualified_closure.rs"]
+mod qualified_closure;
+
 #[path = "decl_identity_move/block_externs.rs"]
 mod block_externs;
 
 #[path = "decl_identity_move/specialization_owners.rs"]
 mod specialization_owners;
+
+#[path = "decl_identity_move/stays.rs"]
+mod stays;
 
 // [temp.friend] The implicit primary introduced by FT<int> owns no written
 // body. Its definition comes from the friend template in the class pattern.
@@ -1143,3 +1159,18 @@ static_assert(legacy::fget(acme::FT<int>{{}}, 1) == 1);
         });
     }
 }
+
+#[path = "decl_identity_move/merge.rs"]
+mod merge;
+
+#[path = "decl_identity_move/grid.rs"]
+mod grid;
+
+#[path = "decl_identity_move/repeated_usings.rs"]
+mod repeated_usings;
+
+#[path = "decl_identity_move/claim.rs"]
+mod claim;
+
+#[path = "decl_identity_move/friend_grid.rs"]
+mod friend_grid;

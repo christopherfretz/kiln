@@ -3,7 +3,7 @@
 //! string literals and the module trailer.
 
 use kiln_abi::call::{ArgKind, CallInfo, classify_call};
-use kiln_abi::emission::{EmissionOpts, Emit};
+use kiln_abi::emission::{Emit, anonymous_class, early_local_class};
 use kiln_abi::irtype::{IrType, IrTypes, record_kind_prefix};
 use kiln_abi::mangle;
 use kiln_abi::{Arch, Target};
@@ -25,6 +25,7 @@ use kiln_source::{Loc, Span};
 use crate::fir::{Op, V};
 use crate::fold::Folds;
 use crate::func::Fx;
+use crate::touched::{Own, Recorder, Symbol, Touched};
 use crate::{CodeModel, CodegenError, CodegenOptions, RelocModel, StackProtector, UnwindTables};
 
 /// Result of an emission step.
@@ -314,6 +315,8 @@ pub(crate) struct Cg<'a> {
     pub sdone: FxHashSet<DeclId>,
     /// `_ZTV` globals by class (WP-080).
     pub vtables: FxHashMap<DeclId, GlobalId>,
+    /// The running recording (`CodegenOptions::record_touched`).
+    pub(crate) touched: Option<Box<Recorder>>,
     /// Vtable groups, construction groups, VTTs and subobject tables
     /// by class (one shared session).
     pub vts: kiln_abi::vtable::VTableSession<'a>,
@@ -497,6 +500,7 @@ impl<'a> Cg<'a> {
             type_md_ids: FxHashMap::default(),
             sm: None,
             mason_stats: None,
+            touched: None,
             named: FxHashMap::default(),
             named_base: FxHashMap::default(),
             const_objects: FxHashMap::default(),
@@ -625,7 +629,10 @@ impl<'a> Cg<'a> {
     /// reported on the way (even when emission fails).
     /// Also returns the kind 2 row counts of `-fmason-metadata` (`None`
     /// when no kind 2 rows were computed).
-    pub fn run_with_stats(mut self) -> (R<Module>, Vec<Diag>, Option<crate::MasonDefStats>) {
+    /// With them, what a recording noted ([`crate::touched`]).
+    pub fn run_with_stats(
+        mut self,
+    ) -> (R<Module>, Vec<Diag>, Option<crate::MasonDefStats>, Option<Touched>) {
         let r = self.run_tu();
         if self.opts.verify_odr_uses && r.is_ok() {
             self.verify_odr_uses();
@@ -668,7 +675,8 @@ impl<'a> Cg<'a> {
             }
         }
         let stats = self.mason_stats.take();
-        (r.map(|()| self.m), self.diags, stats)
+        let touched = self.take_touched();
+        (r.map(|()| self.m), self.diags, stats, touched)
     }
 
     fn run_tu(&mut self) -> R<()> {
@@ -1966,14 +1974,7 @@ impl<'a> Cg<'a> {
     /// The emission rules (spec/abi.md "Emission query") this unit's
     /// linkage decisions are matches over, with its language options.
     pub(crate) fn em(&self) -> Emit<'a> {
-        Emit::new(
-            self.ast,
-            EmissionOpts {
-                c: self.opts.c.is_some(),
-                gnu89_inline: self.opts.gnu89_inline,
-                clang_compat: self.opts.clang_compat,
-            },
-        )
+        Emit::new(self.ast, crate::visibility::emission_opts(self.opts))
     }
 
     /// [`Emit::is_templated`] (spec/abi.md "Emission query").
@@ -2693,7 +2694,7 @@ impl<'a> Cg<'a> {
         let p = *ast.types.proto(fty).expect("function prototype");
         let params: Vec<QualType> = ast.types.params(&p).to_vec();
         let ret = p.ret();
-        let nothrow = ast.types.exc_spec(&p).is_nothrow();
+        let nothrow = self.exc_spec(&p).is_nothrow();
         let (cc, no_csr) = (p.info().cc(), p.info().no_caller_saved_regs());
         let sme = p.info().sme();
         let abis = ast.types.param_abi_list(p.info());
@@ -2831,7 +2832,7 @@ impl<'a> Cg<'a> {
         let info = self.classify(ret, &all, params.len(), !extern_c, t, cc, va);
         let decl_info = self.classify(ret, &params, params.len(), !extern_c, t, cc, va);
         let fn_ty = self.fn_type(&decl_info, t, va);
-        let nothrow = ast.types.exc_spec(&p).is_nothrow();
+        let nothrow = self.exc_spec(&p).is_nothrow();
         let sme = p.info().sme();
         let abis = ast.types.param_abi_list(p.info());
         Sig { info, fn_ty, ret, params: all, nothrow, this, vtt: false, cc, no_csr, sme, abis }
@@ -3503,7 +3504,7 @@ impl<'a> Cg<'a> {
             // use their own type.
             None if self.has_incomplete_class_in_sig(first) => {
                 let ty = self.m.types.function(LTy::VOID, &[], false);
-                let f = match self.m.add_function(&name, ty) {
+                let f = match self.add_function(Symbol::Function(first), &name, ty) {
                     Ok(f) => f,
                     Err(e) => {
                         return err(
@@ -3647,10 +3648,10 @@ impl<'a> Cg<'a> {
         // `GetOrCreateLLVMFunction` returns the entry): this declaration
         // is a nameless function forwarding to it, which a definition
         // replaces ([`Cg::fn_for_definition`]).
-        let f = match self.m.add_function_unless_held(name, sig.fn_ty) {
+        let f = match self.add_function_unless_held(Symbol::Function(first), name, sig.fn_ty) {
             Ok(Ok(f)) => f,
             Ok(Err(v)) => {
-                return match self.m.add_forwarding_function(sig.fn_ty, v) {
+                return match self.add_forwarding_function(Symbol::Function(first), sig.fn_ty, v) {
                     Ok(f) => Ok(f),
                     Err(e) => err(
                         Some(ast.decls.get(first).loc()),
@@ -3726,7 +3727,7 @@ impl<'a> Cg<'a> {
                 g
             }
             kiln_llvm::ValueRef::Global(gv) => {
-                match self.m.replace_global_with_function(gv, sig.fn_ty) {
+                match self.replace_global_with_function(Symbol::Function(first), gv, sig.fn_ty) {
                     Ok(g) => g,
                     Err(e) => return err(loc, format!("cannot define {e:?}")),
                 }
@@ -3751,7 +3752,11 @@ impl<'a> Cg<'a> {
         let loc = Some(self.ast.decls.get(d).loc());
         match h.get() {
             kiln_llvm::ValueRef::Func(fh) if self.m.func(fh).is_declaration() => {
-                match self.m.replace_function_with_global(fh, ity) {
+                match self.replace_function_with_global(
+                    Symbol::Variable(self.ast.first(d)),
+                    fh,
+                    ity,
+                ) {
                     Ok(g) => Ok(Some(g)),
                     Err(e) => err(loc, format!("cannot define {e:?}")),
                 }
@@ -4072,7 +4077,7 @@ impl<'a> Cg<'a> {
             }
             // `GetOrCreateLLVMGlobal` without a declaration: no alignment
             // and not `constant`.
-            let g = self.m.add_global(&target, lt);
+            let g = self.add_global(Symbol::Variable(first), &target, lt);
             self.m.global_mut(g).linkage = Linkage::ExternWeak;
             self.gvars.insert(first, g);
             self.weakref_syms.insert(target);
@@ -4107,10 +4112,10 @@ impl<'a> Cg<'a> {
         // the alias) is this variable's global.
         let g = match self.m.get_global(&name) {
             Some(g) if self.alias.targets.contains(&name) => g,
-            _ => match self.m.add_global_unless_held(&name, lt) {
+            _ => match self.add_global_unless_held(Symbol::Variable(first), &name, lt) {
                 Ok(g) => g,
                 Err(v) => {
-                    let g = self.m.add_forwarding_global(lt, v);
+                    let g = self.add_forwarding_global(Symbol::Variable(first), lt, v);
                     self.gvars.insert(first, g);
                     return Ok(g);
                 }
@@ -4371,6 +4376,10 @@ impl<'a> Cg<'a> {
 
     /// clang `EmitGlobalVarDefinition`.
     fn emit_var_def(&mut self, d: DeclId) -> R<()> {
+        self.code_of(d, |cg| cg.gen_var_def(d))
+    }
+
+    fn gen_var_def(&mut self, d: DeclId) -> R<()> {
         let ast = self.ast;
         let first = ast.first(d);
         let v = ast.decls.var(d).expect("var");
@@ -4449,7 +4458,7 @@ impl<'a> Cg<'a> {
                     self.m.retype_global_to_end(g, ity);
                     g
                 }
-                None => match self.m.add_global_unless_held(&name, ity) {
+                None => match self.add_global_unless_held(Symbol::Variable(first), &name, ity) {
                     Ok(g) => g,
                     // The symbol is held (WP-1663): as above.
                     Err(h) => match self.var_def_over_symbol(d, h, ity)? {
@@ -4585,7 +4594,7 @@ impl<'a> Cg<'a> {
         let index = self.static_local_numbers.number(ast, first);
         let name = mangle::mangle_static_local(ast, &mut self.anon, first, index);
         let mt = self.mty(ty);
-        let g = self.m.add_global(&name, mt);
+        let g = self.add_global(Symbol::Variable(first), &name, mt);
         let space = ast.types.addr_space(ty).llvm();
         if space != 0 {
             self.m.set_global_addrspace(g, space);
@@ -4665,7 +4674,7 @@ impl<'a> Cg<'a> {
             return Ok(g);
         }
         let ity = self.m.const_type(init);
-        let g = self.m.add_global(&name, ity);
+        let g = self.add_global(Symbol::Own(Own::TemplateParameterObject), &name, ity);
         self.gvars.insert(d, g);
         if let Err(e) = self.m.set_initializer(g, Some(init)) {
             return err(loc, format!("bad initializer: {e:?}"));
@@ -4698,7 +4707,7 @@ impl<'a> Cg<'a> {
     /// (`.str.1`, `.constant.2`, `.str.3`).
     pub fn private_const(&mut self, base: &str, init: Value, align: u64) -> GlobalId {
         let ty = self.m.const_type(init);
-        let g = self.m.add_global(base, ty);
+        let g = self.add_global(Symbol::Own(Own::Constant), base, ty);
         let _ = self.m.set_initializer(g, Some(init));
         let gv = self.m.global_mut(g);
         gv.linkage = Linkage::Private;
@@ -5039,23 +5048,13 @@ fn strip_size_attrs(a: &mut Vec<Attr>) {
 /// is its own top-level declaration. A member class of a local class is
 /// not listed (its class's [`Cg::emit_module_class_defs`] reaches it).
 fn local_classes_by_owner(ast: &Ast) -> FxHashMap<DeclId, Vec<DeclId>> {
-    use kiln_ast::decl::PayloadClass;
     let mut out: FxHashMap<DeclId, Vec<DeclId>> = FxHashMap::default();
     // Only a named module unit has a purview of its own.
     if !ast.modules.units.first().is_some_and(|u| u.kind.is_named()) {
         return out;
     }
     for x in ast.decls.ids() {
-        let n = ast.decls.get(x);
-        if n.kind() != DeclKind::CXXRecord
-            || n.has(DeclFlags::INVALID)
-            || n.has(DeclFlags::DEPENDENT_CTX)
-            || !n.ctx().is_some_and(|c| ast.decls.get(c).kind().payload() == PayloadClass::Function)
-            || ast.definition(x) != Some(x)
-            || ast.closure_lambda(x).is_some()
-            || ast.modules.is_imported_named_unit_decl(x)
-            || ast.module_attachment(x).is_none()
-        {
+        if !early_local_class(ast, x).module_members {
             continue;
         }
         let mut owner = x;
@@ -5083,97 +5082,6 @@ fn local_classes_by_owner(ast: &Ast) -> FxHashMap<DeclId, Vec<DeclId>> {
     out
 }
 
-/// Whether a record has no identifier or typedef name for linkage.
-fn anonymous_class(ast: &Ast, d: DeclId) -> bool {
-    ast.decls.get(d).name().is_empty()
-        && ast.decls.typedef_for_anon(d).is_none()
-        && ast.closure_lambda(d).is_none()
-}
-
-/// Whether `d` or any enclosing semantic context is a template pattern or
-/// partial specialization (same rule as [`Cg::is_templated`]).
-fn is_templated_ast(ast: &Ast, d: DeclId) -> bool {
-    let mut c = Some(d);
-    for _ in 0..256 {
-        let Some(x) = c else { break };
-        let n = ast.decls.get(x);
-        if n.has(DeclFlags::DEPENDENT_CTX) || kiln_ast::templates::is_template_kind(n.kind()) {
-            return true;
-        }
-        if matches!(
-            ast.templ_link(x).get(),
-            Some((TemplLinkKind::Pattern | TemplLinkKind::PartialSpecialization, _))
-        ) {
-            return true;
-        }
-        if n.kind() == DeclKind::TranslationUnit {
-            return false;
-        }
-        c = n.ctx();
-    }
-    false
-}
-
-/// Whether declaration `d` (or any of its redeclarations) carries a
-/// forced-emission attribute: GNU `used`, or (when `ctor_dtor`) a
-/// non-dependent GNU `constructor` / `destructor`.
-fn has_decl_forced_attr(ast: &Ast, d: DeclId, ctor_dtor: bool) -> bool {
-    use kiln_ast::attr::{AttrKind, AttrNode};
-    ast.redecls_of(d).any(|r| {
-        ast.lists.iter::<kiln_ast::AttrId>(ast.attrs.of_decl(r)).any(|id| {
-            let a = ast.attrs.get(id);
-            a.kind == AttrKind::USED
-                || (ctor_dtor
-                    && matches!(a.kind, AttrKind::CONSTRUCTOR | AttrKind::DESTRUCTOR)
-                    && a.flags & AttrNode::PRIORITY_DEPENDENT == 0)
-        })
-    })
-}
-
-/// Whether local class `d` or a nested class has an inline definition
-/// that codegen must emit or name before its first reference.
-fn local_class_has_early_inline_member(ast: &Ast, d: DeclId, depth: usize) -> bool {
-    let n = ast.decls.get(d);
-    if depth > 256
-        || n.has(DeclFlags::INVALID)
-        || n.has(DeclFlags::DEPENDENT_CTX)
-        || ast.definition(d) != Some(d)
-    {
-        return false;
-    }
-    for m in ast.decls.members(d) {
-        let mn = ast.decls.get(m);
-        if mn.has(DeclFlags::INVALID) || mn.has(DeclFlags::DEPENDENT_CTX) {
-            continue;
-        }
-        match mn.kind() {
-            DeclKind::CXXMethod | DeclKind::CXXConversion => {
-                let has_body = ast.decls.function(m).is_some_and(|f| {
-                    f.body.is_some() && !matches!(f.templ.get(), Some((TemplLinkKind::Pattern, _)))
-                });
-                if has_body && (anonymous_class(ast, d) || has_decl_forced_attr(ast, m, true)) {
-                    return true;
-                }
-            }
-            DeclKind::CXXConstructor | DeclKind::CXXDestructor => {
-                let has_body = ast.decls.function(m).is_some_and(|f| {
-                    f.body.is_some() && !matches!(f.templ.get(), Some((TemplLinkKind::Pattern, _)))
-                });
-                if has_body && has_decl_forced_attr(ast, m, false) {
-                    return true;
-                }
-            }
-            DeclKind::CXXRecord | DeclKind::ClassTemplateSpecialization => {
-                if local_class_has_early_inline_member(ast, m, depth + 1) {
-                    return true;
-                }
-            }
-            _ => {}
-        }
-    }
-    false
-}
-
 /// The non-dependent, non-templated local class definitions ([class.local],
 /// excluding closure types and imported named-module declarations) in this
 /// TU that need early emission or mangling, grouped by the
@@ -5181,26 +5089,9 @@ fn local_class_has_early_inline_member(ast: &Ast, d: DeclId, depth: usize) -> bo
 /// Nested member classes of a local class are reached recursively by
 /// [`Cg::emit_local_inline_defs`].
 fn local_inline_classes_by_owner(ast: &Ast) -> FxHashMap<DeclId, Vec<DeclId>> {
-    use kiln_ast::decl::PayloadClass;
     let mut out: FxHashMap<DeclId, Vec<DeclId>> = FxHashMap::default();
     for x in ast.decls.ids() {
-        let n = ast.decls.get(x);
-        if n.kind() != DeclKind::CXXRecord
-            || n.has(DeclFlags::INVALID)
-            || n.has(DeclFlags::DEPENDENT_CTX)
-            || !n.ctx().is_some_and(|c| ast.decls.get(c).kind().payload() == PayloadClass::Function)
-            || ast.definition(x) != Some(x)
-            || ast.closure_lambda(x).is_some()
-            // An imported named-module unit's own object already emits its
-            // local classes' forced definitions and `global_ctors` entries;
-            // emitting them again in an importer would duplicate them. A
-            // template instantiated in the importer creates a local class
-            // owned by this unit (`!is_imported_named_unit_decl`), so it
-            // stays eligible.
-            || ast.modules.is_imported_named_unit_decl(x)
-            || is_templated_ast(ast, x)
-            || !local_class_has_early_inline_member(ast, x, 0)
-        {
+        if !early_local_class(ast, x).inline_members {
             continue;
         }
         if ast.instantiated_from(x).is_some() {

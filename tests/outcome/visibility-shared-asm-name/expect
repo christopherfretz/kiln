@@ -1,0 +1,10 @@
+identity
+args -std=c++23
+unit unknown
+# The order of definitions changes. The first reference to x determines
+# the visibility of the declaration in the emitted code.
+ir differs
+equal a()
+equal b()
+equal g()
+equal h()

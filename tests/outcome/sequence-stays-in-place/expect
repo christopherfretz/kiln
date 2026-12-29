@@ -1,0 +1,5 @@
+# Reduced from real code. Three of the functions stay, each in its place: the
+# block is closed and opened again around them.
+move old -> neu
+stay isAscii(char), isDigit, isLetter
+unit equal

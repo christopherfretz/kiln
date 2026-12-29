@@ -1,0 +1,9 @@
+# Another constructor is chosen under a default template argument.
+rename old -> app
+unit different
+different old::build
+equal Box
+added Box::Box(double, int)
+removed Box::Box(int, int)
+added app::Unit<double>
+removed old::Unit<int>

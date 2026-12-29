@@ -1,0 +1,4 @@
+# The IR is the same: each of these is emitted for its first use, which stands
+# after all definitions. The sequence holds the definitions, so it differs.
+identity
+unit unknown

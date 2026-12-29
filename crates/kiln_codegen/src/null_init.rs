@@ -18,6 +18,7 @@ use crate::consts::ir_err;
 use crate::fir::V;
 use crate::func::Addr;
 use crate::module::{Cg, R};
+use crate::touched::{Own, Symbol};
 
 impl Cg<'_> {
     /// clang `isZeroInitializable(QualType)`: the null value of `q` is
@@ -193,7 +194,7 @@ impl Cg<'_> {
     /// `NullVariable`), aligned to `align`.
     fn null_global(&mut self, init: Value, align: u64) -> R<GlobalId> {
         let t = self.m.const_type(init);
-        let g = self.m.add_global("", t);
+        let g = self.add_global(Symbol::Own(Own::Constant), "", t);
         self.m.set_initializer(g, Some(init)).map_err(|e| ir_err(&e))?;
         let gv = self.m.global_mut(g);
         gv.is_constant = true;

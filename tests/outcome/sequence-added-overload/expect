@@ -1,0 +1,5 @@
+# The extra declaration has a sequence entry even though it emits no code.
+identity
+unit unknown
+non-live-unequal 1
+added n::h(double)

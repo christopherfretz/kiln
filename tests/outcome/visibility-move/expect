@@ -1,0 +1,5 @@
+# A namespace with a visibility attribute, compiled with hidden default visibility.
+move old -> neu
+args -fvisibility=hidden
+unit equal
+equal old::use

@@ -1,0 +1,8 @@
+# The constrained overload becomes viable and loses on the second argument.
+move model -> geo: Point
+unit equal
+not-live hashing::Builder
+not-live hashing::Builder::h
+equal model::Point
+equal hashing::cost<model::Point>
+equal use

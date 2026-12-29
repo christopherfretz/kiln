@@ -1,0 +1,4 @@
+struct I { int x = 3; };
+struct S { I i; int y = 5; };
+template <S V> int f() { return 1; }
+int g() { return f<S{}>(); }

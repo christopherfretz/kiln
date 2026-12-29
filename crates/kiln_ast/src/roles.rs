@@ -86,10 +86,15 @@ pub enum Role {
         /// The largest valid value.
         max: u32,
     },
+    /// The index of a base-specifier in its arena
+    /// ([`crate::decl::DeclArena::base_spec`]). It counts every base of the
+    /// unit declared before it.
+    BaseSpec,
     /// 0 or 1.
     Bool,
     /// An integer (a count, an index, a value, packed fields the named
-    /// item documents).
+    /// item documents). One that can be an index into a table of the parse
+    /// is in [`PARSE_INDEX_VALUES`].
     Value(&'static str),
     /// Bit fields.
     Bits(&'static [Field]),
@@ -315,8 +320,25 @@ const SL: Role = Role::List(&Role::Stmt);
 /// An operand that is an `ExprId`, or the profile of the canonical form
 /// (`aux` bit 8, `AUX_PROFILE`).
 const PROFILED: Role = Role::Cond { when: When::Aux(0x100), then: &Role::Profile, otherwise: &E };
-/// A cast's base path (`Ast::cast_path`): base-specifier indices.
-const PATH: Role = Role::Opt(&Role::List(&Role::Value("base-specifier index")));
+/// A cast's base path (`Ast::cast_path`).
+const PATH: Role = Role::Opt(&Role::List(&Role::BaseSpec));
+
+const GENERIC_ASSOCIATIONS: &str = "control, its loc, then (type or 0, loc, expr) per association";
+const REFLECTEE: &str = "the reflectee's payload word (reflect::Reflectee)";
+const CALLBACK_AS_WRITTEN: &str = "argument as written: kind, value, loc";
+const FRIEND_FORMS_ROW: &str = "friend_forms row";
+
+/// The [`Role::Value`] names whose words can be ids or indices into a table
+/// of the parse (an arena, the interner): the same source can have others
+/// in another parse. Every other name is a count, a code or a value. A
+/// reader that compares two parses must not take these words as they are.
+pub const PARSE_INDEX_VALUES: [&str; 5] = [
+    crate::availability::WORDS_ROLE,
+    GENERIC_ASSOCIATIONS,
+    REFLECTEE,
+    CALLBACK_AS_WRITTEN,
+    FRIEND_FORMS_ROW,
+];
 
 const fn v(what: &'static str) -> Role {
     Role::Value(what)
@@ -781,11 +803,7 @@ pub static EXPR_ROLES: [ExprRoles; ExprKind::IntegerPackExpr as usize + 1] = {
         ),
         ex(
             X::CXXReflectExpr,
-            Role::Cond {
-                when: When::AuxIs(12),
-                then: &E,
-                otherwise: &v("the reflectee's payload word (reflect::Reflectee)"),
-            },
+            Role::Cond { when: When::AuxIs(12), then: &E, otherwise: &v(REFLECTEE) },
             Role::Opt(&Role::Reflection),
             en("reflect::Reflectee tag; 12: a dependent name", 12),
             &[],
@@ -802,7 +820,7 @@ pub static EXPR_ROLES: [ExprRoles; ExprKind::IntegerPackExpr as usize + 1] = {
         ex(X::PseudoObjectExpr, EL, v("index of the result among the semantic forms"), Z, &[]),
         ex_classified(
             X::GenericSelectionExpr,
-            Role::List(&v("control, its loc, then (type or 0, loc, expr) per association")),
+            Role::List(&v(GENERIC_ASSOCIATIONS)),
             OE,
             Z,
             expr_flags!("ARG_IS_TYPE", 4, semantic),
@@ -1128,7 +1146,7 @@ pub static ATTR_ROLES: &[AttrRoles] = {
             Role::Cond {
                 when: CHECKED,
                 then: &Role::List(&v("parameter index, 0: this, u32::MAX: unknown")),
-                otherwise: &Role::List(&v("argument as written: kind, value, loc")),
+                otherwise: &Role::List(&v(CALLBACK_AS_WRITTEN)),
             },
             Z,
         ),
@@ -1327,7 +1345,7 @@ pub static COLD_MAPS: &[ColdMapRoles] = &[
     cold("ColdDeclData", "pattern_friend_key", D, D),
     cold("ColdDeclData", "pattern_friend_keyed", D, D),
     cold("ColdDeclData", "written_ns", D, D),
-    cold("ColdDeclData", "friend_form", D, Role::Value("friend_forms row")),
+    cold("ColdDeclData", "friend_form", D, v(FRIEND_FORMS_ROW)),
     cold("ColdDeclData", "friend_spec_locs", D, Role::Record("friend_form::FriendDeclSpecLocs")),
     cold("ColdDeclData", "friend_bindings", D, Role::Record("friend_form::FriendBinding")),
     cold("ColdDeclData", "friend_spec_using_candidates", D, Role::List(&Role::Opt(&D))),
@@ -1581,6 +1599,78 @@ mod tests {
         bad.sort();
         bad.dedup();
         assert!(bad.is_empty(), "{bad:#?}");
+    }
+
+    /// The [`Role::Value`] names that are the same number in every parse of
+    /// the same source: counts, codes of a static table, literal values and
+    /// positions within the node's own construct.
+    const COUNTS_AND_CODES: &[&str] = &[
+        "#pragma pack value",
+        "F | A << 16, one-based argument indices",
+        "FAILED",
+        "M",
+        "N",
+        "UNCHECKED",
+        "UNSUPPORTED",
+        "a CallingConv node's written spelling + 1, or an Aligned node's log2(align) + 1",
+        "alignment",
+        "archetype (0 printf)",
+        "argument count",
+        "as SME_TYPE's b",
+        "attr::LoopHint::pack: option | state << 8 | spelling << 16",
+        "byte offset",
+        "code unit value",
+        "element count",
+        "environment-dependent FP scope flag",
+        "evaluation-semantic slot",
+        "expansion count + 1, 0: unknown",
+        "index",
+        "index in attr::CC_ATTR_SPELLINGS",
+        "index in attr::SME_KEYWORDS",
+        "index of the result among the semantic forms",
+        "lane index, u32::MAX: poison",
+        "log2 + 1 of the alignment an `alignof` keeps, 0: none (`fix_alignof`)",
+        "offset",
+        "offset of \"za\" from loc",
+        "offset of \"zt0\" from loc",
+        "pack index + 1, 0: none",
+        "parameter index, 0: this, u32::MAX: unknown",
+        "priority",
+        "sanitize::no_sanitize_words set",
+        "sanitize::no_sanitize_words spelling",
+        "subject-table row + 1",
+        "synthetic template depth",
+        "template depth",
+        "template parameter index",
+        "the mode word, applied at instantiation",
+        "the value: 0 or 1, or a count; 0 while dependent",
+        "types::AddrSpace word",
+        "types::Quals bits",
+        "types::sme bits",
+        "value bits 0..32",
+        "value bits 32..64",
+        "width",
+        "width in bits",
+        "width | kind << 8 | complex << 11 | vector << 12",
+    ];
+
+    /// A new [`Role::Value`] name is put in one of the two lists: the
+    /// outcome digest writes the words of the first as they are and refuses
+    /// those of the second.
+    #[test]
+    fn every_value_is_a_count_or_a_code_or_a_parse_index() {
+        let used: std::collections::BTreeSet<&str> = all_roles()
+            .into_iter()
+            .filter_map(|r| if let Role::Value(name) = *r { Some(name) } else { None })
+            .collect();
+        for &name in &used {
+            let code = COUNTS_AND_CODES.contains(&name);
+            let index = PARSE_INDEX_VALUES.contains(&name);
+            assert!(code != index, "`{name}` is in {} of the lists", if code { 2 } else { 0 });
+        }
+        for name in COUNTS_AND_CODES.iter().chain(&PARSE_INDEX_VALUES) {
+            assert!(used.contains(name), "no role has the name `{name}`");
+        }
     }
 
     #[test]

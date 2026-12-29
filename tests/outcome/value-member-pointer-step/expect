@@ -1,0 +1,4 @@
+# A class between the member's and the pointer's has another layout.
+identity
+unit different
+different B

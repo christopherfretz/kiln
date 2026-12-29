@@ -1,0 +1,37 @@
+# The places of code generation that set the visibility of a symbol: `<file>
+# <function> <how many> # <what feeds it>: <the symbol>`. The rows of the
+# outcome digest (docs/design/wp-6891-outcome-digest.md, 5.3) hold the
+# answers of `decl_visibility`, `class_visibility` and `type_visibility` of
+# `crates/kiln_codegen/src/visibility.rs`, which ask the shared query of
+# `kiln_ast`. A place that none of them feeds has a constant, or it is moved
+# behind one. `xtask/src/outcome_lint/options.rs` holds the list to the
+# sources.
+crates/kiln_codegen/src/alias.rs emit_alias_definition 1 # decl_visibility: the declaration with the attribute, as a definition
+crates/kiln_codegen/src/class.rs emit_structor_def 1 # decl_visibility: the constructor or destructor whose complete symbol is an alias
+crates/kiln_codegen/src/class.rs try_base_dtor_alias 1 # decl_visibility: copied from the destructor's own function
+crates/kiln_codegen/src/consts.rs const_object 1 # type_visibility: the type of a constant object
+crates/kiln_codegen/src/coverage/pgo.rs instr_profile_trailer 1 # constant: hidden, for a symbol of the profile runtime
+crates/kiln_codegen/src/coverage/pgo.rs prof_name_var 1 # constant: hidden, for the name of a function in a profile
+crates/kiln_codegen/src/coverage/records.rs cov_emit 1 # constant: hidden, for the coverage mapping
+crates/kiln_codegen/src/eh.rs clang_call_terminate_fn 1 # constant: hidden, for `__clang_call_terminate`
+crates/kiln_codegen/src/func.rs gen_body 1 # decl_visibility: a thunk without a body here, as a declaration
+crates/kiln_codegen/src/global_init.rs dso_handle 1 # constant: hidden, for `__dso_handle`
+crates/kiln_codegen/src/global_init.rs guard_var 1 # decl_visibility: that of the guarded variable
+crates/kiln_codegen/src/module.rs gen_var_def 1 # decl_visibility: the definition of a variable
+crates/kiln_codegen/src/module.rs get_fn 1 # decl_visibility: an undefined function, by the declaration that the use names
+crates/kiln_codegen/src/module.rs get_gvar 1 # decl_visibility: an undefined variable, by the declaration that the use names
+crates/kiln_codegen/src/module.rs param_object_global 1 # type_visibility: the type of a template parameter object
+crates/kiln_codegen/src/module.rs set_decl_attrs 1 # decl_visibility: an undefined function, by its first declaration
+crates/kiln_codegen/src/module.rs set_def_linkage 1 # decl_visibility: the definition of a function
+crates/kiln_codegen/src/module.rs static_local 1 # decl_visibility: a static local variable of an inline function
+crates/kiln_codegen/src/multiversion.rs mv_common 1 # decl_visibility: the resolver's symbols, by the first declaration
+crates/kiln_codegen/src/tls.rs emit_tls_wrapper_body 2 # decl_visibility: the initialization function of a thread-local variable, copied from the variable
+crates/kiln_codegen/src/tls.rs tls_wrapper 1 # constant: hidden, for the wrapper of a thread-local variable
+crates/kiln_codegen/src/visibility.rs finish_module 3 # constant: default, for local linkage
+crates/kiln_codegen/src/visibility.rs set_visibility_options 1 # constant: no symbol, the options themselves
+crates/kiln_codegen/src/vtable.rs define_vtable_global 1 # class_visibility: the class of the vtable
+crates/kiln_codegen/src/vtable.rs external_rtti 1 # class_visibility: the class of an undefined `type_info`
+crates/kiln_codegen/src/vtable.rs finish_rtti_vis 1 # type_visibility: the type of the `type_info`; of a fundamental type class_visibility of `__fundamental_type_info`
+crates/kiln_codegen/src/vtable.rs rtti_name_global_vis 1 # type_visibility: the name of that `type_info`
+crates/kiln_codegen/src/vtable.rs vtable_global 1 # class_visibility: the class of an undefined vtable
+crates/kiln_codegen/src/vtable.rs vtt_global 1 # class_visibility: the class of the VTT

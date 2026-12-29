@@ -1,0 +1,5 @@
+# Only functions lead to functions here: nothing depends on the order of a
+# and b.
+# The order of the declarations differs, so the unit is unknown.
+identity
+unit unknown

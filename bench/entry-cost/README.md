@@ -4,7 +4,8 @@
 recording option (written references, with substitution keys as a
 pre-image map pass, the preprocessing record, header lookups, those three
 together, and a judging parse that adds keys and declaration extents, also
-with an eager or a lazy overlay and in the two-parse pattern), with the CLI driver's PCH and `import std` cache paths as the
+with an eager or a lazy overlay and in the two-parse pattern) and with the
+outcome digest of the unit after the parse (`outcome`), with the CLI driver's PCH and `import std` cache paths as the
 reference for what the entry does without (WP-5446). The contract is
 `spec/bench.md` "Entry cost"; the last recorded table is
 [results.md](results.md).
@@ -23,7 +24,7 @@ run in rounds (`--runs`, default 3) and the table holds the medians.
 `kiln-entry-cost digest <list> --scratch <dir>` prints, per unit, digests
 of the written-reference key table and the declaration-extent table of
 the `all` row's parse (WP-5452): equal digests from two builds mean the
-same tables. `Inputs/` holds tracked inputs whose digests the
+same tables. The counts of the unit's outcome digest follow them. `Inputs/` holds tracked inputs whose digests the
 harness's tests check, parsed with `--target=x86_64-unknown-linux-gnu`
 on any host (`KILN_ENTRY_COST_BLESS=1` rewrites `Inputs/digests.txt`).
 

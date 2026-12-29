@@ -21,6 +21,7 @@ use kiln_llvm::{
 use kiln_source::fx::{FxHashMap, FxHashSet};
 
 use crate::module::{Cg, Def, R, err};
+use crate::touched::{Own, Symbol};
 
 /// The version [`Cg::target_attrs_of`] describes while one is declared
 /// or emitted: its `target("...")`-syntax string (`None`: the module's
@@ -235,7 +236,7 @@ impl Cg<'_> {
         }
         let name = if kind == MvKind::Clones { base.clone() } else { format!("{base}.ifunc") };
         let f = if kind == MvKind::CpuSpecific {
-            match self.m.add_function(&name, sig.fn_ty) {
+            match self.add_function(Symbol::Function(first), &name, sig.fn_ty) {
                 Ok(f) => f,
                 Err(e) => return err(None, format!("cannot declare {name}: {e:?}")),
             }
@@ -254,7 +255,7 @@ impl Cg<'_> {
             return Ok(f);
         }
         let ty = self.m.types.function(LTy::PTR, &[], false);
-        match self.m.add_function(&name, ty) {
+        match self.add_function(Symbol::Own(Own::Resolver), &name, ty) {
             Ok(f) => Ok(f),
             Err(e) => err(None, format!("cannot declare {name}: {e:?}")),
         }
@@ -290,7 +291,7 @@ impl Cg<'_> {
         fty: LTy,
         resolver: FuncId,
     ) -> R<(FuncId, AliasId)> {
-        let f = match self.m.add_function(name, fty) {
+        let f = match self.add_function(Symbol::Function(first), name, fty) {
             Ok(f) => f,
             Err(e) => return err(None, format!("cannot declare {name}: {e:?}")),
         };
@@ -300,7 +301,12 @@ impl Cg<'_> {
 
     /// Replaces declaration `f` of `first` by an `ifunc` of `resolver`.
     fn mv_replace(&mut self, first: DeclId, f: FuncId, fty: LTy, resolver: FuncId) -> R<AliasId> {
-        let a = match self.m.replace_function_with_ifunc(f, fty, Value::func(resolver)) {
+        let a = match self.replace_function_with_ifunc(
+            Symbol::Function(first),
+            f,
+            fty,
+            Value::func(resolver),
+        ) {
             Ok(a) => a,
             Err(e) => return err(None, format!("cannot create an ifunc: {e:?}")),
         };
@@ -467,7 +473,7 @@ impl Cg<'_> {
             let name = format!("{base}.ifunc");
             if self.m.live_symbol(&name).is_none() {
                 let fty = self.m.func(f).ty();
-                match self.m.add_alias(&name, fty, Value::alias(ifunc)) {
+                match self.add_alias(Symbol::Function(first), &name, fty, Value::alias(ifunc)) {
                     Ok(a) => self.mv_common(first, a),
                     Err(e) => return err(None, format!("cannot alias {name}: {e:?}")),
                 }
@@ -564,7 +570,7 @@ impl Cg<'_> {
             }
         };
         if self.m.live_symbol(&base).is_none() {
-            match self.m.add_alias(&base, sig.fn_ty, Value::alias(a)) {
+            match self.add_alias(Symbol::Function(first), &base, sig.fn_ty, Value::alias(a)) {
                 Ok(al) => self.mv_common(first, al),
                 Err(e) => return err(None, format!("cannot alias {base}: {e:?}")),
             }
@@ -616,7 +622,7 @@ impl Cg<'_> {
         };
         let name = if model { "__cpu_model" } else { "__cpu_features2" };
         let g = self.m.get_global(name).unwrap_or_else(|| {
-            let g = self.m.add_global(name, ty);
+            let g = self.add_global(Symbol::Own(Own::Runtime), name, ty);
             self.m.global_mut(g).dso_local = true;
             g
         });
@@ -662,13 +668,18 @@ impl Cg<'_> {
         let init_ty = self.m.types.function(LTy::VOID, &[], false);
         let init = match self.m.get_function("__cpu_indicator_init") {
             Some(f) => f,
-            None => match self.m.add_function("__cpu_indicator_init", init_ty) {
-                Ok(f) => {
-                    self.m.func_mut(f).dso_local = true;
-                    f
+            None => {
+                match self.add_function(Symbol::Own(Own::Runtime), "__cpu_indicator_init", init_ty)
+                {
+                    Ok(f) => {
+                        self.m.func_mut(f).dso_local = true;
+                        f
+                    }
+                    Err(e) => {
+                        return err(None, format!("cannot declare __cpu_indicator_init: {e:?}"));
+                    }
                 }
-                Err(e) => return err(None, format!("cannot declare __cpu_indicator_init: {e:?}")),
-            },
+            }
         };
         // The conditions' operands, created in clang's order.
         let mut conds: Vec<Vec<Step>> = Vec::with_capacity(opts.len());

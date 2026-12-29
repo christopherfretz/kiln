@@ -1,0 +1,15 @@
+# Pointers to members, typeid, dynamic_cast.
+identity
+unit different
+different data
+different function
+different derived
+different of
+different cast
+different qualified
+equal A
+equal A::f()
+equal A::g()
+equal B
+added B::h()
+equal std::type_info

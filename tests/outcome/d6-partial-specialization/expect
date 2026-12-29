@@ -1,0 +1,12 @@
+# `width` names a member of `Traits<int*>`, then of `Traits<int>`.
+move old -> app: width
+unit different
+different old::width
+non-live-unequal 2
+removed Traits<int *>
+not-live Traits<int *>
+removed Traits<int *>::width
+added Traits<int>
+not-live Traits<int>
+added Traits<int>::width
+equal use

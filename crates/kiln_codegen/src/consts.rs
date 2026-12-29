@@ -16,6 +16,7 @@ use kiln_llvm::{ConstData, GepFlags, IntValue, TypeId as LTy, Value};
 
 use crate::fold::{is_local, is_static_local};
 use crate::module::{Cg, R, err, gval};
+use crate::touched::{Own, Symbol};
 
 /// What [`Cg::enter_call_default_arg`] replaced.
 pub(crate) type DefaultArgSave = (Option<ExprId>, crate::fp::SavedFp);
@@ -347,7 +348,7 @@ impl Cg<'_> {
                 None => self.const_value(c, ty, None, true)?,
             };
             let ity = self.m.const_type(init);
-            let g = self.m.add_global(&name, ity);
+            let g = self.add_global(Symbol::Own(Own::TemplateParameterObject), &name, ity);
             self.const_objects.insert(c, g);
             if let Err(e) = self.m.set_initializer(g, Some(init)) {
                 return err(None, format!("bad constant object initializer: {e:?}"));
@@ -433,9 +434,9 @@ impl Cg<'_> {
 
     /// The value of `ConstantExpr` `e`: sema's, or for an immediate
     /// invocation inside a default argument the value the prepass folded
-    /// for the current use ([`crate::fold::Folds::imm`]).
+    /// for the current use ([`crate::fold::Folds::immediate`]).
     pub(crate) fn immediate_value(&self, e: ExprId) -> Option<ConstValueId> {
-        self.ast.exprs.constant_value(e).or_else(|| self.folds.imm.get(&(e, self.srcloc)).copied())
+        self.ast.exprs.constant_value(e).or_else(|| self.folds.immediate(e, self.srcloc))
     }
 
     /// The address glvalue `ConstantExpr` `e` designates, when it has a

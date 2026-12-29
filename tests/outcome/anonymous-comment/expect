@@ -1,0 +1,7 @@
+identity
+args -std=gnu++23
+unit equal
+equal A
+equal B
+equal E
+equal f

@@ -22,6 +22,7 @@ use crate::fir::{Fir, Op, V};
 use crate::func::{Addr, CallArg, min_align};
 use crate::module::{Cg, R, err};
 use crate::tbaa::Tb;
+use crate::touched::{Own, Symbol};
 
 /// A complex value with possibly absent parts.
 pub(crate) type Cx = (Option<V>, Option<V>);
@@ -1161,7 +1162,7 @@ impl Cg<'_> {
         let sig = self.libcall_sig(cq, &[eq; 4]);
         let f = match self.m.get_function(name) {
             Some(f) => f,
-            None => match self.m.add_function(name, sig.fn_ty) {
+            None => match self.add_function(Symbol::Own(Own::Runtime), name, sig.fn_ty) {
                 Ok(f) => f,
                 Err(_) => return err(None, format!("cannot declare {name}")),
             },

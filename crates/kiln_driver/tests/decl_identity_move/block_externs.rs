@@ -6,6 +6,8 @@ use super::{
     Ast, DeclId, DeclIdentityMove, DeclIdentityMoveError, DeclName, LookupKind, NsLookupResult,
     RENAME, decl_identity_key, lookup, parse, plain, scratch,
 };
+use kiln_driver::DestinationCollisionKind::OneEntity;
+use kiln_driver::MergedEntity;
 
 fn named(ast: &Ast, name: &str) -> Vec<DeclId> {
     let name = DeclName::ident(ast.symbols().get(name).unwrap());
@@ -94,6 +96,7 @@ fn block_only_overloads_occupy_identities_without_lookup_bindings() {
                         DeclIdentityMoveError::DestinationCollision {
                             incoming: source,
                             existing: dest,
+                            kind: OneEntity(MergedEntity::Function),
                         }
                     );
                 } else {

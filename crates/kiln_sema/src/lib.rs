@@ -36,8 +36,9 @@ mod bit_int;
 mod bitfield_constant;
 mod bmi_ast;
 pub use bmi_ast::{
-    DeclIdentityMove, DeclIdentityMoveError, IdentityTarget, NamespaceRename, NoIdentityTarget,
-    UnkeyableReason, decl_identity_key, decl_identity_key_or_reason, decl_identity_target,
+    DeclIdentityMove, DeclIdentityMoveError, DestinationCollisionKind, IdentityTarget,
+    MergedEntity, NamespaceRename, NoIdentityTarget, UnkeyableReason, decl_identity_key,
+    decl_identity_key_or_reason, decl_identity_target,
 };
 mod bmi_image;
 mod builtins;
@@ -135,6 +136,7 @@ pub const ODR_VERIFY_MUTATION: bool = cfg!(feature = "odr-verify-mutation");
 /// The same for the mutation of the held-variable check's test, which
 /// leaves initializers in the tree that a stored file then holds.
 pub const HELD_VERIFY_MUTATION: bool = cfg!(feature = "held-verify-mutation");
+pub mod outcome;
 mod oven_bridge;
 pub mod overload;
 mod packed;

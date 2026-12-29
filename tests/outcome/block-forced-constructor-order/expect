@@ -1,0 +1,7 @@
+# The program runs the two members in another order.
+# The order of the declarations differs, so the unit is unknown.
+identity
+unit unknown
+init-order different
+equal f()
+equal g()

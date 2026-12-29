@@ -1,0 +1,12 @@
+# A moved binary `operator&` joins the candidates of a unary `&`.
+# The order of the declarations differs, so the unit is unknown.
+move ext -> core: Mode, operator&
+unit unknown
+equal ext::Mode
+equal app::Key
+equal core::Bucket<app::Key, int>
+equal core::Table<app::Key, int>
+equal core::Table<app::Key, int>::keyAt
+equal ext::operator&
+equal use
+equal both

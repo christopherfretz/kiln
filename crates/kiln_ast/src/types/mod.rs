@@ -25,6 +25,7 @@ mod func;
 pub mod intern;
 mod kinds;
 mod layout;
+mod layout_reads;
 mod names;
 mod nns;
 #[doc(hidden)]
@@ -51,6 +52,7 @@ pub use kinds::{
     TypeFlags, TypeKind, UnaryTransformKind, VectorKind,
 };
 pub use layout::{FloatFormat, LayoutCache, RecordLayout, TargetTypes};
+pub use layout_reads::LayoutReads;
 pub use names::{DeclSet, TemplateName};
 pub use nns::{Nns, NnsKind};
 pub use node::{ConstArray, TypeNode};

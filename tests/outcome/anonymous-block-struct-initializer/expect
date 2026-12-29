@@ -1,0 +1,7 @@
+# The initializer makes the constructor of the anonymous struct not trivial.
+# The struct is covered all the same.
+identity
+args -std=c++26
+unit different
+different f
+equal g

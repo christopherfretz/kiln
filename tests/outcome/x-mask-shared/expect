@@ -1,0 +1,14 @@
+# A masked site in a default argument or member initializer that the uses
+# share reaches the components of every row that uses it.
+identity
+unit equal-in-core
+plain equal-in-core once spelled_text
+plain equal-in-core twice spelled_text
+plain equal-in-core member spelled_text
+table equal-in-core once position
+table equal-in-core twice position
+table equal-in-core member position
+equal take
+equal S
+plain equal-in-core S::line spelled_text
+table equal-in-core S::line position

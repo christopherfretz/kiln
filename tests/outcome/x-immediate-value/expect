@@ -1,0 +1,8 @@
+# Immediate calls with another value: here, in a default argument, at a use.
+identity
+unit different
+different direct
+different use
+different located
+equal at(int)
+equal put(int)

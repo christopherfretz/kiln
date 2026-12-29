@@ -52,9 +52,11 @@
 
 mod inst;
 pub use inst::{
-    DeclIdentityMove, DeclIdentityMoveError, IdentityTarget, NamespaceRename, NoIdentityTarget,
-    UnkeyableReason, decl_identity_key, decl_identity_key_or_reason, decl_identity_target,
+    DeclIdentityMove, DeclIdentityMoveError, DestinationCollisionKind, IdentityTarget,
+    MergedEntity, NamespaceRename, NoIdentityTarget, UnkeyableReason, decl_identity_key,
+    decl_identity_key_or_reason, decl_identity_target,
 };
+pub(crate) use inst::{encode_args_mapped, encode_decl_mapped, encode_type_mapped};
 mod value;
 
 use kiln_ast::consts::{ByteImage, ByteRange, ConstStore, FloatKind, IntBits, NullKind, Scalar};

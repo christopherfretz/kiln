@@ -30,6 +30,8 @@ mod libstdcxx;
 mod local_paths;
 mod odr_use_lint;
 mod oracle;
+mod outcome_diff;
+mod outcome_lint;
 mod pgo;
 mod phases;
 mod position_lint;
@@ -98,6 +100,9 @@ commands:
   build       `cargo build --release -p kiln_driver`; --pgo makes it profile-guided
               (instrumented build, training corpus, merge, final build; about three
               times the build time); `cargo xtask build --help`; spec/harness.md \"PGO build\"
+  outcome-diff edit the files of the conformance corpus and hold the outcome digest's
+              verdict on each edit against the LLVM IR of both sides; informational, not
+              part of ci (`cargo xtask outcome-diff --help`; docs/VALIDATION.md)
   pgo-profile the PGO pre-step alone: instrumented build, training and merge into one
               .profdata file for a later `cargo build --release` with
               RUSTFLAGS=-Cprofile-use=<file> (`cargo xtask pgo-profile --help`)
@@ -152,6 +157,7 @@ fn command() -> ExitCode {
         Some("clang-ast") => clang_ast::main(args),
         Some("clang-neg") => clang_neg::main(args),
         Some("extents") => extents::main(args),
+        Some("outcome-diff") => outcome_diff::main(args),
         Some("gcc-torture") => gcc_tests::torture::main(args),
         Some("gxx-dg") => gcc_tests::gxx::main(args),
         Some("diag-split") => diag_split::main(args),
@@ -254,35 +260,33 @@ const ORACLE_TESTS: &[(&str, &str)] =
 enum UnitGroupKind {
     /// Run `cargo test -p <pkg>...` for every listed package.
     Packages(&'static [&'static str]),
-    /// Run the first half (non-empty target names whose leading byte,
-    /// ASCII-lowercased, is `<= b'm'` — i.e., `a..=m`, `A..=M`, digits, `_`,
-    /// and any byte `<= 0x6d`) of one package's auto-discovered integration
-    /// tests (`tests/*.rs` and `tests/*/main.rs`).
-    IntegrationFirstHalf(&'static str),
-    /// Run `--lib --bins`, the remaining integration tests (the exact
-    /// complement of [`is_first_half_test`]: leading byte ASCII-lowercased
-    /// `> b'm'`, including `n..=z`, `N..=Z`, bytes `> 0x7a`, non-ASCII, or
-    /// empty), and `--doc` for one package.
-    LibBinsDocAndSecondHalf(&'static str),
+    /// Run one of three groups of integration tests. The last group
+    /// also runs the library, binaries and doctests.
+    Shard(&'static str, UnitShard),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum UnitShard {
+    First,
+    Middle,
+    Last,
 }
 
 /// The unit-test groups of GitHub CI's fan-out (`ci --step unit
 /// --unit-group <name>`, spec/harness.md "CI"): each named group runs its
 /// packages or package shard, and [`UNIT_REST`] is the workspace without all
 /// grouped packages, so a new crate lands in `rest` and the groups always
-/// cover exactly `cargo test --workspace`. The split balances run time
-/// (WP-692, WP-4772): `kiln_parse` (`parse`) and the two halves of
-/// `kiln_driver` (`driver-1`, `driver-2`) each project to ~17–20 min median
-/// full job duration (setup + compile + tests) on hosted arm runners, well
-/// under the provisional 60-minute timeout.
+/// cover exactly `cargo test --workspace`. See docs/VALIDATION.md
+/// "Job timeouts" for the measured cost of the driver tests.
 /// `.github/workflows/ci-lane.yml` lists the same names
 /// (`ci_tests::workflow_lists_the_unit_groups`).
 const UNIT_GROUPS: &[(&str, UnitGroupKind)] = &[
     ("xtask", UnitGroupKind::Packages(&["xtask"])),
     ("codegen", UnitGroupKind::Packages(&["kiln_codegen"])),
     ("parse", UnitGroupKind::Packages(&["kiln_parse"])),
-    ("driver-1", UnitGroupKind::IntegrationFirstHalf("kiln_driver")),
-    ("driver-2", UnitGroupKind::LibBinsDocAndSecondHalf("kiln_driver")),
+    ("driver-1", UnitGroupKind::Shard("kiln_driver", UnitShard::First)),
+    ("driver-2", UnitGroupKind::Shard("kiln_driver", UnitShard::Middle)),
+    ("driver-3", UnitGroupKind::Shard("kiln_driver", UnitShard::Last)),
 ];
 
 /// Every distinct package covered by [`UNIT_GROUPS`], in declaration order.
@@ -297,7 +301,7 @@ fn grouped_packages() -> Vec<&'static str> {
                     }
                 }
             }
-            UnitGroupKind::IntegrationFirstHalf(p) | UnitGroupKind::LibBinsDocAndSecondHalf(p) => {
+            UnitGroupKind::Shard(p, _) => {
                 if !pkgs.contains(&p) {
                     pkgs.push(p);
                 }
@@ -337,14 +341,14 @@ fn package_integration_tests(root: &std::path::Path, pkg: &str) -> Vec<String> {
     names
 }
 
-/// Deterministic partition predicate for [`UnitGroupKind::IntegrationFirstHalf`]
-/// (non-empty target names whose leading byte, ASCII-lowercased, is `<= b'm'`:
-/// `a..=m`, `A..=M`, digits, `_`, and any byte `<= 0x6d`) vs
-/// [`UnitGroupKind::LibBinsDocAndSecondHalf`] (the exact complement: leading
-/// byte ASCII-lowercased `> b'm'`, including `n..=z`, `N..=Z`, bytes `> 0x7a`,
-/// non-ASCII, or empty).
-fn is_first_half_test(name: &str) -> bool {
-    name.as_bytes().first().is_some_and(|b| b.to_ascii_lowercase() <= b'm')
+/// Cut after L and O, so the outcome tests run apart from the declaration
+/// tests and the written-reference tests. New targets follow the same rule.
+fn unit_shard(name: &str) -> UnitShard {
+    match name.as_bytes().first().map(u8::to_ascii_lowercase) {
+        Some(..=b'l') => UnitShard::First,
+        Some(b'm'..=b'o') => UnitShard::Middle,
+        Some(b'p'..) | None => UnitShard::Last,
+    }
 }
 
 /// The Itanium mangling differential (`crates/kiln_codegen/tests/
@@ -452,7 +456,7 @@ fn parse_ci_args(args: impl IntoIterator<Item = String>) -> Result<Option<CiArgs
     Ok(Some(args))
 }
 
-/// `xtask, codegen, parse, driver-1, driver-2, rest`: the `--unit-group` values.
+/// `xtask, codegen, parse, driver-1, driver-2, driver-3, rest`: the `--unit-group` values.
 fn unit_group_names() -> String {
     let mut names: Vec<&str> = UNIT_GROUPS.iter().map(|&(g, _)| g).collect();
     names.push(UNIT_REST);
@@ -492,25 +496,19 @@ fn ci_unit_steps(oracle_only: bool, group: Option<&str>) -> Vec<Vec<String>> {
             }
             (step, None, pkgs.contains(&MANGLE_TEST.0))
         }
-        Some(&(_, UnitGroupKind::IntegrationFirstHalf(pkg))) => {
+        Some(&(_, UnitGroupKind::Shard(pkg, shard))) => {
             let mut step = own(&["test", "-p", pkg]);
+            let last = shard == UnitShard::Last;
+            if last {
+                step.extend(own(&["--lib", "--bins"]));
+            }
             for t in package_integration_tests(&util::repo_root(), pkg) {
-                if is_first_half_test(&t) {
+                if unit_shard(&t) == shard {
                     step.push("--test".into());
                     step.push(t);
                 }
             }
-            (step, None, false)
-        }
-        Some(&(_, UnitGroupKind::LibBinsDocAndSecondHalf(pkg))) => {
-            let mut step = own(&["test", "-p", pkg, "--lib", "--bins"]);
-            for t in package_integration_tests(&util::repo_root(), pkg) {
-                if !is_first_half_test(&t) {
-                    step.push("--test".into());
-                    step.push(t);
-                }
-            }
-            (step, Some(own(&["test", "-p", pkg, "--doc"])), false)
+            (step, last.then(|| own(&["test", "-p", pkg, "--doc"])), false)
         }
         None => {
             // The whole workspace, or `rest`: the workspace without the grouped packages.
@@ -982,8 +980,8 @@ fn ci_step(step: &[String]) -> bool {
 mod ci_tests {
     use super::{
         CiArgs, CiStep, ORACLE_TESTS, STRESS_SUITES, UNIT_GROUPS, UNIT_REST, UnitGroupKind,
-        ci_lint_steps, ci_unit_steps, grouped_packages, is_first_half_test,
-        package_integration_tests, parse_ci_args, test, util,
+        UnitShard, ci_lint_steps, ci_unit_steps, grouped_packages, package_integration_tests,
+        parse_ci_args, test, unit_shard, util,
     };
     use std::path::{Path, PathBuf};
 
@@ -1091,18 +1089,27 @@ mod ci_tests {
         assert_eq!(lints[0], ["fmt", "--all", "--check"]);
     }
 
-    /// The unit groups partition the workspace: each grouped package appears
-    /// either in one whole-package group or as an exact
-    /// `(IntegrationFirstHalf, LibBinsDocAndSecondHalf)` pair covering 100% of
-    /// its auto-discovered `tests/` targets plus `--lib`, `--bins`, and
-    /// `--doc`, every named package exists, and `rest` excludes every grouped
-    /// package once (so a new crate runs in `rest`).
+    #[test]
+    fn driver_test_boundaries() {
+        for (shard, names) in [
+            (UnitShard::First, &["0", "_", "L", "decl_identity_move"][..]),
+            (UnitShard::Middle, &["M", "O", "outcome_entry", "outcome_pairs"][..]),
+            (UnitShard::Last, &["P", "written_ref_miss_places", "é", ""][..]),
+        ] {
+            for name in names {
+                assert_eq!(unit_shard(name), shard, "{name}");
+            }
+        }
+    }
+
+    /// Each grouped package appears either in one whole-package group or
+    /// in three shards covering all its auto-discovered integration tests
+    /// plus `--lib`, `--bins` and `--doc`. Each named package must exist.
     #[test]
     fn unit_groups_partition_the_workspace() {
         let root = util::repo_root();
         let mut whole = std::collections::BTreeSet::new();
-        let mut first_half = std::collections::BTreeSet::new();
-        let mut second_half = std::collections::BTreeSet::new();
+        let mut split = std::collections::BTreeMap::new();
         for &(group, kind) in UNIT_GROUPS {
             assert_ne!(group, UNIT_REST);
             match kind {
@@ -1120,22 +1127,13 @@ mod ci_tests {
                         );
                     }
                 }
-                UnitGroupKind::IntegrationFirstHalf(p) => {
-                    assert!(first_half.insert(p), "{p} appears in two IntegrationFirstHalf groups");
-                }
-                UnitGroupKind::LibBinsDocAndSecondHalf(p) => {
-                    assert!(
-                        second_half.insert(p),
-                        "{p} appears in two LibBinsDocAndSecondHalf groups"
-                    );
+                UnitGroupKind::Shard(p, shard) => {
+                    let groups = split.entry(p).or_insert_with(std::collections::BTreeMap::new);
+                    assert!(groups.insert(shard, group).is_none(), "{p} repeats {shard:?}");
                 }
             }
         }
-        assert_eq!(
-            first_half, second_half,
-            "every split package must have both IntegrationFirstHalf and LibBinsDocAndSecondHalf"
-        );
-        for &p in &first_half {
+        for (p, groups) in split {
             assert!(!whole.contains(p), "{p} cannot be both whole-package and split");
             let manifest = root.join("crates").join(p).join("Cargo.toml");
             assert!(manifest.is_file(), "split package {p} has no Cargo.toml");
@@ -1147,35 +1145,24 @@ mod ci_tests {
                 );
             }
             let all = package_integration_tests(&root, p);
-            let h1: Vec<&String> = all.iter().filter(|t| is_first_half_test(t)).collect();
-            let h2: Vec<&String> = all.iter().filter(|t| !is_first_half_test(t)).collect();
-            assert!(!h1.is_empty() && !h2.is_empty(), "{p} halves must both be non-empty");
-            assert_eq!(h1.len() + h2.len(), all.len());
-
-            // Verify generated commands cover 100% of targets without overlap.
-            let g1 = UNIT_GROUPS
-                .iter()
-                .find(|&&(_, k)| k == UnitGroupKind::IntegrationFirstHalf(p))
-                .unwrap()
-                .0;
-            let g2 = UNIT_GROUPS
-                .iter()
-                .find(|&&(_, k)| k == UnitGroupKind::LibBinsDocAndSecondHalf(p))
-                .unwrap()
-                .0;
-            let steps1 = ci_unit_steps(false, Some(g1));
-            let steps2 = ci_unit_steps(false, Some(g2));
-            assert_eq!(steps1.len(), 1);
-            assert_eq!(steps2.len(), 2);
-            assert!(steps2[0].contains(&"--lib".to_owned()));
-            assert!(steps2[0].contains(&"--bins".to_owned()));
-            assert_eq!(steps2[1], ["test", "-p", p, "--doc"]);
-            let extract_tests = |cmd: &[String]| -> Vec<String> {
-                cmd.windows(2).filter(|w| w[0] == "--test").map(|w| w[1].clone()).collect()
-            };
-            let t1 = extract_tests(&steps1[0]);
-            let t2 = extract_tests(&steps2[0]);
-            let mut combined: Vec<String> = t1.into_iter().chain(t2).collect();
+            let mut combined = Vec::new();
+            for shard in [UnitShard::First, UnitShard::Middle, UnitShard::Last] {
+                let group = groups[&shard];
+                let steps = ci_unit_steps(false, Some(group));
+                let last = shard == UnitShard::Last;
+                assert_eq!(steps.len(), if last { 2 } else { 1 });
+                assert_eq!(steps[0].contains(&"--lib".to_owned()), last);
+                assert_eq!(steps[0].contains(&"--bins".to_owned()), last);
+                if last {
+                    assert_eq!(steps[1], ["test", "-p", p, "--doc"]);
+                }
+                let old_len = combined.len();
+                for arg in steps[0].windows(2).filter(|w| w[0] == "--test") {
+                    assert_eq!(unit_shard(&arg[1]), shard);
+                    combined.push(arg[1].clone());
+                }
+                assert_ne!(combined.len(), old_len, "empty shard {group}");
+            }
             let unique: std::collections::BTreeSet<&String> = combined.iter().collect();
             assert_eq!(unique.len(), combined.len(), "{p} shards overlap");
             combined.sort();
@@ -1249,6 +1236,7 @@ mod ci_tests {
         want.push(UNIT_REST);
         want.sort_unstable();
         assert_eq!(listed, want, "{}", path.display());
+        assert!(yml.contains("save-cache: \"${{ matrix.group == 'driver-3' }}\""));
     }
 
     /// The `x86_64` sweep never gates a merge (WP-961, docs/VALIDATION.md

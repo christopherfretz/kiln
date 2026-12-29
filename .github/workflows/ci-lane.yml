@@ -69,7 +69,7 @@ jobs:
       - run: cargo xtask ci --step lints
   # `cargo test --workspace` in groups (xtask/src/main.rs UNIT_GROUPS; the
   # list below must name them all, `ci_tests::workflow_lists_the_unit_groups`).
-  # `driver-2` builds `kiln_driver` (which depends on every non-xtask crate in
+  # `driver-3` builds `kiln_driver` (which depends on every non-xtask crate in
   # the workspace), so it alone saves the dependency cache. The codegen group
   # also reruns the KILN_ORACLE-dependent targets with clang 19
   # (`--oracle-only --step unit`): its test binaries are already built.
@@ -79,10 +79,8 @@ jobs:
     name: unit ${{ matrix.group }}
     if: ${{ !inputs.quick || inputs.runner == 'ubuntu-24.04-arm' }}
     runs-on: ${{ inputs.runner }}
-    # Provisional (WP-4772, raised 2026-12-28): the driver groups have grown to
-    # 35-53 minutes, and `x86_64 / unit driver-2` was cancelled at 60 twice on
-    # one commit with every finished test binary passing (docs/VALIDATION.md
-    # "Job timeouts"). WP-4779 remeasures and splits the groups.
+    # Provisional until the three driver groups have hosted measurements.
+    # See docs/VALIDATION.md "Job timeouts".
     timeout-minutes: 90
     container: &debugger-container
       image: gcc:16.1.0-trixie
@@ -90,13 +88,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        group: ${{ fromJSON(inputs.quick && '["xtask"]' || '["xtask", "codegen", "parse", "driver-1", "driver-2", "rest"]') }}
+        group: ${{ fromJSON(inputs.quick && '["xtask"]' || '["xtask", "codegen", "parse", "driver-1", "driver-2", "driver-3", "rest"]') }}
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/kiln-ci
         with:
           cache-key: "${{ inputs.cache-key }}"
-          save-cache: "${{ matrix.group == 'driver-2' }}"
+          save-cache: "${{ matrix.group == 'driver-3' }}"
           # The harness's end-to-end debugger fixtures (xtask group).
           debuggers: "${{ matrix.group == 'xtask' }}"
       - run: cargo xtask ci --step unit --unit-group ${{ matrix.group }}

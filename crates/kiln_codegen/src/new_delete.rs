@@ -48,11 +48,6 @@ impl Cg<'_> {
         self.ast.global_alloc_fn(d)
     }
 
-    pub(crate) fn decl_named(&self, d: DeclId, name: &str) -> bool {
-        let ast = self.ast;
-        ast.decls.get(d).name().as_ident().is_some_and(|s| ast.symbols().as_str(s) == name)
-    }
-
     /// `d` is named `name` and declared in namespace `std` (clang
     /// `isInStdNamespace`: through inline namespaces).
     pub(crate) fn in_std(&self, d: DeclId, name: &str) -> bool {
@@ -76,13 +71,7 @@ impl Cg<'_> {
         d: DeclId,
         kind: kiln_ast::attr::AttrKind,
     ) -> Option<kiln_ast::attr::AttrNode> {
-        let ast = self.ast;
-        ast.attr_redecls(d).find_map(|r| {
-            ast.lists
-                .iter::<kiln_ast::AttrId>(ast.attrs.of_decl(r))
-                .map(|a| *ast.attrs.get(a))
-                .find(|n| n.kind == kind)
-        })
+        self.ast.entity_attr(d, kind)
     }
 
     /// Function `d` carries GNU `malloc` (clang `RestrictAttr`) and
@@ -497,7 +486,7 @@ impl Cg<'_> {
             return err(loc, "allocation function without a prototype");
         };
         let params: Vec<QualType> = t.params(&proto).to_vec();
-        let nothrow = t.exc_spec(&proto).is_nothrow();
+        let nothrow = self.exc_spec(&proto).is_nothrow();
         let af = self.alloc_fn(op_new).unwrap_or_default();
 
         // minElements: a braced initializer's explicit elements.

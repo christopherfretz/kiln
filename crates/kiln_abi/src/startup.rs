@@ -9,11 +9,14 @@
 //! (spec/codegen.md §2a, §7f). Code generation checks its own order
 //! against it (spec/ast.md §25.6).
 
-use kiln_ast::attr::AttrKind;
-use kiln_ast::decl::{DeclFlags, DeclKind, FriendKind, TemplLinkKind, TlsKind, VarStorage};
+use kiln_ast::attr::{AttrKind, AttrNode};
+use kiln_ast::decl::{
+    DeclFlags, DeclKind, FriendKind, TemplLinkKind, TlsKind, VarEvalState, VarStorage,
+};
+use kiln_ast::expr::{ExprKind, UnaryOp};
 use kiln_ast::static_init::{StaticDestruction, StaticInit, StaticInitFact};
 use kiln_ast::templates::SpecKind;
-use kiln_ast::{Ast, DeclId};
+use kiln_ast::{Ast, DeclId, ExprId};
 use kiln_source::fx::{FxHashMap, FxHashSet};
 
 use crate::emission::Emit;
@@ -351,6 +354,164 @@ fn starts(em: Emit<'_>, dtors: StaticDestructors, variables: &[VariableStartup])
         (phase.rank(module_unit), s.first_use || s.late && phase.follows_uses())
     });
     starts
+}
+
+/// What of a variable can run code at the start of the program.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct StartCode {
+    /// Its initializer.
+    pub init: bool,
+    /// The registration of its destructor.
+    pub dtor: bool,
+}
+
+/// What of variable `d` can run code at the start of the program, from the
+/// finished tree alone and without sema's facts ([`static_init_facts`]).
+///
+/// It errs on the side of code: an initializer that nothing evaluated
+/// counts unless it is a literal or a trivial default construction, and a
+/// non-trivial destructor counts although the destruction may be constant.
+#[must_use]
+pub fn runs_code_at_start(em: Emit<'_>, d: DeclId, dtors: StaticDestructors) -> StartCode {
+    let ast = em.ast();
+    let mut code = StartCode::default();
+    for r in ast.redecls_of(d) {
+        let Some(v) = ast.decls.var(r) else { continue };
+        let Some(init) = v.init else { continue };
+        code.init |= match v.eval.state() {
+            VarEvalState::Value(_) => false,
+            VarEvalState::NotConstant => true,
+            VarEvalState::NotEvaluated | VarEvalState::Evaluating => {
+                !ast.is_trivial_default_construction(init) && !is_literal(ast, init)
+            }
+        };
+    }
+    code.dtor = ast
+        .decls
+        .get(d)
+        .ty()
+        .is_some_and(|t| !ast.types.is_reference(t) && ast.needs_destruction(t))
+        && !em.is_no_destroy(d, dtors);
+    code
+}
+
+/// Whether `e` is a number, character or null pointer literal, through
+/// signs, parentheses and conversions between arithmetic types.
+fn is_literal(ast: &Ast, mut e: ExprId) -> bool {
+    let exprs = &ast.exprs;
+    loop {
+        match exprs.get(e).kind() {
+            ExprKind::IntegerLiteral
+            | ExprKind::CharacterLiteral
+            | ExprKind::FloatingLiteral
+            | ExprKind::CXXBoolLiteralExpr
+            | ExprKind::CXXNullPtrLiteralExpr => return true,
+            ExprKind::ParenExpr | ExprKind::ConstantExpr => {
+                match exprs.first_child(e, &ast.lists) {
+                    Some(inner) => e = inner,
+                    None => return false,
+                }
+            }
+            ExprKind::ImplicitCastExpr
+                if ast.types.is_arithmetic(exprs.get(e).ty())
+                    || ast.types.is_pointer(exprs.get(e).ty()) =>
+            {
+                e = exprs.operand(e);
+            }
+            ExprKind::UnaryOperator
+                if matches!(exprs.unary_op(e), UnaryOp::Plus | UnaryOp::Minus) =>
+            {
+                e = exprs.operand(e);
+            }
+            _ => return false,
+        }
+    }
+}
+
+/// The namespace-scope variables and static data members that can need code
+/// at the start of the program ([`runs_code_at_start`]), in the order Kiln
+/// starts them, each with its group. The order is that of
+/// [`StaticInitFacts::start_order`]; a variable that is only defined where
+/// it is first used is in neither place and comes last, by definition.
+#[must_use]
+pub fn start_sequence(em: Emit<'_>, dtors: StaticDestructors) -> Vec<(DeclId, StartPhase)> {
+    let ast = em.ast();
+    let runs = |d: DeclId| {
+        let StartCode { init, dtor } = runs_code_at_start(em, d, dtors);
+        (init || dtor) && !ast.is_function_local(d) && !ast.is_immediate_var(d)
+    };
+    let mut order: Vec<DeclId> = Walk::run(em).into_iter().filter(|&d| runs(d)).collect();
+    let met: FxHashSet<DeclId> = order.iter().map(|&d| ast.first(d)).collect();
+    order.extend(ast.decls.ids().filter(|&d| {
+        is_var(ast.decls.get(d).kind())
+            && !met.contains(&ast.first(d))
+            && !ast.decls.get(d).has(DeclFlags::DEPENDENT_CTX)
+            && !crate::odr::is_templated(ast, d)
+            && ast.is_var_definition(d)
+            && em.starts_here(d)
+            && runs(d)
+    }));
+    let module_unit = em.own_module_init_name().is_some();
+    let mut order: Vec<_> = order.into_iter().map(|d| (d, em.start_phase(d))).collect();
+    order.sort_by_key(|&(_, phase)| phase.rank(module_unit));
+    order
+}
+
+/// The priority of GNU attribute `k` (`CONSTRUCTOR` / `DESTRUCTOR`) on
+/// function `d`: `d`'s own first, then another declaration's (clang
+/// `getAttr` on the merged declaration).
+#[must_use]
+pub fn ctor_dtor_priority(ast: &Ast, d: DeclId, k: AttrKind) -> Option<u32> {
+    let of = |r: DeclId| {
+        ast.lists
+            .iter::<kiln_ast::AttrId>(ast.attrs.of_decl(r))
+            .map(|a| ast.attrs.get(a))
+            .find(|a| a.kind == k && a.flags & AttrNode::PRIORITY_DEPENDENT == 0)
+            .map(|a| a.a)
+    };
+    of(d).or_else(|| ast.redecls_of(d).find_map(of))
+}
+
+/// A function that runs at the start or the end of the program by its GNU
+/// `constructor` or `destructor` attribute ([`ctor_dtor_functions`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CtorDtorFunction {
+    /// The definition.
+    pub decl: DeclId,
+    /// The priority in `llvm.global_ctors`.
+    pub constructor: Option<u32>,
+    /// The priority in `llvm.global_dtors`.
+    pub destructor: Option<u32>,
+    /// [`Emit::emitted_at_definition`]. The place of any other among the
+    /// entries is not the one it has here.
+    pub at_definition: bool,
+}
+
+/// The functions with a body here that a GNU `constructor` or `destructor`
+/// attribute lists, in order of their definitions. Code generation lists
+/// those that it emits at their definition in this order, after the
+/// unordered variables and before the unit's start-up function.
+#[must_use]
+pub fn ctor_dtor_functions(em: Emit<'_>) -> Vec<CtorDtorFunction> {
+    let ast = em.ast();
+    let priority = |d: DeclId, k: AttrKind| ctor_dtor_priority(ast, d, k);
+    ast.decls
+        .ids()
+        .filter(|&d| {
+            ast.decls.function(d).is_some_and(|f| f.body.is_some())
+                && !ast.decls.get(d).has(DeclFlags::INVALID)
+                && !ast.decls.get(d).has(DeclFlags::DEPENDENT_CTX)
+                && !crate::odr::is_templated(ast, d)
+                && !em.owned_by_imported_unit(d)
+        })
+        .map(|d| CtorDtorFunction {
+            decl: d,
+            constructor: priority(d, AttrKind::CONSTRUCTOR),
+            destructor: priority(d, AttrKind::DESTRUCTOR),
+            at_definition: em.emitted_at_definition(d),
+        })
+        .filter(|f| f.constructor.is_some() || f.destructor.is_some())
+        .collect()
 }
 
 /// The priority of an `llvm.global_ctors` entry without one.

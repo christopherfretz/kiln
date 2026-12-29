@@ -1,0 +1,7 @@
+# The sequence changed and the model does not follow these variables.
+# No destructor is registered, so the initialization order is equal.
+identity
+args -fno-c++-static-destructors
+unit unknown
+equal a
+equal b

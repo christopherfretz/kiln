@@ -1,0 +1,8 @@
+# The line and the column of a contract assertion are in its object.
+identity
+args -std=c++26 -fcontracts
+unit different
+equal first
+equal-in-core column position
+equal-in-core moved position
+different changed

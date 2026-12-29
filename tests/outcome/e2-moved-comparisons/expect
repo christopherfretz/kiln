@@ -1,0 +1,7 @@
+# Five moved comparison templates join the candidates of `a < b`.
+# The templates have no row, so the map names the classes alone.
+move util -> base: None, Opt
+unit equal
+equal base::Str
+equal base::operator<(base::Str, base::Str)
+not-live util::None

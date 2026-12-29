@@ -1,0 +1,5 @@
+# The bound is part of the array type in the definition and in the reader.
+identity
+unit different
+different a
+different first

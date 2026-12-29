@@ -4553,7 +4553,7 @@ mod tests {
                 | (F::SL, R::List(&R::Stmt))
                 | (F::DL(_), R::List(&R::Decl))
                 | (F::QL, R::List(&R::Type))
-                | (F::Path, R::Opt(&R::List(&R::Value(_))))
+                | (F::Path, R::Opt(&R::List(&R::BaseSpec)))
                 | (F::Nns, R::Nns)
                 | (F::Name, R::DeclName)
                 | (F::TA, R::ArgList)

@@ -1,0 +1,9 @@
+# A namespace with a visibility attribute, compiled with hidden default visibility.
+# Removing the explicit attribute leaves the IR hidden under the command line.
+move old -> neu
+args -fvisibility=hidden
+unit different
+different lib::K::count
+different lib::K::twice
+different lib::next()
+equal old::use()

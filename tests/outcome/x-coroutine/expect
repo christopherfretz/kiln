@@ -1,0 +1,32 @@
+# The functions a coroutine selects.
+identity
+unit different
+different awaits
+different yields
+equal Always
+equal Always::await_ready()
+equal Always::await_resume()
+equal Always::await_suspend(std::coroutine_handle<void>)
+equal Maybe
+equal Maybe::await_ready()
+equal Maybe::await_resume()
+equal Maybe::await_suspend(std::coroutine_handle<void>)
+equal Task
+equal Task::promise_type
+equal Task::promise_type::final_suspend()
+equal Task::promise_type::get_return_object()
+equal Task::promise_type::initial_suspend()
+equal Task::promise_type::return_value(int)
+equal Task::promise_type::unhandled_exception()
+equal Task::promise_type::yield_value(int)
+added Task::promise_type::yield_value(long)
+equal __builtin_coro_frame()
+equal __builtin_coro_free(void *)
+equal __builtin_coro_size()
+equal operator delete(void *, unsigned long)
+equal operator new(unsigned long)
+equal std::coroutine_handle<Task::promise_type>
+equal std::coroutine_handle<Task::promise_type>::from_address(void *)
+equal std::coroutine_handle<void>
+equal std::coroutine_handle<void>::coroutine_handle<Task::promise_type>(std::coroutine_handle<Task::promise_type>)
+not-live std::coroutine_traits<Task>

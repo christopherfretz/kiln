@@ -1,0 +1,7 @@
+# Pack expansions, sizeof... and a pack index after instantiation.
+identity
+args -std=c++26
+unit different
+different use
+different second<int, int>
+equal sum(int, int)

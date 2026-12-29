@@ -1,0 +1,7 @@
+# Only whether the implicit move assignment can throw changes: it is in the
+# type of the callee.
+identity
+unit different
+different M::operator=(M &&)
+different S::operator=(S &&)
+different X::g<int>(int)
