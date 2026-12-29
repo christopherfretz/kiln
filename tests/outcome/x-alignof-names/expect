@@ -1,0 +1,20 @@
+# What an operand of `alignof` can name.
+identity
+args -Wno-everything
+unit different
+different binding
+different reference
+different static_member
+different specialization
+different expression
+different enumerator
+equal same
+equal Code
+equal Two
+equal Two::z
+equal g
+added q
+removed r
+added shared<char>
+removed shared<int>
+equal shared<long>

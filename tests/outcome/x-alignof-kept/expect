@@ -1,0 +1,5 @@
+# The alignment an `alignof` of an opaque enumeration keeps.
+identity
+unit different
+different use
+different Code

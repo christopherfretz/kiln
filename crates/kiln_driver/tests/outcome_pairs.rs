@@ -1447,6 +1447,18 @@ fn members_of_anonymous_classes_have_a_place() {
     all_are(&changed, RowVerdict::Different);
 }
 
+/// The declaration an `alignof` names.
+#[test]
+fn a_changed_declaration_changes_the_row() {
+    all_are(
+        &[(
+            "unsigned long f() { return __alignof__(n); }",
+            "unsigned long f() { return __alignof__(l); }",
+        )],
+        RowVerdict::Different,
+    );
+}
+
 /// What does not change the typed tree does not change the row.
 #[test]
 fn spelling_does_not_change_the_row() {
@@ -1473,6 +1485,16 @@ fn spelling_does_not_change_the_row() {
                 "namespace old { int o(char); } int f(char x) { return old::o(x); }",
             ),
             ("int f() { return 16; }", "int f() { return 020; }"),
+            // A designator that names the member whose turn it is.
+            (
+                "struct D2 { int a, b; }; int f() { D2 d = {1, 2}; return d.a; }",
+                "struct D2 { int a, b; }; int f() { D2 d = {.a = 1, .b = 2}; return d.a; }",
+            ),
+            // The list that a nested designator opens has a flag of its own.
+            (
+                "struct D2 { int a, b; }; struct D3 { D2 d; }; int f() { D3 d = {1}; return d.d.a; }",
+                "struct D2 { int a, b; }; struct D3 { D2 d; }; int f() { D3 d = {.d.a = 1}; return d.d.a; }",
+            ),
             ("int f(int *p) { return *p; }", "typedef int U; int f(U *p) { return *p; }"),
             (
                 "typedef int U; int f(U *p) { return *p; }",
@@ -1492,7 +1514,6 @@ fn what_is_not_covered_is_unknown() {
         same("void f(int a) { int b[a]; }"),
         same("void f(int a, int b[a++]) {}"),
         same("unsigned long f(int a) { return sizeof(int[a]); }"),
-        same("unsigned long f(int a) { alignas(16) int b; return __alignof__(b); }"),
         same("int f() __attribute__((alias(\"no_such_symbol\")));"),
         same("extern int f __attribute__((alias(\"no_such_symbol\")));"),
     ];

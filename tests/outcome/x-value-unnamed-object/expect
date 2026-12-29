@@ -1,0 +1,11 @@
+# A constant pointer to a template parameter object with another value.
+identity
+unit different
+non-live-unequal 2
+different at
+different use
+equal Key
+removed Of<Key{1}>
+removed Of<Key{1}>::get()
+added Of<Key{2}>
+added Of<Key{2}>::get()
