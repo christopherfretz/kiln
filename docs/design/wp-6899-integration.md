@@ -1,8 +1,8 @@
 ## Scope of the integration review
 
-The comparison is against main `d65d05cc9aed`. The tested tree is `5e32f7238793`. All 485 pair directories passed for both target selections, including 65 reduced examples. System headers used the native AArch64 installation. The definition-order check reported no mismatch on an equal pair.
+The comparison is against main `d65d05cc9aed`. The tested tree is `7c092df4c216`. All 485 pair directories passed for both target selections, including 65 reduced examples. System headers used the native AArch64 installation. The definition-order check reported no mismatch on an equal pair.
 
-The four driver suites passed on this tree. There were 173 move tests, 127 linkage tests, 23 entry tests and 155 outcome pair tests. All 33 xtask tests matching `outcome`, formatting and Clippy passed. The five added directories passed 117 extent comparisons across ten files.
+The driver ran 179 move tests and 155 outcome pair tests. The 127 linkage and 23 entry tests passed on `5e32f7238793`, which has the same implementation. All 33 xtask tests matching `outcome`, formatting and Clippy passed. The five added directories passed 117 extent comparisons across ten files.
 
 ### Included unit heads
 
@@ -305,6 +305,16 @@ Compared with `d5ca117e87da`, all 480 existing directory verdicts are unchanged 
 * `decl_identity_move/friend_grid.rs` checks the set of mapped namespace keys against the edited program before comparing the generated paths. The edit itself identifies 1,914 split cells. The generator restores 40 empty inline namespace openings. Splitting a namespace changes the number of openings, each of which has a key. Only the multiplicity of namespace openings is exempt. The test compares every other key with multiplicity.
 * The differential generator in `xtask/outcome-diff/src/generate.rs` makes shifts, literal changes, renames, swaps and namespace wraps. The reader preserves the side of an unknown outcome. The pinned lists include touched declarations. The pair generator uses the same front-end options and driver path as the directory tests. For recovered trees `lambda_unit` calls the semantic walker. The capture error test uses `unit_outcome` to check the driver’s refusal and empty row lists.
 * The changed declaration and string check from #2089 is now split between `a_changed_declaration_changes_the_row` and `a_changed_annotation_changes_the_row`. Both retain the different verdict. `unavailable_alone_changes_the_function` detects dropping the unavailable bit. In `x-string-bound` the second use in `Two::Two` initializes an array. Applying the first use’s decay to both loses the core difference in both literal modes.
+
+### Measured limits of the destination check
+
+Commit `7c092df4c216` adds six tests in `decl_identity_move/claim.rs` and documents their results in `spec/ast.md` §18.12.9, the outcome section of `spec/sema.md` and `docs/status/deviations.md`. It changes no implementation. The first five tests record current limitations. The sixth checks a valid repetition.
+
+* `c_linkage_in_another_namespace_first` accepts the move when the C declaration in `other` comes first. With `acme` first the answer is `OneEntity(Function)` or `OneEntity(Variable)`. Both accepted examples read *unit different* against their edited forms.
+* `a_stay_keeps_the_inline_namespace_open` accepts moving the namespace with `keep()` staying but refuses the member list with `DestinationAmbiguous`. The edited `q` still belongs to the inline namespace’s `sub`. The digest reads *unit different*. Both this example and the preceding function with its caller were also measured on x86_64 and AArch64 in both literal modes.
+* `a_thread_local_definition_meets_a_non_thread_local_declaration` reports `OneEntity(Variable)` for an edit that kiln rejects.
+* `a_function_meets_its_own_using_declaration` and `two_imports_keep_distinct_functions_of_one_signature` report `Clash` for edits that parse. The first edit redeclares one function. The second retains two functions with distinct keys.
+* `a_repeated_import_beside_another_function_of_the_same_signature` accepts the repeated import and compares its keys with the edited program. Making `repeats` always return false changes this answer to `Clash` and fails the test.
 
 ### Added integration controls
 
