@@ -654,7 +654,7 @@ its inputs are in the rows. This is the list, from a reading pass over
 | `operator delete` of a delete-expression | the node (`operator_delete`) | read | the row |
 | `operator delete` of a deleting destructor | `ColdDeclData::dtor_delete`, `dtor_delete_this`, filled by sema's `check_destructor_delete` | read | the destructor's row |
 | constructor initializers, default member initializers, inherited-constructor calls | `Ast::ctor_inits`, `Ast::default_init_expr`, `inherited_ctor_info` | read | the constructor's row |
-| default arguments | `Ast::default_arg_expr` | read | the row of the caller |
+| default arguments | `Ast::default_arg_expr` | read | the caller at a use, subject to the checks in 6.4 |
 | coroutine promise, awaiters, allocation, deallocation | `CoroutineBodyData`, `coawait_parts` | read | the row |
 | range-for helpers, structured bindings, `cleanup` attribute function | nodes and side records | read | the row |
 | lifetime extension, named return value optimization | `temporary_storage`, `lifetime_extended_temporary`, `is_nrvo`, `return_nrvo` | read | the row |
@@ -674,6 +674,12 @@ its inputs are in the rows. This is the list, from a reading pass over
 | guards, thread-local wrappers | linkage and storage | derived from declaration facts | the variable's row |
 | multiversion resolver | `multiversion.rs`, from `Ast::mv_versions` sorted by feature priority | derived from the versions' attributes | their rows |
 | evaluator: destructor, `delete`, trivial members, virtual dispatch | `kiln_oven` `compile/class.rs` `dtor_of`; `vm/virt.rs` `resolve` through `SemaBridge::final_overrider` | as code generation | as code generation |
+
+A default argument can contain a local class whose member is emitted
+even when no call uses the argument. In
+`void g(int x = [] { struct L { __attribute__((used)) static int k() { return 1; } }; return L::k(); }());`
+changing the return value of `k` changes its code. There is no caller
+to hold the definition. The unit is unknown (6.4).
 
 Two properties make the "derived" rows safe. Code generation holds the tree
 read-only while it emits (`Cg` holds `&Ast`; the only writes are the fold
@@ -821,9 +827,19 @@ of it). A reference from another row is then (the owner's key, the ordinal
 of the type inside the owner, the member's name and signature). The ordinal
 is taken from a walk of the owner's body that only counts type declarations,
 cached per owner. If the owner's body changed so that the ordinals shift, the
-owner's row differs, and rows that refer into it may differ spuriously; no
-row can be falsely equal, because an ordinal names a type only together with
-the owner's stream, which is compared too.
+owner's row differs, and rows that refer into it may differ spuriously.
+An ordinal identifies a type. Comparing its definition requires a stream
+that wrote that definition. The lexical owner alone gives no such evidence.
+
+For a type numbered in a parameter's default argument, a function row
+that names the type in its key or stream and does not write its definition
+is `NotCovered(unwritten default-argument type)`. A function whose default
+contains a local class, an enumeration or a closure with an attribute on
+its call operator is `NotCovered(unwritten default-argument definition)`.
+A plain closure alone does not trigger this second check. When the
+function has no row, it gets a live unkeyed diagnostic row. A member
+marked for emission inside an unnumbered closure, for example in a
+type alias, gives `NotCovered(emitted member outside a numbered scope)`.
 
 The owner is the lexical one (`Ast::closure_owner`), up to the first entity
 with a key: a function, a variable (a lambda in a namespace-scope

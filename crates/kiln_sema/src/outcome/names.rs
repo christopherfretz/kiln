@@ -4,7 +4,7 @@
 
 use kiln_ast::types::TypeView;
 use kiln_ast::{Ast, DeclId, QualType};
-use kiln_source::fx::FxHashMap;
+use kiln_source::fx::{FxHashMap, FxHashSet};
 
 use super::stream::digest;
 use super::written::WrittenTypes;
@@ -15,14 +15,24 @@ use crate::target::Target;
 
 type Key = Result<u128, UnkeyableReason>;
 
+/// A cache hit must report the same parameter-owned types as encoding
+/// the key again. The list is empty for ordinary keys.
+#[derive(Debug)]
+struct Cached {
+    key: Key,
+    defaults: Box<[DeclId]>,
+}
+
 /// The key tables of one run.
 #[derive(Debug)]
 pub(super) struct Names<'a> {
     ast: &'a Ast,
     map: OutcomeMap<'a>,
     pub(super) ordinals: Ordinals,
-    decls: FxHashMap<DeclId, Key>,
-    types: FxHashMap<QualType, Key>,
+    decls: FxHashMap<DeclId, Cached>,
+    types: FxHashMap<QualType, Cached>,
+    pub(super) named_defaults: FxHashSet<DeclId>,
+    pub(super) unheld: FxHashSet<DeclId>,
     written: WrittenTypes<'a>,
     /// The encoder refused the map itself.
     pub(super) rejected: Option<UnkeyableReason>,
@@ -36,6 +46,8 @@ impl<'a> Names<'a> {
             ordinals: Ordinals::default(),
             decls: FxHashMap::default(),
             types: FxHashMap::default(),
+            named_defaults: FxHashSet::default(),
+            unheld: FxHashSet::default(),
             written: WrittenTypes::new(ast, target),
             rejected: None,
         }
@@ -46,37 +58,49 @@ impl<'a> Names<'a> {
         self.written.facts(q)
     }
 
+    /// Count the row's own key as well as the keys written in its stream.
+    pub(super) fn begin_row(&mut self, d: DeclId) {
+        self.named_defaults.clear();
+        let _ = self.decl_key(d);
+    }
+
     /// The key of `d`'s entity.
     pub(super) fn decl_key(&mut self, d: DeclId) -> Key {
         let first = self.ast.first(d);
-        if let Some(&k) = self.decls.get(&first) {
-            return k;
+        if let Some(hit) = self.decls.get(&first) {
+            self.named_defaults.extend(hit.defaults.iter().copied());
+            return hit.key;
         }
         let k = encode_decl_mapped(self.ast, first, self.map, &self.ordinals);
-        let k = self.note(k);
-        self.decls.insert(first, k);
-        k
+        let entry = self.note(k);
+        let key = entry.key;
+        self.decls.insert(first, entry);
+        key
     }
 
     /// The key of the canonical type of `q`.
     pub(super) fn type_key(&mut self, q: QualType) -> Key {
         let canonical = self.ast.types.canonical(q);
-        if let Some(&k) = self.types.get(&canonical) {
-            return k;
+        if let Some(hit) = self.types.get(&canonical) {
+            self.named_defaults.extend(hit.defaults.iter().copied());
+            return hit.key;
         }
         let k = encode_type_mapped(self.ast, canonical, self.map, &self.ordinals);
-        let k = self.note(k);
-        self.types.insert(canonical, k);
-        k
+        let entry = self.note(k);
+        let key = entry.key;
+        self.types.insert(canonical, entry);
+        key
     }
 
     /// Argument order of the call-operator specializations of one closure.
     pub(super) fn args_key(&mut self, args: kiln_ast::ids::ArgListId) -> Key {
-        self.note(encode_args_mapped(self.ast, args, self.map, &self.ordinals))
+        self.note(encode_args_mapped(self.ast, args, self.map, &self.ordinals)).key
     }
 
-    fn note(&mut self, k: Result<Box<[u8]>, UnkeyableReason>) -> Key {
-        match k {
+    fn note(&mut self, k: Result<Box<[u8]>, UnkeyableReason>) -> Cached {
+        let defaults = self.ordinals.take_defaults();
+        self.named_defaults.extend(defaults.iter().copied());
+        let key = match k {
             Ok(bytes) => Ok(digest(&bytes)),
             Err(r) => {
                 match r {
@@ -95,7 +119,8 @@ impl<'a> Names<'a> {
                 }
                 Err(r)
             }
-        }
+        };
+        Cached { key, defaults }
     }
 
     /// The first class or enumeration `q` names through pointers,

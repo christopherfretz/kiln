@@ -16549,11 +16549,34 @@ declaration. Numbering enters expression operands of `sizeof`,
 At the end of the row, every numbered type in its body and in the
 member bodies and field initializers it writes must have a definition
 in that stream. Otherwise the row is
-`NotCovered(unwritten block-scope definition)`. A reference to a type
-from another row leaves this check to the defining row.
-The requirements of a
-requires-expression do not: only its answer is written, so a closure
-there needs no ordinal. The walk does not enter types,
+`NotCovered(unwritten block-scope definition)`.
+
+A parameter slot gives the identity of a type in a default argument.
+The function's parameter stream omits the default. A function row
+that names such a type in any key, including its own, must write its
+definition or give `NotCovered(unwritten default-argument type)`.
+A cached key reports the same types as a fresh encoding.
+
+A class or enumeration in a default argument, or an attribute on a
+closure's call operator there, makes the function's row
+`NotCovered(unwritten default-argument definition)`. This includes
+declarations without a definition and defaults nested inside defaults.
+A plain closure alone does not have this effect. A function that would
+have no row gets a live unkeyed row naming it. For a member marked
+`used`, `constructor` or `destructor` inside a closure outside the
+numbered scopes, the member itself gets a diagnostic row with
+`NotCovered(emitted member outside a numbered scope)`.
+
+In `void g(int x = []{return 1;}()) {}` with two callers using the
+default, changing `1` to `2` leaves `g` equal. Both callers give
+`NotCovered(CXXDefaultArgExpr)`. In a default argument
+`h([a=1]{return a;})`, changing `1` to `1L` leaves a specialization
+`h<T>(T t)` returning `sizeof(t)` with an unwritten default-argument
+type. The closure's position is the same on both sides.
+
+The ordinal walk skips the requirements of a requires-expression.
+Only its answer is written, so a closure there needs no ordinal.
+The walk does not enter types,
 and it does not list the declarations an expression, a condition or a
 class body introduces into the enclosing block. An entity that appears
 only there has no ordinal and no key, and what names it is unknown. The

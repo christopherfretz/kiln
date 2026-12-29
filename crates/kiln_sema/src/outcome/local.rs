@@ -18,7 +18,7 @@ use kiln_ast::{Ast, AttrId, DeclId, ExprId, QualType, StmtId};
 use kiln_source::fx::{FxHashMap, FxHashSet};
 
 use super::stream::{Walker, Work, Written, fact, id, tag};
-use super::{Uncovered, UnknownReason};
+use super::{Row, RowKind, RowState, Uncovered, UnitOutcome, UnknownReason};
 use crate::UnkeyableReason;
 
 /// The indices given to the declarations of one row.
@@ -442,6 +442,98 @@ impl Walker<'_, '_> {
     }
 }
 
+/// Default arguments have no stream of their own. A class or enumeration
+/// in one can emit code even when no call uses the default. A plain closure
+/// alone has no such obligation. Follow lexical closure owners, since the
+/// semantic parent of the outermost closure can be the translation unit.
+pub(super) fn check_defaults(ast: &Ast, names: &super::names::Names<'_>, out: &mut UnitOutcome) {
+    let mut missing = FxHashMap::default();
+    for &d in &names.unheld {
+        missing.insert(d, fact("unwritten default-argument type"));
+    }
+    for d in ast.decls.ids() {
+        let kind = ast.decls.get(d).kind();
+        if matches!(kind, K::CXXRecord | K::Enum) {
+            if let Some(l) = ast.closure_lambda(d) {
+                let op = ast.exprs.lambdas.get(l).call_op;
+                if op.is_none_or(|f| ast.lists.is_empty(ast.attrs.of_decl(f))) {
+                    continue;
+                }
+            }
+            default_functions(ast, d, |f| {
+                missing.insert(f, fact("unwritten default-argument definition"));
+            });
+        } else if kind.is_function()
+            && forced(ast, d)
+            && unnumbered_closure(ast, &names.ordinals, d)
+        {
+            // A signature, alias or template parameter can contain a
+            // lambda outside every numbered body or initializer.
+            missing.insert(ast.first(d), fact("emitted member outside a numbered scope"));
+        }
+    }
+    if missing.is_empty() {
+        return;
+    }
+    for row in out.rows.values_mut().chain(&mut out.unkeyed) {
+        if let Some(reason) = missing.remove(&row.decl) {
+            row.state = RowState::Unknown(reason);
+        }
+    }
+    // No row for an unused declaration, a block declaration or a lambda's
+    // own call operator. Report the function itself in declaration order.
+    for d in ast.decls.ids() {
+        if let Some(reason) = missing.remove(&d) {
+            out.unkeyed.push(Row {
+                kind: RowKind::Function,
+                decl: d,
+                live: true,
+                state: RowState::Unknown(reason),
+            });
+        }
+    }
+}
+
+/// A lambda's own default can itself be inside a default argument.
+/// Both functions then enclose the definition.
+fn default_functions(ast: &Ast, mut d: DeclId, mut visit: impl FnMut(DeclId)) {
+    while let Some(owner) = ast.closure_owner(d).or_else(|| ast.semantic_parent(d)) {
+        if ast.decls.param(owner).is_some_and(|p| p.default_arg.is_some())
+            && let Some(f) = ast.decls.get(owner).ctx()
+            && ast.decls.function(f).is_some()
+        {
+            visit(ast.first(f));
+        }
+        d = owner;
+    }
+}
+
+fn forced(ast: &Ast, d: DeclId) -> bool {
+    ast.lists.iter::<AttrId>(ast.attrs.of_decl(d)).any(|a| {
+        let kind = ast.attrs.get(a).kind;
+        matches!(kind, AttrKind::USED | AttrKind::CONSTRUCTOR | AttrKind::DESTRUCTOR)
+    })
+}
+
+fn unnumbered_closure(ast: &Ast, ordinals: &Ordinals, mut d: DeclId) -> bool {
+    while let Some(parent) = ast.semantic_parent(d) {
+        if let Some(owner) = ast.closure_owner(parent) {
+            if ast.decls.param(owner).is_some_and(|p| p.default_arg.is_some()) {
+                return false;
+            }
+            let mut cache = ordinals.owners.borrow_mut();
+            let index = cache.entry(owner).or_insert_with(|| type_declarations(ast, owner));
+            if !index.contains_key(&ast.first(parent)) {
+                return true;
+            }
+            d = owner;
+        } else {
+            d = parent;
+        }
+    }
+    false
+}
+
 /// A local type and the members reached through it live in one stream.
 /// A block-scope extern still refers to an entity at namespace scope.
 pub(super) fn embedded(ast: &Ast, d: DeclId) -> bool {
@@ -560,6 +652,11 @@ impl Walker<'_, '_> {
     /// Only commit a digest after all deferred bodies have been written.
     pub(super) fn check_definitions(&mut self) -> Written {
         self.number_scope(self.owner);
+        if !self.names.named_defaults.is_subset(&self.locals.defined) {
+            // Keep collecting references as before. Changing this row's
+            // verdict must not drop a declared row reached only here.
+            self.names.unheld.insert(self.owner);
+        }
         if self.locals.numbered.is_subset(&self.locals.defined) {
             Ok(())
         } else {
@@ -780,12 +877,18 @@ pub(super) fn in_function(ast: &Ast, d: DeclId) -> bool {
 /// type. The two key caches share this index for the duration of one run.
 #[derive(Default, Debug)]
 pub(crate) struct Ordinals {
+    defaults: RefCell<Vec<DeclId>>,
     owners: RefCell<FxHashMap<DeclId, FxHashMap<DeclId, u32>>>,
 }
 
 type LocalId = (DeclId, u32, u32);
 
 impl Ordinals {
+    /// Parameter-owned types reached during the last key encoding.
+    pub(super) fn take_defaults(&mut self) -> Box<[DeclId]> {
+        std::mem::take(self.defaults.get_mut()).into_boxed_slice()
+    }
+
     /// The encoder expands the owner on its own work stack. In particular
     /// a lambda in a local method names that method through its local class.
     pub(crate) fn get(&self, ast: &Ast, d: DeclId) -> Option<Result<LocalId, UnkeyableReason>> {
@@ -816,6 +919,7 @@ impl Ordinals {
             else {
                 return Some(Err(UnkeyableReason::Local));
             };
+            self.defaults.borrow_mut().push(ast.first(d));
             return Some(Ok((f, slot as u32 + 1, ordinal)));
         }
         Some(Ok((owner, 0, ordinal)))
@@ -1019,4 +1123,65 @@ fn written_body(data: &kiln_ast::stmt::CoroutineBodyData) -> StmtId {
         param_moves: _,
     } = *data;
     body
+}
+
+#[test]
+fn cached_default_types_are_local_to_the_row_that_names_them() {
+    use std::sync::Arc;
+
+    use kiln_ast::DeclHead;
+    use kiln_ast::decl::{FnSpec, TagKind};
+    use kiln_ast::names::DeclName;
+    use kiln_ast::types::{FuncInfo, TypeContext};
+    use kiln_source::symbol::Interner;
+    use kiln_source::{Loc, SourceManager};
+
+    use super::names::Names;
+    use super::{Digest, OutcomeConfig, OutcomeMap};
+    use crate::target::target_of;
+
+    let mut ast = Ast::new(Arc::new(Interner::new()), TypeContext::default());
+    let name = DeclName::ident(ast.symbols().intern("f"));
+    let head = DeclHead::new(ast.tu, name, Loc::INVALID);
+    let ty =
+        ast.types.function(QualType::VOID, &[QualType::INT], FuncInfo::default(), ExcSpec::None);
+    let f = ast.builder().function(head, K::Function, ty, FnSpec::new(), None);
+    let p = ast.builder().param(f, DeclName::EMPTY, Loc::INVALID, QualType::INT, 0, 0);
+    ast.builder().set_params(f, &[p]).unwrap();
+    let h = DeclHead::new(ast.tu, DeclName::EMPTY, Loc::INVALID);
+    let c = ast.builder().record(h, TagKind::Class, None);
+    let l = ast.exprs.lambdas.push(LambdaData::new(c, Loc::INVALID));
+    ast.decls.set_closure(c, l);
+    ast.set_closure_owner(c, p);
+    let ty = ast.decls.get(c).ty().unwrap();
+    let e = ast.builder().lambda_expr(l, ty, false, Loc::INVALID, Loc::INVALID);
+    ast.decls.set_default_arg(p, e).unwrap();
+
+    let target = target_of(&ast);
+    let mut names = Names::new(&ast, &target, OutcomeMap::Identity);
+    for _ in 0..2 {
+        names.begin_row(f);
+        assert!(names.named_defaults.is_empty());
+        names.type_key(ty).unwrap();
+        assert!(names.named_defaults.contains(&c));
+        names.begin_row(f);
+        assert!(names.named_defaults.is_empty());
+        names.decl_key(c).unwrap();
+        assert!(names.named_defaults.contains(&c));
+    }
+
+    // The next row names no default type and the default has no local
+    // class or attributed call operator. No diagnostic is owed.
+    names.begin_row(f);
+    let mut out = super::rows::unit(
+        &ast,
+        &SourceManager::new(),
+        OutcomeConfig::default(),
+        OutcomeMap::Identity,
+    );
+    let state = RowState::Digest(Digest { core: 1, position: 2, name_text: 3, spelled_text: 4 });
+    out.rows.insert(1, Row { kind: RowKind::Function, decl: f, live: true, state });
+    let before = out.clone();
+    check_defaults(&ast, &names, &mut out);
+    assert_eq!(out, before);
 }

@@ -55,6 +55,7 @@ pub(super) fn unit(
         let Some(kind) = row_kind(ast, d) else { continue };
         let state = if kind == RowKind::Function {
             functions.insert(d);
+            names.begin_row(d);
             let mut w = Walker::new(ast, &mut names, d);
             match w.function(d, &visibility).and_then(|()| w.check_definitions()) {
                 Ok(()) => {
@@ -78,6 +79,7 @@ pub(super) fn unit(
             add(&mut out, &mut names, Row { kind, decl: d, live: true, state });
         }
     }
+    super::local::check_defaults(ast, &names, &mut out);
     if let Some(r) = names.rejected {
         out.unknown = Some(UnknownReason::MapRejected(r));
         out.rows.clear();

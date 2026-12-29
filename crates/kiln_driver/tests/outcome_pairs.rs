@@ -1424,3 +1424,116 @@ fn a_capture_field_reference_writes_its_closure() {
         [RowVerdict::Equal, RowVerdict::Different, RowVerdict::Different]
     );
 }
+
+/// Compare the two spellings in both orders. A default can have no
+/// caller, so an unknown in a particular row matters as well as the unit.
+fn unknown_pair(a: &str, b: &str, name: &str, reason: &str) {
+    let dir = scratch::scratch("default-sites");
+    let read = |file: &str, text: &str| {
+        let p = dir.join(file);
+        std::fs::write(&p, text).unwrap();
+        side(&p, &["-std=c++23".into(), "-Wno-everything".into()], &Map::Identity)
+    };
+    let (one, two) = (read("before.cpp", a), read("after.cpp", b));
+    for (left, right) in [(&one, &two), (&two, &one)] {
+        let c = compare(&left.outcome, &right.outcome);
+        let found = rows(&c, left, right, false);
+        assert_eq!(c.unit, UnitVerdict::Unknown(None), "{a}\n{found:?}");
+        assert!(
+            found.iter().any(|(n, v, live)| *live && n.contains(name) && v == reason),
+            "{a}\n{found:?}"
+        );
+    }
+}
+
+#[test]
+fn a_default_argument_does_not_define_its_closure_in_a_specialization() {
+    let h = "template<class T> auto h(T t) { return sizeof(t); } ";
+    let why = "unknown NotCovered(unwritten default-argument type)";
+    for code in [
+        "void g(int x = h([a=1]{return a;})) {} void f() { g(); }",
+        "struct S { void m(int x = h([a=1]{return a;})); }; void S::m(int) {} void f(S& s){ s.m(); }",
+        "int f() { int k(int x = h([a=1]{return a;})); return k(); }",
+    ] {
+        let a = format!("{h}{code}");
+        unknown_pair(&a, &a.replace("a=1", "a=1L"), "h<", why);
+    }
+    // Only the key of k<T> names the closure. It was requested already
+    // while walking h, so a cache hit must carry the same information.
+    let a = "template<class T> int k() { return 0; }
+             template<class T> int h(T) { return k<T>(); }
+             void g(int x = h([a=1]{return a;})) {} void f() { g(); }";
+    unknown_pair(a, &a.replace("a=1", "a=1L"), "k<", why);
+
+    let a = "template<class T> struct V { V(T a): t(a) {} virtual ~V() {} T t; };
+             template<class T> V<T>* mk(T t) { return new V<T>(t); }
+             void g(void* x = mk([a=1] { return a; })) {} void f() { g(); }";
+    let b = a.replace("a=1", "a=1L");
+    unknown_pair(a, &b, "V<", "unknown NotCovered(class)");
+    unknown_pair(a, &b, "::~V()", why);
+}
+
+const USED_MEMBER: &str = "struct L { __attribute__((used)) static int k() { return 1; } };";
+
+#[test]
+fn unused_defaults_can_still_emit_a_definition() {
+    let why = "unknown NotCovered(unwritten default-argument definition)";
+    for (text, row) in [
+        ("void g(int x = @) {}", "g(int)"),
+        ("void g(int x = @);", "g(int)"),
+        ("void g(int x = @); void g(int) {}", "g(int)"),
+        ("struct S { void m(int x = @); }; void S::m(int) {}", "S::m(int)"),
+        ("int f() { int k(int x = @); return 0; }", "f()::k(int)"),
+        ("void g() { auto a = [](int x = @) {}; }", "::operator()(int)"),
+        ("void g(int x = [] { return @; }()) {}", "g(int)"),
+        ("void g(int x = [](int y = @) { return y; }()) {}", "g(int)"),
+    ] {
+        let a = text.replace('@', &format!("[] {{ {USED_MEMBER} return L::k(); }}()"));
+        unknown_pair(&a, &a.replace("return 1;", "return 2;"), row, why);
+    }
+    for text in [
+        "void g(int x = [] { enum E { n = 1 }; return n; }()) {}",
+        "void g(int x = []() __attribute__((used)) { return 1; }()) {}",
+    ] {
+        unknown_pair(text, &text.replace('1', "2"), "g(int)", why);
+    }
+}
+
+#[test]
+fn plain_default_closures_keep_their_existing_verdicts() {
+    let a = "void g(int v = []{return 1;}()) {} void f() { g(); } void z() { g(); }";
+    let b = a.replace("return 1;", "return 2;");
+    let wrong = inline_pair(
+        a,
+        &b,
+        "identity
+        unit unknown
+        equal g
+        unknown NotCovered(CXXDefaultArgExpr) f
+        unknown NotCovered(CXXDefaultArgExpr) z",
+    );
+    assert!(wrong.is_empty(), "{wrong}");
+    let unused = "void g(int v = []{return 1;}());";
+    assert!(inline_pair(unused, unused, "identity\nunit equal").is_empty());
+}
+
+#[test]
+fn a_forced_local_member_outside_a_numbered_body_is_not_equal() {
+    for text in [
+        "template<class T = decltype([] { @ return 0; })> struct S {};",
+        "auto f() -> decltype([] { @ return 0; }) { return {}; }",
+        "void f() noexcept([] { @ return true; }()) {}",
+        "struct S { int b : [] { @ return 3; }(); };",
+        "enum E { a = [] { @ return 1; }() };",
+        "using T = decltype([] { @ return 0; });",
+        "template<auto> struct S {}; void f() { S<[] { @ }> s; }",
+    ] {
+        let a = text.replace('@', USED_MEMBER);
+        unknown_pair(
+            &a,
+            &a.replacen("return 1;", "return 2;", 1),
+            "L::k()",
+            "unknown NotCovered(emitted member outside a numbered scope)",
+        );
+    }
+}
