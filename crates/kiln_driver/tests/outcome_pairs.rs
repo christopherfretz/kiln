@@ -34,6 +34,10 @@
 //!                              without the line equal
 //! ```
 //!
+//! Every pair runs without the builtin-macro literal table and with it. A
+//! line after `plain` holds only without the table, one after `table` only
+//! with it (`table equal-in-core old::g position`).
+//!
 //! A row that no line names must be equal, or live on neither side and not
 //! compared; an `equal` line says that there is such a live row. In a pair
 //! of directories a row of an entity written outside them, in a system
@@ -185,7 +189,21 @@ fn row_line(word: &str, rest: &str) -> Line {
     }
 }
 
-fn parse_expect(text: &str) -> Expect {
+/// The command-line flag that keeps the builtin-macro literal table.
+const TABLE: &str = "-fkiln-builtin-literals";
+
+/// `line` in the mode with the literal table or without it, if it holds
+/// there.
+fn in_mode(line: &str, table: bool) -> Option<&str> {
+    let (word, rest) = line.split_once(' ').unwrap_or((line, ""));
+    match word {
+        "plain" => (!table).then_some(rest),
+        "table" => table.then_some(rest),
+        _ => Some(line),
+    }
+}
+
+fn parse_expect(text: &str, table: bool) -> Expect {
     let mut e = Expect {
         map: Map::Identity,
         args: Vec::new(),
@@ -195,7 +213,11 @@ fn parse_expect(text: &str) -> Expect {
         lines: Vec::new(),
     };
     let mut staying = Vec::new();
-    for l in text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
+    if table {
+        e.args.push(TABLE.to_owned());
+    }
+    let lines = text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#'));
+    for l in lines.filter_map(|l| in_mode(l, table)) {
         let (word, rest) = l.split_once(' ').unwrap_or((l, ""));
         match word {
             "identity" => e.map = Map::Identity,
@@ -649,57 +671,89 @@ fn each(run: fn(&Path, &Expect) -> Result<String, Lacks>, check_expect: bool) {
             let _ = writeln!(wrong, "no pair directory for {name} in not-yet.txt");
         }
     }
-    for target in ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"] {
-        let mut ran = 0;
-        let mut results = Vec::new();
-        for dir in &dirs {
-            let name = dir.file_name().unwrap().to_str().unwrap();
-            let mut e = parse_expect(&std::fs::read_to_string(dir.join("expect")).unwrap());
+    let one = |target| for_target(target, &dirs, &listed, run, check_expect);
+    std::thread::scope(|s| {
+        let targets = ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"];
+        for t in targets.map(|target| s.spawn(move || one(target))) {
+            wrong.push_str(&t.join().unwrap());
+        }
+    });
+    assert!(wrong.is_empty(), "\n{wrong}");
+}
+
+/// Runs every pair for `target`, without the literal table and with it, and
+/// gives what is wrong. A pair gives its verdict when it does in both modes.
+fn for_target(
+    target: &str,
+    dirs: &[PathBuf],
+    listed: &BTreeSet<String>,
+    run: fn(&Path, &Expect) -> Result<String, Lacks>,
+    check_expect: bool,
+) -> String {
+    let mut wrong = String::new();
+    let mut results = Vec::new();
+    for dir in dirs {
+        let name = dir.file_name().unwrap().to_str().unwrap();
+        let text = std::fs::read_to_string(dir.join("expect")).unwrap();
+        let pending = listed.contains(name);
+        let mut met = true;
+        for (mode, table) in [("plain", false), ("table", true)] {
+            let mut e = parse_expect(&text, table);
             e.args.push(format!("--target={target}"));
-            let result = std::panic::catch_unwind(|| run(dir, &e)).unwrap_or_else(|p| {
-                let message = p
-                    .downcast_ref::<String>()
-                    .map(String::as_str)
-                    .or_else(|| p.downcast_ref::<&str>().copied())
-                    .unwrap_or("non-string payload");
-                Ok(format!("panic: {message}"))
-            });
-            let pending = listed.contains(name);
-            results.push((name, result.as_ref().is_ok_and(String::is_empty), pending));
-            match result {
+            match caught(run, dir, &e) {
+                Ok(w) if w.is_empty() => {}
                 Ok(w) => {
-                    ran += 1;
-                    if w.is_empty() && pending {
-                        let _ = writeln!(wrong, "{target}: remove {name} from not-yet.txt");
-                    } else if !w.is_empty() && !pending {
-                        let _ = writeln!(wrong, "== {name} {target}\n{w}");
-                    } else if pending {
-                        eprintln!("== {name} {target} (not yet)\n{w}");
+                    met = false;
+                    if pending {
+                        eprintln!("== {name} {target} {mode} (not yet)\n{w}");
+                    } else {
+                        let _ = writeln!(wrong, "== {name} {target} {mode}\n{w}");
                     }
                 }
                 Err(Lacks(header)) => {
+                    met = false;
                     let _ = writeln!(
                         std::io::stderr(),
-                        "SKIPPED {name} {target}: the host lacks <{header}>"
+                        "SKIPPED {name} {target} {mode}: the host lacks <{header}>"
                     );
                 }
             }
         }
-        if check_expect {
-            for (label, prefix) in [("real", "real"), ("all", "")] {
-                let group = results.iter().filter(|(name, _, _)| name.starts_with(prefix));
-                let total = group.clone().count();
-                let passed = group.clone().filter(|(_, ok, _)| *ok).count();
-                let pending = group.filter(|(_, _, listed)| *listed).count();
-                let _ = writeln!(
-                    std::io::stderr(),
-                    "{target} {label} pairs: {passed} of {total} give their expected verdict ({pending} listed as not yet)"
-                );
-            }
+        if met && pending {
+            let _ = writeln!(wrong, "{target}: remove {name} from not-yet.txt");
         }
-        assert!(ran > 0);
+        results.push((name, met, pending));
     }
-    assert!(wrong.is_empty(), "\n{wrong}");
+    if check_expect {
+        for (label, prefix) in [("real", "real"), ("all", "")] {
+            let group = results.iter().filter(|(name, _, _)| name.starts_with(prefix));
+            let total = group.clone().count();
+            let passed = group.clone().filter(|(_, ok, _)| *ok).count();
+            let pending = group.filter(|(_, _, listed)| *listed).count();
+            let _ = writeln!(
+                std::io::stderr(),
+                "{target} {label} pairs: {passed} of {total} give their expected verdict ({pending} listed as not yet)"
+            );
+        }
+    }
+    assert!(results.iter().any(|(_, met, _)| *met));
+    wrong
+}
+
+/// What `run` finds, or its panic.
+fn caught(
+    run: fn(&Path, &Expect) -> Result<String, Lacks>,
+    dir: &Path,
+    e: &Expect,
+) -> Result<String, Lacks> {
+    std::panic::catch_unwind(|| run(dir, e)).unwrap_or_else(|p| {
+        let message = p
+            .downcast_ref::<String>()
+            .map(String::as_str)
+            .or_else(|| p.downcast_ref::<&str>().copied())
+            .unwrap_or("non-string payload");
+        Ok(format!("panic: {message}"))
+    })
 }
 
 #[test]

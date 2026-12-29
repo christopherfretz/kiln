@@ -11,6 +11,7 @@ use kiln_ast::decl::{
 };
 use kiln_ast::expr::ExprKind;
 use kiln_ast::fp::FpOverride;
+use kiln_ast::ids::{RawId as _, StringLitId};
 use kiln_ast::lambda::{CaptureKind, LambdaCapture, LambdaData};
 use kiln_ast::roles::{Words, attr_roles, expr_roles};
 use kiln_ast::types::{ExcSpec, TypeKind};
@@ -426,8 +427,14 @@ impl Walker<'_, '_> {
         // Spelling: the syntax. Location: the token's. Flags outside the
         // kind's own say where the attribute came from.
         let AttrNode { kind, syntax: _, flags, loc: _, a, b } = *self.ast.attrs.get(a);
-        if kind == AttrKind::ALIAS || kind == AttrKind::IFUNC || kind == AttrKind::WEAKREF {
-            return Err(UnknownReason::SymbolNameString);
+        // `weakref` holds the target only until an `alias` beside it does.
+        if (kind == AttrKind::ALIAS || kind == AttrKind::IFUNC || kind == AttrKind::WEAKREF)
+            && let Some(target) = StringLitId::from_raw(a)
+        {
+            self.out.byte(tag::ATTR);
+            self.out.u32(u32::from(kind.0));
+            // Location: `b`. The kinds have no flags of their own.
+            return self.symbol_name(target);
         }
         let Some(roles) = attr_roles(kind) else {
             return Err(UnknownReason::NotCovered(Uncovered::Attr(kind)));

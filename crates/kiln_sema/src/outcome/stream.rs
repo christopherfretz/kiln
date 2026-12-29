@@ -12,6 +12,7 @@ use kiln_source::symbol::Symbol;
 
 use super::expr::Uses;
 use super::local::{Locals, holder};
+use super::masks::Masks;
 use super::names::Names;
 use super::trace::StreamNode;
 use super::{Uncovered, UnknownReason};
@@ -53,6 +54,8 @@ pub(super) mod tag {
     // Default arguments and default member initializers.
     pub(in crate::outcome) const SHARED: u8 = 39;
     pub(in crate::outcome) const AT_USE: u8 = 40;
+    /// In place of a value that is in a component beside the core.
+    pub(in crate::outcome) const MASK: u8 = 41;
     // Items of the unit, never in a row's stream.
     pub(in crate::outcome) const UNIT_ASM: u8 = 128;
     pub(in crate::outcome) const UNIT_ALIAS: u8 = 129;
@@ -230,7 +233,10 @@ impl Work {
 pub(super) struct Walker<'a, 'n> {
     pub(super) ast: &'a Ast,
     pub(super) names: &'n mut Names<'a>,
+    /// The stream written now: the core's, or inside `Walker::masked` a
+    /// component's.
     pub(super) out: Stream,
+    pub(super) masks: Masks,
     pub(super) locals: Locals,
     /// The row's own entity.
     pub(super) owner: DeclId,
@@ -251,6 +257,7 @@ impl<'a, 'n> Walker<'a, 'n> {
             ast,
             names,
             out: Stream::new(),
+            masks: Masks::default(),
             locals: Locals::default(),
             owner,
             refs: Vec::new(),

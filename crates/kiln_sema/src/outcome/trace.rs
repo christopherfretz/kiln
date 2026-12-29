@@ -47,8 +47,8 @@ pub struct NodeInfo {
     pub place: Option<Place>,
 }
 
-/// One row's stream, the bytes its digest is the hash of, with the node
-/// that wrote each part. Owned data, for [`first_difference`].
+/// One row's stream, the bytes the `core` of its digest is the hash of, with
+/// the node that wrote each part. Owned data, for [`first_difference`].
 #[derive(Clone, Debug)]
 pub struct RowStream {
     bytes: Vec<u8>,

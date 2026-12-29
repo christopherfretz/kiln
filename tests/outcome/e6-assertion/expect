@@ -1,0 +1,6 @@
+# Program E6: moved text that contains an assertion.
+rename old -> app
+unit equal-in-core
+plain equal-in-core old::half name_text spelled_text
+table equal-in-core old::half position name_text
+equal fail

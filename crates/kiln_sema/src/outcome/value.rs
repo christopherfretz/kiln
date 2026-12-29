@@ -6,6 +6,7 @@ use kiln_ast::{ConstValueId, DeclId};
 use kiln_source::fx::FxHashMap;
 
 use super::UnknownReason;
+use super::masks::Site;
 use super::stream::{Walker, Written, tag};
 
 /// An object without a name that a stored value points into: written at its
@@ -45,7 +46,7 @@ impl Walker<'_, '_> {
         while let Some(v) = todo.pop() {
             match ast.consts.get(v) {
                 ConstValue::Scalar(s) => self.scalar(s, &mut todo)?,
-                ConstValue::Aggregate(image) => self.aggregate(image, &mut todo)?,
+                ConstValue::Aggregate(image) => self.aggregate(image, None, &mut todo)?,
             }
         }
         Ok(())
@@ -107,12 +108,23 @@ impl Walker<'_, '_> {
 
     /// The bytes of a class, array, union, complex or vector value, which
     /// of them hold no value, the members of its unions that are active,
-    /// and its pointers.
-    fn aggregate(&mut self, image: ByteImage<'_>, todo: &mut Vec<ConstValueId>) -> Written {
+    /// and its pointers. `site` masks the bytes.
+    fn aggregate(
+        &mut self,
+        image: ByteImage<'_>,
+        site: Option<Site>,
+        todo: &mut Vec<ConstValueId>,
+    ) -> Written {
         let ByteImage { ty, bytes, relocs, padding, unions } = image;
         self.out.byte(tag::AGGREGATE);
         self.ty(ty)?;
-        self.out.text(bytes);
+        match site {
+            Some(site) => self.masked(site, |w| {
+                w.out.text(bytes);
+                Ok(())
+            })?,
+            None => self.out.text(bytes),
+        }
         self.count(padding.len());
         for &ByteRange { start, len } in padding {
             self.out.u32(start);
@@ -159,9 +171,16 @@ impl Walker<'_, '_> {
             PtrBase::StringLit { lit, origin } => {
                 // Code generation gives equal literals one object: the
                 // expression that made it is not written.
-                self.made_string(origin)?;
-                self.string(lit);
-                self.ty(ast.exprs.get(origin).ty())
+                self.pointee_string(lit, origin)
+            }
+            // Its line and column are masked, and whether two locations are
+            // one object follows from them: written at each appearance. It
+            // points to strings only.
+            PtrBase::Const(v)
+                if self.names.sites.is_location(v)
+                    && let ConstValue::Aggregate(image) = ast.consts.get(v) =>
+            {
+                self.aggregate(image, Some(Site::Location), todo)
             }
             PtrBase::Const(v) => {
                 if self.object(Object::Const(v)) {
