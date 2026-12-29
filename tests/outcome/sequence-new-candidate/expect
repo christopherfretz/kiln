@@ -1,0 +1,5 @@
+# Reduced from real code. In the namespace that old moves to, f(B) is one more
+# candidate of the call f(0). It is not chosen, and trying it declares the
+# implicit copy constructor of B before that of A.
+move old -> neu
+unit equal

@@ -5942,3 +5942,164 @@ fn a_member_list_names_a_bound_follower_without_its_owner() {
         try_side(&input, &with_owner.map).unwrap().unwrap();
     }
 }
+
+/// An implicit member of `K` that code generation emits: the members of its
+/// `Part`, what a call can ask to have it declared, and a function that uses
+/// it. `Part` has no more than that: with a choice of its members the front
+/// end declares those of `K` with the class.
+const IMPLICIT: &[(&str, &str, &str, &str)] = &[
+    (
+        "copy",
+        "Part(const Part &) SPEC BODY",
+        "K(lv<const K, T>())",
+        "K u(const K &a) { return a; }",
+    ),
+    (
+        "move",
+        "Part(Part &&) SPEC BODY",
+        "typename id<K, T>::type(static_cast<typename id<K, T>::type &&>(lv<K, T>()))",
+        "K u(K &a) { return static_cast<K &&>(a); }",
+    ),
+    ("default", "", "typename id<K, T>::type()", "K *u() { return new K; }"),
+    (
+        "copy assignment",
+        "void operator=(const Part &) SPEC BODY",
+        "lv<K, T>() = lv<const K, T>()",
+        "void u(K &a, const K &b) { a = b; }",
+    ),
+    (
+        "move assignment",
+        "void operator=(Part &&) SPEC BODY",
+        "lv<K, T>() = static_cast<K &&>(lv<K, T>())",
+        "void u(K &a, K &b) { a = static_cast<K &&>(b); }",
+    ),
+    ("destructor", "~Part() SPEC BODY", "lv<K, T>().~K()", "void u(K *a) { a->~K(); }"),
+    (
+        "several",
+        "Part(const Part &) SPEC BODY ~Part() SPEC BODY",
+        "K(lv<const K, T>())",
+        "int u(const K &a) { K b(a); K c(b); return 1; }",
+    ),
+];
+
+/// The namespace `old` with two classes whose implicit members are used, in
+/// the order `users`. In `neu`, where a call stands before the users, `old`'s
+/// candidates arrive with a move, and each of `early` that is tried declares
+/// the member of its class. No written declaration changes its place.
+fn first_needed(
+    (asks, user): (&str, &str),
+    (part, class): (&str, &str),
+    early: &[u8],
+    users: [u8; 2],
+    ns: &str,
+) -> String {
+    let name =
+        |text: &str, i: u8| text.replace('K', &format!("K{i}")).replace("u(", &format!("u{i}("));
+    let mut out = format!(
+        "bool ext();\nnamespace {ns} {{\ntemplate<class K, class T> K &lv();\n\
+         template<class K, class T> struct id {{ using type = K; }};\n{part}\n"
+    );
+    for i in [0, 1] {
+        out += &name(class, i);
+        let _ = writeln!(
+            out,
+            "\ntemplate<class T, class X = decltype({}), class = typename T::none> void f{i}(T);",
+            name(asks, i)
+        );
+    }
+    out += "}\nnamespace neu {\nvoid f0(long);\nvoid f1(long);\nvoid g() {";
+    for i in early {
+        let _ = write!(out, " f{i}(0);");
+    }
+    let _ = writeln!(out, " }}\n}}\nnamespace {ns} {{");
+    for i in users {
+        let _ = writeln!(out, "{}", name(user, i));
+    }
+    out + "}\n"
+}
+
+/// An implicit member is declared when something first asks for it, a
+/// candidate that is not chosen too. That order reaches neither the IR nor
+/// the digest: what counts is where emitted code first uses the member.
+#[test]
+fn the_order_in_which_implicit_members_are_declared_changes_nothing() {
+    let classes = [
+        "struct K { Part p; };",
+        "struct M { Part p; }; struct K { M m; };",
+        "struct V { virtual ~V() noexcept(false) {} };
+         struct K : V { Part p; };",
+        "template<class T> struct K_ { Part p; };
+         template struct K_<int>; using K = K_<int>;",
+        "template<class T> struct K_ { Part p; };
+         using K = K_<int>;",
+    ];
+    let dir = scratch::scratch("outcome-implicit");
+    let map = Map::Move {
+        from: "old".to_owned(),
+        to: "neu".to_owned(),
+        names: None,
+        stay: Vec::new(),
+        there: Vec::new(),
+    };
+    // The live functions as the front end declared them.
+    let functions = |o: &UnitOutcome| {
+        let live = o.rows.iter().filter(|(_, r)| r.live && r.kind == RowKind::Function);
+        let mut all: Vec<_> = live.map(|(key, r)| (r.decl.index(), *key)).collect();
+        all.sort_unstable();
+        all.into_iter().map(|(_, key)| key).collect::<Vec<_>>()
+    };
+    let check = |i: usize, members: &str, asks: &str, user: &str| -> (usize, usize) {
+        let part = |spec: &str| {
+            format!("struct Part {{ Part() SPEC BODY {members} }};")
+                .replace("BODY", "{ ext(); }")
+                .replace("SPEC", spec)
+        };
+        let parts = [part("noexcept(false)"), part("noexcept"), part("")];
+        let p = dir.join(format!("unit{i}.cpp"));
+        let read = |text: &str, map: &Map| {
+            std::fs::write(&p, text).unwrap();
+            let input = alone(&p, &["-Wno-everything"]);
+            (side(&input, map).unwrap().outcome, ir_of(&input).unwrap())
+        };
+        let (mut pairs, mut declared) = (0, 0);
+        for part in &parts {
+            for class in classes {
+                let class = class.replace('V', "VK").replace('M', "MK");
+                for early in [&[0][..], &[1], &[0, 1], &[1, 0]] {
+                    for users in [[0, 1], [1, 0]] {
+                        let text =
+                            |ns| first_needed((asks, user), (part, &class), early, users, ns);
+                        let (before, after) = (text("old"), text("neu"));
+                        let ((one, ir), (two, other)) =
+                            (read(&before, &map), read(&after, &Map::Identity));
+                        assert_eq!(ir_difference(&ir, &other, &map), "", "{before}");
+                        assert_eq!(compare(&one, &two).unit, UnitVerdict::Equal, "{before}");
+                        assert!(!model_objects(&one, &two), "{before}");
+                        pairs += 1;
+                        declared += usize::from(functions(&one) != functions(&two));
+                    }
+                }
+            }
+        }
+        (pairs, declared)
+    };
+    let check = &check;
+    std::thread::scope(|s| {
+        let threads: Vec<_> = (0..4)
+            .map(|t| {
+                s.spawn(move || {
+                    let mine = IMPLICIT.iter().enumerate().filter(|(i, _)| i % 4 == t);
+                    mine.map(|(i, (what, members, asks, user))| {
+                        (*what, check(i, members, asks, user))
+                    })
+                    .collect::<Vec<_>>()
+                })
+            })
+            .collect();
+        for (what, found) in threads.into_iter().flat_map(|t| t.join().unwrap()) {
+            let (pairs, declared) = found;
+            println!("{what}: {pairs} pairs, {declared} with another order of the declarations");
+            assert!(declared > 0, "{what}: no member is declared earlier");
+        }
+    });
+}
