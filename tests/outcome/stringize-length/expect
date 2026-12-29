@@ -1,0 +1,6 @@
+# The stored constant changes even though the function bodies agree.
+identity
+unit different
+different k
+equal len
+equal g

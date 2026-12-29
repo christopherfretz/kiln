@@ -1,0 +1,4 @@
+# After conversion to a pointer, only the spelling of the macro argument differs.
+identity
+unit equal-in-core
+equal-in-core p spelled_text
