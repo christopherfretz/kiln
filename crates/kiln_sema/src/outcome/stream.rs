@@ -5,7 +5,7 @@
 use kiln_ast::decl::BaseSpec;
 use kiln_ast::expr::ExprKind;
 use kiln_ast::ids::{ListId, RawId, StringLitId};
-use kiln_ast::roles::{Role, Words};
+use kiln_ast::roles::{PARSE_INDEX_VALUES, Role, Words};
 use kiln_ast::stmt::StmtKind;
 use kiln_ast::{Ast, DeclId, ExprId, QualType, StmtId};
 use kiln_source::symbol::Symbol;
@@ -306,6 +306,7 @@ impl<'a, 'n> Walker<'a, 'n> {
             Role::Reflection => return Err(UnknownReason::Reflection),
             Role::Lambda => return Err(fact("Lambda word")),
             Role::Annotation => return Err(fact("Annotation word")),
+            Role::Value(name) if PARSE_INDEX_VALUES.contains(&name) => return Err(fact(name)),
             Role::Builtin | Role::Enum { ty: _, max: _ } | Role::Bool | Role::Value(_) => {
                 self.raw(w);
             }

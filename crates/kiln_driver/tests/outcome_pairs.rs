@@ -1215,6 +1215,42 @@ fn a_changed_base_path_changes_the_row() {
     assert!(wrong.is_empty(), "\n{wrong}");
 }
 
+/// The strings of an `availability` attribute are written as their text, not
+/// as their numbers in the unit's table of names.
+#[test]
+fn an_availability_attribute_is_written_by_its_text() {
+    let f =
+        |args: &str| format!("__attribute__((availability({args}))) int f(int a) {{ return a; }}");
+    let all = "macos, strict, introduced=10.4, deprecated=10.6, obsoleted=10.7.1, \
+               replacement=\"g\", message=\"use g\"";
+    let mut wrong = String::new();
+    for args in [all, "macos, unavailable, message=\"use g\"", "macos, introduced=10.4"] {
+        // Other names come first in one of the units.
+        let before = format!("{}\nextern int other, names, of, the_unit;", f(args));
+        let after = format!("extern int other, names, of, the_unit;\n{}", f(args));
+        wrong += &cast_pair(&before, &after, "unit equal\nequal f", &[]);
+    }
+    for (from, to) in [
+        ("macos", "ios"),
+        ("strict, ", ""),
+        ("introduced=10.4", "introduced=10.5"),
+        ("introduced=10.4", "introduced=10"),
+        ("deprecated=10.6", "deprecated=11.6"),
+        ("obsoleted=10.7.1", "obsoleted=10.7.2"),
+        ("obsoleted=10.7.1", "obsoleted=10.7"),
+        ("use g", "use h"),
+        ("replacement=\"g\"", "replacement=\"h\""),
+        (", message=\"use g\"", ""),
+        ("replacement=\"g\", ", ""),
+        ("introduced=10.4", "unavailable"),
+    ] {
+        let after = f(&all.replace(from, to));
+        assert_ne!(after, f(all));
+        wrong += &cast_pair(&f(all), &after, "unit different\ndifferent f", &[]);
+    }
+    assert!(wrong.is_empty(), "\n{wrong}");
+}
+
 /// The settings and the format of an outcome are compared before its rows.
 #[test]
 fn outcomes_of_other_settings_are_not_compared() {
