@@ -147,7 +147,7 @@ impl<'a, 'n> Walker<'a, 'n> {
             ast,
             names,
             out: Stream::new(),
-            locals: Locals::default(),
+            locals: Locals::for_row(ast, owner),
             owner,
             refs: Vec::new(),
             stack: Vec::new(),

@@ -1489,3 +1489,34 @@ fn a_namespace_variable_does_not_name_its_type_for_linkage() {
         );
     }
 }
+
+/// A condition on the declaration names its own parameter, even though
+/// the body declares another name for that position. On this base the
+/// next operand, the message string, is still uncovered.
+#[test]
+fn a_parameter_in_an_earlier_attribute_is_local_to_the_row() {
+    let text = r#"
+        int f(int x) __attribute__((diagnose_if(x > 0, "positive", "warning")));
+        int f(int y) { return y; }
+    "#;
+    assert_eq!(verdict_text(verdicts(&[(text, text)])[0]), "unknown NotCovered(StringLiteral)");
+}
+
+/// A constructor specialization can name its array parameter in an
+/// attribute before its initializer list. Only the message is uncovered.
+#[test]
+fn an_instantiated_constructor_attribute_names_its_parameter() {
+    let text = r#"
+        struct Base { constexpr Base(const char *, unsigned long) {} };
+        struct L : Base {
+            template<unsigned long N> constexpr L(const char (&s)[N])
+                __attribute__((enable_if(__builtin_strlen(s) == N - 1, "length")))
+                : Base(s, N - 1) {}
+        };
+        L value("abcdefgh");
+    "#;
+    for std in ["-std=gnu++17", "-std=gnu++23"] {
+        let row = row_verdicts("L::L<9>", &[std], &[(text, text)]);
+        assert_eq!(verdict_text(row[0]), "unknown NotCovered(StringLiteral)");
+    }
+}

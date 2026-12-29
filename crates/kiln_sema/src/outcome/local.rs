@@ -1,6 +1,6 @@
 //! References to declarations, and the declarations of a function's own
-//! body: locals, parameters and labels by the index of their first
-//! appearance.
+//! body. The function's parameters come first in parameter order, then
+//! other locals by first appearance. Labels have their own count.
 
 use std::cell::{OnceCell, RefCell};
 
@@ -32,6 +32,18 @@ pub(super) struct Locals {
 }
 
 impl Locals {
+    /// A function's own parameters precede even declarations in its
+    /// attributes. Reserve their positions before any expression runs.
+    pub(super) fn for_row(ast: &Ast, owner: DeclId) -> Self {
+        let mut locals = Self::default();
+        if let Some(f) = ast.decls.function(ast.definition(owner).unwrap_or(owner)) {
+            for p in ast.lists.iter::<DeclId>(f.params) {
+                locals.declare(p);
+            }
+        }
+        locals
+    }
+
     /// The index of `d`, declared now.
     fn declare(&mut self, d: DeclId) -> u32 {
         let next = self.index.len() as u32;
@@ -56,9 +68,27 @@ impl Locals {
 }
 
 impl Walker<'_, '_> {
+    /// An attribute can come from another declaration of this function.
+    /// Check ownership and the actual slot before using the definition's
+    /// parameter. A nested prototype can have the same context and index.
+    fn redeclared_parameter(&self, d: DeclId) -> Option<u32> {
+        let ast = self.ast;
+        let slot = usize::from(ast.decls.param(d)?.index);
+        let function = ast.decls.get(d).ctx()?;
+        if ast.first(function) != ast.first(self.owner)
+            || ast.lists.at(ast.decls.function(function)?.params, slot) != Some(d)
+        {
+            return None;
+        }
+        let def = ast.definition(self.owner).unwrap_or(self.owner);
+        let body_param = ast.lists.at::<DeclId>(ast.decls.function(def)?.params, slot)?;
+        self.locals.index.get(&body_param).copied()
+    }
+
     /// A reference to `d`.
     pub(super) fn decl_ref(&mut self, d: DeclId) -> Written {
-        if let Some(&i) = self.locals.index.get(&d) {
+        if let Some(i) = self.locals.index.get(&d).copied().or_else(|| self.redeclared_parameter(d))
+        {
             self.out.byte(tag::LOCAL);
             self.out.u32(i);
             return Ok(());
@@ -1055,4 +1085,64 @@ fn written_body(data: &kiln_ast::stmt::CoroutineBodyData) -> StmtId {
         param_moves: _,
     } = *data;
     body
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use kiln_ast::DeclHead;
+    use kiln_ast::decl::FnSpec;
+    use kiln_ast::names::DeclName;
+    use kiln_ast::types::{FuncInfo, TypeContext};
+    use kiln_source::Loc;
+    use kiln_source::symbol::Interner;
+
+    use super::*;
+    use crate::outcome::OutcomeMap;
+    use crate::outcome::names::Names;
+    use crate::target::target_of;
+
+    #[test]
+    fn own_parameters_have_their_body_indices_before_attributes_run() {
+        let mut ast = Ast::new(Arc::new(Interner::new()), TypeContext::default());
+        let ty = ast.types.function(
+            QualType::INT,
+            &[QualType::INT; 2],
+            FuncInfo::default(),
+            ExcSpec::None,
+        );
+        let mut make = |name, prev| {
+            let name = DeclName::ident(ast.symbols().intern(name));
+            let h = DeclHead::new(ast.tu, name, Loc::INVALID);
+            let f = ast.builder().function(h, K::Function, ty, FnSpec::new(), prev);
+            let params = [0, 1].map(|i| {
+                ast.builder().param(f, DeclName::EMPTY, Loc::INVALID, QualType::INT, i, 0)
+            });
+            ast.builder().set_params(f, &params).unwrap();
+            (f, params)
+        };
+        let (f, first) = make("f", None);
+        let (def, own) = make("f", Some(f));
+        let (_, other) = make("g", None);
+        let body = ast.builder().compound(&[], Loc::INVALID, Loc::INVALID);
+        ast.builder().set_body(def, body).unwrap();
+        let target = target_of(&ast);
+        let mut names = Names::new(&ast, &target, OutcomeMap::Identity);
+        let [a, b, x, y] = [first[0], first[1], own[0], own[1]].map(|p| {
+            let mut w = Walker::new(&ast, &mut names, f);
+            w.decl_ref(p).unwrap();
+            w.out.finish()
+        });
+        assert_eq!((a, b), (x, y));
+        assert_ne!(a, b);
+        let mut w = Walker::new(&ast, &mut names, f);
+        // The second parameter is used first. Writing the parameter
+        // declarations later must not assign either a new index.
+        w.decl_ref(own[1]).unwrap();
+        w.decl_ref(own[0]).unwrap();
+        assert_eq!(w.locals.declare(own[0]), 0);
+        assert_eq!(w.locals.declare(own[1]), 1);
+        assert_eq!(w.decl_ref(other[0]), Err(fact("variable of an enclosing function")));
+    }
 }
