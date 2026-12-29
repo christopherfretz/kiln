@@ -16772,8 +16772,11 @@ list with its length:
   and an `extern` declaration changes only the linkage) and those of all of
   them, how it is instantiated and
   linked and with which group it starts (`kiln_abi::emission`), the
-  attributes and `asm` label, the stored evaluation, and the initializer. A
-  `static` variable of a function is in the function's row.
+  attributes and `asm` label, the stored evaluation, and the initializer.
+  Kiln also writes whether any declaration of the variable in this unit
+  is a definition and, for a specialization, whether any declaration of
+  its template appears outside a class. A `static` variable of a function
+  is in the function's row.
 - A **member-initializer row** writes the field's type and the initializer.
 - A **declared row** writes the kind and visibility; of a function the type,
   the exception specification as stored, the `FnSpec` bits that are not
