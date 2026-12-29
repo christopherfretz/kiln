@@ -1433,3 +1433,59 @@ fn a_function_can_name_an_unnamed_member_type() {
     let b = a.replace("long b", "int b");
     all_are(&[(a, a), (a, &b), (&b, a)], RowVerdict::Equal);
 }
+
+#[test]
+fn unnamed_member_types_follow_the_enclosing_class() {
+    let nested =
+        "struct Box { union Child { struct { const char *ptr; unsigned long length; } data; } u; };
+                  unsigned long f(Box& x) { return x.u.data.length; }";
+    let aligned = "struct Box { struct __attribute__((aligned)) {} pad; };
+                   void f(Box& x) { (void)x.pad; }";
+    let enumeration = "struct Box { enum { N = 4 }; }; int f() { return Box::N; }";
+    let local = "int f() { struct C { union { int a; long b; } u; }; C x; return x.u.a; }";
+    let template = "template<class T> struct C { union { T a; long b; } u; };
+                    int f(C<int>& x) { return x.u.a; }";
+    let linkage = "typedef struct { int a; } X; int f(X &x) { return x.a; }";
+    all_are(
+        &[nested, aligned, enumeration, local, template, linkage].map(|s| (s, s)),
+        RowVerdict::Equal,
+    );
+
+    // The field and the selected union member keep their names. Only
+    // the union's ordinal in the containing class changes.
+    let one =
+        "struct Box { union { int a; } u; union { int a; } v; }; int f(Box& x) { return x.u.a; }";
+    let two =
+        "struct Box { union { int a; } v; union { int a; } u; }; int f(Box& x) { return x.u.a; }";
+    all_are(&[(one, two), (two, one)], RowVerdict::Different);
+}
+
+#[test]
+fn an_unnamed_member_type_moves_with_its_class() {
+    let before = "namespace old { struct A { union { int a; long b; } u; }; }
+                  int f(old::A& x) { return x.u.a; }";
+    let after = before.replace("old", "app");
+    let wrong = inline_pair(
+        before,
+        &after,
+        "move old -> app: A
+         unit unknown
+         unknown NotCovered(class) old::A
+         unknown NotCovered(class) old::A::(unnamed union at before.cpp:1:28)
+         equal f",
+    );
+    assert!(wrong.is_empty(), "{wrong}");
+}
+
+#[test]
+fn a_namespace_variable_does_not_name_its_type_for_linkage() {
+    for text in [
+        "struct { int a; } obj; int f() { return obj.a; }",
+        "static union { int a; long b; } u; int f() { return u.a; }",
+    ] {
+        assert_eq!(
+            verdict_text(verdicts(&[(text, text)])[0]),
+            "unknown RefersToUnkeyable(UnnamedClass)"
+        );
+    }
+}

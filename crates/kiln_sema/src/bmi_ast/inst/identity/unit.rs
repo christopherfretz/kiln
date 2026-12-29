@@ -191,6 +191,33 @@ mod tests {
         assert!(key(&ast, Map::Identity, Subject::Type(ty)).is_ok());
     }
 
+    #[test]
+    fn unnamed_members_count_per_class_in_declaration_order() {
+        let mut ast = arena();
+        let h = head(&ast, ast.tu, "Outer");
+        let parent = ast.builder().record(h, TagKind::Struct, None);
+        let h = head(&ast, parent, "");
+        let first = ast.builder().record(h, TagKind::Union, None);
+        let h = head(&ast, parent, "Named");
+        let named = ast.builder().record(h, TagKind::Class, None);
+        let h = head(&ast, named, "");
+        let nested = ast.builder().record(h, TagKind::Union, None);
+        let h = head(&ast, parent, "");
+        let enumeration = ast.builder().enumeration(h, 0, None, None);
+        let h = head(&ast, parent, "");
+        let last = ast.builder().record(h, TagKind::Union, None);
+        let index = Ordinals::default();
+        assert_eq!(index.unnamed_member(&ast, last), Some((parent, 2)));
+        assert_eq!(index.unnamed_member(&ast, first), Some((parent, 0)));
+        assert_eq!(index.unnamed_member(&ast, nested), Some((named, 0)));
+        assert_eq!(index.unnamed_member(&ast, enumeration), Some((parent, 1)));
+        let keys: std::collections::BTreeSet<_> = [first, enumeration, last, nested]
+            .map(|d| encode_decl_mapped(&ast, d, Map::Identity, &index).unwrap())
+            .into_iter()
+            .collect();
+        assert_eq!(keys.len(), 4);
+    }
+
     fn sample(name: &str) -> (Ast, DeclId, QualType, DeclId) {
         let mut ast = arena();
         let tu = ast.tu;
