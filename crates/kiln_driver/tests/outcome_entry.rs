@@ -231,6 +231,12 @@ fn an_option_that_code_generation_reads_separates_outcomes() {
     // Nor whether the unit has rows.
     let error = of_text(&s, "int f() { return missing; }\n", &[X86]);
     assert_eq!((error.unknown, error.config), (Some(UnknownReason::UnitHasErrors), plain.config));
+    // Nor whether the entry or the walker finds that it has none.
+    let into_std = OutcomeMap::Namespace(NamespaceRename { from: &["a"], to: &["std"] });
+    let line = ["-std=c++20", X86, &main];
+    let rejected = on(&line, FrontEndOptions::default(), |fe| unit_outcome(fe, into_std));
+    assert!(rejected.unknown.is_some());
+    assert_eq!(rejected.config, plain.config);
 }
 
 /// The items of a unit that have no entity.
