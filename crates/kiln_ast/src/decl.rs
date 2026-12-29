@@ -7997,7 +7997,7 @@ impl DeclArena {
     }
 
     /// The number of base-specifiers (index 0 is the dummy).
-    pub(crate) fn base_spec_count(&self) -> usize {
+    pub fn base_spec_count(&self) -> usize {
         self.base_specs.len()
     }
 }

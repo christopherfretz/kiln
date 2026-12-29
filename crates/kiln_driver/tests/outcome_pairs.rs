@@ -1049,6 +1049,161 @@ fn a_fact_beside_the_body_changes_the_row() {
     rows_are("V::f", &["-std=c++23"], &[(object, none), (none, object)], RowVerdict::Removed);
 }
 
+/// What `expect` says of two units for both targets. `classes` have rows
+/// that are not covered.
+fn cast_pair(before: &str, after: &str, expect: &str, classes: &[&str]) -> String {
+    let mut wrong = String::new();
+    for target in ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"] {
+        let mut e = format!("args --target={target}\n{expect}\n");
+        for c in classes {
+            let _ = writeln!(e, "unknown NotCovered(class) {c}");
+        }
+        wrong += &inline_pair(before, after, &e);
+    }
+    wrong
+}
+
+/// Classes with bases, which come first in the unit or last: the place of
+/// every other base among the bases of the unit changes, and nothing else.
+const OTHER_BASES: [&str; 2] = [
+    "struct X {}; struct Y : X {};",
+    "struct X {}; template<class T> struct Y : X {}; static_assert(sizeof(Y<int>) == 1);",
+];
+
+/// A cast's path is written as its bases, not as their numbers in the unit
+/// (reduced from real code: a member function of a class template that calls
+/// a member of its base).
+#[test]
+fn a_base_path_does_not_hold_the_place_of_its_bases() {
+    let mut wrong = String::new();
+    let a = "struct A { int i; int a() const { return 1; } };";
+    for (text, rows, classes) in [
+        (
+            "struct B : A { int f() const { return this->a(); } };
+             int use(const B &b) { return b.f(); }",
+            &["B::f", "use"][..],
+            &["B"][..],
+        ),
+        (
+            "template<class T> struct B : A { int f() const { return this->a(); } };
+             int use(const B<int> &b) { return b.f(); }",
+            &["B<int>::f", "use"],
+            &["B<int>"],
+        ),
+        (
+            "struct M : A {}; struct B : M { int f() const { return this->a(); } };",
+            &["B::f"],
+            &["M", "B"],
+        ),
+        ("struct B : virtual A { int f() { return i; } };", &["B::f"], &["B"]),
+        (
+            "struct M : virtual A {}; struct B : M { int f() { return i; } };",
+            &["B::f"],
+            &["M", "B"],
+        ),
+        (
+            "struct M : A {}; struct B : M {};
+             B *p(A *a) { return static_cast<B *>(a); }
+             B &r(A &a) { return static_cast<B &>(a); }",
+            &["p", "r"],
+            &["M", "B"],
+        ),
+        (
+            "struct M : A {}; struct B : M {}; using F = int (A::*)() const; using G = int (B::*)() const;
+             G up(F f) { return f; } F down(G g) { return static_cast<F>(g); }",
+            &["up", "down"],
+            &["M", "B"],
+        ),
+    ] {
+        for (others, y) in OTHER_BASES.into_iter().zip(["Y", "Y<int>"]) {
+            let (last, first) =
+                (format!("{a}\n{text}\n{others}"), format!("{others}\n{a}\n{text}"));
+            let equal: String = rows.iter().map(|r| format!("\nequal {r}")).collect();
+            let classes: Vec<&str> = classes.iter().copied().chain(["A", "X", y]).collect();
+            wrong += &cast_pair(&last, &first, &format!("unit unknown{equal}"), &classes);
+            // The same edit, and the classes move to another namespace.
+            let moved = |ns: &str, text: &str| format!("namespace {ns} {{\n{a}\n{text}\n}}");
+            let (before, after) = (
+                format!("{}\n{others}", moved("legacy", text)),
+                format!("{others}\n{}", moved("acme", text)),
+            );
+            let name = |n: &&str| match *n {
+                "X" | "Y" | "Y<int>" => (*n).to_owned(),
+                n => format!("legacy::{n}"),
+            };
+            let equal: String =
+                rows.iter().map(|r| format!("\nequal {}", name(r))).collect();
+            let classes: Vec<String> = classes.iter().map(name).collect();
+            let classes: Vec<&str> = classes.iter().map(String::as_str).collect();
+            let expect = format!("rename legacy -> acme\nunit unknown{equal}");
+            wrong += &cast_pair(&before, &after, &expect, &classes);
+        }
+    }
+    assert!(wrong.is_empty(), "\n{wrong}");
+}
+
+/// Another base on the path, or a step that becomes virtual or stops being
+/// it: the type of the cast and what is called stay the same.
+#[test]
+fn a_changed_base_path_changes_the_row() {
+    let mut wrong = String::new();
+    let classes = ["A", "M", "N1", "N2", "B"];
+    // The base of `N1` and that of `B`.
+    let unit = |ns: &str, [n1, b]: [&str; 2], text: &str| {
+        format!(
+            "namespace {ns} {{ struct A {{ int i; int a() const {{ return 1; }} }};
+             struct M {{ int m; }}; struct N1 : {n1} {{}}; struct N2 : M, A {{}};
+             {} }}",
+            text.replace("BASE", b)
+        )
+    };
+    let mut changed = |row: &str, text: &str, one: [&str; 2], two: [&str; 2]| {
+        for to in ["old", "app"] {
+            let map = if to == "old" { "identity" } else { "rename old -> app" };
+            let expect = format!("{map}\nunit different\ndifferent old::{row}");
+            let classes = classes.map(|c| format!("old::{c}"));
+            let classes: Vec<&str> = classes.iter().map(String::as_str).collect();
+            for (b, a) in [(one, two), (two, one)] {
+                wrong += &cast_pair(&unit("old", b, text), &unit(to, a, text), &expect, &classes);
+            }
+        }
+    };
+    for (row, text) in [
+        ("B::f", "struct B : BASE { int f() const { return this->a(); } };"),
+        ("f", "struct B : BASE {}; A *f(B *b) { return b; }"),
+        ("f", "struct B : BASE {}; A &f(B &b) { return static_cast<A &>(b); }"),
+    ] {
+        changed(row, text, ["A", "N1"], ["A", "N2"]);
+        changed(row, text, ["A", "A"], ["A", "virtual A"]);
+        // One virtual step of two, the first and the second, and which.
+        changed(row, text, ["A", "N1"], ["A", "virtual N1"]);
+        changed(row, text, ["A", "N1"], ["virtual A", "N1"]);
+        changed(row, text, ["virtual A", "N1"], ["A", "virtual N1"]);
+    }
+    // A cast to a derived class or of a member pointer has no virtual step
+    // ([expr.static.cast], [conv.mem]).
+    for text in [
+        "struct B : BASE {}; B *f(A *a) { return static_cast<B *>(a); }",
+        "struct B : BASE {}; B &f(A &a) { return static_cast<B &>(a); }",
+        "struct B : BASE {}; using F = int (A::*)() const; using G = int (B::*)() const;
+         G f(F f) { return f; }",
+        "struct B : BASE {}; using F = int (A::*)() const; using G = int (B::*)() const;
+         F f(G g) { return static_cast<F>(g); }",
+    ] {
+        changed("f", text, ["A", "N1"], ["A", "N2"]);
+    }
+    // The base and what is called change together.
+    let of = |base: &str| {
+        format!(
+            "struct A {{ int a() const {{ return 1; }} }}; struct A2 {{ int a() const {{ return 1; }} }};
+             struct B : {base} {{ int f() const {{ return this->a(); }} }};"
+        )
+    };
+    let expect = "unit different\ndifferent B::f";
+    wrong += &cast_pair(&of("A"), &of("A2"), expect, &["A", "A2", "B"]);
+    assert!(wrong.is_empty(), "\n{wrong}");
+}
+
 /// The settings and the format of an outcome are compared before its rows.
 #[test]
 fn outcomes_of_other_settings_are_not_compared() {
