@@ -16333,6 +16333,10 @@ entities keep partners by key. A function that calls one of an overload set
 that the merge made from single functions is *different*: in
 `tests/outcome/move-merge-nested`, `acme::there()` calls `detail::f(2L)`,
 which finds one function before the edit and two after it.
+A using-declaration has no row, and a stream does not say through which one
+a name was found. So where both namespaces have `using o::h;` and the merge
+leaves two in one (WP-6920), the functions that call `h` are equal
+(`tests/outcome/move-merge-repeated-using`).
 A digest has the components `core`, `position`, `name_text` and
 `spelled_text`; the last three are 0 today, and what they will hold is in
 `core`.

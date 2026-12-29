@@ -1035,6 +1035,7 @@ inline namespace y {{ namespace dest {{}} }}
                 Some(DeclIdentityMoveError::DestinationAmbiguous {
                     incoming: d,
                     scope: lookup(ast, ast.tu, "target"),
+                    existing: lookup(ast, lookup(ast, lookup(ast, ast.tu, "target"), "x"), "dest"),
                 })
             );
         });
@@ -1155,3 +1156,6 @@ static_assert(legacy::fget(acme::FT<int>{{}}, 1) == 1);
 
 #[path = "decl_identity_move/merge.rs"]
 mod merge;
+
+#[path = "decl_identity_move/repeated_usings.rs"]
+mod repeated_usings;

@@ -1,0 +1,7 @@
+# Two at the destination already, and a class.
+move legacy -> acme
+unit equal
+equal o::h
+equal legacy::f
+equal acme::g
+equal main

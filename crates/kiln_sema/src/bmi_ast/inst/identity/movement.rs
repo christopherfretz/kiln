@@ -4,7 +4,7 @@ use std::fmt;
 
 use kiln_ast::decl::{DeclKind, Defaulted, DefinitionBits, FriendKind, PayloadClass};
 use kiln_ast::linkage::LanguageLinkage;
-use kiln_ast::lookup::{LookupKind, NsLookupResult};
+use kiln_ast::lookup::{LookupKind, NsLookupEntry, NsLookupResult};
 use kiln_ast::names::{DeclName, DeclNameView};
 use kiln_ast::templates::is_template_parm_kind;
 use kiln_ast::{Ast, DeclId};
@@ -27,10 +27,14 @@ type BlockExterns = FxHashMap<(DeclId, DeclName), Vec<DeclId>>;
 pub enum DestinationCollisionKind {
     /// They declare one name for different things, or one function twice.
     Clash,
-    /// They say the same thing: equal using-declarations, two typedefs of
-    /// one type or two aliases of one namespace. Both may stand in one
-    /// namespace, but they have one key.
+    /// They say the same thing: two typedefs of one type or two aliases of
+    /// one namespace. Both may stand in one namespace, but they have one
+    /// key. Equal using-declarations that name the same entities are no
+    /// collision.
     Redundant,
+    /// Equal using-declarations that name different entities, because one
+    /// was declared between the two ([namespace.udecl]).
+    DifferentTargets,
 }
 
 /// Why an identity could not be matched under a selective namespace move.
@@ -65,6 +69,9 @@ pub enum DeclIdentityMoveError {
         incoming: DeclId,
         /// Namespace from which lookup is ambiguous.
         scope: DeclId,
+        /// The first declaration found there that `incoming` is ambiguous
+        /// with: a using-declaration when the name comes from one.
+        existing: DeclId,
     },
     /// The destination already contains a competing entity.
     DestinationCollision {
@@ -94,7 +101,8 @@ pub enum DeclIdentityMoveError {
 /// The inputs name declarations in this parse. Selecting a namespace moves
 /// its entire subtree except for entities passed to [`Self::with_stays`].
 /// A namespace that exists at the destination takes in the moving members,
-/// each checked as if it were selected alone.
+/// each checked as if it were selected alone. A using-declaration may repeat
+/// one that is there: the two are one introduction and have one key.
 /// Unnamed and inline namespaces inherit the move without individual
 /// selections. Selecting an entity moves all its redeclarations,
 /// nested declarations and specializations. A deduction guide follows its
@@ -615,12 +623,13 @@ impl<'a> DeclIdentityMove<'a> {
                         return Err(DeclIdentityMoveError::DestinationAmbiguous {
                             incoming,
                             scope,
+                            existing: d,
                         });
                     }
                     scope = ast.first(d);
                 }
-                NsLookupResult::Ambiguous(_) | NsLookupResult::Found(_) => {
-                    return Err(DeclIdentityMoveError::DestinationAmbiguous { incoming, scope });
+                NsLookupResult::Ambiguous(v) | NsLookupResult::Found(v) => {
+                    return Err(ambiguous(ast, incoming, scope, &v));
                 }
             }
         }
@@ -652,9 +661,7 @@ impl<'a> DeclIdentityMove<'a> {
         let candidates = match ast.lookup_ns_qualified(scope, name, LookupKind::All) {
             NsLookupResult::NotFound => Vec::new(),
             NsLookupResult::Found(v) => v,
-            NsLookupResult::Ambiguous(_) => {
-                return Err(DeclIdentityMoveError::DestinationAmbiguous { incoming, scope });
-            }
+            NsLookupResult::Ambiguous(v) => return Err(ambiguous(ast, incoming, scope, &v)),
         };
         // Hidden friends and module-invisible declarations in the direct
         // scope can occupy an identity even when qualified lookup omits them.
@@ -666,8 +673,7 @@ impl<'a> DeclIdentityMove<'a> {
         let mut seen = FxHashSet::default();
         for candidate in candidates {
             let entity = canonical_selection(ast, ast.strip_shadow(candidate));
-            let existing =
-                ast.shadow_using(candidate).map_or(entity, |using| canonical_selection(ast, using));
+            let existing = introduction(ast, candidate);
             if seen.insert((entity, existing)) {
                 self.check_candidate(&mut arrival, entity, existing)?;
             }
@@ -701,7 +707,17 @@ impl<'a> DeclIdentityMove<'a> {
             |kind| DeclIdentityMoveError::DestinationCollision { incoming, existing, kind };
         let direct = home(existing) == Some(scope);
         if direct && self.repeats(incoming, existing)? {
-            return Err(collision(DestinationCollisionKind::Redundant));
+            if ast.decls.get(incoming).kind() != DeclKind::Using {
+                return Err(collision(DestinationCollisionKind::Redundant));
+            }
+            // [namespace.udecl] A using-declaration can be repeated in a
+            // namespace. The two are one introduction if they name the
+            // same entities; a later one can name more.
+            return if same_set(&arrival.entities, &used_entities(ast, existing)) {
+                Ok(())
+            } else {
+                Err(collision(DestinationCollisionKind::DifferentTargets))
+            };
         }
         // [namespace.udecl] A using-declaration that names what the
         // destination has under this name adds no entity to it.
@@ -716,7 +732,8 @@ impl<'a> DeclIdentityMove<'a> {
             && !arrival.entities.is_empty()
             && arrival.entities.iter().all(|&d| overloadable(d));
         if functions {
-            let ambiguity = DeclIdentityMoveError::DestinationAmbiguous { incoming, scope };
+            let ambiguity =
+                DeclIdentityMoveError::DestinationAmbiguous { incoming, scope, existing };
             if !direct && !inline_member(ast, existing, scope) {
                 return Err(ambiguity);
             }
@@ -746,7 +763,8 @@ impl<'a> DeclIdentityMove<'a> {
         Err(collision(DestinationCollisionKind::Clash))
     }
 
-    /// Whether two introductions of one name say the same thing.
+    /// Whether two introductions of one name say the same thing. Two
+    /// using-declarations that do can still name different entities.
     fn repeats(&self, a: DeclId, b: DeclId) -> Result<bool, DeclIdentityMoveError> {
         let ast = self.ast;
         let kind = |d| ast.decls.get(d).kind();
@@ -783,14 +801,46 @@ struct Arrival {
 impl Arrival {
     fn new(ast: &Ast, incoming: DeclId, scope: DeclId) -> Self {
         let entities = if ast.decls.get(incoming).kind() == DeclKind::Using {
-            let targets = ast.using_shadows(incoming);
-            targets.map(|s| canonical_selection(ast, ast.strip_shadow(s))).collect()
+            used_entities(ast, incoming)
         } else {
             vec![incoming]
         };
         let source = identity_parent(ast, incoming).map(|p| ast.first(p));
         Self { incoming, scope, source, entities, shapes: Vec::new() }
     }
+}
+
+/// What the using-declaration `using` names.
+fn used_entities(ast: &Ast, using: DeclId) -> Vec<DeclId> {
+    let shadows = ast.using_shadows(using);
+    shadows.map(|s| canonical_selection(ast, ast.strip_shadow(s))).collect()
+}
+
+/// Whether two lists hold the same entities. An empty list names nothing
+/// that could be compared.
+fn same_set(a: &[DeclId], b: &[DeclId]) -> bool {
+    !a.is_empty() && a.iter().all(|d| b.contains(d)) && b.iter().all(|d| a.contains(d))
+}
+
+/// What brings the found declaration `d` into its scope: its
+/// using-declaration, or the entity itself.
+fn introduction(ast: &Ast, d: DeclId) -> DeclId {
+    canonical_selection(ast, ast.shadow_using(d).unwrap_or(d))
+}
+
+/// The error for an `incoming` whose name finds the several `entries` in
+/// `scope`. Of these it holds the one declared first.
+fn ambiguous(
+    ast: &Ast,
+    incoming: DeclId,
+    scope: DeclId,
+    entries: &[NsLookupEntry],
+) -> DeclIdentityMoveError {
+    let found = entries.iter().map(|e| introduction(ast, e.found));
+    let found = found.min_by_key(|&d| (d == incoming, d));
+    found.map_or(DeclIdentityMoveError::Unkeyable(incoming), |existing| {
+        DeclIdentityMoveError::DestinationAmbiguous { incoming, scope, existing }
+    })
 }
 
 /// Whether `d` is a member of an inline namespace of `scope`, at any depth.
