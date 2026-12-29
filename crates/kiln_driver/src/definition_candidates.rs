@@ -19,7 +19,10 @@ pub struct DefinitionCandidate {
     pub how: RefLookup,
     /// The target declaration's parse-independent identity.
     pub decl_key: Box<[u8]>,
-    /// The found declaration's parse-independent identity.
+    /// The parse-independent identity of the found declaration. A
+    /// using-declaration for a member of its own namespace, or of an
+    /// inline namespace of it, is transparent here: the key is that of the
+    /// member (WP-6524).
     pub found_key: Box<[u8]>,
 }
 
@@ -83,7 +86,8 @@ pub fn definition_candidates(
         |d| decl_identity_key(ast, sm, d, rename).ok_or(DefinitionCandidatesError::Unkeyable(d));
     collect_candidates(ast, id, |decl, found, how| {
         let decl_key = key(decl)?;
-        let found_key = if decl == found { decl_key.clone() } else { key(found)? };
+        let introduced = DeclIdentityMove::introduction_in(ast, found);
+        let found_key = if decl == introduced { decl_key.clone() } else { key(introduced)? };
         Ok(DefinitionCandidate { decl, found, how, decl_key, found_key })
     })
 }
@@ -98,9 +102,11 @@ pub fn definition_candidates_after_move(
     movement: &DeclIdentityMove<'_>,
     id: WrittenRefId,
 ) -> Result<DefinitionCandidates, DeclIdentityMoveError> {
-    collect_candidates(movement.ast(), id, |decl, found, how| {
+    let ast = movement.ast();
+    collect_candidates(ast, id, |decl, found, how| {
         let decl_key = movement.entity_key(decl)?;
-        let found_key = movement.declaration_key(found)?;
+        let introduced = movement.introduction(found);
+        let found_key = movement.declaration_key(introduced)?;
         Ok(DefinitionCandidate { decl, found, how, decl_key, found_key })
     })
 }
