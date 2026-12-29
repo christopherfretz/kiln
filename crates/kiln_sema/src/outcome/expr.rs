@@ -1,8 +1,9 @@
 //! Expressions: one arm per kind.
 
 use kiln_ast::expr::{
-    CoawaitParts, CompoundAssignExtra, DeclRefExtra, ExprKind as K, ExprNode, InitListExtra,
-    NewExtra, OffsetofStep, SourceLocKind, SourceLocValues, StringMaker, TypeidOperand,
+    CoawaitParts, CompoundAssignExtra, DeclRefExtra, ExprDeps, ExprKind as K, ExprNode,
+    InitListExtra, NewExtra, OffsetofStep, SourceLocKind, SourceLocValues, StringMaker,
+    TypeidOperand,
 };
 use kiln_ast::fp::FpOverride;
 use kiln_ast::ids::ListId;
@@ -58,12 +59,13 @@ impl Walker<'_, '_> {
     /// Writes expression `e`; its operands are deferred.
     ///
     /// A kind whose operands are all header words is written by
-    /// [`Self::node`]. One that is not covered has an arm of its own, so
-    /// that covering it touches no other.
+    /// [`Self::node`]. The others have an arm each.
     pub(super) fn expr(&mut self, e: ExprId) -> Written {
         let x = &self.ast.exprs;
         let n = *x.get(e);
-        if !n.deps().is_none() {
+        // A generic lambda's instantiated body keeps the mark of a reference
+        // to a variable of the function around it: no dependence.
+        if n.deps().bits() & !ExprDeps::LOCAL.bits() != 0 {
             return Err(UnknownReason::ErrorNode);
         }
         if x.fp_round(e).is_some() || x.fp_env(e) {
@@ -337,7 +339,8 @@ impl Walker<'_, '_> {
         match self.ast.exprs.string_maker(e) {
             Some(StringMaker::Reflection) => Err(UnknownReason::Reflection),
             // The string itself is written: who made it changes nothing.
-            None | Some(StringMaker::SourceLoc { role: _, decl: _ } | StringMaker::ContractSite) => {
+            None
+            | Some(StringMaker::SourceLoc { role: _, decl: _ } | StringMaker::ContractSite) => {
                 Ok(())
             }
         }
@@ -504,12 +507,16 @@ impl Walker<'_, '_> {
         self.names.defaults.0.insert(tree, Shared { digest, refs: named.into() });
     }
 
-    /// `(T){...}`: the initializer. At namespace scope the literal names a
-    /// variable without a name, initialized by the same list.
+    /// `(T){...}`: the initializer, or the static variable without a name
+    /// that an array literal at namespace scope is.
     fn compound_literal(&mut self, e: ExprId, n: &ExprNode) -> Written {
         self.header(n)?;
         self.out.byte(n.aux());
-        self.through(self.ast.exprs.compound_literal_init(e));
+        let x = &self.ast.exprs;
+        self.defer(&[match x.compound_literal_var(e) {
+            Some(d) => Work::Local(d),
+            None => Work::Expr(x.compound_literal_init(e)),
+        }]);
         Ok(())
     }
 
