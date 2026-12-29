@@ -1,0 +1,6 @@
+# The address is a plain function pointer. Its type does not name S.
+identity
+args -std=c++23
+unit equal
+equal g
+not-live S

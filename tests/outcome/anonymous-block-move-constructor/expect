@@ -1,0 +1,7 @@
+# The constraint leaves M<int> without a move constructor that can be used.
+# Each constructor it declares is trivial.
+identity
+args -std=c++26
+unit unknown
+unknown NotCovered(anonymous union with a member that is not trivial) f
+equal g

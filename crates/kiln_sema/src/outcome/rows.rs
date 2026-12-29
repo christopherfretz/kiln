@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 use std::collections::btree_map::Entry;
 
-use kiln_abi::emission::{EmissionOpts, Emit};
+use kiln_abi::emission::{Emission, Emit};
 use kiln_ast::attr::{AttrKind, AttrNode, AttrSyntax};
 use kiln_ast::decl::{
     ConstexprKind, CtorInit, CtorInitKind, DeclFlags, DeclKind as K, EnumData, FieldData, FnSpec,
@@ -15,7 +15,6 @@ use kiln_ast::ids::StringLitId;
 use kiln_ast::templates::SpecKind;
 use kiln_ast::types::ExcSpec;
 use kiln_ast::types::NoexceptValue;
-use kiln_ast::visibility::{Visibility, VisibilityOptions, VisibilityQuery};
 use kiln_ast::{Ast, AttrId, DeclId, QualType};
 use kiln_source::SourceManager;
 
@@ -26,13 +25,13 @@ use super::local::{embedded, holder, in_function};
 use super::masks::Sites;
 use super::names::{Names, sorted};
 use super::order::{Emitted, Place, order};
+use super::queries::Queries;
 use super::stream::{SideIndex, Stream, Walker, Work, Written, fact, id, tag};
 use super::{
     Digest, NoRowStream, OutcomeConfig, OutcomeMap, Row, RowKind, RowState, SCHEME, UnitOutcome,
     UnknownReason,
 };
 use crate::UnkeyableReason;
-use crate::target::target_of;
 
 /// The outcome of one unit, and what its live rows recorded.
 pub(super) fn unit(
@@ -57,21 +56,20 @@ pub(super) fn unit(
     if out.unknown.is_some() {
         return (out, cover, 0);
     }
-    let target = target_of(ast);
-    let mut names = Names::new(ast, &target, map, Sites::new(ast, sm, cfg));
-    let items = unit_items(ast, &mut names, cfg, map);
+    let queries = Queries::new(ast, cfg);
+    let mut names = Names::new(ast, &queries, map, Sites::new(ast, sm, cfg));
+    let items = unit_items(&queries, &mut names, cfg, map);
     let mut emitted = Vec::new();
     // What the keys of the items name is no row's, but their symbol names
     // follow from the entities it depends on.
     let (_, depends) = split_named(ast, names.take_named());
-    let options = Options::new(ast);
     // A row is written when a root or a live row first leads to it: what
     // the unit's code cannot depend on is only listed.
-    let mut live = Live::new(ast);
+    let mut live = Live::new(&queries);
     live.reach(&depends);
     while let Some((d, kind)) = live.next() {
-        let mut w = Walker::new(ast, &mut names, d);
-        let written = write(&mut w, kind, d, &options);
+        let mut w = Walker::new(&queries, &mut names, d);
+        let written = write(&mut w, kind, d);
         let mut refs = std::mem::take(&mut w.refs);
         let defined = sorted(std::mem::take(&mut w.defined));
         let state = match written {
@@ -87,9 +85,9 @@ pub(super) fn unit(
             && has_digest
             && let Some(key) = key
             // An alias has a row but no body that could infer nounwind.
-            && let Some(def) = options.emission[0].fn_body(d)
+            && let Some(def) = queries.emit.fn_body(d)
         {
-            let place = Place::of(ast, d, &options.emission);
+            let place = Place::of(queries.emit, d);
             let nothrow = ast.decls.get(d).ty().is_some_and(|t| does_not_throw(ast, t));
             emitted.push(Emitted { first: d, def, key, refs: refs.clone(), place, nothrow });
         }
@@ -106,7 +104,7 @@ pub(super) fn unit(
         };
         let owed: Box<[DeclId]> = local.into_iter().filter(is_owed).collect();
         for &e in &owed {
-            live.reach(holder(ast, e).as_slice());
+            live.reach(holder(queries.emit, e).as_slice());
         }
         cover.add(Recorded { decl: d, refs, defined, named: owed });
     }
@@ -115,15 +113,15 @@ pub(super) fn unit(
         let state = RowState::NotLive;
         add(&mut out, &mut names, Row { kind, decl: d, live: false, state });
     }
-    cover.reconcile(ast, &forced, &mut out);
+    cover.reconcile(queries.emit, &forced, &mut out);
     out.unit = match items.and_then(|mut s| {
-        order(ast, &emitted, &mut s)?;
+        order(queries.emit, &emitted, &mut s)?;
         Ok(s)
     }) {
         Ok(s) => RowState::Digest(core_only(&s)),
         Err(r) => RowState::Unknown(r),
     };
-    out.init_order = init_order(ast, &mut names);
+    out.init_order = init_order(&queries, &mut names);
     if let Some(r) = names.rejected {
         out.unknown = Some(UnknownReason::MapRejected(r));
         out.unit = RowState::Unknown(UnknownReason::MapRejected(r));
@@ -131,8 +129,7 @@ pub(super) fn unit(
         out.unkeyed.clear();
         cover = Cover::default();
     }
-    let steps = names.type_steps()
-        + options.visibility.iter().map(VisibilityQuery::type_steps).sum::<u64>();
+    let steps = names.type_steps() + queries.visibility.type_steps();
     (out, cover, steps)
 }
 
@@ -142,38 +139,6 @@ fn split_named(ast: &Ast, named: Box<[DeclId]>) -> (Vec<DeclId>, Vec<DeclId>) {
     let (local, mut depends): (Vec<_>, Vec<_>) = named.into_iter().partition(|&d| embedded(ast, d));
     depends.retain(|&d| !is_pattern(ast, d));
     (local, depends)
-}
-
-/// The queries whose answer depends on the command line, once for each
-/// setting that an [`Ast`] does not hold: two units that differ under one
-/// of them are different, whichever the caller used for both.
-#[derive(Debug)]
-struct Options<'a> {
-    visibility: Vec<VisibilityQuery<'a>>,
-    emission: [Emit<'a>; 2],
-}
-
-impl<'a> Options<'a> {
-    fn new(ast: &'a Ast) -> Self {
-        use Visibility::{Default as Shown, Hidden, Protected};
-        let mut visibility = Vec::new();
-        for clang_compat in [22, 21] {
-            for (value, ty, inlines_hidden) in [
-                (Shown, Shown, false),
-                (Shown, Shown, true),
-                (Hidden, Hidden, false),
-                (Hidden, Shown, false),
-                (Protected, Protected, false),
-            ] {
-                let o = VisibilityOptions { value, ty, inlines_hidden, clang_compat };
-                visibility.push(VisibilityQuery::new(ast, o));
-            }
-        }
-        let emission = [22, 21].map(|clang_compat| {
-            Emit::new(ast, EmissionOpts { clang_compat, c: false, gnu89_inline: false })
-        });
-        Self { visibility, emission }
-    }
 }
 
 fn add(out: &mut UnitOutcome, names: &mut Names<'_>, mut row: Row) -> Option<u128> {
@@ -217,15 +182,14 @@ pub(super) const fn core_only(s: &Stream) -> Digest {
 }
 
 /// Writes the row of `d`.
-fn write(w: &mut Walker<'_, '_>, kind: RowKind, d: DeclId, options: &Options<'_>) -> Written {
-    let vis = &options.visibility[0];
+fn write(w: &mut Walker<'_, '_>, kind: RowKind, d: DeclId) -> Written {
     let written = match kind {
-        RowKind::Function => w.function(d, options),
-        RowKind::Variable => w.variable_row(d, vis),
+        RowKind::Function => w.function(d),
+        RowKind::Variable => w.variable_row(d),
         RowKind::MemberInit => w.member_init_row(d),
-        RowKind::Class => w.class_row(d, vis),
-        RowKind::Enumeration => w.enumeration_row(d, vis),
-        RowKind::Declared => w.declared_row(d, vis),
+        RowKind::Class => w.class_row(d),
+        RowKind::Enumeration => w.enumeration_row(d),
+        RowKind::Declared => w.declared_row(d),
     };
     written.and_then(|()| w.check_definitions())
 }
@@ -242,11 +206,11 @@ pub(super) fn stream(
     if let Some(r) = unit_unknown(ast, cfg, map) {
         return Err(NoRowStream::Unknown(r));
     }
-    let target = target_of(ast);
-    let mut names = Names::new(ast, &target, map, Sites::new(ast, sm, cfg));
+    let queries = Queries::new(ast, cfg);
+    let mut names = Names::new(ast, &queries, map, Sites::new(ast, sm, cfg));
     let firsts = || ast.decls.ids().filter(|&d| d == ast.first(d) && !is_predeclared_tag(ast, d));
     let mut found: Vec<(RowKind, DeclId)> = firsts()
-        .filter_map(|d| Some((row_kind(ast, d)?, d)))
+        .filter_map(|d| Some((row_kind(queries.emit, d)?, d)))
         .filter(|&(kind, d)| row_key(&mut names, kind, d) == Ok(key))
         .collect();
     if let Some(r) = names.rejected {
@@ -255,7 +219,7 @@ pub(super) fn stream(
     if found.is_empty() {
         // An entity that has no row of its own and that a live row names.
         found = firsts()
-            .filter(|&d| row_kind(ast, d).is_none())
+            .filter(|&d| row_kind(queries.emit, d).is_none())
             .map(|d| (RowKind::Declared, d))
             .filter(|&(kind, d)| row_key(&mut names, kind, d) == Ok(key))
             .collect();
@@ -265,9 +229,8 @@ pub(super) fn stream(
     if found.next().is_some() {
         return Err(NoRowStream::Unknown(UnknownReason::DuplicateKey));
     }
-    let options = Options::new(ast);
-    let mut w = Walker::new(ast, &mut names, d).indexed();
-    write(&mut w, kind, d, &options).map_err(NoRowStream::Unknown)?;
+    let mut w = Walker::new(&queries, &mut names, d).indexed();
+    write(&mut w, kind, d).map_err(NoRowStream::Unknown)?;
     let side = w.out.into_side();
     // Whether another row holds what this one names is known only after all
     // of them.
@@ -280,10 +243,18 @@ pub(super) fn stream(
 /// The settings the [`Ast`] holds. The rest of the command line and the
 /// target are the caller's.
 fn config(ast: &Ast, cfg: OutcomeConfig) -> u128 {
-    // With `node_places` the unit has no rows.
-    let OutcomeConfig { literal_table, node_places: _, ordered_pragmas } = cfg;
+    let OutcomeConfig {
+        literal_table,
+        // With it the unit has no rows.
+        node_places: _,
+        ordered_pragmas,
+        visibility,
+        emission,
+        static_destructors,
+    } = cfg;
     let mut s = Stream::new();
     s.bytes(&[u8::from(literal_table), u8::from(ordered_pragmas)]);
+    s.text(format!("{visibility:?} {emission:?} {static_destructors:?}").as_bytes());
     s.bytes(&[u8::from(ast.freestanding), ast.contract_semantic as u8]);
     s.finish()
 }
@@ -314,25 +285,25 @@ fn unit_unknown(ast: &Ast, cfg: OutcomeConfig, map: OutcomeMap<'_>) -> Option<Un
 /// name a symbol did, and `#pragma comment(lib)`, each in the order of the
 /// unit.
 fn unit_items(
-    ast: &Ast,
+    queries: &Queries<'_>,
     names: &mut Names<'_>,
     cfg: OutcomeConfig,
     map: OutcomeMap<'_>,
 ) -> Result<Stream, UnknownReason> {
+    let ast = queries.ast();
     let moves = match map {
         OutcomeMap::Identity => false,
         OutcomeMap::Namespace(_) | OutcomeMap::Move(_) => true,
     };
     let mut s = Stream::new();
     for d in ast.decls.ids() {
-        unit_item(ast, names, d, moves, &mut s)?;
+        unit_item(queries, names, d, moves, &mut s)?;
     }
     for &lib in &ast.dependent_libraries {
         s.byte(tag::UNIT_LIBRARY);
         literal(&mut s, ast, lib);
     }
-    let OutcomeConfig { literal_table: _, node_places: _, ordered_pragmas } = cfg;
-    if !ordered_pragmas && ast.attrs.has_silent_pragma() {
+    if !cfg.ordered_pragmas && ast.attrs.has_silent_pragma() {
         return Err(fact("pragma that changed no declaration"));
     }
     Ok(s)
@@ -340,7 +311,14 @@ fn unit_items(
 
 /// What the declaration `d` adds to [`unit_items`], under a map that `moves`
 /// something or not.
-fn unit_item(ast: &Ast, names: &mut Names<'_>, d: DeclId, moves: bool, s: &mut Stream) -> Written {
+fn unit_item(
+    queries: &Queries<'_>,
+    names: &mut Names<'_>,
+    d: DeclId,
+    moves: bool,
+    s: &mut Stream,
+) -> Written {
+    let ast = queries.ast();
     let kind = ast.decls.get(d).kind();
     if kind == K::FileScopeAsm {
         let text = ast
@@ -357,7 +335,7 @@ fn unit_item(ast: &Ast, names: &mut Names<'_>, d: DeclId, moves: bool, s: &mut S
     // An `alias` or `ifunc` makes a symbol without a definition. The row of
     // its entity holds the target by reference. A `weakref` makes none.
     if d == ast.first(d)
-        && row_kind(ast, d).is_none()
+        && row_kind(queries.emit, d).is_none()
         && let Some((is_ifunc, target)) = ast.alias_definition(d)
         && !is_pattern(ast, d)
     {
@@ -370,6 +348,8 @@ fn unit_item(ast: &Ast, names: &mut Names<'_>, d: DeclId, moves: bool, s: &mut S
         s.u128(entity(names)?);
         s.byte(u8::from(is_ifunc));
         literal(s, ast, target);
+        queries.value_visibility(&declarations(ast, d), s);
+        queries.definition_visibility(d, s);
     }
     for a in ast.lists.iter::<AttrId>(ast.attrs.of_decl(d)) {
         // Location: the pragma's.
@@ -431,20 +411,21 @@ pub(super) fn is_pattern(ast: &Ast, at: DeclId) -> bool {
 
 /// An alias has a function row even without a body. A bodyless
 /// `cpu_dispatch` resolver is a declared root.
-fn emitted_function(ast: &Ast, d: DeclId) -> Option<DeclId> {
-    Emit::new(ast, EmissionOpts::default()).fn_body(d).or_else(|| {
+fn emitted_function(emit: Emit<'_>, d: DeclId) -> Option<DeclId> {
+    let ast = emit.ast();
+    emit.fn_body(d).or_else(|| {
         ast.alias_definition(d)?;
         Some(ast.definition(d).unwrap_or(d))
     })
 }
 
 /// Whether a declaration of function or variable `d` has the attribute.
-pub(super) fn has_attr(ast: &Ast, d: DeclId, kind: AttrKind) -> bool {
-    ast.attrs.has_kind(kind) && Emit::new(ast, EmissionOpts::default()).has_fn_attr(d, kind)
+pub(super) fn has_attr(emit: Emit<'_>, d: DeclId, kind: AttrKind) -> bool {
+    emit.ast().attrs.has_kind(kind) && emit.has_fn_attr(d, kind)
 }
 
-fn is_alias(ast: &Ast, d: DeclId) -> bool {
-    [AttrKind::ALIAS, AttrKind::IFUNC].into_iter().any(|k| has_attr(ast, d, k))
+fn is_alias(emit: Emit<'_>, d: DeclId) -> bool {
+    [AttrKind::ALIAS, AttrKind::IFUNC].into_iter().any(|k| has_attr(emit, d, k))
 }
 
 /// The declaration that makes code generation emit variable `d`: a
@@ -452,7 +433,8 @@ fn is_alias(ast: &Ast, d: DeclId) -> bool {
 /// instantiation of a variable template (`instantiated_var_def`,
 /// `emit_explicit_inst_var`), or the initializer in the class of a constant
 /// member that is defined elsewhere, which a use can fold.
-fn emitted_variable(ast: &Ast, d: DeclId) -> Option<DeclId> {
+fn emitted_variable(emit: Emit<'_>, d: DeclId) -> Option<DeclId> {
+    let ast = emit.ast();
     ast.redecls_of(d).find(|&r| {
         let instantiated = ast.spec_info(r).is_some_and(|(_, s)| {
             s.kind == SpecKind::ImplicitInstantiation
@@ -461,7 +443,7 @@ fn emitted_variable(ast: &Ast, d: DeclId) -> Option<DeclId> {
         let initialized = ast.decls.var(r).is_some_and(|v| v.init.is_some());
         !in_function(ast, r)
             && !is_pattern(ast, r)
-            && (ast.is_var_definition(r) || instantiated || initialized || is_alias(ast, r))
+            && (ast.is_var_definition(r) || instantiated || initialized || is_alias(emit, r))
     })
 }
 
@@ -469,13 +451,14 @@ fn emitted_variable(ast: &Ast, d: DeclId) -> Option<DeclId> {
 /// declaration that defines nothing, a pattern, and what is written inside
 /// another row. All declarations of `d` decide it: the first can be one in
 /// a block.
-pub(super) fn row_kind(ast: &Ast, d: DeclId) -> Option<RowKind> {
+pub(super) fn row_kind(emit: Emit<'_>, d: DeclId) -> Option<RowKind> {
+    let ast = emit.ast();
     if embedded(ast, d) {
         return None;
     }
     let (kind, at) = match ast.decls.get(d).kind() {
         K::Function | K::CXXMethod | K::CXXConstructor | K::CXXDestructor | K::CXXConversion => {
-            (RowKind::Function, emitted_function(ast, d)?)
+            (RowKind::Function, emitted_function(emit, d)?)
         }
         K::CXXRecord | K::ClassTemplateSpecialization => {
             let def = ast.definition(d)?;
@@ -496,7 +479,7 @@ pub(super) fn row_kind(ast: &Ast, d: DeclId) -> Option<RowKind> {
             init?;
             (RowKind::MemberInit, d)
         }
-        K::Var | K::VarTemplateSpecialization => (RowKind::Variable, emitted_variable(ast, d)?),
+        K::Var | K::VarTemplateSpecialization => (RowKind::Variable, emitted_variable(emit, d)?),
         K::TranslationUnit
         | K::Namespace
         | K::NamespaceAlias
@@ -559,9 +542,10 @@ const PATTERN_ATTRS: [AttrKind; 5] = [
 
 impl Walker<'_, '_> {
     /// The row of the function whose first declaration is `d`.
-    fn function(&mut self, d: DeclId, options: &Options<'_>) -> Written {
+    fn function(&mut self, d: DeclId) -> Written {
         let ast = self.ast;
-        let Some(def) = emitted_function(ast, d) else {
+        let queries = self.queries;
+        let Some(def) = emitted_function(queries.emit, d) else {
             return Err(fact("function emitted without a body"));
         };
         let Some(f) = ast.decls.function(def) else { return Err(UnknownReason::ErrorNode) };
@@ -574,19 +558,22 @@ impl Walker<'_, '_> {
         self.function_type(node.ty())?;
         // Other declarations supply the inline facts below.
         self.out.u32(meaning(spec).with_inline(false).with_implicit_inline(false).bits());
-        for query in &options.visibility {
-            let lv = query.lv(def);
-            self.out.bytes(&[lv.vis as u8, u8::from(lv.explicit)]);
-        }
+        let chain = self.declarations(def);
+        queries.value_visibility(&chain, &mut self.out);
+        queries.definition_visibility(def, &mut self.out);
         // Strong, weak or on use: how a template's instantiation came to be
         // and what every declaration says of `inline` decide it.
-        for rules in &options.emission {
-            self.out.text(format!("{:?}", rules.function(d)).as_bytes());
+        let emission = queries.emit.function(d);
+        self.out.text(format!("{emission:?}").as_bytes());
+        match emission {
+            Emission::Always(_) | Emission::OnUse(_) => {}
+            Emission::Elsewhere(_) | Emission::NoSymbol(_) | Emission::Unknown(_) => {
+                queries.undefined_visibility(&chain)?;
+            }
         }
         self.origin(d);
         self.linkage_name(d)?;
         self.other_declarations(d, def)?;
-        let chain = self.declarations(def);
         self.library_identity(&chain)?;
         self.count(ast.lists.len(params));
         for p in ast.lists.iter::<DeclId>(params) {
@@ -758,6 +745,13 @@ fn throws(spec: ExcSpec) -> Result<bool, UnknownReason> {
         }
         ExcSpec::Deferred(_) => Err(fact("exception specification not computed")),
     }
+}
+
+/// The declarations of `d`'s entity, the first one first.
+pub(super) fn declarations(ast: &Ast, d: DeclId) -> Vec<DeclId> {
+    let mut chain: Vec<DeclId> = ast.redecls_of(d).collect();
+    chain.reverse();
+    chain
 }
 
 fn does_not_throw(ast: &Ast, ty: QualType) -> bool {

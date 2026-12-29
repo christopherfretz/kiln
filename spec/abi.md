@@ -2682,6 +2682,22 @@ in its class has this answer, although `fn_emission` is `Always(Retained)` with
 one of these attributes: code generation can emit it only at its first use. The
 differential test compares the order with the emitted lists.
 
+Two limits apply to `true`. For a function with either attribute in a
+nested class of a local class, when the nested class is defined out of
+line at block scope, code generation can emit the function on use or
+omit it. In this program the query answers `true` for `b` and the emitted
+list is `a, z, b`.
+
+```cpp
+#define C __attribute__((constructor))
+C void a() {}
+void f() { struct L { struct In; }; struct L::In { C static void b() {} }; L::In::b(); }
+C void z() {}
+```
+
+The query can also answer `true` for a C++ member whose `constructor`
+attribute code generation ignores.
+
 For an externally linked member class of an implicitly instantiated
 class template, an explicit instantiation that first completes the class
 sets its vtable emission kind (WP-4101). A definition gives the vtable,

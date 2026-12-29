@@ -1,0 +1,5 @@
+# An undefined symbol is default by both declarations.
+identity
+args -fvisibility=hidden
+unit equal
+equal N::f()

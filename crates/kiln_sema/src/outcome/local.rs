@@ -4,11 +4,13 @@
 
 use std::cell::{OnceCell, RefCell};
 
+use kiln_abi::emission::Emit;
 use kiln_ast::attr::{AttrKind, AttrNode};
 use kiln_ast::availability::{Availability, Version};
 use kiln_ast::decl::{
-    BaseSpec, CtorInit, CtorInitKind, DeclFlags, DeclKind as K, EnumData, EnumeratorData,
-    FieldData, FunctionData, ParamData, RecordData, VarData, VarEvalState, VarSpec, builtin,
+    BaseSpec, CtorInit, CtorInitKind, DeclFlags, DeclKind as K, DefinitionBits, EnumData,
+    EnumeratorData, FieldData, FunctionData, ParamData, RecordData, VarData, VarEvalState, VarSpec,
+    builtin,
 };
 use kiln_ast::expr::ExprKind;
 use kiln_ast::fp::FpOverride;
@@ -21,7 +23,7 @@ use kiln_ast::{Ast, AttrId, DeclId, ExprId, QualType, StmtId};
 use kiln_source::fx::{FxHashMap, FxHashSet};
 use kiln_source::symbol::Symbol;
 
-use super::class::named_class;
+use super::class::{fields, is_block_union, named_class};
 use super::rows::{is_predeclared_tag, row_kind};
 use super::stream::{Walker, Work, Written, fact, id, tag};
 use super::value::Objects;
@@ -431,10 +433,13 @@ impl Walker<'_, '_> {
         if ast.init_fp(d) != FpOverride::NONE {
             return Err(fact("floating-point pragma"));
         }
+        self.out.byte(tag::VARIABLE);
         if ast.is_static_local(d) {
             self.defined.push(ast.first(d));
+            // That of the function around it is not enough: one that is
+            // hidden only as an inline function says nothing of this one.
+            self.queries.value_visibility(&[d], &mut self.out);
         }
-        self.out.byte(tag::VARIABLE);
         let i = self.locals.declare(d);
         self.out.u32(i);
         self.opt_ty(ast.decls.get(d).ty())?;
@@ -615,7 +620,8 @@ impl Walker<'_, '_> {
 /// `d` itself unless it is [`embedded`], then what it is written in. The row
 /// becomes live for it; what it holds, its stream records
 /// ([`super::cover`]): a function's does not hold its default arguments.
-pub(super) fn holder(ast: &Ast, d: DeclId) -> Option<DeclId> {
+pub(super) fn holder(emit: Emit<'_>, d: DeclId) -> Option<DeclId> {
+    let ast = emit.ast();
     let first = ast.first(d);
     let mut d = first;
     while embedded(ast, d) {
@@ -623,7 +629,7 @@ pub(super) fn holder(ast: &Ast, d: DeclId) -> Option<DeclId> {
         d = ast.first(lexical.or_else(|| ast.semantic_parent(d))?);
     }
     // A pattern has no row.
-    (d == first || row_kind(ast, d).is_some()).then_some(d)
+    (d == first || row_kind(emit, d).is_some()).then_some(d)
 }
 
 /// A local type and the members reached through it live in one stream.
@@ -692,6 +698,7 @@ pub(super) fn closure(w: &mut Walker<'_, '_>, e: ExprId) -> Written {
         return Ok(());
     }
     w.out.bytes(&[*default as u8, u8::from(*mutable)]);
+    w.queries.type_visibility(&[*closure], &mut w.out);
     w.count(captures.len());
     for c in captures {
         w.capture(c)?;
@@ -821,6 +828,7 @@ impl Walker<'_, '_> {
     fn local_method(&mut self, d: DeclId) -> Written {
         let ast = self.ast;
         let def = ast.definition(d).unwrap_or(d);
+        let first = ast.first(d);
         let f = ast.decls.function(def).ok_or(UnknownReason::ErrorNode)?;
         // Identity links are accounted for by the member key.
         let FunctionData { redecl: _, params, body, spec, templ: _ } = *f;
@@ -830,6 +838,9 @@ impl Walker<'_, '_> {
         }
         self.number_scope(d);
         self.out.byte(ast.decls.get(def).kind() as u8);
+        let queries = self.queries;
+        queries.value_visibility(&[first, def], &mut self.out);
+        queries.definition_visibility(def, &mut self.out);
         // An implicit declaration with no definition can still have a
         // deferred exception specification. Its signature is in the key.
         let node = ast.decls.get(def);
@@ -856,7 +867,6 @@ impl Walker<'_, '_> {
             self.parameter(p)?;
         }
         let mut parts = Vec::new();
-        let first = ast.first(d);
         if let Some(base) =
             ast.decls.inherited_ctor(def).or_else(|| ast.decls.inherited_ctor(first))
         {
@@ -905,7 +915,14 @@ fn local_class(w: &mut Walker<'_, '_>, d: DeclId) -> Written {
     // Redeclaration and template links are identity. The member and base
     // lists use their iterators. Closures are written at the expression.
     let RecordData { redecl: _, members: _, bases: _, defn, templ: _, lambda: _, tag } = *data;
+    if ast.is_anonymous_record(def)
+        && is_block_union(ast, named_class(ast, def))
+        && fields(ast, def).any(|f| holds_nontrivial_class(ast, f))
+    {
+        return Err(fact("anonymous union with a member that is not trivial"));
+    }
     w.local_name(def);
+    w.queries.type_visibility(&[def], &mut w.out);
     w.out.byte(tag as u8);
     w.out.u64(defn.bits());
     w.out.u32(u32::from(ast.decls.cold.record_pack.get(def).copied().unwrap_or(0)));
@@ -930,6 +947,34 @@ fn local_class(w: &mut Walker<'_, '_>, d: DeclId) -> Written {
     Ok(())
 }
 
+/// Whether member `f` of an anonymous union is of a class, or an array of
+/// one, that has a constructor or a destructor that is not trivial.
+fn holds_nontrivial_class(ast: &Ast, f: DeclId) -> bool {
+    // The bits say what the declared constructors do not: an implicit member
+    // function can be not declared yet, a class can have no default
+    // constructor, and a defaulted copy or move constructor that its
+    // constraint rules out is itself trivial.
+    const TRIVIAL: DefinitionBits = DefinitionBits::TRIVIAL_DEFAULT_CTOR
+        .with(DefinitionBits::TRIVIAL_COPY_CTOR)
+        .with(DefinitionBits::TRIVIAL_MOVE_CTOR)
+        .with(DefinitionBits::TRIVIAL_DTOR);
+    let types = &ast.types;
+    let Some(mut q) = ast.decls.get(f).ty() else { return true };
+    while let Some(element) = types.element(q) {
+        q = element;
+    }
+    let Some(class) = types.as_record(q) else { return false };
+    // An anonymous struct is a definition of its own, with its own check.
+    // An initializer in it makes its constructor not trivial.
+    if ast.is_anonymous_record(class) {
+        return false;
+    }
+    let Some(def) = ast.definition(class) else { return true };
+    let bits = ast.decls.record(def).map_or(DefinitionBits::empty(), |r| r.defn);
+    let is_trivial = |c| ast.decls.function(c).is_some_and(|f| f.spec.is_trivial());
+    !bits.contains(TRIVIAL) || !ast.constructors(def).iter().all(is_trivial)
+}
+
 /// Writes an enumeration of the function's body.
 fn local_enumeration(w: &mut Walker<'_, '_>, d: DeclId) -> Written {
     let ast = w.ast;
@@ -942,6 +987,7 @@ fn local_enumeration(w: &mut Walker<'_, '_>, d: DeclId) -> Written {
     // Identity links and the list walked below.
     let EnumData { redecl: _, members: _, int_type, promotion_type, flags, templ: _ } = *data;
     w.local_name(def);
+    w.queries.type_visibility(&[def], &mut w.out);
     w.opt_ty(int_type)?;
     w.opt_ty(promotion_type)?;
     w.out.u32(flags & !EnumData::SCOPED_STRUCT);
@@ -981,6 +1027,8 @@ pub(crate) struct Ordinals {
     /// declaration: the local types [`Self::get`] was asked for, and the
     /// entities [`Self::depend`] was told of.
     asked: RefCell<Vec<DeclId>>,
+    /// Resolve these with the unit's emission rules when the key is complete.
+    dependencies: RefCell<Vec<DeclId>>,
 }
 
 type LocalId = (DeclId, u32, u32);
@@ -1078,7 +1126,7 @@ impl Ordinals {
     pub(crate) fn depend(&self, ast: &Ast, d: DeclId) {
         let d = named_class(ast, d);
         if !is_predeclared_tag(ast, d) {
-            self.asked.borrow_mut().extend(holder(ast, d));
+            self.dependencies.borrow_mut().push(d);
         }
     }
 
@@ -1099,8 +1147,10 @@ impl Ordinals {
 
     /// What [`Self::asked`] has since the last call. A local type is there
     /// with an ordinal or not.
-    pub(super) fn take_asked(&self) -> Vec<DeclId> {
-        self.asked.take()
+    pub(super) fn take_asked(&self, emit: Emit<'_>) -> Vec<DeclId> {
+        let mut asked = self.asked.take();
+        asked.extend(self.dependencies.borrow_mut().drain(..).filter_map(|d| holder(emit, d))); // outcome: open ok: full range of drain
+        asked
     }
 }
 
@@ -1325,8 +1375,8 @@ mod tests {
     use super::*;
     use crate::outcome::masks::Sites;
     use crate::outcome::names::Names;
+    use crate::outcome::queries::Queries;
     use crate::outcome::{OutcomeConfig, OutcomeMap};
-    use crate::target::target_of;
 
     #[test]
     fn an_indirect_field_writes_each_field_of_its_path() {
@@ -1348,16 +1398,16 @@ mod tests {
         let object = ast.builder().field(h, ty, None, 0);
         let h = DeclHead::new(class, name, Loc::INVALID);
         let path = ast.builder().indirect_field(h, QualType::INT, &[object, leaf]);
-        let target = target_of(&ast);
+        let queries = Queries::new(&ast, OutcomeConfig::default());
         let sm = SourceManager::new();
         let sites = Sites::new(&ast, &sm, OutcomeConfig::default());
-        let mut names = Names::new(&ast, &target, OutcomeMap::Identity, sites);
-        let mut w = Walker::new(&ast, &mut names, class);
+        let mut names = Names::new(&ast, &queries, OutcomeMap::Identity, sites);
+        let mut w = Walker::new(&queries, &mut names, class);
         w.decl_ref(path).unwrap();
         w.run().unwrap();
         let first = w.out.finish();
 
-        let mut explicit = Walker::new(&ast, &mut names, class);
+        let mut explicit = Walker::new(&queries, &mut names, class);
         explicit.out.byte(INDIRECT_FIELD);
         explicit.count(2);
         explicit.decl_ref(object).unwrap();
@@ -1390,18 +1440,18 @@ mod tests {
         let (_, other) = make("g", None);
         let body = ast.builder().compound(&[], Loc::INVALID, Loc::INVALID);
         ast.builder().set_body(def, body).unwrap();
-        let target = target_of(&ast);
+        let queries = Queries::new(&ast, OutcomeConfig::default());
         let sm = SourceManager::new();
         let sites = Sites::new(&ast, &sm, OutcomeConfig::default());
-        let mut names = Names::new(&ast, &target, OutcomeMap::Identity, sites);
+        let mut names = Names::new(&ast, &queries, OutcomeMap::Identity, sites);
         let [a, b, x, y] = [first[0], first[1], own[0], own[1]].map(|p| {
-            let mut w = Walker::new(&ast, &mut names, f);
+            let mut w = Walker::new(&queries, &mut names, f);
             w.decl_ref(p).unwrap();
             w.out.finish()
         });
         assert_eq!((a, b), (x, y));
         assert_ne!(a, b);
-        let mut w = Walker::new(&ast, &mut names, f);
+        let mut w = Walker::new(&queries, &mut names, f);
         // The second parameter is used first. Writing the parameter
         // declarations later must not assign either a new index.
         w.decl_ref(own[1]).unwrap();
@@ -1434,10 +1484,10 @@ mod tests {
         let e = ast.builder().lambda_expr(l, ty, false, Loc::INVALID, Loc::INVALID);
         ast.decls.set_default_arg(p, e).unwrap();
 
-        let target = target_of(&ast);
+        let queries = Queries::new(&ast, OutcomeConfig::default());
         let sm = SourceManager::new();
         let sites = Sites::new(&ast, &sm, OutcomeConfig::default());
-        let mut names = Names::new(&ast, &target, OutcomeMap::Identity, sites);
+        let mut names = Names::new(&ast, &queries, OutcomeMap::Identity, sites);
         // The first time from the encoder, the second from the cache. The
         // next row starts with no name.
         for _ in 0..2 {

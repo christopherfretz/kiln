@@ -1,6 +1,5 @@
 //! Expressions: one arm per kind.
 
-use kiln_abi::emission::EmissionOpts;
 use kiln_abi::{CallSpellingContext, call_spelling_uses_dependent_lookup_in};
 use kiln_ast::expr::{
     CoawaitParts, CompoundAssignExtra, DeclRefExtra, ExprDeps, ExprKind as K, ExprNode,
@@ -204,7 +203,7 @@ impl Walker<'_, '_> {
                 self.ast,
                 e,
                 CallSpellingContext::NonSignature,
-                EmissionOpts::default().clang_compat,
+                self.queries.clang_compat,
             )
         {
             return 0;

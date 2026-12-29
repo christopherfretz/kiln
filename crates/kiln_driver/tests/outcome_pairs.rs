@@ -21,6 +21,7 @@
 //!                              inside it, and a specialization whose
 //!                              template moves, such as `Box<int>`
 //! args -std=c++23              more command line
+//! after-args -O1               more command line of the second side only
 //! unit unknown                 the unit verdict: equal, equal-in-core,
 //!                              unknown, different, or `refused` and the
 //!                              error that the move gives
@@ -35,6 +36,8 @@
 //! not-live app::Box<int>       live on neither side
 //! non-live-unequal 1           how many such pairs are known not to be
 //!                              equal, without the line none
+//! ir differs                   the LLVM IR at `-O0` is not the same, so an
+//!                              equal unit would be wrong
 //! init-order different         the order the unit starts its variables in,
 //!                              without the line equal
 //! ```
@@ -90,14 +93,14 @@ use kiln_diag::{Level, MacroChain, Physical, SharedBuffer};
 use kiln_driver::front_end::{FrontEnd, FrontEndOptions, run_front_end};
 use kiln_driver::outcome::{
     Comparison, Components, EditSide, OutcomeMap, RowKind, RowState, RowVerdict, UnitOutcome,
-    UnitVerdict, UnknownReason, compare, unit_outcome,
+    UnitVerdict, UnknownReason, compare, unit_outcome, walker_config_of,
 };
 use kiln_driver::templ_opts::stack_size_of;
 use kiln_driver::{
     DeclIdentityMove, DeclIdentityMoveError, DestinationCollisionKind, Io, NamespaceRename,
     SharedWriter, run_as,
 };
-use kiln_sema::outcome::{OutcomeConfig, RowReferences, row_references};
+use kiln_sema::outcome::{RowReferences, row_references};
 use kiln_sema::target::target_of;
 
 /// The name map of an `expect` file.
@@ -162,7 +165,10 @@ struct Line {
 struct Expect {
     map: Map,
     args: Vec<String>,
+    /// More command line of the second side.
+    after_args: Vec<String>,
     unit: String,
+    ir_differs: bool,
     init_order: String,
     non_live_unequal: usize,
     lines: Vec<Line>,
@@ -175,6 +181,8 @@ impl Expect {
         Self {
             map: Map::Identity,
             args: Vec::new(),
+            after_args: Vec::new(),
+            ir_differs: false,
             unit: String::new(),
             init_order: "equal".to_owned(),
             non_live_unequal: 0,
@@ -188,6 +196,10 @@ impl Expect {
         let (word, rest) = line.split_once(' ').unwrap_or((line, ""));
         match word {
             "unit" => rest.clone_into(&mut self.unit),
+            "ir" => {
+                assert_eq!(rest, "differs");
+                self.ir_differs = true;
+            }
             "init-order" => rest.clone_into(&mut self.init_order),
             "non-live-unequal" => self.non_live_unequal = rest.parse().expect("a number"),
             _ => self.lines.push(row_line(word, rest)),
@@ -301,6 +313,7 @@ fn parse_expect(text: &str, table: bool) -> Expect {
             }
             "stay" => staying.extend(names(rest)),
             "args" => e.args.extend(rest.split_whitespace().map(str::to_owned)),
+            "after-args" => e.after_args.extend(rest.split_whitespace().map(str::to_owned)),
             "reverse" => {
                 e.reverse.get_or_insert_with(|| Box::new(Expect::new())).verdict_line(rest);
             }
@@ -609,9 +622,9 @@ fn inputs(dir: &Path, e: &Expect) -> (Input, Input) {
         (Some(_), None) => vec!["-std=c++23".to_owned()],
         (None, _) => vec!["-std=c++20".to_owned()],
     };
-    let input = |name: &str| {
+    let input = |name: &str, more: &[String]| {
         let mut line = vec!["-fsyntax-only".to_owned()];
-        line.extend(args.iter().chain(&e.args).cloned());
+        line.extend(args.iter().chain(&e.args).chain(more).cloned());
         let directory = main.is_some().then(|| dir.join(name));
         line.push(match &main {
             Some(main) => main.trim().to_owned(),
@@ -619,7 +632,7 @@ fn inputs(dir: &Path, e: &Expect) -> (Input, Input) {
         });
         Input { line, directory }
     };
-    (input("before"), input("after"))
+    (input("before", &[]), input("after", &e.after_args))
 }
 
 fn expect_of(dir: &Path) -> Expect {
@@ -954,8 +967,15 @@ fn ir_of(input: &Input) -> Result<String, Lacks> {
 
 /// The unit of a pair that is equal has equal LLVM IR under the map. One
 /// that is equal in core has a position or a spelling in its IR that
-/// changed: it is not compared.
+/// changed: it is not compared. A pair with the line `ir differs` has IR that
+/// is not equal.
 fn ir_agrees(dir: &Path, e: &Expect) -> Result<String, Lacks> {
+    if e.ir_differs {
+        assert_ne!(e.unit, "equal");
+        let (p, q) = inputs(dir, e);
+        let found = ir_difference(&ir_of(&p)?, &ir_of(&q)?, &e.map);
+        return Ok(if found.is_empty() { "the IR is the same".to_owned() } else { String::new() });
+    }
     if e.unit != "equal" {
         if e.unit == "equal-in-core" {
             let _ = writeln!(
@@ -3885,7 +3905,7 @@ fn references(text: &str) -> Vec<(String, Vec<String>)> {
     let report = run_front_end("kiln++", &input.line, FrontEndOptions::default(), |fe| {
         let names = AstNames::for_keys(fe.ast, fe.sm);
         let name = |d: DeclId| name_of(&names, fe.ast, d);
-        let all = row_references(fe.ast, fe.sm, &OutcomeConfig::default(), OutcomeMap::Identity);
+        let all = row_references(fe.ast, fe.sm, &walker_config_of(fe), OutcomeMap::Identity);
         let entry = |RowReferences { decl, references }: &RowReferences| {
             (name(*decl), references.iter().map(|&d| name(d)).collect())
         };
@@ -4214,8 +4234,10 @@ fn anonymous_unions_in_other_scopes_keep_their_owners() {
     let ns = "static union { int u; long q; }; int f() { return u; }";
     let why = "unknown NotCovered(anonymous union outside a class)";
     assert_eq!(verdict_text(verdicts(&[(ns, ns)])[0]), why);
+    let two = format!("static union {{ int v; long w; }}; {ns}");
+    assert_eq!(verdict_text(verdicts(&[(ns, &two)])[0]), why);
     let block = "int f() { union { int p; long q; }; p = 2; return p; }";
-    assert_eq!(verdict_text(verdicts(&[(block, block)])[0]), why);
+    all_are(&[(block, block)], RowVerdict::Equal);
     let local = "int f() { struct C { union { int a; int b; }; }; C c; c.a = 1; return c.a; }";
     all_are(&[(local, local)], RowVerdict::Equal);
     let changed = local.replace("int b;", "long b;");
@@ -4637,7 +4659,7 @@ fn lambda_unit(text: &str) -> (u32, UnitOutcome, Vec<(String, DeclId)>) {
         let outcome = kiln_sema::outcome::unit_outcome(
             fe.ast,
             fe.sm,
-            &OutcomeConfig::default(),
+            &walker_config_of(fe),
             OutcomeMap::Identity,
         );
         let names = AstNames::for_keys(fe.ast, fe.sm);
@@ -5280,4 +5302,214 @@ fn alias_guides_in_a_namespace_move() {
         side(&input, &e.map).unwrap().outcome
     };
     assert_eq!(select(": Al, g"), select(""));
+}
+
+const TARGETS: [&str; 2] =
+    ["--target=x86_64-unknown-linux-gnu", "--target=aarch64-unknown-linux-gnu"];
+
+/// The row of `f` in both orders and for both targets.
+fn block_unions_are(cases: &[(&str, &str)], wanted: RowVerdict) {
+    for target in TARGETS {
+        for (a, b) in cases {
+            rows_are("f", &[target], &[(a, b), (b, a)], wanted);
+        }
+    }
+}
+
+/// The union is defined in the row of its function, and a use of a member is
+/// the object and the member's position.
+#[test]
+fn an_anonymous_union_of_a_body_is_in_the_row_of_its_function() {
+    let cases = [
+        "int f() { union { int i; char c; }; i = 7; return i; }",
+        "int f() { static union { int i; char c; }; return i++; }",
+        "int f() { union { int i = 5; char c; }; return i; }",
+        "int f() { union { struct { int a; int b; }; long l; }; a = 1; b = 2; return a; }",
+        "int f() { union { struct { int a; } s; long l; }; s.a = 1; return s.a; }",
+        "int f() { static union { int i; char c; }; i = 1; return [] { return i; }(); }",
+        "int f() { union { int i; char c; }; i = 1; return [x = i] { return x; }(); }",
+        "int f() { struct L { int m() { union { int i; char c; }; i = 2; return i; } };
+                   L l; return l.m(); }",
+        "struct P { int x; }; int f() { union { int i; P p[2]; }; p[1].x = 1; return i; }",
+    ];
+    block_unions_are(&cases.map(|c| (c, c)), RowVerdict::Equal);
+    for c in cases {
+        units_are(&[(c, c)], UnitVerdict::Equal);
+    }
+}
+
+/// Only the definition of the union changes, or which member a use names.
+#[test]
+fn a_changed_anonymous_union_of_a_body_changes_the_row() {
+    let base = "int f() { union { int i; char c; }; i = 7; return i; }";
+    let changed = [
+        "int f() { union { char c; int i; }; i = 7; return i; }",
+        "int f() { union { long i; char c; }; i = 7; return i; }",
+        "int f() { union { int i; short c; }; i = 7; return i; }",
+        "int f() { union { int i; char c; char d[32]; }; i = 7; return i; }",
+        "int f() { union { int i; char c; long double d; }; i = 7; return i; }",
+        "int f() { union { int i; alignas(16) char c; }; i = 7; return i; }",
+        "int f() { union alignas(16) { int i; char c; }; i = 7; return i; }",
+        "int f() { union { int i; char c; } __attribute__((packed)); i = 7; return i; }",
+        "int f() { union { int i : 9; char c; }; i = 7; return i; }",
+        "int f() { union { volatile int i; char c; }; i = 7; return i; }",
+        "int f() { union { int i = 1; char c; }; i = 7; return i; }",
+        "int f() { static union { int i; char c; }; i = 7; return i; }",
+        "int f() { struct { int i; char c; } u; u.i = 7; return u.i; }",
+        "int f() { union { int i; char c; } u; u.i = 7; return u.i; }",
+        "int f() { union { int j; char c; }; int i; i = 7; return i; }",
+        "int f() { union { int i; char c; }; int j; j = 7; return j; }",
+        "int f() { union { int x; char y; }; union { int i; char c; }; i = 7; return i; }",
+        "int f() { union { int i; char c; }; union { int x; char y; }; i = 7; return i; }",
+    ];
+    block_unions_are(&changed.map(|c| (base, c)), RowVerdict::Different);
+    let cases = [
+        // The read names the other member after the write.
+        (
+            "int f() { union { int i; int j; }; i = 7; return j; }",
+            "int f() { union { int j; int i; }; i = 7; return j; }",
+        ),
+        (
+            "int f() { union { int i; int j; }; i = 7; return i; }",
+            "int f() { union { int i; int j; }; i = 7; return j; }",
+        ),
+        // The same names and positions, in the other of two unions.
+        (
+            "int f() { union { int a; char c; }; union { int b; char d; }; a = 1; b = 2; return a; }",
+            "int f() { union { int a; char c; }; union { int b; char d; }; a = 1; b = 2; return b; }",
+        ),
+        (
+            "int f() { union { int a; long c; }; union { int b; char d; }; a = 1; b = 2; return a; }",
+            "int f() { union { int b; char d; }; union { int a; long c; }; a = 1; b = 2; return a; }",
+        ),
+        (
+            "int f() { union { int i; }; i = 1; { union { int i; }; i = 2; return i; } }",
+            "int f() { union { int i; }; i = 1; { union { int j; }; i = 2; return i; } }",
+        ),
+        (
+            "int f() { union { int i = 5; char c; }; return i; }",
+            "int f() { union { int i = 6; char c; }; return i; }",
+        ),
+        // Below the union.
+        (
+            "int f() { union { struct { int a; int b; }; long l; }; a = b = 1; return a; }",
+            "int f() { union { struct { int b; int a; }; long l; }; a = b = 1; return a; }",
+        ),
+        (
+            "int f() { union { struct { int a; } s; long l; }; s.a = 1; return s.a; }",
+            "int f() { union { struct { int a; int b; } s; long l; }; s.a = 1; return s.a; }",
+        ),
+        (
+            "int f() { static union { int i = 5; char c; }; return i; }",
+            "int f() { static union { int i = 6; char c; }; return i; }",
+        ),
+    ];
+    block_unions_are(&cases, RowVerdict::Different);
+}
+
+/// The union of an instantiated body belongs to the specialization, also
+/// after a branch that is discarded in one of them.
+#[test]
+fn an_anonymous_union_of_an_instantiated_body_belongs_to_the_specialization() {
+    let a = "template<class T> int k(T x) {
+                 if constexpr (sizeof(T) == 8) { union { char q; T z; }; z = x; return z; }
+                 union { T a; char c; }; a = x; return a; }
+             int f() { return k(3) + k(4L); }";
+    let first = a.replace("char q; T z;", "T z; char q;");
+    let second = a.replace("T a; char c;", "char c; T a;");
+    // Only the specialization for `long` keeps the first union.
+    let (equal, different) = (RowVerdict::Equal, RowVerdict::Different);
+    for (b, of_int, of_long) in
+        [(a, equal, equal), (&*first, equal, different), (&*second, different, different)]
+    {
+        for target in TARGETS {
+            for pair in [(a, b), (b, a)] {
+                assert_eq!(row_verdicts("k<int>", &[target], &[pair]), [of_int], "{b}");
+                assert_eq!(row_verdicts("k<long>", &[target], &[pair]), [of_long], "{b}");
+            }
+        }
+    }
+}
+
+/// What the row of an anonymous union in a body does not cover has a reason.
+#[test]
+fn an_anonymous_union_of_a_body_that_is_not_covered_is_unknown() {
+    const TRIVIAL: &str = "unknown NotCovered(anonymous union with a member that is not trivial)";
+    let of = |class: &str, member: &str| {
+        format!("{class} int f() {{ union {{ int i; {member} }}; i = 1; return i; }}")
+    };
+    let cases = [
+        (of("struct M { M(); int x; };", "M m;"), TRIVIAL),
+        (of("struct M { ~M(); int x; };", "M m;"), TRIVIAL),
+        (of("struct M { M() = default; M(int); int x; };", "M m;"), TRIVIAL),
+        (of("struct M { M() = default; M(const M&); int x; };", "M m;"), TRIVIAL),
+        (of("struct M { M() = default; M(M&&); int x; };", "M m;"), TRIVIAL),
+        (of("struct N { ~N(); }; struct M { N n; };", "M m;"), TRIVIAL),
+        (of("struct M { ~M(); int x; };", "M m[2][3];"), TRIVIAL),
+        (of("struct M { ~M(); int x; };", "struct { M m; };"), TRIVIAL),
+        (of("struct M { int x; };", "M m;"), "equal"),
+        (of("struct M { ~M(); int x; };", "M *m;"), "equal"),
+        // The operand is not evaluated, so nothing writes the union.
+        (
+            "unsigned long f() { return sizeof(({ union { int i; char c; }; i = 1; i; })); }"
+                .to_owned(),
+            "unknown NotCovered(unwritten block-scope definition)",
+        ),
+        // Another row would name the member of the static object.
+        (
+            "template<int *P> int h() { return *P; }
+             int f() { static union { int i; char c; }; return h<&i>(); }"
+                .to_owned(),
+            "unknown RefersToUnkeyable(Local)",
+        ),
+    ];
+    for (text, wanted) in &cases {
+        for target in TARGETS {
+            let v = row_verdicts("f", &["-std=c++26", target], &[(text, text)]);
+            assert_eq!(verdict_text(v[0]), *wanted, "{text}");
+        }
+    }
+}
+
+/// Each copy of the body of `template for` has a union of its own.
+#[test]
+fn an_anonymous_union_of_an_expanded_body_belongs_to_its_copy() {
+    let a = "int f() { int s = 0; template for (constexpr int v : {1, 2}) {
+                 union { char q[v]; short i; }; i = v; s = s + sizeof(q) + i; } return s; }";
+    let rest = "union { char q[v]; long i; };";
+    let changed = [
+        a.replace("char q[v]; short i;", "short i; char q[v];"),
+        a.replace("short i;", "long i;"),
+        a.replace("q[v]", "q[3 - v]"),
+        a.replace("i = v;", &format!("{{ {rest} }} i = v;")),
+    ];
+    for target in TARGETS {
+        let args = ["-std=c++26", target];
+        rows_are("f", &args, &[(a, a)], RowVerdict::Equal);
+        for b in &changed {
+            rows_are("f", &args, &[(a, b), (b, a)], RowVerdict::Different);
+        }
+    }
+}
+
+/// A capture of a member is an error, and the function has no digest.
+#[test]
+fn a_captured_member_of_an_anonymous_union_is_an_error() {
+    let dir = scratch::scratch("outcome-union-capture");
+    let path = dir.join("a.cpp");
+    let line = ["-fsyntax-only", "-std=c++20", "-Wno-everything", path.to_str().unwrap()]
+        .map(str::to_owned);
+    for lambda in ["[i] { return i; }", "[&] { return i; }", "[=] { return i; }"] {
+        let text = format!("int f() {{ union {{ int i; char c; }}; i = 1; return {lambda}(); }}");
+        std::fs::write(&path, text).unwrap();
+        // Unlike `states`, ask the driver what it returns for a unit with errors.
+        let report = run_front_end("kiln++", &line, FrontEndOptions::default(), |fe| {
+            unit_outcome(fe, OutcomeMap::Identity)
+        })
+        .unwrap();
+        assert_ne!(report.errors, 0, "{lambda}");
+        let outcome = report.value.unwrap();
+        assert_eq!(outcome.unknown, Some(UnknownReason::UnitHasErrors), "{lambda}");
+        assert!(outcome.rows.is_empty() && outcome.unkeyed.is_empty(), "{lambda}");
+    }
 }

@@ -15,6 +15,7 @@ use super::expr::Uses;
 use super::local::{Locals, holder};
 use super::masks::Masks;
 use super::names::Names;
+use super::queries::Queries;
 use super::trace::StreamNode;
 use super::{Uncovered, UnknownReason};
 
@@ -237,6 +238,7 @@ impl Work {
 #[derive(Debug)]
 pub(super) struct Walker<'a, 'n> {
     pub(super) ast: &'a Ast,
+    pub(super) queries: &'n Queries<'a>,
     pub(super) names: &'n mut Names<'a>,
     /// The stream written now: the core's, or inside `Walker::masked` a
     /// component's.
@@ -264,9 +266,11 @@ pub(super) struct Walker<'a, 'n> {
 }
 
 impl<'a, 'n> Walker<'a, 'n> {
-    pub(super) fn new(ast: &'a Ast, names: &'n mut Names<'a>, owner: DeclId) -> Self {
+    pub(super) fn new(queries: &'n Queries<'a>, names: &'n mut Names<'a>, owner: DeclId) -> Self {
+        let ast = queries.ast();
         Self {
             ast,
+            queries,
             names,
             out: Stream::new(),
             masks: Masks::default(),
@@ -355,7 +359,7 @@ impl<'a, 'n> Walker<'a, 'n> {
         }
         // What is written in a function has no row. A row that names it
         // from outside depends on the one it is written in.
-        if let Some(d) = holder(self.ast, d) {
+        if let Some(d) = holder(self.queries.emit, d) {
             self.refs.push(d);
         }
     }

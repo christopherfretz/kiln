@@ -1,0 +1,6 @@
+# The data of a check holds a line and a column.
+identity
+args -fsanitize=signed-integer-overflow
+unit unknown
+init-order not-compared
+ir differs

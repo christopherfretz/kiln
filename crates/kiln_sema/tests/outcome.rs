@@ -5,10 +5,13 @@
 mod conv_common;
 
 use conv_common::{L, fn_type, int_lit, name, with_sema};
+use kiln_abi::emission::EmissionOpts;
+use kiln_abi::startup::StaticDestructors;
 use kiln_ast::decl::{DeclFlags, DeclKind, DefinitionBits, FnSpec, VarSpec};
 use kiln_ast::expr::{BinaryOp, CastKind, ExprDeps, ExprFlags, NonOdrUse, ValueCategory};
 use kiln_ast::lambda::{CaptureKind, LambdaCapture, LambdaData};
 use kiln_ast::names::{DeclName, OverloadedOperator};
+use kiln_ast::visibility::VisibilityOptions;
 use kiln_ast::{DeclHead, DeclId, ExprId, QualType};
 use kiln_sema::Sema;
 use kiln_sema::outcome::{OutcomeConfig, OutcomeMap, RowState, UnknownReason, unit_outcome};
@@ -35,11 +38,22 @@ fn row_of_f(
         b.set_body(f, body).unwrap();
         let deps = s.ast.exprs.get(sum).deps();
         let sm = SourceManager::new();
-        let out = unit_outcome(&s.ast, &sm, &OutcomeConfig::default(), OutcomeMap::Identity);
+        let out = unit_outcome(&s.ast, &sm, &plain(), OutcomeMap::Identity);
         let mut rows = out.rows.values().filter(|r| r.decl == f);
         let row = rows.next().expect("a row of f");
         (deps, row.state)
     })
+}
+
+fn plain() -> OutcomeConfig {
+    OutcomeConfig {
+        literal_table: false,
+        node_places: false,
+        ordered_pragmas: false,
+        visibility: VisibilityOptions::default(),
+        emission: EmissionOpts::default(),
+        static_destructors: StaticDestructors::default(),
+    }
 }
 
 /// The value of `v`.
@@ -150,7 +164,7 @@ fn row_of_call_operator(
         let body = b.compound(&stmts, L, L);
         b.set_body(outer, body).unwrap();
         let sm = SourceManager::new();
-        let out = unit_outcome(&s.ast, &sm, &OutcomeConfig::default(), OutcomeMap::Identity);
+        let out = unit_outcome(&s.ast, &sm, &plain(), OutcomeMap::Identity);
         let row_of = |d: DeclId| out.rows.values().find(|r| r.decl == d);
         let row = row_of(op).or_else(|| row_of(outer)).expect("a row that holds the body");
         (deps, row.state)
@@ -191,4 +205,23 @@ fn outcome_refuses_dependent_nodes_and_errors_in_a_call_operator() {
         assert!(deps.contains(ExprDeps::INSTANTIATION), "{deps:?}");
         assert_eq!(state, error);
     }
+}
+
+/// The options that a row is made under are in `config`: outcomes made under
+/// two are not comparable.
+#[test]
+fn outcome_config_holds_the_options_of_the_queries() {
+    with_sema(|s, _| {
+        let sm = SourceManager::new();
+        let config = |c: &OutcomeConfig| unit_outcome(&s.ast, &sm, c, OutcomeMap::Identity).config;
+        let visibility = VisibilityOptions { inlines_hidden: true, ..VisibilityOptions::default() };
+        let emission = EmissionOpts { clang_compat: 19, ..EmissionOpts::default() };
+        for other in [
+            OutcomeConfig { visibility, ..plain() },
+            OutcomeConfig { emission, ..plain() },
+            OutcomeConfig { static_destructors: StaticDestructors::None, ..plain() },
+        ] {
+            assert_ne!(config(&plain()), config(&other), "{other:?}");
+        }
+    });
 }

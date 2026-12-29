@@ -1,0 +1,5 @@
+identity
+args -fclang-compat=19
+unit different
+ir differs
+different S<char>::f<int>

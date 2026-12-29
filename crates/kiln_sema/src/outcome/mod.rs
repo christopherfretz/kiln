@@ -25,6 +25,7 @@ mod masks;
 mod names;
 mod order;
 mod place;
+mod queries;
 mod rows;
 mod stmt;
 mod stream;
@@ -37,10 +38,13 @@ mod written;
 use std::collections::BTreeMap;
 use std::fmt;
 
+use kiln_abi::emission::EmissionOpts;
+use kiln_abi::startup::StaticDestructors;
 use kiln_ast::attr::AttrKind;
 use kiln_ast::decl::DeclKind;
 use kiln_ast::expr::ExprKind;
 use kiln_ast::stmt::StmtKind;
+use kiln_ast::visibility::VisibilityOptions;
 use kiln_ast::{Ast, DeclId};
 use kiln_source::SourceManager;
 
@@ -71,7 +75,12 @@ pub enum OutcomeMap<'a> {
 }
 
 /// What a caller sets for one run.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+///
+/// It has no default: `visibility`, `emission` and `static_destructors` are
+/// the options that code generation gets for the same command line. Under
+/// other ones a row can be equal where the generated code is not.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(test, derive(Default))]
 pub struct OutcomeConfig {
     /// The parse kept the builtin-macro literal table (spec/ast.md §22), so
     /// that `__LINE__` is told from `#` and `##`. Without it every literal
@@ -86,6 +95,12 @@ pub struct OutcomeConfig {
     /// adds them to [`UnitOutcome::unit`]. Without it a pragma that names
     /// a symbol and changed no declaration makes the unit's items unknown.
     pub ordered_pragmas: bool,
+    /// The options of the visibility rule.
+    pub visibility: VisibilityOptions,
+    /// The options of the rules that say what the unit emits.
+    pub emission: EmissionOpts,
+    /// Which variables register their destructors.
+    pub static_destructors: StaticDestructors,
 }
 
 /// The digests of one unit under one name map. Owned data: it outlives the

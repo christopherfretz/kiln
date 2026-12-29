@@ -6,6 +6,7 @@
 //! where a key is made ([`super::names`]). Where a definition was expected
 //! to be written ([`holder`]) makes rows live and proves nothing.
 
+use kiln_abi::emission::Emit;
 use kiln_ast::decl::DeclKind as K;
 use kiln_ast::{Ast, DeclId};
 use kiln_source::fx::{FxHashMap, FxHashSet};
@@ -47,12 +48,12 @@ impl Cover {
     /// definition of the type: they join its references. A row that loses its
     /// digest here holds nothing any more, so both are asked again until no
     /// row does.
-    pub(super) fn reconcile(&mut self, ast: &Ast, forced: &[DeclId], out: &mut UnitOutcome) {
+    pub(super) fn reconcile(&mut self, emit: Emit<'_>, forced: &[DeclId], out: &mut UnitOutcome) {
         let mut missing = Vec::new();
         loop {
             let digests = digests(out);
-            let mut lost = self.unheld(ast, forced, &digests, &mut missing);
-            self.unheld_names(ast, &digests, &mut lost);
+            let mut lost = self.unheld(emit, forced, &digests, &mut missing);
+            self.unheld_names(emit, &digests, &mut lost);
             if lost.is_empty() {
                 break;
             }
@@ -72,7 +73,7 @@ impl Cover {
     /// unknown itself. That row loses its digest, if it has one.
     fn unheld(
         &self,
-        ast: &Ast,
+        emit: Emit<'_>,
         forced: &[DeclId],
         digests: &FxHashSet<DeclId>,
         missing: &mut Vec<Row>,
@@ -89,13 +90,13 @@ impl Cover {
         let state = RowState::Unknown(fact("emitted block-scope definition held by no row"));
         let mut lost = FxHashMap::default();
         for &decl in forced.iter().filter(|d| !held.contains(d)) {
-            let holder = holder(ast, decl);
+            let holder = holder(emit, decl);
             if holder.is_some_and(|h| unknown.contains(&h))
                 || missing.iter().any(|r| r.decl == decl)
             {
                 continue;
             }
-            missing.push(Row { kind: kind(ast, decl), decl, live: true, state });
+            missing.push(Row { kind: kind(emit.ast(), decl), decl, live: true, state });
             lost.extend(holder.filter(|h| digests.contains(h)).map(|h| (h, state)));
         }
         lost
@@ -107,13 +108,13 @@ impl Cover {
     /// without a definition is no more than its key.
     fn unheld_names(
         &mut self,
-        ast: &Ast,
+        emit: Emit<'_>,
         digests: &FxHashSet<DeclId>,
         lost: &mut FxHashMap<DeclId, RowState>,
     ) {
         let mut wanted: FxHashMap<DeclId, Vec<DeclId>> = FxHashMap::default();
         for w in self.rows.iter().filter(|w| digests.contains(&w.decl)) {
-            let types = w.named.iter().filter(|e| ast.definition(**e).is_some());
+            let types = w.named.iter().filter(|e| emit.ast().definition(**e).is_some());
             wanted.extend(types.map(|&e| (e, Vec::new())));
         }
         if wanted.is_empty() {
@@ -136,7 +137,7 @@ impl Cover {
                 let Some(rows) = wanted.get(e) else { continue };
                 if !rows.is_empty() {
                     w.refs.extend(rows);
-                } else if let Some(h) = holder(ast, *e).filter(|h| unknown.contains(h)) {
+                } else if let Some(h) = holder(emit, *e).filter(|h| unknown.contains(h)) {
                     w.refs.push(h);
                 } else {
                     let why = fact("block-scope definition held by no row");

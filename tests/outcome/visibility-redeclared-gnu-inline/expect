@@ -1,0 +1,5 @@
+# The definition is not emitted, so the symbol is undefined.
+identity
+unit unknown
+ir differs
+unknown NotCovered(visibility) N::f()

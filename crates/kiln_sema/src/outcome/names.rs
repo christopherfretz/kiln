@@ -3,18 +3,19 @@
 //! bytes, kept per first declaration and per canonical type for one run,
 //! with what its row depends on besides ([`Keyed`]).
 
+use kiln_abi::emission::Emit;
 use kiln_ast::types::TypeView;
 use kiln_ast::{Ast, DeclId, QualType, TypeId};
 use kiln_source::fx::FxHashMap;
 
 use super::expr::Defaults;
 use super::masks::Sites;
+use super::queries::Queries;
 use super::stream::digest;
 use super::written::WrittenTypes;
 use super::{Ordinals, OutcomeMap, UnknownReason};
 use crate::UnkeyableReason;
 use crate::bmi_ast::{encode_args_mapped, encode_decl_mapped, encode_type_mapped};
-use crate::target::Target;
 
 type Key = Result<u128, UnkeyableReason>;
 
@@ -37,6 +38,7 @@ pub(super) fn sorted(mut decls: Vec<DeclId>) -> Box<[DeclId]> {
 #[derive(Debug)]
 pub(super) struct Names<'a> {
     ast: &'a Ast,
+    emit: Emit<'a>,
     map: OutcomeMap<'a>,
     pub(super) ordinals: Ordinals,
     decls: FxHashMap<DeclId, Keyed>,
@@ -59,18 +61,19 @@ pub(super) struct Names<'a> {
 impl<'a> Names<'a> {
     pub(super) fn new(
         ast: &'a Ast,
-        target: &'a Target,
+        queries: &'a Queries<'a>,
         map: OutcomeMap<'a>,
         sites: Sites<'a>,
     ) -> Self {
         Self {
             ast,
             map,
+            emit: queries.emit,
             ordinals: Ordinals::default(),
             decls: FxHashMap::default(),
             types: FxHashMap::default(),
             named: Vec::new(),
-            written: WrittenTypes::new(ast, target),
+            written: WrittenTypes::new(ast, &queries.target),
             sites,
             defaults: Defaults::default(),
             tags: FxHashMap::default(),
@@ -144,7 +147,7 @@ impl<'a> Names<'a> {
     /// The hash of the bytes the encoder just made, with what it told the
     /// ordinals. A refused key has named some too.
     fn note(&mut self, k: Result<Box<[u8]>, UnkeyableReason>) -> Keyed {
-        let named = sorted(self.ordinals.take_asked());
+        let named = sorted(self.ordinals.take_asked(self.emit));
         self.named.extend(&named);
         let key = match k {
             Ok(bytes) => Ok(digest(&bytes)),
