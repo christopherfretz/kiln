@@ -25,7 +25,10 @@
 //!   other `OnUse` `linkonce_odr` or, GNU
 //!   `weak`, `weak`; `Always(WeakOdr)` `weak_odr`, `Always(Weak)` `weak`,
 //!   `Always(Strong)` external);
-//! - a member of an implicit instantiation never answers `Unknown`.
+//! - a member of an implicit instantiation never answers `Unknown`;
+//! - the functions with a `constructor` or `destructor` attribute that
+//!   `Emit::emitted_at_definition` holds for are in `llvm.global_ctors`
+//!   and `llvm.global_dtors` in the order of their ids.
 //!
 //! On the way the unit symbols (spec/abi.md "Unit symbols", WP-6773) are
 //! asked for every unit and every compiler that is modelled, which must
@@ -47,6 +50,7 @@ use kiln_abi::emission::{
     Always, Elsewhere, Emission, EmissionOpts, EmissionQuery, Emit, NoSymbol, OnUse, Unknown,
 };
 use kiln_abi::mangle::{self, AnonIds, Structor};
+use kiln_abi::startup::{CtorDtorFunction, ctor_dtor_functions};
 use kiln_abi::unit_symbols::{Compiler, Reason, Role, Subject, UnitSymbol, unit_symbols};
 use kiln_abi::{Arch, Target};
 use kiln_ast::decl::{DeclFlags, DeclKind};
@@ -304,6 +308,9 @@ struct Tally {
     /// module.
     symbol_rows: usize,
     symbols_named: usize,
+    /// The functions with a `constructor` or `destructor` attribute that
+    /// the query says are emitted at their definition.
+    at_definition: Vec<String>,
 }
 
 impl Tally {
@@ -529,7 +536,42 @@ fn check(input: &Input, opt: u8, tally: &mut Tally, verbose: bool) -> Result<Vec
     let m = m.map_err(|e| format!("codegen: {e}"))?;
     let mut bad = compare(&tu.ast, &m, tally, verbose);
     bad.extend(compare_unit_symbols(&tu.ast, &m, &rows, tally));
+    bad.extend(compare_ctor_order(&tu.ast, &m, tally));
     Ok(bad)
+}
+
+/// Compares `Emit::emitted_at_definition` with the module: the functions it
+/// holds for are in `llvm.global_ctors` and `llvm.global_dtors`, among
+/// themselves in the order of their ids.
+fn compare_ctor_order(ast: &Ast, m: &Module, tally: &mut Tally) -> Vec<String> {
+    let functions = ctor_dtor_functions(Emit::new(ast, EmissionOpts::default()));
+    if functions.is_empty() {
+        return Vec::new();
+    }
+    let text = m.to_text();
+    let listed = |list: &str| -> Vec<&str> {
+        let line = text.lines().find(|l| l.starts_with(list)).unwrap_or_default();
+        let names = line.split("ptr @").skip(1);
+        names.filter_map(|n| n.split([',', ' ']).next()).map(|n| n.trim_matches('"')).collect()
+    };
+    let mut anon = AnonIds::default();
+    let mut named = |of: &dyn Fn(&CtorDtorFunction) -> bool| -> Vec<String> {
+        let chosen = functions.iter().filter(|f| f.at_definition && of(f));
+        chosen.map(|f| mangle::mangle_decl(ast, &mut anon, f.decl)).collect()
+    };
+    let mut bad = Vec::new();
+    for (list, want) in [
+        ("@llvm.global_ctors", named(&|f| f.constructor.is_some())),
+        ("@llvm.global_dtors", named(&|f| f.destructor.is_some())),
+    ] {
+        let mut got = listed(list);
+        got.retain(|n| want.iter().any(|w| w == n));
+        if got != want {
+            bad.push(format!("{list}: {got:?}, at their definition {want:?}"));
+        }
+    }
+    tally.at_definition.extend(named(&|_| true));
+    bad
 }
 
 /// Compares the unit symbols `rows` with the module; returns the
@@ -666,6 +708,7 @@ fn emission_query_matches_emitted_symbols_on_corpus() {
                     t.unknown_module += tally.unknown_module;
                     t.symbol_rows += tally.symbol_rows;
                     t.symbols_named += tally.symbols_named;
+                    t.at_definition.extend(tally.at_definition);
                 })
                 .expect("spawn");
         }
@@ -677,7 +720,8 @@ fn emission_query_matches_emitted_symbols_on_corpus() {
         "emission query: {modules} modules from {} files ({} lowerings skipped); {} entities \
          checked ({} defined, {} referenced undefined, {} vtables), {} unknown, {} linkages \
          compared; {} imported-unit and {} unknown-module answers; {} unit-symbol rows, {} \
-         named in the module",
+         named in the module; {} constructor or destructor functions emitted at their \
+         definition",
         inputs.len(),
         skipped.into_inner(),
         t.checked,
@@ -689,7 +733,8 @@ fn emission_query_matches_emitted_symbols_on_corpus() {
         t.imported,
         t.unknown_module,
         t.symbol_rows,
-        t.symbols_named
+        t.symbols_named,
+        t.at_definition.len()
     );
     assert!(
         failures.is_empty(),
@@ -703,5 +748,78 @@ fn emission_query_matches_emitted_symbols_on_corpus() {
         assert!(t.linkages >= 10000, "too few linkages compared");
         assert!(t.imported >= 100, "too few imported-unit answers");
         assert!(t.symbols_named >= 10000, "too few unit symbols compared");
+        assert!(t.at_definition.len() >= 10, "too few constructor functions compared");
     }
+}
+
+/// Which `constructor` functions are emitted at their definition, each form
+/// between two of a namespace and with uses that code generation meets
+/// first. [`compare_ctor_order`] compares the order with the module.
+#[test]
+fn the_functions_emitted_at_their_definition() {
+    // `C` stands for the attribute, `b` is the function asked for.
+    let at_definition = [
+        "C void b() {}",
+        "C inline void b() {}",
+        "C void b(); void b() {}",
+        "C static void b() {}",
+        "namespace { C void b() {} }",
+        "namespace n { inline namespace m { C inline void b() {} } }",
+        "extern \"C\" { C void b() {} }",
+        "extern \"C\" C void b() {}",
+        "C __attribute__((weak)) void b() {}",
+        "template<class T> void b(T) {} template<> C void b(int) {}",
+        "struct S { static void b(); }; C void S::b() {}",
+        "struct S { C friend void b(); }; void b() {}",
+        "struct S { C static void b() {} };",
+        "struct S { C void b() {} };",
+        "struct S { C virtual void b() {} };",
+        "struct S { struct In { C static void b() {} }; };",
+        "struct S { struct In; }; struct S::In { C static void b() {} };",
+        "template<class T> struct S; template<> struct S<int> { C static void b() {} };",
+        "typedef struct { C static void b() {} } S;",
+        "namespace { struct S { C static void b() {} }; }",
+        "void f() { struct L { C static void b() {} }; }",
+        "inline auto f() { struct { C void b() {} } x; return x; } void g() { f().b(); }",
+        "struct S { void f() { struct L { C static void b() {} }; } };",
+        "struct S { friend void f() { struct L { C static void b() {} }; } };",
+        "void f() { struct L { void g() { struct M { C static void b() {} }; } }; }",
+    ];
+    let elsewhere = [
+        // Emitted where they are first used.
+        "struct S { C friend void b(S *) {} }; void f(S *s) { b(s); }",
+        "template<class T> struct S { C friend void b(S *) {} }; void f(S<int> *s) { b(s); }",
+        "template<class T> C void b(T) {} void f() { b(1); }",
+        "template<class T> struct S { C static void b() {} }; void f() { S<int>::b(); }",
+        "void f() { auto b = [] C {}; b(); }",
+        // The rule does not say.
+        "struct S { C operator int() { return 1; } }; int f(S &s) { return s; }",
+        "template<class T> C void b(T) {} template void b(int);",
+        // Not emitted.
+        "C __attribute__((gnu_inline)) inline void b() {}",
+        "auto v = [] { struct L { C static void b() {} }; };",
+    ];
+    let mut wrong = Vec::new();
+    for (forms, wanted) in [(&at_definition[..], 3), (&elsewhere[..], 2)] {
+        for form in forms {
+            for attribute in ["constructor", "destructor", "constructor(200)"] {
+                let attribute = format!("__attribute__(({attribute})) ");
+                let src =
+                    format!("C void a() {{}} {form} C inline void z() {{}} void u() {{ z(); }}")
+                        .replace("C ", &attribute)
+                        .replace(&format!("\"{attribute}"), "\"C ");
+                let (path, args) = (PathBuf::new(), vec!["--target=x86_64".to_owned()]);
+                let input = Input { path, src, args, modules: Vec::new() };
+                let mut tally = Tally::default();
+                match check(&input, 0, &mut tally, false) {
+                    Ok(bad) => wrong.extend(bad.into_iter().map(|b| format!("{form}: {b}"))),
+                    Err(e) => wrong.push(format!("{form}: {e}")),
+                }
+                if tally.at_definition.len() != wanted {
+                    wrong.push(format!("{form}: {:?}", tally.at_definition));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }

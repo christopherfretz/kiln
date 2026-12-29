@@ -86,8 +86,9 @@ pub struct UnitOutcome {
     /// The variables that need code at the start of the program, in the
     /// order the unit starts them, by row key, and the functions with a
     /// `constructor` or `destructor` attribute with their priorities, in
-    /// the order they are defined. In no row, and compared apart from the
-    /// unit's items.
+    /// the order they are defined; unknown when one of them is not emitted
+    /// at its definition. In no row, and compared apart from the unit's
+    /// items.
     pub init_order: RowState,
 }
 

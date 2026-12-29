@@ -482,16 +482,15 @@ pub struct CtorDtorFunction {
     pub constructor: Option<u32>,
     /// The priority in `llvm.global_dtors`.
     pub destructor: Option<u32>,
-    /// Whether the definition was made by an instantiation. Code generation
-    /// emits it where it is first used, so its place among the others is
-    /// not the one it has here.
-    pub instantiated: bool,
+    /// [`Emit::emitted_at_definition`]. The place of any other among the
+    /// entries is not the one it has here.
+    pub at_definition: bool,
 }
 
 /// The functions with a body here that a GNU `constructor` or `destructor`
 /// attribute lists, in order of their definitions. Code generation lists
-/// the written ones in this order, after the unordered variables and before
-/// the unit's start-up function.
+/// those that it emits at their definition in this order, after the
+/// unordered variables and before the unit's start-up function.
 #[must_use]
 pub fn ctor_dtor_functions(em: Emit<'_>) -> Vec<CtorDtorFunction> {
     let ast = em.ast();
@@ -509,7 +508,7 @@ pub fn ctor_dtor_functions(em: Emit<'_>) -> Vec<CtorDtorFunction> {
             decl: d,
             constructor: priority(d, AttrKind::CONSTRUCTOR),
             destructor: priority(d, AttrKind::DESTRUCTOR),
-            instantiated: crate::odr_verify::made_by_instantiation(ast, d),
+            at_definition: em.emitted_at_definition(d),
         })
         .filter(|f| f.constructor.is_some() || f.destructor.is_some())
         .collect()

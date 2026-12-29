@@ -2663,6 +2663,19 @@ vtable mapping, the closed `Unknown` list, the USED contract for pure
 virtual functions and the differential test are in
 `spec/landed/abi/WP-3867.md`.
 
+`Emit::emitted_at_definition(d)` (WP-6896) says whether code generation emits
+the definition `d` when it comes to the declaration `d` is in, whatever uses
+it. It holds for a definition that is `Always` emitted, was not made by an
+instantiation, and is either listed in a namespace, a linkage specification or
+an export block, or a member function in the body of a class that is listed
+there, nested in such a class, or local to a function there and not inside a
+closure. Of two such functions with a `constructor` or `destructor` attribute
+the one with the lower id comes first in `llvm.global_ctors` or
+`llvm.global_dtors`. `false` promises nothing about the place. A friend defined
+in its class has this answer, although `fn_emission` is `Always(Retained)` with
+one of these attributes: code generation can emit it only at its first use. The
+differential test compares the order with the emitted lists.
+
 For an externally linked member class of an implicitly instantiated
 class template, an explicit instantiation that first completes the class
 sets its vtable emission kind (WP-4101). A definition gives the vtable,
