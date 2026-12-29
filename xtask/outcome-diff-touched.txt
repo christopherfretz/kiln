@@ -10,6 +10,53 @@
 # The run fails on a fault that is not here, and on a line whose fault is
 # gone.
 
+# The class of a class-type template argument, or one inside it. The symbol
+# spells the value member by member, so it needs the layout; the digest
+# writes the value as its bytes and the name of the class. An edit of the class
+# can get a wrong `equal`. Measured, with
+#   template <S V> int f() { return 1; }
+#   int g() { return f<S{}>(); }
+# the edit of `struct S { int x = 0; int y = 5; };` to
+#   struct S { unsigned x = 0; int y = 5; };
+# is `equal`, and `f` has the symbol `_Z1fIXtl1SLi0ELi5EEEEiv` before and
+# `_Z1fIXtl1SLj0ELi5EEEEiv` after it.
+tests/conformance/dcl.fct.def.general/predefined-pointer-to-array-member-arg-run.cpp touched layout CXXRecord W<const int (*)[2][2]> # class of a class-type template argument
+tests/conformance/dcl.fct.def.general/predefined-pointer-to-array-member-arg-run.cpp touched layout CXXRecord W<const int (*)[3]> # class of a class-type template argument
+tests/conformance/expr.prim.lambda/alias-linkage-spec-run.cpp touched layout CXXRecord (lambda at alias-linkage-spec-run.cpp:18:38) # class of a class-type template argument
+tests/conformance/expr.prim.lambda/alias-linkage-spec-run.cpp touched layout CXXRecord N::(lambda at alias-linkage-spec-run.cpp:26:39) # class of a class-type template argument
+tests/conformance/expr.prim.lambda/template-argument.cpp touched layout CXXRecord (lambda at template-argument.cpp:3:20) # class of a class-type template argument
+tests/conformance/expr.prim.lambda/template-operator-call.cpp touched layout CXXRecord (lambda at template-operator-call.cpp:14:20) # class of a class-type template argument
+tests/conformance/expr.prim.req.nested/p1-skipped-operand.cpp touched layout CXXRecord (lambda at p1-skipped-operand.cpp:85:27) # class of a class-type template argument
+tests/conformance/fn_names/bracket-values.cpp touched layout CXXRecord ns::X # class of a class-type template argument
+tests/conformance/fn_names/nttp-float-exact.cpp touched layout CXXRecord F # class of a class-type template argument
+tests/conformance/fn_names/nttp-float-exact.cpp touched layout CXXRecord U # class of a class-type template argument
+tests/conformance/fn_names/nttp-float-exact.cpp touched layout CXXRecord U::(anonymous struct at nttp-float-exact.cpp:8:11) # class of a class-type template argument
+tests/conformance/lex.ext/run-string-operator-over-gnu-char-pack-template.cpp touched layout CXXRecord Fixed # class of a class-type template argument
+tests/conformance/temp.arg.nontype/class-type-argument-debuginfo-run.cpp touched layout CXXRecord Q # class of a class-type template argument
+tests/conformance/temp.arg.nontype/class-type-argument-debuginfo-run.cpp touched layout CXXRecord S # class of a class-type template argument
+tests/conformance/temp.arg.nontype/class-type-argument-debuginfo-run.cpp touched layout CXXRecord U # class of a class-type template argument
+tests/conformance/temp.arg.nontype/class-type-argument-local-debuginfo-run.cpp touched layout CXXRecord E # class of a class-type template argument
+tests/conformance/temp.arg.nontype/lambda-default-argument-siblings.cpp touched layout CXXRecord (lambda at lambda-default-argument-siblings.cpp:22:28) # class of a class-type template argument
+tests/conformance/temp.arg.nontype/lambda-default-argument-siblings.cpp touched layout CXXRecord X # class of a class-type template argument
+tests/conformance/temp.arg.nontype/union-member-pointer-mangling-ir.cpp touched layout CXXRecord P # class of a class-type template argument
+tests/conformance/temp.arg.nontype/union-member-pointer-run.cpp touched layout CXXRecord P # class of a class-type template argument
+tests/conformance/temp.deduct.type/constrained-placeholder-nttp-prior-param-constrained-ref-run.cpp touched layout CXXRecord origin # class of a class-type template argument
+tests/conformance/temp.deduct.type/constrained-placeholder-nttp-prior-param-run.cpp touched layout CXXRecord origin # class of a class-type template argument
+tests/conformance/temp.expl.spec/qualified-cdtor-and-literal-op-run.cpp touched layout CXXRecord Str # class of a class-type template argument
+tests/conformance/temp.spec.partial.match/nttp-param-type-own-template-run.cpp touched layout CXXRecord dq # class of a class-type template argument
+tests/conformance/temp.type/converted-value-args-dependent-pack-run.cpp touched layout CXXRecord S # class of a class-type template argument
+tests/conformance/temp.type/converted-value-args-dependent-specialization-run.cpp touched layout CXXRecord P # class of a class-type template argument
+tests/conformance/written_refs/explicit-inst-nttp-overload.cpp touched layout CXXRecord Box # class of a class-type template argument
+tests/conformance/written_refs/explicit-inst-nttp-overload.cpp touched layout CXXRecord Outer # class of a class-type template argument
+
+# The class of the object that a pointer or reference template argument
+# points at or into: the symbol has the path to the subobject, and
+# `__PRETTY_FUNCTION__` its members. No wrong verdict is known: the digest
+# writes the offset, the members of unions and the printed text.
+tests/conformance/dcl.fct.def.general/predefined-pointer-to-array-member-arg-run.cpp touched layout CXXRecord S # object that a template argument points into
+tests/conformance/dcl.fct.def.general/predefined-pointer-to-array-member-arg-run.cpp touched layout CXXRecord T5 # object that a template argument points into
+tests/conformance/templates/nttp/temp.param-reference.cpp touched layout CXXRecord A # object that a template argument points into
+
 # A class whose size a member template's signature asks for (`sizeof(T)`, `T`
 # the enclosing class template's argument). The layout is read to spell the
 # mangled name. Measured with `struct X {};` and `template <bool> struct B {};`:

@@ -3,18 +3,20 @@
 //! differential of the outcome digest holds against the digest's live rows
 //! (docs/VALIDATION.md "Outcome differential").
 //!
-//! Every [`Layouter`](super::Layouter) starts empty and lays out a class
-//! before it says anything about it, so the first read of a class in a
-//! session is the place where its record is made; no other place in this
-//! crate computes a layout. The reads of `Ast::layouts` note theirs
-//! themselves. A client that keeps a layout past its session (the constant
-//! evaluator's type table) has to note its later uses. Off, a recording
-//! costs one test per class and session.
+//! There are two ways to a layout. `kiln_abi`'s `Layouter` starts empty and
+//! lays out a class before it says anything about it, so it notes the class
+//! there; no other code computes a layout. A stored one is read with
+//! [`LayoutCache::get`](super::LayoutCache::get), which notes it. (The link
+//! metadata lists all of them with `iter`; that is no read.) A client that
+//! keeps a layout past its session (the constant evaluator's type table) has
+//! to note its later uses. Off, a recording costs one test per class of a
+//! session and per read of a stored layout.
 
 use std::cell::RefCell;
 
-use kiln_ast::DeclId;
 use kiln_source::fx::FxHashMap;
+
+use crate::DeclId;
 
 /// A running recording: each class with the entity whose code the first
 /// read was for.
@@ -102,6 +104,7 @@ pub(crate) fn note(first: DeclId) {
 
 #[cfg(test)]
 mod tests {
+    use super::super::{LayoutCache, RecordLayout};
     use super::*;
 
     #[test]
@@ -138,5 +141,32 @@ mod tests {
         drop(LayoutReads::start());
         note(DeclId::new(1));
         assert_eq!(LayoutReads::start().finish(), []);
+    }
+
+    #[test]
+    fn a_read_of_a_stored_layout_is_noted() {
+        let [a, b] = [1, 2].map(DeclId::new);
+        let layout = RecordLayout {
+            size: 1,
+            align: 1,
+            preferred_align: 1,
+            data_size: 0,
+            nv_size: 0,
+            nv_align: 1,
+            unadjusted_align: 1,
+            unadjusted_field_align: 1,
+            fields: Box::default(),
+            bases: Box::default(),
+            vbases: Box::default(),
+            vptr: None,
+            primary_base: None,
+        };
+        let mut stored = LayoutCache::default();
+        stored.insert(a, layout);
+        let reads = LayoutReads::start();
+        assert!(stored.get(b).is_none());
+        assert_eq!(LayoutReads::take(), []);
+        assert!(stored.get(a).is_some());
+        assert_eq!(reads.finish(), [(a, None)]);
     }
 }

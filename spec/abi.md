@@ -97,7 +97,8 @@ pub fn vtable_blocks(&str) -> BTreeSet<String>;          // a set, `Original map
   keeps only its complete bases and members (WP-428, sema-class.md §6.5).
 - **Recorded layout reads** (WP-6909). While a `LayoutReads` lives, its
   thread notes every class that a `Layouter` lays out, those inside another
-  class too, and every class whose stored layout is read, each with the
+  class too, and every class whose stored layout `LayoutCache::get` gives
+  (the printer of names reads one for a subobject, `&s.b`), each with the
   entity named by `set_reader` at the first read. A `Layouter` starts
   empty, so its first question about a class is noted. One resumed with
   `with_cache` does not note the classes of its cache. A client that keeps

@@ -161,3 +161,19 @@ fn a_layout_read_by_a_fold_counts_where_the_fold_is_used() {
     // is read for it here.
     assert!(layouts(&format!("{known}unsigned long v = sizeof(R[2]);")).is_empty());
 }
+
+/// The printer of names finds the member of a subobject by its offset, and
+/// the types of the members of a value; the mangled name has both.
+#[test]
+fn a_layout_read_by_a_name_counts() {
+    let unit = |param: &str, arg: &str| {
+        layouts(&format!(
+            "struct S {{ int a, b; }}; extern S s; extern int i;\n\
+             template <{param}> int f() {{ return 1; }}\n\
+             int g() {{ return f<{arg}>(); }}"
+        ))
+    };
+    assert!(unit("int *P", "&i").is_empty());
+    assert_eq!(unit("int *P", "&s.b"), ["S"]);
+    assert_eq!(unit("S V", "S{1, 2}"), ["S"]);
+}

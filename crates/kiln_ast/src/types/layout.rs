@@ -189,9 +189,12 @@ impl LayoutCache {
         }
     }
 
-    /// The cached layout of `record`.
+    /// The cached layout of `record`. The read is noted in the recording of
+    /// this thread, if one runs ([`super::LayoutReads`]).
     pub fn get(&self, record: DeclId) -> Option<&RecordLayout> {
-        self.map.get(&record).map(|b| &**b)
+        let layout = self.map.get(&record)?;
+        super::layout_reads::note(record);
+        Some(layout)
     }
 
     /// Every cached layout, keyed by first declaration (in no particular
