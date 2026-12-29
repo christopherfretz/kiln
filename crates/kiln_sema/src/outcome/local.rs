@@ -383,9 +383,6 @@ impl Walker<'_, '_> {
         if ast.init_fp(d) != FpOverride::NONE {
             return Err(fact("floating-point pragma"));
         }
-        if ast.is_static_local(d) {
-            self.defined.push(ast.first(d));
-        }
         self.out.byte(tag::VARIABLE);
         let i = self.locals.declare(d);
         self.out.u32(i);
