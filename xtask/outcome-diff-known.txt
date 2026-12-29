@@ -1,0 +1,8 @@
+# The violations that `cargo xtask outcome-diff` is known to find
+# (docs/VALIDATION.md "Outcome differential"): a unit or a row that the
+# outcome digest calls equal and whose LLVM IR is not. One per line:
+#
+#   <file> <generator> <row> # <cause>
+#
+# The run fails on a violation that is not here, and on a line whose
+# violation is gone.

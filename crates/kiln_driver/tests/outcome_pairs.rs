@@ -44,6 +44,9 @@
 //! A pair is also compared from its end to its start, under the inverse of
 //! the map, unless a specialization stayed behind.
 //!
+//! Of a pair whose unit is equal the LLVM IR is compared too, item by item
+//! at `-O0`, under the map.
+//!
 //! A row that no line names must be equal, or live on neither side and not
 //! compared; an `equal` line says that there is such a live row. In a pair
 //! of directories a row of an entity written outside them, in a system
@@ -51,12 +54,15 @@
 //! has only the one after it.
 #![forbid(unsafe_code)]
 
+#[path = "../../../xtask/outcome-diff/src/ir.rs"]
+mod ir;
 mod scratch;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
 use kiln_ast::decl::DeclKind;
 use kiln_ast::dump::AstNames;
@@ -65,7 +71,8 @@ use kiln_driver::front_end::{FrontEnd, FrontEndOptions, run_front_end};
 use kiln_driver::outcome::{
     Comparison, Components, OutcomeMap, RowVerdict, UnitOutcome, UnitVerdict, compare, unit_outcome,
 };
-use kiln_driver::{DeclIdentityMove, NamespaceRename};
+use kiln_driver::templ_opts::stack_size_of;
+use kiln_driver::{DeclIdentityMove, Io, NamespaceRename, SharedWriter};
 
 /// The name map of an `expect` file.
 #[derive(Clone, Debug)]
@@ -736,6 +743,98 @@ fn itself(dir: &Path, e: &Expect) -> Result<String, Lacks> {
     Ok(wrong)
 }
 
+#[derive(Clone, Default)]
+struct Captured(Arc<Mutex<Vec<u8>>>);
+
+impl std::io::Write for Captured {
+    fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(b);
+        Ok(b.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// The LLVM IR of a side at `-O0`, before any pass, without debug
+/// information. The name of the side is not in it.
+fn ir_of(input: &Input) -> Result<String, Lacks> {
+    let (_, unit) = input.line.split_first().unwrap();
+    let mut line: Vec<String> =
+        ["-S", "-emit-llvm", "-O0", "-Xclang", "-disable-llvm-passes", "-w", "-o", "-"]
+            .map(str::to_owned)
+            .to_vec();
+    if let Some(dir) = &input.directory {
+        line.push(format!("-working-directory={}", dir.display()));
+    }
+    line.extend(unit.iter().cloned());
+    let (out, err) = (Captured::default(), Captured::default());
+    let status = std::thread::scope(|s| {
+        let run = || {
+            let io = Io {
+                stdout: Box::new(out.clone()),
+                stderr: SharedWriter::new(err.clone()),
+                stdin: Box::new(std::io::empty()),
+            };
+            kiln_driver::run(&line, io)
+        };
+        let thread = std::thread::Builder::new().stack_size(stack_size_of(&line));
+        thread.spawn_scoped(s, run).unwrap().join().unwrap()
+    });
+    let text = |c: &Captured| String::from_utf8_lossy(&c.0.lock().unwrap()).into_owned();
+    if status != 0 {
+        let message = text(&err);
+        let lacks = message.lines().find_map(|l| {
+            let (_, m) = l.split_once("error: ")?;
+            system_header(m, input.directory.as_deref()?)
+        });
+        return lacks.map_or_else(|| panic!("no IR for {line:?}\n{message}"), |h| Err(Lacks(h)));
+    }
+    let main = Path::new(input.line.last().unwrap());
+    let ir = text(&out);
+    Ok(match &input.directory {
+        Some(dir) => ir.replace(dir.to_str().unwrap(), "side"),
+        None => ir.replace(main.file_name().unwrap().to_str().unwrap(), "side.cpp"),
+    })
+}
+
+/// The unit of a pair that is equal has equal LLVM IR under the map. One
+/// that is equal in core has a position or a spelling in its IR that
+/// changed: it is not compared.
+fn ir_agrees(dir: &Path, e: &Expect) -> Result<String, Lacks> {
+    if e.unit != "equal" {
+        if e.unit == "equal-in-core" {
+            let _ = writeln!(
+                std::io::stderr(),
+                "IR not compared: {} is equal in core only",
+                dir.file_name().unwrap().display()
+            );
+        }
+        return Ok(String::new());
+    }
+    let (p, q) = inputs(dir, e);
+    let (mut before, after) = (ir_of(&p)?, ir_of(&q)?);
+    let path = |p: &str| p.split("::").map(str::to_owned).collect::<Vec<_>>();
+    let names = match &e.map {
+        Map::Identity => ir::Names::Same,
+        Map::Rename { from, to } | Map::Move { from, to, names: _, stay: _, there: _ } => {
+            let (from, to) = (path(from), path(to));
+            let same_length = from.len() == to.len()
+                && from[..from.len() - 1] == to[..to.len() - 1]
+                && from.last().unwrap().len() == to.last().unwrap().len();
+            if same_length && matches!(e.map, Map::Rename { .. }) {
+                before = ir::renamed(&before, from.last().unwrap(), to.last().unwrap());
+                ir::Names::Same
+            } else {
+                ir::Names::Without([from, to].concat())
+            }
+        }
+    };
+    let (before, after) = (ir::items(&before, &names), ir::items(&after, &names));
+    Ok(ir::difference(&before, &after).map_or_else(String::new, |d| format!("IR: {d}\n")))
+}
+
 fn pairs(root: &Path) -> Vec<PathBuf> {
     let mut dirs: Vec<PathBuf> = std::fs::read_dir(root)
         .unwrap()
@@ -879,6 +978,11 @@ fn every_pair_has_its_verdicts_in_both_orders() {
 #[test]
 fn every_unit_equals_itself_and_two_runs_agree() {
     each(itself, false);
+}
+
+#[test]
+fn every_equal_pair_has_equal_ir() {
+    each(ir_agrees, false);
 }
 
 /// Writes the files of a pair of directories.

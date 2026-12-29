@@ -1,0 +1,8 @@
+# The pairs of the generators `shift` and `rename` that are not equal
+# (docs/VALIDATION.md "Outcome differential"): the edit has no effect on the
+# program, and the outcome digest cannot tell. One per line:
+#
+#   <file> <generator> <edit> # <its first rows that are not equal>
+#
+# The list only gets shorter. The run fails on a pair that is not here, and
+# on a line whose pair is equal.
