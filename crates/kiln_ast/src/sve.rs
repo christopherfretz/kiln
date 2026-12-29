@@ -112,6 +112,15 @@ fn lowering(spec: &'static str) -> Option<Lowering> {
     Some(Lowering { family: families().get(f)?, intrinsics: it.next()?, types: it.next()? })
 }
 
+/// Builtin alias targets in the SVE and SME tables, across both levels.
+/// Each name includes the `__builtin_` prefix expected by [`lookup`].
+pub fn builtin_names() -> impl Iterator<Item = String> {
+    rows().iter().filter_map(|row| {
+        let (name, _) = row.split_once(' ')?;
+        Some(format!("__builtin_{name}"))
+    })
+}
+
 /// How clang `version` (22 or later, else 19) lowers builtin `name`
 /// (`__builtin_sve_svadd_s32_x`): `None` when that clang has no such SVE or
 /// SME builtin (or kiln lacks one of its types: the FP8 ones).
