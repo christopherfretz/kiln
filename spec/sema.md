@@ -16948,7 +16948,9 @@ When all live rows are written the two are held against each other:
   (`kiln_abi::emission::early_local_class`: also an unnamed class with a
   member body, whose symbol names are reserved), makes the row expected to
   hold it live. A class in a module purview that has neither such a member nor
-  a vtable has no code and is not owed. If no live row with a
+  a vtable has no code and is not owed. Neither is an invalid class: a
+  substitution that fails, or one that only looks for the packs of an
+  expansion, leaves an invalid closure behind. If no live row with a
   digest wrote it, the unit has one live row without a key for it,
   `NotCovered(emitted block-scope definition held by no row)`, and the row
   expected to hold it, if it has a digest, gets that reason instead. There is

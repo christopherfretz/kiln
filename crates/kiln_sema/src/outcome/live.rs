@@ -7,7 +7,7 @@ use kiln_abi::emission::{
 use kiln_abi::startup::{StaticDestructors, runs_code_at_start, start_sequence};
 use kiln_ast::attr::AttrKind;
 use kiln_ast::consts::{ConstValue, Scalar};
-use kiln_ast::decl::DeclKind as K;
+use kiln_ast::decl::{DeclFlags, DeclKind as K};
 use kiln_ast::stmt::IfKind;
 use kiln_ast::types::TypeView;
 use kiln_ast::{Ast, ConstValueId, DeclId, ExprId, QualType, StmtId};
@@ -155,7 +155,13 @@ fn is_forced(ast: &Ast, d: DeclId) -> bool {
     // are not inline and the vtable, which emission answers for one by one.
     // One that has neither has no code.
     let EarlyLocalClass { module_members: _, inline_members } = early_local_class(ast, d);
-    let is_class = || d == ast.first(d) && ast.decls.get(d).kind() == K::CXXRecord;
+    // An invalid class has no code. A substitution that fails, or one that
+    // only looks for the packs of an expansion, leaves such a closure behind,
+    // and no row writes it.
+    let is_class = || {
+        let node = ast.decls.get(d);
+        d == ast.first(d) && node.kind() == K::CXXRecord && !node.has(DeclFlags::INVALID)
+    };
     // The definition of the class can be a later declaration.
     (inline_members || emits_without_row(ast, d) || is_class() && emits_vtable(ast, d))
         && embedded(ast, d)
