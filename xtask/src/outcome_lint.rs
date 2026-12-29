@@ -618,7 +618,7 @@ fn only_the_inside_of_a_test_module_is_left_out() {
         format!("#[cfg(test)]\nuse a::b;\n{OPEN}\n{TESTS}"),
         format!("impl A {{\n#[cfg(test)]\npub fn len(&self) -> usize {{ 1 }}\n{OPEN} }}"),
         format!("#[cfg(feature = \"x\")]\nmod x {{ {OPEN} }}"),
-        format!("macro_rules! m {{ ($x:expr) => {{ match $x {{ _ => 1 }} }} }}"),
+        "macro_rules! m { ($x:expr) => { match $x { _ => 1 } } }".to_owned(),
         "arms! { x, _ => 1 }".to_owned(),
         // Not delimited exactly, so it is read.
         format!("#[cfg(test)]\n#[allow(dead_code)]\nmod x {{ {OPEN} }}"),
