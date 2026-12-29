@@ -316,7 +316,12 @@ under the map, taken from a table that is filled once per entity and run
 - locations, written forms and qualifiers (`DeclRefExtra::qualifier`, the
   written template arguments, `cast_written`, `syntactic_list` and the other
   maps that section 5.2 classes as spelling): two programs that differ only
-  in these have the same typed tree;
+  in these have the same typed tree. One qualifier is not spelling: a member
+  access with a qualified name calls a virtual function without dispatch
+  ([class.virtual]/16), and code generation and the evaluator read that from
+  `DeclRefExtra::qualifier` (`crates/kiln_codegen/src/class.rs`,
+  `crates/kiln_oven/src/compile/class.rs`). So a member access to a virtual
+  function writes whether its name was qualified;
 - lookup provenance: the using-declaration a name was found through
   (`DeclRefExtra::found_decl`), the operator lookup records of dependent
   expressions (`TemplateTables::oper_lookups`), the flags
@@ -1018,7 +1023,8 @@ move, `stay Name, detail::Name, Name<int>` for the declarations and
 specializations that do not move), the command-line additions, the expected
 unit verdict and, per named entity, the expected row verdict (`different
 old::emit<int>`, `equal-in-core old::half position name_text`, `added ...`,
-`not-live ...`).
+`removed ...`, `unknown NotCovered(class) app::Key`, `not-live ...`;
+`equal ...` asserts that there is such a row).
 The harness parses both files through `run_front_end`, computes both
 outcomes, compares, and checks every line of `expect`; an entity that is not
 listed must be equal. For every pair whose expected verdict is equal it also
@@ -1027,9 +1033,16 @@ are added as further directories with no change to the harness.
 
 In every program below, "before" is as written, and "after" is the text with
 the stated declarations moved and the qualified names in the rest of the
-file rewritten to match. All were reduced from real code by reading. None was
-run: the harness must run each, and a program that does not behave as
+file rewritten to match. All were reduced from real code by reading. E1, E2,
+E3, E5, D1 to D7 and program 0.2 are pairs of the harness and behave as
+described, as far as their rows are covered (each `expect` file says which
+are not). E4, E6, D8 and D9 were not run: a program that does not behave as
 described is corrected here before its pair is trusted.
+
+Where the text below says "rename `old` to `app`" and `app` exists already,
+the map is not a `NamespaceRename`: the key encoder refuses one whose target
+holds an entity (`RenameCollision`, so the unit is `MapRejected`). The map is
+the move of every member of `old`, `move old -> app: put, emit`.
 
 ### 9.1 EQUAL cases
 
@@ -1193,8 +1206,8 @@ void use() { old::emit(1); }
 Rename `old` to `app`. In `emit<int>` the call finds `put(double)` before and
 both functions after, and `put(int)` is the better match. The row of
 `emit<int>` (the same key under the map) is different: the callee's key, and
-the conversion node on the argument. The declared rows of the two callees
-have no partner: `old::put(double)` is removed and `app::put(int)` added.
+the conversion node on the argument. The declared rows of the two callees are
+a removed and an added row.
 
 **D2. A move changes argument-dependent lookup in an instantiation.**
 
@@ -1281,8 +1294,9 @@ Rename `old` to `app`. The row of `width` is different: it names a member of
 holds `template<class T> void addHash(hashing::Builder&, const T&) {}`. After
 the move the requirement is satisfied and the constrained `hashOf` is
 selected. The row of `use` is different (the callee), the row of `probe` is
-different (the stored result), and the constrained specialization is an
-added live row.
+different (the stored result), the constrained specialization and the
+`addHash` specialization it calls are added live rows, and the unconstrained
+specialization is a removed one.
 
 **D8. A constant's value changes while its tree does not.**
 
@@ -1322,9 +1336,8 @@ member's key and its override list). The row of `call` is equal.
 ### 9.3 What else the harness checks
 
 - For every pair, both orders: (P, P') and (P', P) with the inverse map give
-  the mirrored verdict. A move of all of a namespace and one that leaves a
-  specialization behind have no inverse that `expect` can state, and are
-  compared in one order.
+  the mirrored verdict. A move that leaves a specialization behind has no
+  inverse that `expect` can state, and is compared in one order.
 - For every `before.cpp`, the pair (P, P) with the identity map is equal, and
   the outcome of two runs is the same bytes. This is the test for anything
   that depends on allocation order or ids.
