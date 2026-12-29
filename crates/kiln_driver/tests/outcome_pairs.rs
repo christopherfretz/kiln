@@ -6873,3 +6873,41 @@ fn shared_member_initializers_do_not_expand_once_per_path() {
         assert!(start.elapsed() < std::time::Duration::from_secs(30), "{last}");
     }
 }
+
+/// Known false equal; the alignment a use sees is that of the redeclaration it names.
+/// Keep this outside the directory pairs so every equal pair there still has to
+/// pass the IR comparison.
+#[test]
+fn alignment_moves_between_variable_redeclarations() {
+    let dir = scratch::scratch("alignment-redeclarations");
+    for (before, after, op, expected) in [
+        (
+            "__attribute__((aligned(64))) extern int x;\nvoid g(int v) { x = v; }\nextern int x;",
+            "extern int x;\nvoid g(int v) { x = v; }\n__attribute__((aligned(64))) extern int x;",
+            "store i32",
+            (64, 4),
+        ),
+        (
+            "struct S { static int x; };\nint g() { return S::x; }\n__attribute__((aligned(64))) int S::x = 1;",
+            "struct S { __attribute__((aligned(64))) static int x; };\nint g() { return S::x; }\nint S::x = 1;",
+            "load i32",
+            (4, 64),
+        ),
+    ] {
+        for target in ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"] {
+            let expect = format!("identity\nargs --target={target}\nunit equal\n");
+            write_pair(&dir, &[("expect", &expect), ("before.cpp", before), ("after.cpp", after)]);
+            let e = expect_of(&dir);
+            let wrong = pair(&dir, &e).unwrap();
+            assert!(wrong.is_empty(), "{target} {op}: {wrong}");
+            let (p, q) = inputs(&dir, &e);
+            let (a, b) = (ir_of(&p).unwrap(), ir_of(&q).unwrap());
+            let alignment = |ir: &str| {
+                let access = ir.lines().find(|l| l.contains(op) && l.contains("ptr @")).unwrap();
+                access.split_once(", align ").unwrap().1.parse::<u32>().unwrap()
+            };
+            assert_eq!((alignment(&a), alignment(&b)), expected, "{target} {op}");
+            assert!(!ir_difference(&a, &b, &e.map).is_empty(), "{target} {op}");
+        }
+    }
+}

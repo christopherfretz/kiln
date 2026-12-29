@@ -539,3 +539,9 @@ symbol markings.
 | Forms in spec/ast.md §18.12.9 | Measured kiln answer | Advice |
 |---|---|---|
 | A C declaration first seen in another namespace, a stay inside an inline namespace, incompatible thread storage, and same-signature functions brought together by a using-declaration | The first two moves succeed with differing keys in the edited unit. The storage conflict gives `OneEntity(Variable)` despite an error in the edit. The using cases give `Clash` for edits that parse. | Parse the edited source. For an accepted plan compare the projected keys with the edited keys as the outcome digest does (spec/sema.md, “Outcome digest”). |
+
+## Alignment at a variable use
+
+| Measured edit | kiln | Advice |
+|---|---|---|
+| Move `__attribute__((aligned(64)))` from the first to the second `extern int x;` across `void g(int v) { x = v; }`, or from the definition of `S::x` to its in-class declaration across `int g() { return S::x; }` | A use takes the alignment of the redeclaration it names. Both units compare equal although the store changes from alignment 64 to 4 and the load from 4 to 64 on x86_64 and AArch64. | An edit that moves an alignment attribute between redeclarations of a variable is outside the claim of unit equality. Check the generated accesses. See `alignment_moves_between_variable_redeclarations` and the outcome design §10.7. |
