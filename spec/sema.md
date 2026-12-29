@@ -16459,10 +16459,11 @@ list with its length:
   label, which sema keeps at the first declaration. Contracts on any of them
   make the row unknown. An instantiation also has from its pattern whether
   that says `inline` and the attributes of `Ast::inherited_attr`.
-- It writes the visibility and whether it is written in the source, for each
-  setting of `-fvisibility`, `-fvisibility-inlines-hidden` and clang 21 and 22
-  compatibility, since the `Ast` does not hold the command line; how the
-  definition is emitted (`kiln_abi::emission`) for both of these; and how a
+- It writes the visibility and whether it is written in the source, since the
+  `Ast` does not hold the command line for five settings (default, default
+  with `-fvisibility-inlines-hidden`, hidden, hidden with default types,
+  protected), each with clang 21 and 22 compatibility; how the definition is
+  emitted (`kiln_abi::emission`) under both compatibilities; and how a
   specialization came to be (its own `SpecKind` and the explicit instantiation
   that governs it).
 - Its symbol holds facts that no key does: the ABI tags of the entities in it
