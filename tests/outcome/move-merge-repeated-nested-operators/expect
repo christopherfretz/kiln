@@ -1,0 +1,6 @@
+# Reduced from real code. Both namespaces import the same operators from lib::detail.
+move old -> lib
+unit equal
+equal lib::f
+equal old::g
+equal main
