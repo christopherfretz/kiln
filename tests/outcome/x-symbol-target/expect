@@ -1,0 +1,5 @@
+# A function without a body whose attribute names another function.
+identity
+unit different
+different g
+different i

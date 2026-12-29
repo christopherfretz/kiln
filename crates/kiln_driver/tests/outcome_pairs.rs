@@ -472,9 +472,18 @@ fn pairs() -> Vec<PathBuf> {
     dirs
 }
 
+/// Whether a file of `dir` includes a header as `<...>`.
+fn needs_the_host(dir: &Path) -> bool {
+    ["before.cpp", "after.cpp"].iter().any(|f| {
+        let text = std::fs::read_to_string(dir.join(f)).unwrap();
+        text.lines().any(|l| l.trim_start().starts_with("#include <"))
+    })
+}
+
 /// Runs every pair for both targets, since what the compiler predeclares is
 /// not the same and no `expect` file says for which it is, and for each
-/// without the literal table and with it.
+/// without the literal table and with it. The system headers are the host's,
+/// and so is the target of a pair that includes them.
 fn each(run: impl Fn(&Path, &Expect) -> String) {
     let mut wrong = String::new();
     for dir in pairs() {
@@ -482,7 +491,9 @@ fn each(run: impl Fn(&Path, &Expect) -> String) {
         for target in ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"] {
             for (mode, table) in [("plain", false), ("table", true)] {
                 let mut e = parse_expect(&text, table);
-                e.args.push(format!("--target={target}"));
+                if !needs_the_host(&dir) {
+                    e.args.push(format!("--target={target}"));
+                }
                 let w = run(&dir, &e);
                 if !w.is_empty() {
                     let name = dir.file_name().unwrap().display();
@@ -699,6 +710,27 @@ fn what_is_not_covered_is_unknown() {
             },
             "{v:?} {text}"
         );
+    }
+}
+
+/// `cpu_dispatch` (x86 only) emits a resolver for a function without a body.
+#[test]
+fn a_dispatched_function_without_a_body_has_a_row() {
+    let dir = scratch::scratch("outcome-dispatch");
+    let args = ["--target=x86_64-unknown-linux-gnu".to_owned()];
+    let unit = |name: &str, cpus: &str| {
+        let p = dir.join(name);
+        let text = format!("__attribute__((cpu_dispatch({cpus}))) void f();\n");
+        std::fs::write(&p, text).unwrap();
+        side(&p, &args, &Map::Identity).outcome
+    };
+    let one = unit("one.cpp", "generic, ivybridge");
+    for (other, verdict) in [
+        ("generic, ivybridge", RowVerdict::Equal),
+        ("generic, haswell", RowVerdict::Different),
+    ] {
+        let c = compare(&one, &unit("other.cpp", other));
+        assert_eq!(c.rows.iter().map(|r| r.verdict).collect::<Vec<_>>(), [verdict], "{other}");
     }
 }
 

@@ -1,0 +1,16 @@
+# `__extension__`, parentheses and a cast that pass a masked string on have
+# its type, which holds the length. A cast to another array type and
+# `sizeof` say a type of their own.
+rename old -> application
+unit different
+equal-in-core old::bare name_text
+equal-in-core old::extension name_text
+equal-in-core old::nested name_text
+equal-in-core old::index name_text
+equal-in-core old::cast name_text
+equal-in-core old::made spelled_text
+different old::written
+different old::dropped
+different old::shorter
+different old::length
+unknown NotCovered(declared) log

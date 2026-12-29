@@ -1,0 +1,6 @@
+# `#pragma redefine_extname` gives an `extern "C"` function an `asm` label.
+identity
+args -Wno-pragmas
+unit different
+different f
+unknown NotCovered(declared) used

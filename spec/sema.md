@@ -16318,15 +16318,15 @@ map and the parse after it the identity, so an entity has one key on both
 sides. A row has a kind, its declaration in this parse (to report, never
 compared), a `live` flag (true for every row today) and a digest or a reason.
 A digest has the components `core`, `position`, `name_text` and
-`spelled_text`; the last three are 0 today, and what they will hold is in
-`core`.
+`spelled_text`; section 8d says what the last three hold.
 
 **Rows.** An entity has one row, at its first declaration. A template pattern
 has none (`kiln_abi::odr::is_templated`), nor has a class or enumeration
 whose definition the compiler predeclares for the target (implicit and
 without a source location: `__va_list_tag` on x86-64, `std::__va_list` on
 AArch64). There is a row for each function
-with a body (written, instantiated, implicit or defaulted), complete class,
+with a body (written, instantiated, implicit or defaulted) or defined without
+one by an attribute (section 8d), complete class,
 complete enumeration, variable outside functions that has a definition or an
 initializer, field with a default member initializer, and for each function
 or variable that a written function row names and that has none of these
@@ -16379,6 +16379,7 @@ list with its length:
 | 37, 38 | an unnamed object a value points into, at its first appearance and after it | its index and what it holds; its index |
 | 39 | a default argument or default member initializer whose tree the uses share | the digest of the tree as a stream of its own |
 | 40 | one written at its use | whether sema rebuilt it, the tree |
+| 41 | a mask site (section 8d) | its kind, its detail |
 
 - Header words are written by their role in `kiln_ast::roles`: an operand is
   walked, an entity or type is its key, a string its bytes, a location is
@@ -16467,7 +16468,7 @@ header word that must hold an id and holds none is an `ErrorNode`.
 | `DuplicateKey` | two entities of the unit have one row key |
 | `Reflection` | a reflection expression or value |
 | `ErrorNode` | a recovery node, or a dependent one outside a pattern |
-| `SymbolNameString` | an `alias`, `ifunc` or `weakref` attribute |
+| `SymbolNameString` | the string of an `alias`, `ifunc` or `weakref` attribute is the symbol of no function or variable of the unit, or of more than one |
 | `NotCovered(what)` | the list below |
 
 **`NotCovered` today.**
@@ -16528,14 +16529,25 @@ core*, and the comparison names the components.
   `__DATE__`, `__TIME__`, `__TIMESTAMP__` or `__FLT_EVAL_METHOD__` then stays
   in the core. Without the table every literal made by a builtin macro, `#`
   or `##` is `spelled_text`, `__COUNTER__` too. The mode is in `config`.
-- A string literal of several pieces is one value, masked whole when the
-  table lists it or any piece is spelled in the scratch space.
+- Of a string literal of several pieces ([lex.string]/7) only the pieces
+  spelled in the scratch space are masked. The core has the encoding, the
+  code units of the written pieces and the places of the made ones; adjacent
+  pieces of one sort count as one, so how the written text is split and
+  escaped is spelling. The `Ast` holds the joined string only: each piece is
+  lexed and decoded again where it is spelled, and when the pieces do not
+  give the stored string (one with a trigraph) the literal is in the core.
+- The table lists the first builtin macro of a literal. All made pieces of
+  the literal go to the component of that one, an operand of `#` beside a
+  `__LINE__` too.
 - A string is classified by the literal that made it, so a pointer to it in a
   stored constant is masked as the literal is. `__func__` in a stored
   constant is not: no record leads from its literal to the `PredefinedExpr`.
 - A masked string's array type goes to the component with its bytes, because
-  the type holds the length. A type elsewhere that holds the length, as
-  `sizeof(__func__)` writes, is in the core.
+  the type holds the length. So does the type of `__extension__` and of a
+  cast that pass the string on with that same type, through parentheses and
+  each other: the core has their kind and the marker of the string's site. A
+  type elsewhere that holds the length, as `sizeof(__func__)` writes, and a
+  cast to another array type are in the core.
 - The object of `__builtin_source_location()` in a stored constant is a
   `PtrBase::Const`. When it is the object of a recorded use its line and
   column go to `position` and its two strings are masked by their makers. It
@@ -16555,12 +16567,23 @@ written: `kiln_abi::unit_symbols` gives the function or variable of the unit
 that has the symbol, and the row holds a reference to it and which of the
 symbols of a constructor or destructor it is. A string that is the symbol of
 none, or of more than one, makes the row `SymbolNameString`. A function that
-`alias` or `ifunc` defines has a function row without a body.
+`alias`, `ifunc` or `cpu_dispatch` defines has a function row without a body.
+`#pragma weak a = b` declares such a function, an alias of the symbol `b`; no
+C++ function has the symbol its name spells, so that target is
+`SymbolNameString` unless it is `extern "C"`. `#pragma weak f` is an
+attribute and `#pragma redefine_extname` an `asm` label of the declaration
+they apply to. On a declaration without a definition they are part of its
+`declared` row, and there is none when no function row names it: the object
+file then has no such symbol.
 
 Measured: a function with an assertion macro that moves into a namespace and
 down two lines is equal in core with `position` and `name_text` (with the
 literal table) or `name_text` and `spelled_text` (without); its caller is
-equal. Tests: the pairs of `tests/outcome/`, each without the table and with
+equal. A function with the `assert` of glibc 2.41, which passes `__extension__
+__PRETTY_FUNCTION__`, is equal in core with `name_text` when its namespace is
+renamed to a longer name. A function whose string is `"error 17 at "` before
+a `#` of `__LINE__` is different when the written number changes.
+Tests: the pairs of `tests/outcome/`, each without the table and with
 it (a line of `expect` after `plain` or `table` holds in one mode).
 
 ## 9. Target (`target.rs`)

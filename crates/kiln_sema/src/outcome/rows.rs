@@ -9,6 +9,7 @@ use kiln_ast::attr::AttrNode;
 use kiln_ast::decl::{
     CtorInit, CtorInitKind, DeclFlags, DeclKind as K, FieldData, FnSpec, FunctionData,
 };
+use kiln_ast::multiversion::MvKind;
 use kiln_ast::types::ExcSpec;
 use kiln_ast::types::NoexceptValue;
 use kiln_ast::visibility::{VisibilityOptions, VisibilityQuery};
@@ -170,8 +171,9 @@ fn is_predeclared_tag(ast: &Ast, d: DeclId) -> bool {
 fn row_kind(ast: &Ast, d: DeclId) -> Option<RowKind> {
     let kind = match ast.decls.get(d).kind() {
         K::Function | K::CXXMethod | K::CXXConstructor | K::CXXDestructor | K::CXXConversion => {
-            // `alias` and `ifunc` define a function without a body.
-            if ast.alias_definition(d).is_none() {
+            // `alias`, `ifunc` and `cpu_dispatch` define a function without
+            // a body.
+            if ast.alias_definition(d).is_none() && ast.mv_kind(d) != MvKind::CpuDispatch {
                 ast.decls.function(ast.definition(d)?)?.body?;
             }
             RowKind::Function

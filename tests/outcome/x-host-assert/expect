@@ -1,0 +1,6 @@
+# The host's own assertion macro, which writes `__extension__` before
+# `__PRETTY_FUNCTION__`, in a namespace of another length.
+rename old -> application
+unit unknown
+equal-in-core old::f name_text
+unknown NotCovered(declared) __assert_fail

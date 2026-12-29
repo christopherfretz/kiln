@@ -1,0 +1,7 @@
+# A stored constant points to a string that a reflection query made.
+identity
+args -std=c++26 -freflection
+unit unknown
+unknown Reflection f
+unknown Reflection name
+unknown NotCovered(class) S

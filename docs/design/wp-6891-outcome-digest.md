@@ -469,7 +469,9 @@ space, which is the test `DefHasher::in_scratch` uses
 (`crates/kiln_abi/src/odr_def/expr.rs`). That test does not tell `__LINE__`
 from the result of `#` or `##`. So without the table every scratch-space
 literal goes to `spelled_text`, and `position` holds only the builtin sites.
-With the table the split is exact. The outcome records which of the two
+With the table the split is exact for a literal of one token; of a string
+literal of several the table lists the first builtin macro, whose component
+takes everything the preprocessor made in it (4.4). The outcome records which of the two
 modes it was computed in, and outcomes of different modes are not comparable
 (the mode is part of `config`).
 
@@ -521,6 +523,18 @@ the literal table does not list as a builtin macro: the result of `#` or
 rewrites a qualified name inside the condition, the string changes; a client
 that accepts that ignores this component.
 
+A string literal of several pieces keeps its written pieces in `core`; only
+the made ones go to the component. `"cannot open A: " __FILE__` and
+`"cannot open B: " __FILE__` differ in what the program says, not in where it
+is. The tree holds the joined string only, so the walker decodes each piece
+again at its spelling and checks that they give the stored string; where they
+do not, the whole literal is `core`.
+
+The array type of a masked string holds its length, and so does the type of
+`__extension__` or a cast that passes the string on. Both go to the component
+with the string: the usual assertion macro passes `__extension__
+__PRETTY_FUNCTION__`.
+
 ### 4.5 Strings that name symbols
 
 - An `asm("name")` label on a declaration (`ColdDeclData::asm_label`) *is*
@@ -533,8 +547,10 @@ that accepts that ignores this component.
   not. So the string is never compared as text: the walker resolves it
   through `kiln_abi::unit_symbols` to the entity of this unit that has the
   symbol, and writes that entity's reference. A string that names no symbol
-  of the unit makes the row `SymbolNameString`. Until that step is
-  implemented, every row with such an attribute is `SymbolNameString`.
+  of the unit makes the row `SymbolNameString`.
+- Such a declaration emits a symbol without a body, so it has a function row.
+  So has one with `cpu_dispatch`, and the alias that `#pragma weak a = b`
+  declares. A variable defined by `alias` belongs to the variable rows.
 - The text of an `asm` statement and of file-scope `asm` is in `core` raw. A
   symbol named inside assembly text is not followed (section 10.4).
 
