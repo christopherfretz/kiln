@@ -1040,6 +1040,8 @@ pub struct AttrArena {
     /// tells of ([`AttrArena::mark_dropped`]).
     dropped: FxHashSet<DeclId>,
     unit_effects: UnitEffects,
+    /// [`AttrArena::has_silent_pragma`].
+    silent_pragma: bool,
 }
 
 impl Default for AttrArena {
@@ -1057,6 +1059,7 @@ impl Default for AttrArena {
             decl_attrs: ColdMap::new("decl_attrs"),
             dropped: FxHashSet::default(),
             unit_effects: UnitEffects::NONE,
+            silent_pragma: false,
         }
     }
 }
@@ -1171,6 +1174,18 @@ impl AttrArena {
     /// Notes what a pragma or a file-scope `asm` of this unit can do.
     pub fn add_unit_effects(&mut self, e: UnitEffects) {
         self.unit_effects = self.unit_effects.with(e);
+    }
+
+    /// Whether the unit has a `#pragma weak`, `#pragma redefine_extname` or
+    /// `#pragma unused` that no attribute with [`AttrSyntax::Pragma`] tells
+    /// of: it named nothing it applies to, or something it does not change.
+    pub fn has_silent_pragma(&self) -> bool {
+        self.silent_pragma
+    }
+
+    /// Notes such a pragma ([`Self::has_silent_pragma`]).
+    pub fn note_silent_pragma(&mut self) {
+        self.silent_pragma = true;
     }
 
     pub(crate) fn live_bytes(&self) -> u64 {

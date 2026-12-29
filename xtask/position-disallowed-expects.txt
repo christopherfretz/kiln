@@ -61,6 +61,7 @@ crates/kiln_sema/src/empty_body.rs	position: diagnostic text
 crates/kiln_sema/src/implicit_fallthrough.rs	position: diagnostic ordering in -Wimplicit-fallthrough and candidate notes
 crates/kiln_sema/src/modules/mod.rs	position: diagnostic text
 crates/kiln_sema/src/outcome/masks.rs	position: outcome digest
+crates/kiln_sema/src/outcome/place.rs	position: the caller's own reports
 crates/kiln_sema/src/overload/diag.rs	position: diagnostic note candidate ordering
 crates/kiln_sema/src/templ/report.rs	position: diagnostic text
 crates/kiln_sema/src/templ/stack.rs	position: time-trace metadata

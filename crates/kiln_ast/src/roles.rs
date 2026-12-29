@@ -86,6 +86,10 @@ pub enum Role {
         /// The largest valid value.
         max: u32,
     },
+    /// The index of a base-specifier in its arena
+    /// ([`crate::decl::DeclArena::base_spec`]). It counts every base of the
+    /// unit declared before it.
+    BaseSpec,
     /// 0 or 1.
     Bool,
     /// An integer (a count, an index, a value, packed fields the named
@@ -315,8 +319,8 @@ const SL: Role = Role::List(&Role::Stmt);
 /// An operand that is an `ExprId`, or the profile of the canonical form
 /// (`aux` bit 8, `AUX_PROFILE`).
 const PROFILED: Role = Role::Cond { when: When::Aux(0x100), then: &Role::Profile, otherwise: &E };
-/// A cast's base path (`Ast::cast_path`): base-specifier indices.
-const PATH: Role = Role::Opt(&Role::List(&Role::Value("base-specifier index")));
+/// A cast's base path (`Ast::cast_path`).
+const PATH: Role = Role::Opt(&Role::List(&Role::BaseSpec));
 
 const fn v(what: &'static str) -> Role {
     Role::Value(what)

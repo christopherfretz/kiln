@@ -9,7 +9,7 @@
 //! (spec/codegen.md §2a, §7f). Code generation checks its own order
 //! against it (spec/ast.md §25.6).
 
-use kiln_ast::attr::AttrKind;
+use kiln_ast::attr::{AttrKind, AttrNode};
 use kiln_ast::decl::{
     DeclFlags, DeclKind, FriendKind, TemplLinkKind, TlsKind, VarEvalState, VarStorage,
 };
@@ -455,6 +455,64 @@ pub fn start_sequence(em: Emit<'_>, dtors: StaticDestructors) -> Vec<(DeclId, St
     let mut order: Vec<_> = order.into_iter().map(|d| (d, em.start_phase(d))).collect();
     order.sort_by_key(|&(_, phase)| phase.rank(module_unit));
     order
+}
+
+/// The priority of GNU attribute `k` (`CONSTRUCTOR` / `DESTRUCTOR`) on
+/// function `d`: `d`'s own first, then another declaration's (clang
+/// `getAttr` on the merged declaration).
+#[must_use]
+pub fn ctor_dtor_priority(ast: &Ast, d: DeclId, k: AttrKind) -> Option<u32> {
+    let of = |r: DeclId| {
+        ast.lists
+            .iter::<kiln_ast::AttrId>(ast.attrs.of_decl(r))
+            .map(|a| ast.attrs.get(a))
+            .find(|a| a.kind == k && a.flags & AttrNode::PRIORITY_DEPENDENT == 0)
+            .map(|a| a.a)
+    };
+    of(d).or_else(|| ast.redecls_of(d).find_map(of))
+}
+
+/// A function that runs at the start or the end of the program by its GNU
+/// `constructor` or `destructor` attribute ([`ctor_dtor_functions`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CtorDtorFunction {
+    /// The definition.
+    pub decl: DeclId,
+    /// The priority in `llvm.global_ctors`.
+    pub constructor: Option<u32>,
+    /// The priority in `llvm.global_dtors`.
+    pub destructor: Option<u32>,
+    /// Whether the definition was made by an instantiation. Code generation
+    /// emits it where it is first used, so its place among the others is
+    /// not the one it has here.
+    pub instantiated: bool,
+}
+
+/// The functions with a body here that a GNU `constructor` or `destructor`
+/// attribute lists, in order of their definitions. Code generation lists
+/// the written ones in this order, after the unordered variables and before
+/// the unit's start-up function.
+#[must_use]
+pub fn ctor_dtor_functions(em: Emit<'_>) -> Vec<CtorDtorFunction> {
+    let ast = em.ast();
+    let priority = |d: DeclId, k: AttrKind| ctor_dtor_priority(ast, d, k);
+    ast.decls
+        .ids()
+        .filter(|&d| {
+            ast.decls.function(d).is_some_and(|f| f.body.is_some())
+                && !ast.decls.get(d).has(DeclFlags::INVALID)
+                && !ast.decls.get(d).has(DeclFlags::DEPENDENT_CTX)
+                && !crate::odr::is_templated(ast, d)
+                && !em.owned_by_imported_unit(d)
+        })
+        .map(|d| CtorDtorFunction {
+            decl: d,
+            constructor: priority(d, AttrKind::CONSTRUCTOR),
+            destructor: priority(d, AttrKind::DESTRUCTOR),
+            instantiated: crate::odr_verify::made_by_instantiation(ast, d),
+        })
+        .filter(|f| f.constructor.is_some() || f.destructor.is_some())
+        .collect()
 }
 
 /// The priority of an `llvm.global_ctors` entry without one.

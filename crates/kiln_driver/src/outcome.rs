@@ -12,10 +12,10 @@ use kiln_oven::Budget;
 use kiln_parse::{ConstexprLimits, ParseOptions};
 
 pub use kiln_sema::outcome::{
-    Comparison, Components, Digest, EntityInfo, NoRowStream, NodeInfo, NodeKind, OutcomeBytesError,
-    OutcomeMap, Place, Row, RowKind, RowPair, RowState, RowStream, RowVerdict, SCHEME,
-    StreamDifference, StreamNode, Uncovered, UnitOutcome, UnitVerdict, UnknownReason, compare,
-    first_difference,
+    Comparison, Components, Digest, EditSide, EntityInfo, NoRowStream, NodeInfo, NodeKind,
+    OutcomeBytesError, OutcomeMap, Place, Row, RowKind, RowPair, RowState, RowStream, RowVerdict,
+    SCHEME, StreamDifference, StreamNode, Uncovered, UnitOutcome, UnitVerdict, UnknownReason,
+    compare, first_difference,
 };
 use kiln_sema::outcome::{OutcomeConfig, unit_outcome as walk};
 
@@ -53,7 +53,8 @@ pub fn unit_outcome(fe: &FrontEnd<'_, '_>, map: OutcomeMap<'_>) -> UnitOutcome {
         };
     }
     let mut out = walk(fe.ast, fe.sm, &walker_config(fe, &options), map);
-    out.config = fnv1a_128(&format!("{config:032x}{:032x}", out.config));
+    // What the walker's holds is in this one.
+    out.config = config;
     if let RowState::Digest(items) = &mut out.unit {
         items.core = fnv1a_128(&format!("{:032x}{}", items.core, ordered_pragmas(fe)));
     }
@@ -117,6 +118,8 @@ fn walker_config(fe: &FrontEnd<'_, '_>, options: &CodegenOptions) -> OutcomeConf
         node_places: !reports.is_empty()
             || options.coverage.mapping
             || fe.args.codegen.mason_meta.is_some(),
+        // Of the whole unit: the entry refuses a precompiled header.
+        ordered_pragmas: fe.parse_options.decl_extents,
     }
 }
 
@@ -130,9 +133,10 @@ fn codegen_options(fe: &FrontEnd<'_, '_>) -> CodegenOptions {
 }
 
 /// The pragmas whose place among the declarations matters, in order. The
-/// front end records them with declaration extents on and not otherwise;
-/// what they did to the tree is in the walker's part of the unit's digest
-/// in both cases.
+/// front end records them with declaration extents on and not otherwise.
+/// What they did to the tree is in the walker's part of the unit's digest
+/// in both cases, and one that did nothing to it makes that part unknown
+/// when it is not here.
 fn ordered_pragmas(fe: &FrontEnd<'_, '_>) -> String {
     let mut s = String::new();
     for kiln_sema::OrderedPragmaEvent { loc: _, kind, targets } in fe.ordered_pragmas {
@@ -168,7 +172,11 @@ macro_rules! read {
 fn config(fe: &FrontEnd<'_, '_>, options: &CodegenOptions) -> u128 {
     let mut s = Settings::default();
     s.add("build", &crate::version::build_id());
-    s.add("ordered pragmas recorded", &fe.parse_options.decl_extents);
+    // With `node_places` the unit has no rows.
+    let OutcomeConfig { literal_table, node_places: _, ordered_pragmas } =
+        walker_config(fe, options);
+    s.add("ordered pragmas recorded", &ordered_pragmas);
+    s.add("literal table", &literal_table);
     language(&mut s, fe.lang);
     target(&mut s, fe.target);
     parse(&mut s, fe.parse_options);

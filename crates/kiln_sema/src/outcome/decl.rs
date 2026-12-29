@@ -4,7 +4,7 @@ use kiln_abi::emission::{EmissionOpts, EmissionQuery, Emit};
 use kiln_ast::attr::AttrNode;
 use kiln_ast::decl::{
     DeclKind as K, FieldData, FunctionData, ParamData, TemplLinkKind, VarData, VarPlaceholder,
-    VarSpec,
+    VarSpec, VarStorage,
 };
 use kiln_ast::expr::ExprNode;
 use kiln_ast::fp::FpOverride;
@@ -62,12 +62,16 @@ impl Walker<'_, '_> {
             let v = ast.decls.var(r).ok_or(UnknownReason::ErrorNode)?;
             let spec = specifiers(v.spec).bits();
             if i == 0 {
-                first = spec;
+                first = match v.spec.storage() {
+                    VarStorage::Extern => specifiers(v.spec).with_storage(VarStorage::None).bits(),
+                    VarStorage::None | VarStorage::Static | VarStorage::Register => spec,
+                };
             }
             bits |= spec;
         }
-        // The storage class and the like of the first declaration, and
-        // whatever a later one adds.
+        // The specifiers of the first declaration, and whatever another
+        // one adds. That the first one is the `extern` one, and not
+        // another, says only which linkage the variable has, below.
         self.out.u32(first);
         self.out.u32(bits);
         let kind = emit.var_instantiation_linkage(ast.first(d));
@@ -206,7 +210,7 @@ impl Walker<'_, '_> {
         let node = ast.decls.get(latest);
         self.reach_owner(d);
         self.out.bytes(&[node.kind() as u8, visibility.visibility(latest) as u8]);
-        self.signature(node.ty(), true)?;
+        self.signature(node.ty())?;
         self.stored_exception(node.ty())?;
         self.out.u32(meaning(spec).bits());
         if ast.decls.cold.contracts.get(ast.contract_first(d)).is_some() || spec.has_contracts() {
@@ -278,12 +282,12 @@ impl Walker<'_, '_> {
     /// The type `ty` of a declared function. One whose exception
     /// specification sema has not computed names the function it is computed
     /// from and has no key: its parts are written.
-    pub(super) fn signature(&mut self, ty: Option<QualType>, reach: bool) -> Written {
+    fn signature(&mut self, ty: Option<QualType>) -> Written {
         let ast = self.ast;
         let ty = ty.ok_or(UnknownReason::ErrorNode)?;
         let proto = *ast.types.proto(ty).ok_or(UnknownReason::ErrorNode)?;
         let ExcSpec::Deferred(_) = ast.types.exc_spec(&proto) else {
-            return if reach { self.ty(ty) } else { self.name_type(ty) };
+            return self.ty(ty);
         };
         let info = proto.info();
         if info.param_abis() != 0 {
@@ -293,18 +297,14 @@ impl Walker<'_, '_> {
         let params = ast.types.params(&proto).to_vec();
         self.count(params.len());
         for t in std::iter::once(proto.ret()).chain(params) {
-            if reach {
-                self.ty(t)?;
-            } else {
-                self.name_type(t)?;
-            }
+            self.ty(t)?;
         }
         Ok(())
     }
 
     /// The exception specification as it is stored: also that it has not
     /// been computed, since code generation cannot compute it.
-    pub(super) fn stored_exception(&mut self, ty: Option<QualType>) -> Written {
+    fn stored_exception(&mut self, ty: Option<QualType>) -> Written {
         let ast = self.ast;
         let Some(proto) = ty.and_then(|t| ast.types.proto(t)) else {
             return Err(UnknownReason::ErrorNode);

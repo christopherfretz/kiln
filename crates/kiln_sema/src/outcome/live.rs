@@ -2,7 +2,9 @@
 //! refer to. And the order in which the unit starts its variables.
 
 use kiln_abi::emission::{Emission, EmissionOpts, EmissionQuery, Emit, Unknown};
-use kiln_abi::startup::{StaticDestructors, runs_code_at_start, start_sequence};
+use kiln_abi::startup::{
+    CtorDtorFunction, StaticDestructors, ctor_dtor_functions, runs_code_at_start, start_sequence,
+};
 use kiln_ast::consts::{ConstValue, Scalar};
 use kiln_ast::decl::DeclKind as K;
 use kiln_ast::stmt::IfKind;
@@ -14,7 +16,7 @@ use super::class::named_class;
 use super::local::{embedded, holder};
 use super::names::Names;
 use super::rows::{core_only, is_pattern, is_predeclared_tag, row_key, row_kind};
-use super::stream::{Stream, Walker, tag};
+use super::stream::{Stream, Walker, fact, tag};
 use super::{RowKind, RowState, UnknownReason};
 
 /// The rows of a unit in the order they are reached.
@@ -151,7 +153,9 @@ fn forced_holder(ast: &Ast, d: DeclId) -> Option<DeclId> {
 }
 
 /// The variables that need code at the start of the program, by row key and
-/// group, in the order the unit starts them.
+/// group, in the order the unit starts them. Then the functions with a
+/// `constructor` or `destructor` attribute and their priorities, in the
+/// order they are defined.
 pub(super) fn init_order(ast: &Ast, names: &mut Names<'_>) -> RowState {
     let em = Emit::new(ast, EmissionOpts::default());
     let sequence = start_sequence(em, StaticDestructors::All);
@@ -166,6 +170,30 @@ pub(super) fn init_order(ast: &Ast, names: &mut Names<'_>) -> RowState {
             }
         }
         s.text(format!("{phase:?}").as_bytes());
+    }
+    let functions = ctor_dtor_functions(em);
+    s.byte(tag::LIST);
+    s.u64(functions.len() as u64);
+    for f in functions {
+        let CtorDtorFunction { decl, constructor, destructor, instantiated } = f;
+        // Its place is that of the first use.
+        if instantiated {
+            return RowState::Unknown(fact("instantiated constructor or destructor function"));
+        }
+        let first = ast.first(decl);
+        match row_key(names, RowKind::Function, first) {
+            Ok(k) => s.u128(k),
+            Err(r) => return RowState::Unknown(UnknownReason::RefersToUnkeyable(first, r)),
+        }
+        for priority in [constructor, destructor] {
+            match priority {
+                Some(p) => {
+                    s.byte(tag::WORD);
+                    s.u32(p);
+                }
+                None => s.byte(tag::NONE),
+            }
+        }
     }
     RowState::Digest(core_only(&s))
 }

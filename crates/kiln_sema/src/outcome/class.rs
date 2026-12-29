@@ -8,8 +8,7 @@ use kiln_ast::decl::{
     BaseSpec, DeclFlags, DeclKind as K, DefinitionBits, EnumData, EnumeratorData, FieldData,
     FnSpec, FunctionData, RecordData, TagKind,
 };
-use kiln_ast::names::OverloadedOperator;
-use kiln_ast::types::TypeView;
+use kiln_ast::types::{FuncInfo, TypeView};
 use kiln_ast::visibility::VisibilityQuery;
 use kiln_ast::{Ast, DeclId, QualType};
 
@@ -40,12 +39,18 @@ impl Walker<'_, '_> {
         let chain = self.declarations(def);
         self.attrs_of(&chain, AttrNode::INHERITED)?;
         self.run()?;
-        // An anonymous struct or union has no row: its fields follow those
-        // of the class it is in, in the order the fields are met.
+        self.out.byte(u8::from(ast.is_cxxabi_fundamental_type_info(d)));
+        // An anonymous struct or union has no row: its attributes and
+        // fields follow those of the class it is in, in the order the
+        // fields are met.
         let mut parts = vec![def];
-        let mut next = 0;
+        self.record(def, &mut parts)?;
+        let mut next = 1;
         while let Some(&part) = parts.get(next) {
             next += 1;
+            let chain = self.declarations(part);
+            self.attrs_of(&chain, AttrNode::INHERITED)?;
+            self.run()?;
             self.record(part, &mut parts)?;
         }
         let bits = ast.decls.record(def).ok_or(UnknownReason::ErrorNode)?.defn;
@@ -135,7 +140,7 @@ impl Walker<'_, '_> {
             match kind {
                 K::Field => self.member_field(m, parts)?,
                 K::CXXMethod | K::CXXConstructor | K::CXXDestructor | K::CXXConversion => {
-                    self.member_function(m, def)?;
+                    self.member_function(m)?;
                 }
                 K::FunctionTemplate => {
                     let pattern = ast.template_info(m).and_then(|t| t.pattern);
@@ -226,7 +231,7 @@ impl Walker<'_, '_> {
                 return Err(fact("anonymous classes nested too deeply"));
             }
             parts.push(inner);
-            self.out.byte(tag::ANONYMOUS);
+            self.out.bytes(&[tag::ANONYMOUS, ast.types.canonical(ty).quals_bits()]);
         } else {
             self.name_type(ty)?;
             self.reach_value(ty);
@@ -242,7 +247,10 @@ impl Walker<'_, '_> {
     /// class. An implicit member that is not virtual is declared when
     /// something first names it; what the class says of it is in the
     /// definition bits.
-    fn member_function(&mut self, d: DeclId, class: DeclId) -> Written {
+    ///
+    /// Its exception specification is not among the facts: whatever calls
+    /// the function leads to its own row, which holds it.
+    fn member_function(&mut self, d: DeclId) -> Written {
         let ast = self.ast;
         let data = ast.decls.function(d).ok_or(UnknownReason::ErrorNode)?;
         // Identity: the links. The parameters are in the type, the body in
@@ -256,14 +264,11 @@ impl Walker<'_, '_> {
         self.name_entity(d)?;
         if !spec.is_virtual() {
             self.out.bytes(&member_facts(spec));
-            let special = self.is_special_member(d, class);
-            self.out.byte(u8::from(special));
-            return if special { self.stored_exception(node.ty()) } else { Ok(()) };
+            return Ok(());
         }
         self.reach(d);
         self.out.u32(meaning(spec).bits());
-        self.signature(node.ty(), false)?;
-        self.stored_exception(node.ty())?;
+        self.member_signature(node.ty())?;
         let overridden: Vec<DeclId> = ast.overridden_methods(d).collect();
         self.count(overridden.len());
         for o in overridden {
@@ -272,24 +277,24 @@ impl Walker<'_, '_> {
         Ok(())
     }
 
-    /// Whether member function `d` is a default, copy or move constructor,
-    /// a copy or move assignment operator or the destructor of `class`: by
-    /// its first parameter, whatever the others are.
-    fn is_special_member(&self, d: DeclId, class: DeclId) -> bool {
+    /// The type of a virtual function without its exception specification,
+    /// which the function's own row holds: sema can compute it in one parse
+    /// and not in the other.
+    fn member_signature(&mut self, ty: Option<QualType>) -> Written {
         let ast = self.ast;
-        let node = ast.decls.get(d);
-        let kind = node.kind();
-        if kind == K::CXXDestructor {
-            return true;
+        let proto = *ty.and_then(|t| ast.types.proto(t)).ok_or(UnknownReason::ErrorNode)?;
+        let info = proto.info();
+        if info.param_abis() != 0 {
+            return Err(fact("parameter with an ABI attribute"));
         }
-        let assigns = node.name().as_operator() == Some(OverloadedOperator::Equal);
-        if kind != K::CXXConstructor && !assigns {
-            return false;
+        // Spelling: where the return type was written.
+        self.out.u32(info.bits() & !FuncInfo::TRAILING);
+        let params = ast.types.params(&proto).to_vec();
+        self.count(params.len());
+        for t in std::iter::once(proto.ret()).chain(params) {
+            self.name_type(t)?;
         }
-        let Some(proto) = node.ty().and_then(|t| ast.types.proto(t)) else { return false };
-        let Some(&first) = ast.types.params(proto).first() else { return !assigns };
-        let object = ast.types.pointee(first).unwrap_or(first);
-        ast.types.as_record(object).is_some_and(|r| ast.first(r) == ast.first(class))
+        Ok(())
     }
 
     /// The row of the enumeration whose first declaration is `d`.

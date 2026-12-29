@@ -130,8 +130,11 @@ For one parsed unit and one name map, the *unit outcome*:
   code generation and the constant evaluator read (language year, target
   layout, the fold modes, `-fno-builtin` lists, exceptions and RTTI
   switches). Two outcomes with different `config` are not comparable.
-- `unit`: one digest of the unit's items that have no entity: file-scope
-  `asm` strings and the ordered pragmas, in order.
+- `unit`: one digest of the unit's items that no row describes: file-scope
+  `asm` strings, the symbols that an `alias` or `ifunc` attribute makes of a
+  declaration without a definition (key, attribute, target), and the ordered
+  pragmas, in order. When the run did not record the pragmas, one that
+  changed no declaration makes this digest unknown.
 - `rows`: a map from *row key* to *row*.
 - or, in place of all rows, one *unit-level unknown* with its reason.
 
@@ -238,7 +241,9 @@ themselves; what other translation units see; warnings; debug information.
 A row is live when it is a root or a live row refers to it. Roots are the
 rows for which `kiln_abi::emission` answers `Emit::Always` or
 `Emit::Unknown` for the entity (`crates/kiln_abi/src/emission.rs`; code
-generation's own emission decisions are matches over the same answer), and
+generation's own emission decisions are matches over the same answer), but
+not a function whose declaration is invalid (a candidate that a failed
+substitution left: it has no code), and
 every class row whose vtable the unit must emit (`Emit::vtable`). Also every
 variable that `alias` defines, which code generation emits whatever its
 linkage, and a function without a body that emission answers so for (a
@@ -250,13 +255,25 @@ entities). References are:
 - from a function, variable or member-initializer row: every entity and
   every class or enumeration type its stream names, outside unevaluated
   operands;
-- from a class row: its bases, the classes of its fields, its virtual member
-  functions, its selected destructor and that destructor's deallocation
-  function. Not its other member functions.
-- from a declared row: nothing.
+- from the row of a member function that is not static, with a body or
+  without: its class. `this` points to an object of it, a constructor and a
+  destructor store its vtables, a virtual call reads one;
+- from a class row: its bases, the classes its fields hold by value, every
+  virtual member function, its selected destructor and that destructor's
+  deallocation function. Not its other member functions: what calls one
+  names it.
+- from a declared row: every class and enumeration in its type, for a
+  function its return type and its parameter types. A call passes and
+  returns objects of them.
 
-This is a superset of what code generation's own reference walk reaches
-(section 5.3 argues it). A larger live set only makes the verdict stricter.
+What a row writes, it also refers to. The places that write only a key are
+listed in `outcome/tables.rs` with the reason, which says what refers to the
+entity instead; a test compares the list with the source.
+
+The live rows are meant to hold every entity that code generation declares,
+defines or lays out. That is not proved from these rules: the differential
+test over the corpus (5.5) checks it. A larger live set only makes the
+verdict stricter.
 
 ### 1.5 The closed list of unknown reasons
 
@@ -277,12 +294,12 @@ Row level:
 | reason | when |
 |---|---|
 | `Unkeyable(r)` | the entity has no identity key; `r` is the encoder's own `UnkeyableReason` |
-| `RefersToUnkeyable(d, r)` | the stream names entity `d`, which has no key |
+| `RefersToUnkeyable(d, r)` | the stream, or an item of `unit`, names entity `d`, which has no key |
 | `DuplicateKey` | two entities of one unit have the same row key |
 | `Reflection` | the stream meets a reflection node, a reflection value or a string made by a reflection query (section 6.1) |
 | `ErrorNode` | the stream meets a recovery node or a dependent-only node kind outside a pattern |
-| `SymbolNameString` | the entity has an attribute whose string names a symbol (`alias`, `ifunc`, `weakref`) and the string does not resolve (section 4.5) |
-| `NotCovered(kind)` | the row's kind or a construct in it is not implemented yet; the first units use this for everything they leave out |
+| `SymbolNameString` | the entity, or an entity in `unit`, has an attribute whose string names a symbol (`alias`, `ifunc`, `weakref`) and the string does not resolve (section 4.5) |
+| `NotCovered(kind)` | the row's kind or a construct in it is not implemented yet; the first units use this for everything they leave out. For `unit`: a pragma that names a symbol changed no declaration and was not recorded |
 
 A new reason is a change of this table. No code path turns a failure into an
 equal digest: every place that cannot continue returns one of these.
@@ -605,7 +622,8 @@ typedef-name with written facts (section 2) keeps its type in `core`.
   entity that has no body and no initializer: it has a function or variable
   row all the same, and is a root.
   `cpu_dispatch` emits a resolver: the declared row is a root. `#pragma weak
-  a = b` declares an alias, which has a function row.
+  a = b` declares an alias, which has a function row. `unit` holds an alias
+  only when its entity has no row.
 - The text of an `asm` statement and of file-scope `asm` is in `core` raw. A
   symbol named inside assembly text is not followed (section 10.4).
 
@@ -754,14 +772,13 @@ Whether the evaluator's memo state can change a folding result between two
 runs over equal trees was **not read**. The design assumes it cannot (a
 constant evaluation is deterministic in its inputs).
 
-The live-set rule of 1.4 follows from this table: code generation reaches a
-function through a node of an emitted body, or through a class (destructor,
-virtual members, the destructor's deallocation function), and section 1.4
-has an edge for each.
+The references of 1.4 are meant to lead to every entity that code generation
+declares, defines or lays out. The table is where they come from, and no
+proof of that: the differential test over the corpus (5.5) checks it.
 
 ### 5.4 Choices by name and by lookup
 
-Three places decide by a name or a lookup that is not on any node. Each has
+These places decide by a name or a lookup that is not on any node. Each has
 a rule.
 
 | place | what it does | rule |
@@ -770,6 +787,7 @@ a rule.
 | same file, the `__builtin_operator_new` and `__builtin_operator_delete` arm | the global allocation function whose type equals the callee's; the only direct name lookup in code generation | the selection is `Ast::builtin_allocation_function` (`crates/kiln_ast/src/alloc_fn.rs`), which both code generation and the walker call; the walker writes the selected entity at such a call |
 | the library-function recognition | by builtin identity stored on the declaration (`ColdDeclData::builtin_id`, `lib_builtin`, `gnu_lib_twin`) | the stored identities are declaration facts and are in the function and declared rows |
 | same file, `returns_twice` | the `returns_twice` attribute, or for an `extern "C"` function its name (`setjmp`, `vfork` and five more) | the attribute is in the row; language linkage and name are in the identity key, and a namespace map changes neither |
+| `crates/kiln_codegen/src/vtable.rs` | with the key function of `__cxxabiv1::__fundamental_type_info`, the type infos of the fundamental types are emitted | the test of the name is `Ast::is_cxxabi_fundamental_type_info` (`crates/kiln_ast/src/alloc_fn.rs`), which both code generation and the walker call; the class row writes the answer |
 
 Mangling of dependent expressions also looks names up
 (`crates/kiln_abi/src/mangle/dep.rs`); that affects symbol names only
@@ -968,10 +986,17 @@ row. Its facts are hashed as they are stored, including a state such as "the
 exception specification is not instantiated yet": code generation cannot
 instantiate, so the stored state is what it reads.
 
-A class row does not hash the lazily completed facts of members that
-class-level code does not read (exception specification, deduced return
-type). Otherwise a dropped candidate that made sema complete one of them in
-P' only would change a class row for nothing.
+A class row does not hash the lazily completed facts of its members: no
+exception specification, of a special member or a virtual function neither,
+and the deduced return type only of a virtual function. Otherwise a dropped
+candidate that made sema complete one of them in P' only would change a
+class row for nothing. A call reads the exception specification of the
+function it names, and that function's own row, a function row or a declared
+row, holds it as it is stored.
+
+The limit: a class that is complete in one parse only, or a function whose
+exception specification is computed in one parse only and which a live row
+refers to, is still a difference, although no code depends on it.
 
 ### 7.3 Unevaluated operands
 
@@ -1451,7 +1476,11 @@ places they cover; they stay.
 **10.2 The order of dynamic initialization between units.** Rows are a set,
 and no row shows that a variable moved past another. Within the unit the
 component `init_order` does: the keys of the variables that need code at the
-start of the program, in the order the unit starts them. Which ones those are
+start of the program, in the order the unit starts them, and then every
+function with a body that has a `constructor` or `destructor` attribute, in
+the order of the definitions, each with its kind and priority. A definition
+that an instantiation made is emitted where it is first used, so with one of
+those `init_order` is unknown. Which variables need code
 is read from the tree and errs on the side of code. The order in which the
 variables of several units start is the linker's and is not claimed.
 
