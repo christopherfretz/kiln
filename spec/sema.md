@@ -16601,7 +16601,10 @@ core*, and the comparison names the components.
 - UBSan checks that report, a coverage mapping and the link-time metadata
   have the place of any node or definition. The `Ast` does not say that they
   are on: a caller whose command line asks for one of them sets
-  `OutcomeConfig::node_places`, and the unit is `NodePlaces`.
+  `OutcomeConfig::node_places`, and the unit is `NodePlaces`. This also
+  holds the names of types in the type descriptors of the UBSan checks, which
+  a renamed namespace changes. A caller that does not set the field gets
+  `equal` for a function whose checks report another line or type name.
 - A default argument or member initializer that its uses share has a digest
   of four components, each written to its own stream at the use.
 

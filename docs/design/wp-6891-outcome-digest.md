@@ -493,7 +493,8 @@ information is written for any node or definition: the data of UBSan checks,
 the coverage mapping and the link-time metadata. The `Ast` does not say that
 they are on, so the client does (`OutcomeConfig::node_places`), and the unit
 is `NodePlaces`. A sanitizer's ignorelist reads the name of a file, which a
-shift does not change.
+shift does not change. The one position in `kiln_oven` is in the text of a
+diagnostic.
 
 Without the literal table, a literal token made by a builtin macro can still
 be told from a written one: its spelling is in the source manager's scratch
