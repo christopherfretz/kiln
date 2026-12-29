@@ -53,7 +53,7 @@
 //! reverse move needs a rule this comparison lacks.
 //!
 //! Of a pair whose unit is equal the LLVM IR is compared too, item by item
-//! at `-O0`. In the names of the first side the map is applied to full
+//! at `-O0`, and then the order of its definitions. In the names of the first side the map is applied to full
 //! paths, and only to what moves: a rename to what is below the namespace, a
 //! move to the declarations that it names, or to all but the ones that stay,
 //! with what is in them. No other name is changed, none of the second side
@@ -2457,12 +2457,7 @@ fn constructor_functions_are_in_the_order_of_initialization() {
         assert_ne!(in_one, in_two, "{f}");
         let c = compare(&one, &two);
         assert_eq!(c.init_order, RowVerdict::Different, "{f}");
-        if f.contains("struct L") {
-            // What is written inside a function is not followed.
-            assert!(matches!(c.unit, UnitVerdict::Unknown(_)), "{f}\n{c:?}");
-        } else {
-            assert!(only_order_differs(&c), "{f}\n{c:?}");
-        }
+        assert!(only_order_differs(&c), "{f}\n{c:?}");
         assert_eq!(compare(&one, &one).unit, UnitVerdict::Equal, "{f}");
     }
     // One of each list: their places are not compared by the unit's code.
@@ -5774,7 +5769,10 @@ fn held(texts: &[String], all: bool) -> Held {
     for (i, (before, one, ir)) in units.iter().enumerate().take(if all { usize::MAX } else { 1 }) {
         for (after, two, other) in &units[i + 1..] {
             let equal = compare(one, two).unit == UnitVerdict::Equal;
-            let d = ir_difference(ir, other, &Map::Identity);
+            let mut d = ir_difference(ir, other, &Map::Identity);
+            if equal {
+                d += &order_difference(ir, other, &Map::Identity);
+            }
             assert!(!equal || !model_objects(one, two), "{before}\n{after}\n{d}");
             out.equal += usize::from(equal);
             if equal && !d.is_empty() {
@@ -5965,6 +5963,7 @@ fn a_move_around_a_function_that_stays_changes_no_order() {
                 let ((one, ir), (two, other)) = (read(&before, &map), read(&after, &Map::Identity));
                 let text = format!("{ext}\n{before}\n{after}");
                 assert_eq!(ir_difference(&ir, &other, &map), "", "{text}");
+                assert_eq!(order_difference(&ir, &other, &map), "", "{text}");
                 assert_eq!(compare(&one, &two).unit, UnitVerdict::Equal, "{text}");
                 assert_eq!(one.order.sequence, two.order.sequence, "{text}");
                 assert!(!model_objects(&one, &two), "{text}");
@@ -6183,7 +6182,7 @@ fn the_order_in_which_implicit_members_are_declared_changes_nothing() {
         all.sort_unstable();
         all.into_iter().map(|(_, key)| key).collect::<Vec<_>>()
     };
-    let check = |i: usize, members: &str, asks: &str, user: &str| -> (usize, usize, usize) {
+    let check = |i: usize, members: &str, asks: &str, user: &str| -> (usize, usize) {
         let part = |spec: &str| {
             format!("struct Part {{ Part() SPEC BODY {members} }};")
                 .replace("BODY", "{ ext(); }")
@@ -6196,7 +6195,7 @@ fn the_order_in_which_implicit_members_are_declared_changes_nothing() {
             let input = alone(&p, &["-Wno-everything"]);
             (side(&input, map).unwrap().outcome, ir_of(&input).unwrap())
         };
-        let (mut pairs, mut declared, mut reordered) = (0, 0, 0);
+        let (mut pairs, mut declared) = (0, 0);
         // Without a specification `nounwind` is read from the bodies that are
         // emitted already, so this alone shows the order of emission.
         let specs = [(0, ""), (1, ""), (2, ""), (2, " noexcept")];
@@ -6212,9 +6211,7 @@ fn the_order_in_which_implicit_members_are_declared_changes_nothing() {
                         let ((one, ir), (two, other)) =
                             (read(&before, &map), read(&after, &Map::Identity));
                         assert_eq!(ir_difference(&ir, &other, &map), "", "{before}");
-                        reordered += usize::from(
-                            defined_in_order(&ir, Some(&map)) != defined_in_order(&other, None),
-                        );
+                        assert_eq!(order_difference(&ir, &other, &map), "", "{before}");
                         assert_eq!(compare(&one, &two).unit, UnitVerdict::Equal, "{before}");
                         assert!(!model_objects(&one, &two), "{before}");
                         pairs += 1;
@@ -6223,7 +6220,7 @@ fn the_order_in_which_implicit_members_are_declared_changes_nothing() {
                 }
             }
         }
-        (pairs, declared, reordered)
+        (pairs, declared)
     };
     let check = &check;
     std::thread::scope(|s| {
@@ -6239,10 +6236,8 @@ fn the_order_in_which_implicit_members_are_declared_changes_nothing() {
             })
             .collect();
         for (what, found) in threads.into_iter().flat_map(|t| t.join().unwrap()) {
-            let (pairs, declared, reordered) = found;
-            println!(
-                "{what}: {pairs} pairs, {declared} with another order of the declarations, {reordered} of the definitions in the IR"
-            );
+            let (pairs, declared) = found;
+            println!("{what}: {pairs} pairs, {declared} with another order of the declarations");
             assert!(declared > 0, "{what}: no member is declared earlier");
         }
     });
@@ -6402,8 +6397,11 @@ fn an_arriving_candidate_that_instantiates_is_equal_only_with_equal_ir() {
                 let ((one, ir), (two, other)) =
                     (read(&text("old"), &map), read(&text("neu"), &Map::Identity));
                 let c = compare(&one, &two);
-                let d = ir_difference(&ir, &other, &map);
                 let equal = c.unit == UnitVerdict::Equal;
+                let mut d = ir_difference(&ir, &other, &map);
+                if equal {
+                    d += &order_difference(&ir, &other, &map);
+                }
                 n[usize::from(!equal) * 2 + usize::from(!d.is_empty())] += 1;
                 same += usize::from(one.order.sequence == two.order.sequence);
                 re[usize::from(!equal)] += usize::from(

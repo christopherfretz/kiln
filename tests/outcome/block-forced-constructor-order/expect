@@ -1,5 +1,5 @@
-# The program runs the two members in another order. What is written inside
-# another definition is not followed when the order changes.
+# The program runs the two members in another order.
+# The order of the declarations differs, so the unit is unknown.
 identity
 unit unknown
 init-order different

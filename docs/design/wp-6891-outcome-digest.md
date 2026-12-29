@@ -221,7 +221,9 @@ For the unit verdict **equal**: the LLVM IR that kiln's code generator emits
 for P' at any optimization level of the front end (kiln's own folding
 included) is the IR it emits for P with every symbol and type name replaced
 by the name of its counterpart under the map, as a set of global definitions
-and declarations. The results of every constant evaluation the front end
+and declarations, apart from what section 5.5 names as outside the claim. At
+`-O0` the definitions also come in the same order: that is what
+`order.sequence` is for. The results of every constant evaluation the front end
 stored are the same values under the same replacement.
 
 For **equal in core** with `position`, `name_text` or `spelled_text`
@@ -865,7 +867,8 @@ demangled or re-mangled:
   holds an identifier as its length and its bytes, so the IR of P' must be
   the IR of P with that byte string replaced.
 - *swap*: P' is P with two adjacent namespace-scope declarations exchanged.
-  No name changes; lookup results may.
+  No name changes; lookup results may. If `order.sequence` has an entry for
+  both, it differs, so no such unit is equal.
 - *literal*: P' is P with one integer literal changed.
 - *wrap*: P' is P with one namespace-scope declaration wrapped in a new
   namespace, a using-directive for it after, and the map a move of that one
@@ -1540,7 +1543,13 @@ member's key and its override list). The rows of `call` and `run` are equal.
 - For every `before.cpp`, the pair (P, P) with the identity map is equal, and
   the outcome of two runs is the same bytes. This is the test for anything
   that depends on allocation order or ids.
-- For every pair with an equal verdict, assertion 1 of 5.5 on the IR.
+- For every pair with an equal verdict, assertion 1 of 5.5 on the IR: the
+  items as a set, and then the order of the definitions.
+- For every pair with equal rows and equal sequences, the model
+  `order.effects`: where it is known on both sides, it is equal too. A pair
+  that breaks this fails, unless it is on the list of known alarms, which is
+  empty. This checks the model and the sequence against each other. No verdict
+  depends on it.
 
 ## 10. Non-claims
 
@@ -1574,8 +1583,10 @@ void k(T *t) { fb(t); }
 
 `llvm.global_ctors` lists `fa` first, and `fb` first when the lines of `f` and
 `k` change places. Which variables need code
-is read from the tree and errs on the side of code. The order in which the
-variables of several units start is the linker's and is not claimed.
+is read from the tree and errs on the side of code. When two of these change
+places, so do their declarations, and the unit is unknown for its order (1.2);
+`init_order` then says whether the start-up order is another one, too. The
+order in which the variables of several units start is the linker's and is not claimed.
 
 **10.3 Stateful metaprogramming.** A program whose meaning depends on the
 order of instantiations (friend injection that later lookups observe, a

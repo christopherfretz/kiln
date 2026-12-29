@@ -1,5 +1,5 @@
-# No other unit could use these keys. The closure is part of run,
-# and what leads from it to a function is not followed when the order changes.
+# No other unit could use these keys. The closure is part of run.
+# The order of the declarations differs, so the unit is unknown.
 identity
 unit unknown
 equal (anonymous namespace)::scale
