@@ -1398,6 +1398,13 @@ fn a_changed_fact_changes_the_class_row() {
         ("struct C { C(); };", "struct C { template<class T> C(T); C(); };"),
         ("struct C : B { int v(); };", "struct C : B { int v() final; };"),
         ("struct C : B { int v(); };", "struct C : B { int v(int); };"),
+        // `C::v` overrides one function in both, and only which one differs.
+        (
+            "struct P { virtual int a(); virtual int v(); }; struct Q { virtual int b(); int v(); };
+             struct C : P, Q { int v(); };",
+            "struct P { virtual int a(); int v(); }; struct Q { virtual int b(); virtual int v(); };
+             struct C : P, Q { int v(); };",
+        ),
         ("struct C { virtual int w(); };", "struct C { virtual int w() = 0; };"),
         ("struct C { virtual int w(); int z(); };", "struct C { virtual int w(), z(); };"),
         ("struct C { virtual int w(); };", "struct C { virtual int w() noexcept; };"),
