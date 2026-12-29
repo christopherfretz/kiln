@@ -143,6 +143,13 @@ pub struct AstNames<'a> {
     /// placeholder of an expression ([`Self::placeholder`]) or the ordinal
     /// of a closure ([`Self::subst_closure_ordinal`]).
     pub shared_part: Option<&'a Cell<bool>>,
+    /// The length past which a key ([`Self::type_key`], [`Self::decl_key`])
+    /// need not go on: for a text to show, not to compare. A key no longer
+    /// than this is whole; a longer one stops soon after it, wherever it is
+    /// then, and its caller cuts it. The printing takes time and memory for
+    /// what it writes, not for every path through a type that names another
+    /// many times. `usize::MAX`: no limit.
+    pub length_limit: usize,
 }
 
 impl std::fmt::Debug for AstNames<'_> {
@@ -178,6 +185,7 @@ impl<'a> AstNames<'a> {
             unnamed_locs: None,
             dedup_nns_template_kw: false,
             shared_part: None,
+            length_limit: usize::MAX,
         }
     }
 
@@ -207,6 +215,7 @@ impl<'a> AstNames<'a> {
             unnamed_locs: None,
             dedup_nns_template_kw: false,
             shared_part: None,
+            length_limit: usize::MAX,
         }
     }
 
@@ -576,6 +585,9 @@ impl<'a> AstNames<'a> {
     /// is endless.
     fn write_key_scope(&self, ctx: Option<DeclId>, depth: u32, out: &mut String) {
         let Some(c) = ctx else { return };
+        if out.len() > self.length_limit {
+            return;
+        }
         if depth > MAX_DEPTH {
             out.push_str("...::");
             return;
@@ -791,6 +803,9 @@ impl<'a> AstNames<'a> {
         if let Some(p) = n.ty().and_then(|t| self.ast.types.proto(t)) {
             let params = self.ast.types.params(p);
             for (i, &q) in params.iter().enumerate() {
+                if out.len() > self.length_limit {
+                    break;
+                }
                 if i > 0 {
                     out.push_str(", ");
                 }
@@ -3004,6 +3019,10 @@ impl AstNames<'_> {
 }
 
 impl TypeNames for AstNames<'_> {
+    fn length_limit(&self) -> usize {
+        self.length_limit
+    }
+
     fn implicit_typedef(&self, decl: DeclId) -> bool {
         self.ast.decls.get(decl).flags().contains(DeclFlags::IMPLICIT)
     }
@@ -3119,6 +3138,7 @@ impl TypeNames for AstNames<'_> {
             exact_keys: subst_key,
             max_depth: if subst_key { u32::MAX } else { ValueOptions::DEFAULT.max_depth },
             max_elems: if subst_key { u32::MAX } else { ValueOptions::DEFAULT.max_elems },
+            max_length: self.length_limit,
             ..ValueOptions::with_style(PrintStyle::TemplateArg)
         };
         self.ast.consts.print(value, &self.ast.strings, self, &opts, out);
@@ -3161,6 +3181,7 @@ impl TypeNames for AstNames<'_> {
             exact_keys: subst_key,
             max_depth: if subst_key { u32::MAX } else { ValueOptions::DEFAULT.max_depth },
             max_elems: if subst_key { u32::MAX } else { ValueOptions::DEFAULT.max_elems },
+            max_length: self.length_limit,
             ..ValueOptions::with_style(PrintStyle::TemplateArg)
         };
         self.ast.consts.print(value, &self.ast.strings, self, &opts, out);

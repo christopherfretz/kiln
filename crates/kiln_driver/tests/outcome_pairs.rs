@@ -67,11 +67,10 @@ use kiln_ast::dump::AstNames;
 use kiln_ast::{Ast, DeclId};
 use kiln_driver::front_end::{FrontEnd, FrontEndOptions, run_front_end};
 use kiln_driver::outcome::{
-    Comparison, Components, OutcomeMap, RowState, RowVerdict, UnitOutcome, UnitVerdict, UnknownReason,
-    compare, unit_outcome,
+    Comparison, Components, EditSide, OutcomeMap, RowState, RowVerdict, UnitOutcome, UnitVerdict,
+    UnknownReason, compare, unit_outcome,
 };
 use kiln_driver::{DeclIdentityMove, DeclIdentityMoveError, NamespaceRename};
-use kiln_sema::outcome::{OutcomeConfig, unit_outcome as walk};
 
 /// The name map of an `expect` file.
 #[derive(Clone, Debug)]
@@ -623,7 +622,7 @@ fn verdict_text(v: RowVerdict) -> String {
             s
         }
         RowVerdict::Different => "different".to_owned(),
-        RowVerdict::Unknown(r) => format!("unknown {r}"),
+        RowVerdict::Unknown(_, r) => format!("unknown {r}"),
         RowVerdict::Added => "added".to_owned(),
         RowVerdict::Removed => "removed".to_owned(),
         RowVerdict::LiveOnOneSide => "live-on-one-side".to_owned(),
@@ -1619,7 +1618,7 @@ fn what_is_not_covered_is_unknown() {
     for ((text, _), v) in cases.iter().zip(verdicts(&cases)) {
         assert!(
             match v {
-                RowVerdict::Unknown(_) => true,
+                RowVerdict::Unknown(_, _) => true,
                 RowVerdict::Equal
                 | RowVerdict::EqualInCore(_)
                 | RowVerdict::Different
@@ -1644,7 +1643,7 @@ fn a_weakref_to_another_unit_is_unknown() {
             same("static int g1() __attribute__((weakref(\"o\"))); int f() { return g1(); }"),
             same("static int g1 __attribute__((weakref(\"o\"))); int f() { return g1; }"),
         ],
-        RowVerdict::Unknown(UnknownReason::SymbolNameString),
+        RowVerdict::Unknown(EditSide::Before, UnknownReason::SymbolNameString),
     );
 }
 
@@ -1716,7 +1715,7 @@ fn unit_level_unknowns_have_their_reason() {
         let s = side(&alone(p, args), map).unwrap();
         let c = compare(&s.outcome, &s.outcome);
         match (s.outcome.unknown, c.unit) {
-            (Some(r), UnitVerdict::Unknown(Some(q))) if r == q && c.rows.is_empty() => {
+            (Some(r), UnitVerdict::Unknown(Some((_, q)))) if r == q && c.rows.is_empty() => {
                 r.to_string()
             }
             other => panic!("{map:?} {other:?}"),
@@ -2044,23 +2043,14 @@ fn outcomes_of_other_settings_are_not_compared() {
     let dir = scratch::scratch("outcome-config");
     let p = dir.join("a.cpp");
     std::fs::write(&p, "int f() { return 1; }\n").unwrap();
-    let outcome = |literal_table: bool| {
-        let line = ["-fsyntax-only".to_owned(), p.to_str().unwrap().to_owned()];
-        run_front_end("kiln++", &line, FrontEndOptions::default(), |fe| {
-            let cfg = OutcomeConfig { literal_table, node_places: false };
-            walk(fe.ast, fe.sm, &cfg, OutcomeMap::Identity)
-        })
-        .unwrap()
-        .value
-        .unwrap()
-    };
-    let (plain, table) = (outcome(false), outcome(true));
+    let outcome = |args: &[&str]| side(&alone(&p, args), &Map::Identity).unwrap().outcome;
+    let (plain, table) = (outcome(&[]), outcome(&["-fkiln-builtin-literals"]));
     let is_unknown = |b: &UnitOutcome, a: &UnitOutcome| {
         let c = compare(b, a);
         assert!(c.rows.is_empty());
         assert_eq!(c.unit, UnitVerdict::Unknown(None));
     };
-    assert_eq!(compare(&plain, &outcome(false)).unit, UnitVerdict::Equal);
+    assert_eq!(compare(&plain, &outcome(&[])).unit, UnitVerdict::Equal);
     is_unknown(&plain, &table);
     is_unknown(&table, &plain);
     let mut other = plain.clone();
@@ -2107,7 +2097,7 @@ fn two_entities_with_one_key_are_unknown() {
         )
     };
     let args = &["--target=x86_64-unknown-linux-gnu"];
-    let unknown = RowVerdict::Unknown(UnknownReason::DuplicateKey);
+    let unknown = RowVerdict::Unknown(EditSide::Before, UnknownReason::DuplicateKey);
     rows_are("f", args, &[(&of("2"), &of("2")), (&of("2"), &of("3"))], unknown);
 }
 
@@ -2406,9 +2396,12 @@ fn an_unwritten_local_definition_prevents_equality() {
             "void f() { struct L { int a = sizeof([x=1L] { return x; }); }; }",
         ),
     ];
-    let missing = RowVerdict::Unknown(UnknownReason::NotCovered(
-        kiln_sema::outcome::Uncovered::Fact("unwritten block-scope definition"),
-    ));
+    let missing = RowVerdict::Unknown(
+        EditSide::Before,
+        UnknownReason::NotCovered(kiln_sema::outcome::Uncovered::Fact(
+            "unwritten block-scope definition",
+        )),
+    );
     all_are(&cases, missing);
     all_are(&cases.map(|(a, b)| (b, a)), missing);
 }
@@ -2417,9 +2410,12 @@ fn an_unwritten_local_definition_prevents_equality() {
 /// or default member initializer, whose stream is its own.
 #[test]
 fn an_unwritten_local_definition_prevents_equality_in_every_stream() {
-    let missing = RowVerdict::Unknown(UnknownReason::NotCovered(
-        kiln_sema::outcome::Uncovered::Fact("unwritten block-scope definition"),
-    ));
+    let missing = RowVerdict::Unknown(
+        EditSide::Before,
+        UnknownReason::NotCovered(kiln_sema::outcome::Uncovered::Fact(
+            "unwritten block-scope definition",
+        )),
+    );
     let uses = [
         ("var", "extern const unsigned long var = LAMBDA;"),
         ("f", "int def(int a = LAMBDA); int f() { return def(); }"),

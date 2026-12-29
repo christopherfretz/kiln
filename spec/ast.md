@@ -13423,7 +13423,9 @@ context-free defaults (`NoEnv`):
   first member holding the pointee.
 
 `PrintOptions { style, max_depth: 10, max_elems: 32, include_type: true,
-enum_cast: false }` are the defaults (`PrintOptions::DEFAULT`).
+enum_cast: false }` are the defaults (`PrintOptions::DEFAULT`). `max_length`
+(no limit by default) stops an object's elements once the whole output is
+longer; the text is then cut by the caller, and not exact.
 
 `ConstStore::print_exact(..) -> bool` prints the same text and answers
 whether it is exact: false when some part printed as a placeholder (an
@@ -32377,6 +32379,11 @@ follow clang, which prints, for example, `S<(int *)nullptr>` and
 `S<(char *)nullptr>` both as `S<nullptr>`, `1.0` and `1.0f` both as
 `1.000000e+00`, and a `Local` class of `f()` and one of `g()` both as
 `Local`. spec/types.md §12.1 states which printer prints what.
+
+`AstNames::length_limit` (WP-6895; no limit by default) is for a key that is
+shown and not compared. A key no longer than the limit is whole; a longer one
+stops soon after it, and the caller cuts it. Printing then costs what is
+written, not one step per path through a type that names another many times.
 
 `AstNames::write_component(d, out)` (WP-3881) is public for tooling
 clients that assemble qualified names component by component: it appends

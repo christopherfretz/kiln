@@ -242,6 +242,13 @@ pub trait TypeNames {
         None
     }
 
+    /// The length of the output past which nothing more has to be printed
+    /// (`usize::MAX`: no limit): the text is then a cut one that its caller
+    /// cuts further ([`crate::dump::AstNames::length_limit`]).
+    fn length_limit(&self) -> usize {
+        usize::MAX
+    }
+
     /// `Some(c23)` when the names print a C translation unit (clang's C
     /// `PrintingPolicy`: [`PrintOptions::c_policy`], a prototype without
     /// parameters prints `(void)`, and C23 spells `bool`).
@@ -430,7 +437,7 @@ pub fn write_declarator(
         written_tags: opts.written_tags,
         c22: names.clang_compat() >= 22,
         depth: 0,
-        limit: usize::MAX,
+        limit: names.length_limit(),
     };
     p.print(q, placeholder);
     *out = p.out;
@@ -457,7 +464,7 @@ pub fn write_nns(ctx: &TypeContext, names: &dyn TypeNames, n: NnsId, out: &mut S
         written_tags: false,
         c22: names.clang_compat() >= 22,
         depth: 0,
-        limit: usize::MAX,
+        limit: names.length_limit(),
     };
     p.nns(n);
     *out = p.out;
@@ -514,7 +521,7 @@ pub fn write_nns_resolved(
         written_tags: false,
         c22: names.clang_compat() >= 22,
         depth: 0,
-        limit: usize::MAX,
+        limit: names.length_limit(),
     };
     let view = ctx.nns_view(n);
     let resolved = match view {
@@ -697,7 +704,7 @@ fn arg_list_with_scope(
         written_tags: false,
         c22: names.clang_compat() >= 22,
         depth: 0,
-        limit: usize::MAX,
+        limit: names.length_limit(),
     };
     p.arg_list_prefix(l, false, usize::MAX, template, false);
     *out = p.out;
@@ -746,7 +753,7 @@ pub fn write_arg_list_c(
         written_tags: false,
         c22: names.clang_compat() >= 22,
         depth: 0,
-        limit: usize::MAX,
+        limit: names.length_limit(),
     };
     p.arg_list_prefix(l, false, usize::MAX, Some(template), false);
     *out = p.out;
@@ -802,7 +809,7 @@ fn arg_list_prefix_with_scope(
         written_tags: false,
         c22: names.clang_compat() >= 22,
         depth: 0,
-        limit: usize::MAX,
+        limit: names.length_limit(),
     };
     p.arg_list_prefix(l, false, len, None, false);
     *out = p.out;
@@ -834,7 +841,7 @@ pub fn write_template_arg(
         written_tags: false,
         c22: names.clang_compat() >= 22,
         depth: 0,
-        limit: usize::MAX,
+        limit: names.length_limit(),
     };
     p.arg(a.view());
     *out = p.out;
@@ -867,7 +874,7 @@ pub fn write_template_name(
         written_tags: false,
         c22: names.clang_compat() >= 22,
         depth: 0,
-        limit: usize::MAX,
+        limit: names.length_limit(),
     };
     p.template_name(n, Qual::AsWritten);
     *out = p.out;
@@ -936,7 +943,7 @@ fn print_diag_desugared(ctx: &TypeContext, names: &dyn TypeNames, q: QualType) -
         written_tags: false,
         c22: names.clang_compat() >= 22,
         depth: 0,
-        limit: usize::MAX,
+        limit: names.length_limit(),
     };
     p.print(q, "");
     p.out
@@ -1304,10 +1311,11 @@ struct Printer<'a> {
     /// [`TypeNames::clang_compat`] is 22 or later.
     c22: bool,
     depth: u32,
-    /// Stop printing further template arguments once the output is longer
-    /// than this (`usize::MAX`: no limit). A bounded debug name
-    /// ([`write_arg_list_debug`]) gives up as soon as it passes the limit,
-    /// so a name exponential in its argument nesting costs O(limit).
+    /// Stop printing further types, parameters and template arguments once
+    /// the output is longer than this (`usize::MAX`: no limit). A bounded
+    /// debug name ([`write_arg_list_debug`]) gives up as soon as it passes
+    /// the limit, so a name exponential in its argument nesting costs
+    /// O(limit).
     limit: usize,
 }
 
@@ -1568,8 +1576,16 @@ impl Printer<'_> {
         true
     }
 
+    /// The output is past [`Printer::limit`].
+    fn is_full(&self) -> bool {
+        self.out.len() > self.limit
+    }
+
     /// clang's `printBefore(QualType)`.
     fn before(&mut self, q: QualType) {
+        if self.is_full() {
+            return;
+        }
         if self.depth >= MAX_DEPTH {
             self.push("...");
             return;
@@ -1588,7 +1604,7 @@ impl Printer<'_> {
 
     /// clang's `printAfter(QualType)`.
     fn after(&mut self, q: QualType) {
-        if self.depth >= MAX_DEPTH {
+        if self.depth >= MAX_DEPTH || self.is_full() {
             return;
         }
         self.depth += 1;
@@ -2296,6 +2312,9 @@ impl Printer<'_> {
         // clang `printFunctionNoProtoAfter`: `()`.
         let no_proto = proto.info().no_proto();
         for (i, &p) in params.iter().enumerate() {
+            if self.is_full() {
+                break;
+            }
             if i > 0 {
                 self.push(", ");
             }
@@ -2767,7 +2786,7 @@ impl Printer<'_> {
         }
         let mut first = true;
         for (i, a) in ctx.args(l).iter().take(len).enumerate() {
-            if self.out.len() > self.limit {
+            if self.is_full() {
                 break;
             }
             let start;

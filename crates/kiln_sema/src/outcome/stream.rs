@@ -70,6 +70,7 @@ pub(super) mod tag {
     pub(in crate::outcome) const MEMBER_INIT: u8 = 71;
     pub(in crate::outcome) const DECLARED: u8 = 72;
     pub(in crate::outcome) const ALLOCATION: u8 = 73;
+    pub(in crate::outcome) const UNIT_PRAGMA: u8 = 131;
 }
 
 /// Either the item was written whole, or the row is unknown.
@@ -108,14 +109,18 @@ pub(super) struct SideIndex {
     pub(super) nodes: Vec<IndexedNode>,
 }
 
-/// A node whose first byte is at `offset`.
+/// A node whose first byte is at `offset`, or an end of the nodes before it.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct IndexedNode {
     pub(super) offset: usize,
-    /// The items deferred when the node was taken up. Every item written
-    /// for the node sees at least as many, the next one after it fewer.
+    /// The items deferred when the node was taken up, itself included; 0
+    /// for the row's own entity. Every item written for the node sees at
+    /// least as many, the next one after it fewer.
     pub(super) depth: usize,
-    pub(super) node: StreamNode,
+    /// `None`: what follows is not of the node written last, but of the
+    /// one around it: a child that is absent, or what the row's entity
+    /// writes after its children.
+    pub(super) node: Option<StreamNode>,
 }
 
 impl Stream {
@@ -131,8 +136,8 @@ impl Stream {
         Self { hash: Self::OFFSET, side: Some(Box::default()) }
     }
 
-    /// `node` writes the next byte.
-    fn at(&mut self, node: StreamNode, depth: usize) {
+    /// `node` writes the next byte ([`IndexedNode::node`]).
+    fn at(&mut self, node: Option<StreamNode>, depth: usize) {
         if let Some(side) = &mut self.side {
             side.nodes.push(IndexedNode { offset: side.bytes.len(), depth, node });
         }
@@ -211,7 +216,7 @@ pub(super) enum Work {
 }
 
 impl Work {
-    /// The node the item writes.
+    /// The node the item writes: none for an absent child.
     fn node(self) -> Option<StreamNode> {
         match self {
             Self::Expr(e) => Some(StreamNode::Expr(e)),
@@ -270,7 +275,7 @@ impl<'a, 'n> Walker<'a, 'n> {
     /// The walker over the same row that keeps the side index.
     pub(super) fn indexed(mut self) -> Self {
         self.out = Stream::indexed();
-        self.out.at(StreamNode::Decl(self.owner), 0);
+        self.out.at(Some(StreamNode::Decl(self.owner)), 0);
         self
     }
 
@@ -290,9 +295,7 @@ impl<'a, 'n> Walker<'a, 'n> {
     /// Writes everything deferred.
     pub(super) fn run(&mut self) -> Written {
         while let Some(w) = self.stack.pop() {
-            if let Some(node) = w.node() {
-                self.out.at(node, self.stack.len());
-            }
+            self.out.at(w.node(), self.stack.len() + 1);
             match w {
                 Work::Expr(e) | Work::OptExpr(Some(e)) => self.expr(e)?,
                 Work::Stmt(s) | Work::OptStmt(Some(s)) => self.stmt(s)?,
@@ -305,6 +308,7 @@ impl<'a, 'n> Walker<'a, 'n> {
                 Work::OptExpr(None) | Work::OptStmt(None) | Work::OptLocal(None) => self.none(),
             }
         }
+        self.out.at(None, 0);
         Ok(())
     }
 

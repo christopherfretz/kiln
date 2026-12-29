@@ -16307,20 +16307,28 @@ through `kiln_driver::outcome` (spec/driver.md "Outcome entry").
   target come from the caller, in `OutcomeConfig`; the driver's entry fills
   it. Digests are comparable only within one build of kiln;
 - `unknown`, a reason that covers the whole unit. Then there are no rows;
-- `unit`, the items that have no entity: the strings of file-scope `asm`, the
-  aliases that `#pragma weak alias = target` declares and the libraries of
-  `#pragma comment(lib)`, each in the order of the unit. Ordered pragmas are
-  not in the `Ast`, and the driver's entry adds them. A variable that an
-  `alias` attribute defines has no row and is not here: a change of its target
-  is not seen;
+- `unit`, the items that no row describes, each kind in the order of the
+  unit: the strings of file-scope `asm`; the declarations to which
+  `#pragma weak` or `#pragma redefine_extname` gave an attribute, with it; and
+  the libraries of `#pragma comment(lib)`. An `alias` or `ifunc` attribute
+  (`#pragma weak alias = target` gives one) defines an entity with a row,
+  which holds the target; one whose entity had no row would be here, with its
+  key, which of the two it is and the target. An entity without a key makes
+  `unit` unknown (`RefersToUnkeyable`). Ordered pragmas are not in the `Ast`,
+  and the driver's entry adds them when they were recorded
+  (`OutcomeConfig::ordered_pragmas`). When they were not, a pragma that left
+  no such attribute (`AttrArena::has_silent_pragma`: it named nothing it
+  applies to, or something it does not change, or it is a `#pragma unused` of
+  a name that is not local) makes `unit` unknown;
 - `rows`, from a row key (the hash of the row's kind and the identity key of
   its entity under `map`, spec/ast.md §18.12.10) to a row, and `unkeyed`, the
   rows of the entities that have no key, the live ones first;
 - `init_order`, the variables that need code at the start of the program, in
   the order the unit starts them (below);
 - `entities`, for every declaration that a row or a reason names, its printed
-  name and the file and offset of its name, as data that needs no parse.
-  `compare` does not read it.
+  name (at most 1024 bytes, a longer one cut; never an identity) and the file
+  and offset of its name, as data that needs no parse. `compare` does not read
+  it.
 
 `to_bytes` and `from_bytes` carry an outcome to another process of the same
 build. The bytes begin with the scheme and a digest of the layout of the
@@ -16408,7 +16416,8 @@ digest.
 **The comparison.** `compare(before, after)` pairs rows by key. A pair is
 *equal* (all components), *equal in core* (`core` equal, the pair names the
 components that differ), *different* (`core` or the kinds differ) or
-*unknown* (a side has no digest; the reason of the earlier side first). A row
+*unknown* (a side has no digest; the verdict holds the side and its reason,
+the earlier side's first). A row
 without a partner is *removed* or *added*; a row without a key is unknown on
 its own side. A pair is live when a side is. One whose sides are not both live is
 not compared: *live on one side*, unless that side is unknown, or *not
@@ -16469,8 +16478,9 @@ list with its length:
 | 72 | declared row | the entity's kind, its facts |
 | 73 | a call of `__builtin_operator_new` or `__builtin_operator_delete` | the selected global function, the arguments |
 | 128 | file-scope `asm`, in `unit` | its string |
-| 129 | an alias of `#pragma weak`, in `unit` | its name, its target |
+| 129 | an entity with an `alias` or `ifunc` attribute, in `unit` | its key, 1 for `ifunc`, the target |
 | 130 | a library of `#pragma comment(lib)`, in `unit` | its string |
+| 131 | an attribute that a pragma gave a declaration, in `unit` | the key, the attribute's kind, the new name if it has one |
 
 - A function row reserves the indices of its parameters before writing
   attributes. A parameter in an earlier declaration of that function
@@ -16638,10 +16648,12 @@ list with its length:
 
 **The side index.** `row_stream` walks one row again and keeps the bytes and,
 for each expression, statement and declaration, the offset where it begins and
-its depth. `first_difference` compares two such streams and gives the first
-offset where they part and the nodes open there on each side, the innermost
-first. No byte of a stream depends on the index, which `unit_outcome` does
-not keep.
+its depth. An absent operand has an entry without a node, which ends the
+operands before it, so its byte is its parent's; so has the end of what an
+entity's row defers. `first_difference` compares two such streams and gives
+the first offset where they part and the nodes open there on each side, the
+innermost first. No byte of a stream depends on the index, which
+`unit_outcome` does not keep.
 
 **Reasons.** What the walk cannot write makes the row unknown; no failure
 becomes an equal digest, and none is a panic: an accessor of the tree that
@@ -16657,7 +16669,7 @@ header word that must hold an id and holds none is an `ErrorNode`.
 | `NodePlaces` | the caller says that the output has the places of nodes (section 8d) |
 | `UnitHasErrors`, `UnitCutShort` | for the caller, which knows how the run ended |
 | `Unkeyable(r)` | the entity has no identity key; under a map also when the map does not place a qualifier in it (`UndecidedQualifier`, spec/ast.md §18.12.9) |
-| `RefersToUnkeyable(d, r)` | the row names `d`, which has none |
+| `RefersToUnkeyable(d, r)` | the row, or an item of `unit`, names `d`, which has none |
 | `DuplicateKey` | two entities of the unit have one row key |
 | `Reflection` | a reflection expression or value |
 | `ErrorNode` | a recovery node, or a dependent one outside a pattern. A reference that has only the mark `ExprDeps::LOCAL` in an instantiated body is one, but for a reference to an init-capture: the call operators instantiated from one generic lambda share its variable with the pattern, so in `[m = n](auto x) { return m + x; }`, `[&m = n](auto x) { return m + x; }` and `[...m = a](auto x) { return (m + ... + x); }` the reference to `m` keeps the mark, and it is no dependent node (WP-6919). A limit: a call of a friend of a class template specialization that a block-scope declaration declared first keeps a dependence flag, so the row of its caller is unknown too |
