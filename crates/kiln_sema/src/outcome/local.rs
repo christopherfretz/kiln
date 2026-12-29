@@ -3,11 +3,13 @@
 //! appearance.
 
 use kiln_ast::attr::{AttrKind, AttrNode};
+use kiln_ast::decl::builtin as id;
 use kiln_ast::decl::{DeclKind as K, ParamData, VarData, VarEvalState, VarSpec};
 use kiln_ast::fp::FpOverride;
 use kiln_ast::ids::{RawId as _, StringLitId};
 use kiln_ast::roles::{Words, attr_roles};
-use kiln_ast::{AttrId, DeclId, ExprId};
+use kiln_ast::types::TypeKind;
+use kiln_ast::{AttrId, DeclId, ExprId, QualType};
 use kiln_source::fx::FxHashMap;
 
 use super::stream::{Walker, Work, Written, fact, not_covered, tag};
@@ -31,10 +33,12 @@ impl Locals {
         *self.index.entry(d).or_insert(next)
     }
 
-    /// The index of a label, which can be named before its statement.
-    fn label(&mut self, d: DeclId) -> u32 {
+    /// The index of a label, which can be named before its statement, and
+    /// whether this is its first appearance.
+    fn label(&mut self, d: DeclId) -> (u32, bool) {
         let next = self.labels.len() as u32;
-        *self.labels.entry(d).or_insert(next)
+        let index = *self.labels.entry(d).or_insert(next);
+        (index, index == next)
     }
 
     /// The index of the value `source` computes, and whether this is its
@@ -57,10 +61,10 @@ impl Walker<'_, '_> {
         let kind = self.ast.decls.get(d).kind();
         match kind {
             K::Label => {
-                let i = self.locals.label(d);
+                let (i, first) = self.locals.label(d);
                 self.out.byte(tag::LABEL);
                 self.out.u32(i);
-                Ok(())
+                if first { self.attrs(d) } else { Ok(()) }
             }
             K::Var => {
                 if self.is_block_variable(d) {
@@ -131,12 +135,32 @@ impl Walker<'_, '_> {
         in_function(self.ast, d) && !self.ast.is_block_scope_extern(self.ast.first(d))
     }
 
+    /// Whether `q` holds an array bound that is computed where `q` is
+    /// declared.
+    fn has_run_time_bound(&self, q: QualType) -> bool {
+        let types = &self.ast.types;
+        let mut q = types.canonical(q);
+        loop {
+            if types.canonical_kind(q) == TypeKind::VariableArray {
+                return true;
+            }
+            match types.element(q).or_else(|| types.pointee(q)) {
+                Some(inner) => q = inner,
+                None => return false,
+            }
+        }
+    }
+
     /// The key of the entity `d` names, or the row's failure.
     pub(super) fn key(&mut self, d: DeclId) -> Result<u128, UnknownReason> {
         self.names.decl_key(d).map_err(|r| UnknownReason::RefersToUnkeyable(self.ast.first(d), r))
     }
 
     fn entity(&mut self, d: DeclId) -> Written {
+        // Code generation looks these two up in the global scope by name.
+        if let Some(id::OPERATOR_NEW | id::OPERATOR_DELETE) = self.ast.decls.builtin_id(d) {
+            return Err(fact("builtin allocation call"));
+        }
         let k = self.key(d)?;
         self.refs.push(self.ast.first(d));
         self.out.byte(tag::ENTITY);
@@ -184,9 +208,14 @@ impl Walker<'_, '_> {
             }
             K::CXXRecord => local_class(self, d),
             K::Enum => local_enumeration(self, d),
-            K::Typedef
-            | K::TypeAlias
-            | K::Using
+            K::Typedef | K::TypeAlias => {
+                if self.ast.decls.get(d).ty().is_some_and(|t| self.has_run_time_bound(t)) {
+                    return Err(fact("name for a type with a run-time bound"));
+                }
+                self.none();
+                Ok(())
+            }
+            K::Using
             | K::UsingDirective
             | K::UsingEnum
             | K::UsingShadow
@@ -260,9 +289,9 @@ impl Walker<'_, '_> {
         self.attrs(d)
     }
 
-    /// A variable of the function's body: its facts, then its initializer,
-    /// then what its structured bindings hold.
-    fn variable(&mut self, d: DeclId) -> Written {
+    /// A variable of the function's body, or that of a compound literal: its
+    /// facts, then its initializer, then what its structured bindings hold.
+    pub(super) fn variable(&mut self, d: DeclId) -> Written {
         let ast = self.ast;
         let Some(v) = ast.decls.var(d) else { return Err(UnknownReason::ErrorNode) };
         // Identity: the redeclaration and template links, the index among
@@ -330,16 +359,69 @@ impl Walker<'_, '_> {
         }
     }
 
-    /// The attributes and annotations of `d`.
+    /// The attributes of one declaration `d`.
     pub(super) fn attrs(&mut self, d: DeclId) -> Written {
+        self.attrs_of(&[d], 0)
+    }
+
+    /// The attributes of `decls`, without those that have a bit of `skip`.
+    pub(super) fn attrs_of(&mut self, decls: &[DeclId], skip: u8) -> Written {
+        self.attrs_where(decls, |a| a.flags & skip == 0)
+    }
+
+    /// The alignment operands of `decls` and those of their attributes that
+    /// `counts` says yes to.
+    fn attrs_where(&mut self, decls: &[DeclId], counts: impl Fn(&AttrNode) -> bool) -> Written {
         let ast = self.ast;
-        if ast.annots.has_list(d) {
-            return Err(fact("annotation"));
+        let mut list = Vec::new();
+        for &d in decls {
+            if ast.annots.has_list(d) {
+                return Err(fact("annotation"));
+            }
+            if let Some(&e) = ast.decls.cold.alignment.get(d) {
+                self.defer(&[Work::Expr(e)]);
+            }
+            list.extend(
+                ast.lists
+                    .iter::<AttrId>(ast.attrs.of_decl(d))
+                    .filter(|&a| counts(ast.attrs.get(a))),
+            );
         }
-        let list = ast.attrs.of_decl(d);
-        self.count(ast.lists.len(list));
-        for a in ast.lists.iter::<AttrId>(list) {
+        self.count(list.len());
+        for a in list {
             self.attr(a)?;
+        }
+        Ok(())
+    }
+
+    /// Declaration `d` under an `alignof`: which it is, and the alignment
+    /// attributes it has, its own and those of the declarations before it. A
+    /// later one's do not count, so the entity alone does not say them.
+    pub(super) fn declared_alignment(&mut self, d: DeclId) -> Written {
+        let ast = self.ast;
+        if let Some(t) = ast.decls.get(d).ty() {
+            self.no_typedef_alignment(t)?;
+        }
+        self.decl_ref(d)?;
+        let decls: Vec<DeclId> = ast.attr_self_and_prev(d).collect();
+        for a in decls.iter().flat_map(|&r| ast.lists.iter::<AttrId>(ast.attrs.of_decl(r))) {
+            let a = ast.attrs.get(a);
+            // `b` is the type of an `alignas(T)`.
+            if a.kind == AttrKind::ALIGNED
+                && let Some(t) = QualType::from_raw(a.b)
+            {
+                self.no_typedef_alignment(t)?;
+            }
+        }
+        self.attrs_where(&decls, |a| a.kind == AttrKind::ALIGNED)
+    }
+
+    /// Fails when the alignment of `q` is that of a typedef with attributes:
+    /// the key of a type is its canonical type's.
+    pub(super) fn no_typedef_alignment(&self, q: QualType) -> Written {
+        let q = self.ast.layout_ref_pointee(q).unwrap_or(q);
+        if self.ast.layout_attributed_typedef(q) {
+            return Err(fact("alignment of a typedef"));
         }
         Ok(())
     }

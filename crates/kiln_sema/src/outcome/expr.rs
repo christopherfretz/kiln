@@ -2,7 +2,8 @@
 
 use kiln_ast::expr::{
     CoawaitParts, CompoundAssignExtra, DeclRefExtra, ExprDeps, ExprKind as K, ExprNode,
-    InitListExtra, NewExtra, OffsetofStep, SourceLocKind, SourceLocValues, TypeidOperand,
+    InitListExtra, NewExtra, OffsetofStep, SourceLocKind, SourceLocValues, TraitKind,
+    TypeidOperand,
 };
 use kiln_ast::fp::FpOverride;
 use kiln_ast::ids::ListId;
@@ -12,7 +13,7 @@ use kiln_source::fx::FxHashMap;
 
 use super::local::{Locals, closure};
 use super::masks::{Masks, Site};
-use super::stream::{Stream, Walker, Work, Written, fact, tag};
+use super::stream::{Stream, Walker, Work, Written, fact, id, tag};
 use super::{Digest, UnknownReason};
 
 /// A pattern of kinds that are written the same way.
@@ -70,8 +71,9 @@ impl Walker<'_, '_> {
     pub(super) fn expr(&mut self, e: ExprId) -> Written {
         let x = &self.ast.exprs;
         let n = *x.get(e);
-        // A generic lambda's instantiated body keeps the mark of a reference
-        // to a variable of the function around it: no dependence.
+        // The mark of a reference to a local variable of a templated function,
+        // as a friend function defined in a class template is, is no
+        // dependence.
         if n.deps().bits() & !ExprDeps::LOCAL.bits() != 0 {
             return Err(UnknownReason::ErrorNode);
         }
@@ -206,15 +208,31 @@ impl Walker<'_, '_> {
     }
 
     /// `sizeof`, `alignof` and the like: the trait, the operand's type and
-    /// the alignment an `alignof` of a declaration keeps.
+    /// the alignment an `alignof` of a declaration keeps. The operand of an
+    /// `alignof` without one is also written as the declaration it names,
+    /// whose alignment its type does not have.
     fn unary_trait(&mut self, e: ExprId, n: &ExprNode) -> Written {
         let x = &self.ast.exprs;
+        let fixed = x.fixed_alignof(e);
         let operand = match x.trait_type_arg(e) {
             Some(t) => t,
-            None => x.get(ExprId::new(n.a())).ty(),
+            // `operand()` does not take this kind.
+            None => x.get(id(n.a())?).ty(),
         };
-        self.result(n, x.fixed_alignof(e).unwrap_or(0))?;
-        self.ty(operand)
+        self.result(n, fixed.unwrap_or(0))?;
+        self.ty(operand)?;
+        let kind = x.trait_kind(e);
+        if fixed.is_some() || (kind != TraitKind::AlignOf && kind != TraitKind::PreferredAlignOf) {
+            return Ok(());
+        }
+        self.no_typedef_alignment(operand)?;
+        match kiln_oven::alignof_operand_decl(self.ast, e) {
+            Some(d) => self.declared_alignment(d),
+            None => {
+                self.none();
+                Ok(())
+            }
+        }
     }
 
     /// `typeid`: the operand when it is evaluated, else its type.
@@ -260,7 +278,7 @@ impl Walker<'_, '_> {
         let is_virtual = self.ast.decls.function(d).is_some_and(|f| f.spec.is_virtual());
         self.out.bytes(&[n.aux(), u8::from(qualified && is_virtual)]);
         self.decl_ref(d)?;
-        self.through(ExprId::new(n.a()));
+        self.through(id(n.a())?);
         Ok(())
     }
 
@@ -286,7 +304,7 @@ impl Walker<'_, '_> {
 
     /// GNU `a ?: b`: the common operand is written once.
     fn binary_conditional(&mut self, _: ExprId, n: &ExprNode) -> Written {
-        if let Some(common) = self.ast.lists.at::<ExprId>(ListId::new(n.a()), 0) {
+        if let Some(common) = self.ast.lists.at::<ExprId>(id(n.a())?, 0) {
             self.locals.opaque(common);
         }
         self.node(n)
@@ -294,7 +312,7 @@ impl Walker<'_, '_> {
 
     /// The array being copied is written once.
     fn array_init_loop(&mut self, _: ExprId, n: &ExprNode) -> Written {
-        self.locals.opaque(ExprId::new(n.a()));
+        self.locals.opaque(id(n.a())?);
         self.node(n)
     }
 
@@ -384,14 +402,14 @@ impl Walker<'_, '_> {
         self.out.byte(n.aux());
         self.ty(lhs_ty)?;
         self.ty(result_ty)?;
-        self.defer(&[Work::Expr(ExprId::new(n.a())), Work::Expr(rhs)]);
+        self.defer(&[Work::Expr(id(n.a())?), Work::Expr(rhs)]);
         Ok(())
     }
 
     fn conditional(&mut self, e: ExprId, n: &ExprNode) -> Written {
         let [yes, no] = self.ast.exprs.cond_arms(e);
         self.header(n)?;
-        self.defer(&[Work::Expr(ExprId::new(n.a())), Work::Expr(yes), Work::Expr(no)]);
+        self.defer(&[Work::Expr(id(n.a())?), Work::Expr(yes), Work::Expr(no)]);
         Ok(())
     }
 
@@ -402,7 +420,7 @@ impl Walker<'_, '_> {
         let InitListExtra { array_filler, union_field, rbrace: _ } = *self.ast.exprs.init_list(e);
         self.header(n)?;
         self.opt_ref(union_field)?;
-        self.exprs(ListId::new(n.a()), &[Work::OptExpr(array_filler)]);
+        self.exprs(id(n.a())?, &[Work::OptExpr(array_filler)]);
         Ok(())
     }
 
@@ -491,16 +509,18 @@ impl Walker<'_, '_> {
         self.names.defaults.0.insert(tree, Shared { digest, refs: named.into() });
     }
 
-    /// `(T){...}`: the initializer, or the static variable without a name
-    /// that an array literal at namespace scope is.
+    /// `(T){...}`: the initializer. An array literal of a default argument
+    /// or default member initializer is a static variable without a name.
+    /// No row could be paired for it: its facts and its initializer are
+    /// written here.
     fn compound_literal(&mut self, e: ExprId, n: &ExprNode) -> Written {
         self.header(n)?;
         self.out.byte(n.aux());
         let x = &self.ast.exprs;
-        self.defer(&[match x.compound_literal_var(e) {
-            Some(d) => Work::Local(d),
-            None => Work::Expr(x.compound_literal_init(e)),
-        }]);
+        if let Some(d) = x.compound_literal_var(e) {
+            return self.variable(d);
+        }
+        self.through(x.compound_literal_init(e));
         Ok(())
     }
 

@@ -12,6 +12,7 @@
 //!                              unknown, different
 //! different old::emit<int>     a row's verdict, by the entity's name, with
 //! added app::put(int)          its parameters where the name is not enough
+//! equal old::f
 //! removed old::f
 //! unknown NotCovered(class) A  an unknown row with its reason
 //! equal-in-core old::g position name_text
@@ -22,7 +23,8 @@
 //! line after `plain` holds only without the table, one after `table` only
 //! with it (`table equal-in-core old::g position`).
 //!
-//! A row that no line names must be equal. A name is the one before the
+//! A row that no line names must be equal; an `equal` line says that there
+//! is such a row. A name is the one before the
 //! edit; an added row has only the one after it.
 #![forbid(unsafe_code)]
 
@@ -40,22 +42,37 @@ use kiln_sema::outcome::{
     compare, unit_outcome,
 };
 
+mod scratch;
+
 /// The name map of an `expect` file.
 #[derive(Clone, Debug)]
 enum Map {
     Identity,
-    Rename { from: String, to: String },
-    Move { from: String, to: String, names: Vec<String> },
+    Rename {
+        from: String,
+        to: String,
+    },
+    /// `stay`: what `to` held before the edit, for the way back.
+    Move {
+        from: String,
+        to: String,
+        names: Vec<String>,
+        stay: Vec<String>,
+    },
 }
 
 impl Map {
-    fn inverse(&self) -> Self {
+    /// The map of the reversed edit; `before` is the side of the edit's own.
+    fn inverse(&self, before: &Side) -> Self {
         match self {
             Self::Identity => Self::Identity,
             Self::Rename { from, to } => Self::Rename { from: to.clone(), to: from.clone() },
-            Self::Move { from, to, names } => {
-                Self::Move { from: to.clone(), to: from.clone(), names: names.clone() }
-            }
+            Self::Move { from, to, names, stay: _ } => Self::Move {
+                from: to.clone(),
+                to: from.clone(),
+                names: names.clone(),
+                stay: before.target.clone(),
+            },
         }
     }
 }
@@ -117,7 +134,7 @@ fn reason_len(text: &str) -> usize {
 fn row_line(word: &str, rest: &str) -> Line {
     let line = |verdict: String, name: &str| Line { verdict, name: name.trim().to_owned() };
     match word {
-        "different" | "added" | "removed" | "not-live" => line(word.to_owned(), rest),
+        "equal" | "different" | "added" | "removed" | "not-live" => line(word.to_owned(), rest),
         "unknown" => {
             let (reason, name) = rest.split_at(reason_len(rest));
             line(format!("unknown {reason}"), name)
@@ -169,7 +186,12 @@ fn parse_expect(text: &str, table: bool) -> Expect {
             "move" => {
                 let (from, rest) = arrow(rest);
                 let (to, list) = rest.split_once(": ").expect("the moved declarations");
-                e.map = Map::Move { from, to: to.trim().to_owned(), names: names(list) };
+                e.map = Map::Move {
+                    from,
+                    to: to.trim().to_owned(),
+                    names: names(list),
+                    stay: Vec::new(),
+                };
             }
             "args" => e.args.extend(rest.split_whitespace().map(str::to_owned)),
             "unit" => rest.clone_into(&mut e.unit),
@@ -184,6 +206,8 @@ fn parse_expect(text: &str, table: bool) -> Expect {
 struct Side {
     outcome: UnitOutcome,
     names: BTreeMap<u32, String>,
+    /// The members of the namespace a move goes to.
+    target: Vec<String>,
 }
 
 /// The name of an entity: whole scope, a class with its arguments, a
@@ -198,31 +222,53 @@ fn name_of(names: &AstNames<'_>, ast: &Ast, d: DeclId) -> String {
     }
 }
 
-/// Whether `text` names the entity whose full name is `full`.
+/// Whether `text` names the entity whose full name is `full`: all of it, or
+/// all before the parameters.
 fn is_named(full: &str, text: &str) -> bool {
-    full == text || full.strip_prefix(text).is_some_and(|rest| rest.starts_with('('))
+    let Some(rest) = full.strip_prefix(text) else { return false };
+    let mut depth = 0;
+    for (i, c) in rest.char_indices() {
+        match c {
+            '(' => depth += 1,
+            ')' => depth -= 1,
+            _ => {}
+        }
+        if depth == 0 {
+            return c == ')' && !rest[i + 1..].starts_with("::");
+        }
+    }
+    rest.is_empty()
 }
 
-/// The declarations of namespace `from` that `text` names.
-fn moved(fe: &FrontEnd<'_, '_>, from: &str, text: &str) -> Vec<DeclId> {
+/// The first declarations of the entities of namespace `ns`, named.
+fn members(fe: &FrontEnd<'_, '_>, ns: &str) -> Vec<(DeclId, String)> {
     let (ast, names) = (fe.ast, AstNames::for_keys(fe.ast, fe.sm));
-    let in_from = |d: DeclId| {
-        let n = ast.decls.get(d);
-        n.ctx().is_some_and(|c| {
-            ast.decls.get(c).kind() == DeclKind::Namespace && names.decl_key(c) == from
+    let in_ns = |d: DeclId| {
+        ast.decls.get(d).ctx().is_some_and(|c| {
+            ast.decls.get(c).kind() == DeclKind::Namespace && names.decl_key(c) == ns
         }) && ast.spec_info(d).is_none()
     };
-    let found: Vec<DeclId> = ast
-        .decls
+    ast.decls
         .ids()
-        .filter(|&d| ast.first(d) == d && in_from(d))
-        .filter(|&d| {
-            let full = name_of(&names, ast, d);
+        .filter(|&d| ast.first(d) == d && in_ns(d))
+        .map(|d| (d, name_of(&names, ast, d)))
+        .collect()
+}
+
+/// The declarations of namespace `from` that `text` names, without those
+/// of `stay`.
+fn moved(fe: &FrontEnd<'_, '_>, from: &str, text: &str, stay: &[String]) -> Vec<DeclId> {
+    let found: Vec<DeclId> = members(fe, from)
+        .into_iter()
+        .filter(|(_, full)| {
             let own = full.strip_prefix(from).and_then(|s| s.strip_prefix("::"));
-            own.is_some_and(|own| {
-                is_named(own, text) || own.strip_prefix(text).is_some_and(|r| r.starts_with('<'))
-            })
+            !stay.contains(full)
+                && own.is_some_and(|own| {
+                    is_named(own, text)
+                        || own.strip_prefix(text).is_some_and(|r| r.starts_with('<'))
+                })
         })
+        .map(|(d, _)| d)
         .collect();
     assert!(!found.is_empty(), "{text} in {from}");
     found
@@ -239,8 +285,8 @@ fn outcome_of(fe: &FrontEnd<'_, '_>, map: &Map, cfg: OutcomeConfig) -> UnitOutco
             let rename = NamespaceRename { from: &from, to: &to };
             unit_outcome(fe.ast, fe.sm, &cfg, OutcomeMap::Namespace(rename))
         }
-        Map::Move { from, to, names } => {
-            let picked: Vec<DeclId> = names.iter().flat_map(|n| moved(fe, from, n)).collect();
+        Map::Move { from, to, names, stay } => {
+            let picked: Vec<DeclId> = names.iter().flat_map(|n| moved(fe, from, n, stay)).collect();
             let (from, to) = (path(leak(from)), path(leak(to)));
             let rename = NamespaceRename { from: &from, to: &to };
             let m = DeclIdentityMove::new(fe.ast, fe.sm, rename, &picked, &[])
@@ -255,6 +301,8 @@ fn side(path: &Path, args: &[String], map: &Map) -> Side {
     line.extend(args.iter().cloned());
     line.push(path.to_str().unwrap().to_owned());
     let cfg = OutcomeConfig { literal_table: args.iter().any(|a| a == TABLE) };
+    // A closure's name holds its file's path.
+    let dir = format!("{}/", path.parent().unwrap().display());
     let report = run_front_end("kiln++", &line, FrontEndOptions::default(), |fe| {
         let outcome = outcome_of(fe, map, cfg);
         let names = AstNames::for_keys(fe.ast, fe.sm);
@@ -262,9 +310,15 @@ fn side(path: &Path, args: &[String], map: &Map) -> Side {
             .rows
             .values()
             .chain(&outcome.unkeyed)
-            .map(|r| (r.decl.index(), name_of(&names, fe.ast, r.decl)))
+            .map(|r| (r.decl.index(), name_of(&names, fe.ast, r.decl).replace(&dir, "")))
             .collect();
-        Side { outcome, names }
+        let target = match map {
+            Map::Move { from: _, to, names: _, stay: _ } => {
+                members(fe, to).into_iter().map(|(_, name)| name).collect()
+            }
+            Map::Identity | Map::Rename { from: _, to: _ } => Vec::new(),
+        };
+        Side { outcome, names, target }
     })
     .unwrap();
     assert_eq!(report.errors, 0, "{:?} in {}", report.first_error, path.display());
@@ -365,7 +419,8 @@ fn pair(dir: &Path, e: &Expect) -> String {
     let forward = compare(&before.outcome, &after.outcome);
     let found = rows(&forward, &before, &after, false);
     let mut wrong = check(e, forward.unit, &found);
-    let (first, second) = (side(&q, &e.args, &e.map.inverse()), side(&p, &e.args, &Map::Identity));
+    let (first, second) =
+        (side(&q, &e.args, &e.map.inverse(&before)), side(&p, &e.args, &Map::Identity));
     let backward = compare(&first.outcome, &second.outcome);
     let plain = |rows: Vec<(String, String, bool)>| -> Vec<(String, String, bool)> {
         let word = |v: String| if v.starts_with("unknown") { "unknown".to_owned() } else { v };
@@ -417,14 +472,22 @@ fn pairs() -> Vec<PathBuf> {
     dirs
 }
 
+/// Runs every pair for both targets, since what the compiler predeclares is
+/// not the same and no `expect` file says for which it is, and for each
+/// without the literal table and with it.
 fn each(run: impl Fn(&Path, &Expect) -> String) {
     let mut wrong = String::new();
     for dir in pairs() {
         let text = std::fs::read_to_string(dir.join("expect")).unwrap();
-        for (mode, table) in [("plain", false), ("table", true)] {
-            let w = run(&dir, &parse_expect(&text, table));
-            if !w.is_empty() {
-                let _ = writeln!(wrong, "== {} {mode}\n{w}", dir.file_name().unwrap().display());
+        for target in ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"] {
+            for (mode, table) in [("plain", false), ("table", true)] {
+                let mut e = parse_expect(&text, table);
+                e.args.push(format!("--target={target}"));
+                let w = run(&dir, &e);
+                if !w.is_empty() {
+                    let name = dir.file_name().unwrap().display();
+                    let _ = writeln!(wrong, "== {name} {target} {mode}\n{w}");
+                }
             }
         }
     }
@@ -439,4 +502,230 @@ fn every_pair_has_its_verdicts_in_both_orders() {
 #[test]
 fn every_unit_equals_itself_and_two_runs_agree() {
     each(itself);
+}
+
+const COMMON: &str = "
+struct A { int x; int y; A(int); ~A(); int m(); static int s; };
+struct B { virtual int v(); };
+struct D : B { int v() override; };
+struct R { int *begin(); int *end(); };
+enum E { e0, e1 = 4 };
+void g(int); void g(long); int h(int); extern int n; extern long l; void *p();
+template<int N> int t() { return N; }
+";
+
+/// The verdict on the row of `f` in two units that share [`COMMON`].
+fn verdicts(cases: &[(&str, &str)]) -> Vec<RowVerdict> {
+    let dir = scratch::scratch("outcome-pairs");
+    let write = |name: &str, text: &str| {
+        let p = dir.join(name);
+        std::fs::write(&p, format!("{COMMON}{text}\n")).unwrap();
+        side(&p, &["-Wno-everything".to_owned()], &Map::Identity)
+    };
+    cases
+        .iter()
+        .map(|(before, after)| {
+            let (b, a) = (write("before.cpp", before), write("after.cpp", after));
+            let c = compare(&b.outcome, &a.outcome);
+            let is_f = |d: DeclId| b.names[&d.index()].starts_with("f(");
+            c.rows.iter().find(|r| r.before.is_some_and(is_f)).expect("a row of f").verdict
+        })
+        .collect()
+}
+
+fn all_are(cases: &[(&str, &str)], wanted: RowVerdict) {
+    let mut wrong = String::new();
+    for ((b, a), v) in cases.iter().zip(verdicts(cases)) {
+        if v != wanted {
+            let _ = writeln!(wrong, "{v:?}\n    {b}\n    {a}");
+        }
+    }
+    assert!(wrong.is_empty(), "\n{wrong}");
+}
+
+/// One fact of a function changes and its row is different.
+#[test]
+fn a_changed_fact_changes_the_row() {
+    all_are(
+        &[
+            ("void f() { g(1); }", "void f() { g(2); }"),
+            ("void f() { g(1); }", "void f() { g(1L); }"),
+            ("void f() { g(n); }", "void f() { g(l); }"),
+            ("void f() { ; }", "void f() { ; ; }"),
+            ("void f() { { g(1); } g(2); }", "void f() { { g(1); g(2); } }"),
+            ("int f(int a, int b) { return a; }", "int f(int a, int b) { return b; }"),
+            ("int f(int a, int b) { return a - b; }", "int f(int a, int b) { return b - a; }"),
+            ("int f(int a) { return a + 1; }", "int f(int a) { return a - 1; }"),
+            ("int f(int a) { return ++a; }", "int f(int a) { return a++; }"),
+            ("int f(int a) { return -a; }", "int f(int a) { return ~a; }"),
+            ("bool f() { return true; }", "bool f() { return false; }"),
+            ("int f(int a) { if (a) g(1); }", "int f(int a) { if (a) g(1); else g(1); }"),
+            ("void f(int a) { if (a) g(1); g(2); }", "void f(int a) { if (a) { g(1); g(2); } }"),
+            ("void f() { if constexpr (true) g(1); }", "void f() { if (true) g(1); }"),
+            ("void f(int a) { while (a) g(1); }", "void f(int a) { do g(1); while (a); }"),
+            ("void f(int a) { for (; a;) g(1); }", "void f(int a) { for (; a; --a) g(1); }"),
+            ("void f(int a) { for (; a;) break; }", "void f(int a) { for (; a;) continue; }"),
+            (
+                "void f(int a) { switch (a) { case 1: g(1); } }",
+                "void f(int a) { switch (a) { case 2: g(1); } }",
+            ),
+            (
+                "void f(int a) { switch (a) { case 1: g(1); } }",
+                "void f(int a) { switch (a) { default: g(1); } }",
+            ),
+            (
+                "void f(int a) { switch (a) { case 1 ... 3: g(1); } }",
+                "void f(int a) { switch (a) { case 1 ... 4: g(1); } }",
+            ),
+            ("void f() { a: g(1); b: g(2); goto a; }", "void f() { a: g(1); b: g(2); goto b; }"),
+            ("void f(R &r) { for (int i : r) g(i); }", "void f(R &r) { for (long i : r) g(i); }"),
+            (
+                "void f() { try { g(1); } catch (int) {} }",
+                "void f() { try { g(1); } catch (long) {} }",
+            ),
+            (
+                "void f() { try { g(1); } catch (int) {} }",
+                "void f() { try { g(1); } catch (...) {} }",
+            ),
+            ("void f() { throw 1; }", "void f() { throw; }"),
+            ("void f() { asm(\"nop\"); }", "void f() { asm(\"hlt\"); }"),
+            ("void f() { asm(\"nop\"); }", "void f() { asm volatile(\"nop\" : ); }"),
+            (
+                "void f(int a) { asm(\"\" : \"=r\"(a)); }",
+                "void f(int a) { asm(\"\" : \"=m\"(a)); }",
+            ),
+            ("void f() { asm(\"\" : : : \"memory\"); }", "void f() { asm(\"\" : : : \"cc\"); }"),
+            ("void f() { int a = 1; }", "void f() { long a = 1; }"),
+            ("void f() { int a; }", "void f() { int a = 1; }"),
+            ("void f() { int a = 1; }", "void f() { static int a = 1; }"),
+            ("void f() { int a = 1; }", "void f() { const int a = 1; }"),
+            ("void f() { int a = 1; }", "void f() { alignas(16) int a = 1; }"),
+            ("void f() { alignas(8) int a = 1; }", "void f() { alignas(16) int a = 1; }"),
+            ("void f() { A a(1); }", "void f() { A(1); }"),
+            ("void f(A &a) { g(a.x); }", "void f(A &a) { g(a.y); }"),
+            ("void f(A *a) { a->m(); }", "void f(A *a) { a->x; }"),
+            ("int f(D &d) { return d.v(); }", "int f(D &d) { return d.D::v(); }"),
+            ("int f(D &d) { return d.v(); }", "int f(D &d) { return d.B::v(); }"),
+            ("int f() { return e0; }", "int f() { return e1; }"),
+            ("int f() { return t<1>(); }", "int f() { return t<2>(); }"),
+            ("void f(A *a) { delete a; }", "void f(A *a) { ::delete a; }"),
+            ("void f(A *a) { delete a; }", "void f(A *a) { delete[] a; }"),
+            (
+                "unsigned long f() { return sizeof(int); }",
+                "unsigned long f() { return sizeof(long); }",
+            ),
+            (
+                "unsigned long f() { return sizeof(int); }",
+                "unsigned long f() { return alignof(int); }",
+            ),
+            ("unsigned long f() { return sizeof n; }", "unsigned long f() { return sizeof l; }"),
+            (
+                "unsigned long f() { return __alignof__(n); }",
+                "unsigned long f() { return __alignof__(l); }",
+            ),
+            ("bool f() { return noexcept(h(1)); }", "bool f() { return noexcept(1); }"),
+            (
+                "bool f() { return __is_same(int, int); }",
+                "bool f() { return __is_same(int, long); }",
+            ),
+            ("bool f() { return requires { h(1); }; }", "bool f() { return !requires { h(1); }; }"),
+            ("int f(long a) { return (int)a; }", "int f(long a) { return (short)a; }"),
+            ("void *f(int *a) { return a; }", "void *f(int *a) { return a + 1; }"),
+            ("int f(int *a) { return a[1]; }", "int f(int *a) { return a[2]; }"),
+            ("int f(int a) { return a; }", "int f(int a) noexcept { return a; }"),
+            ("int f(int a) { return a; }", "inline int f(int a) { return a; }"),
+            ("int f(int a) { return a; }", "constexpr int f(int a) { return a; }"),
+            ("int f(int a) { return a; }", "[[noreturn]] int f(int a) { return a; }"),
+            ("int f(int a) { return a; }", "__attribute__((noinline)) int f(int a) { return a; }"),
+            (
+                "__attribute__((aligned(16))) void f() {}",
+                "__attribute__((aligned(32))) void f() {}",
+            ),
+            ("__attribute__((visibility(\"hidden\"))) void f() {}", "void f() {}"),
+            (
+                "__attribute__((annotate(\"a\"))) void f() {}",
+                "__attribute__((annotate(\"b\"))) void f() {}",
+            ),
+            ("void f() {}", "void f() asm(\"other\"); void f() {}"),
+            ("void f() { [[likely]] g(1); }", "void f() { [[unlikely]] g(1); }"),
+            ("int f(int a) { return a ?: 1; }", "int f(int a) { return a ?: 2; }"),
+        ],
+        RowVerdict::Different,
+    );
+}
+
+/// What does not change the typed tree does not change the row.
+#[test]
+fn spelling_does_not_change_the_row() {
+    all_are(
+        &[
+            ("void f() { g(1); }", "\n\nvoid f()\n{\n  g(1);\n}"),
+            ("void f() { g(1); }", "void f() { ::g((1)); }"),
+            ("int f(int a) { return a; }", "int f(int); int f(int other) { return other; }"),
+            ("int f(A &a) { return a.x; }", "int f(A &a) { return a.A::x; }"),
+            ("int f(A &a) { return a.m(); }", "int f(A &a) { return a.A::m(); }"),
+            ("bool f() { return noexcept(h(1)); }", "bool f() { return noexcept(h(2)); }"),
+            (
+                "__attribute__((noinline)) void f() {}",
+                "__attribute__((noinline)) void f(); void f() {}",
+            ),
+        ],
+        RowVerdict::Equal,
+    );
+}
+
+/// What the walk cannot see is unknown.
+#[test]
+fn what_is_not_covered_is_unknown() {
+    let same = |s: &'static str| (s, s);
+    let cases = [
+        same("void f(int a) { typedef int T[a]; }"),
+        same("void f(int a) { int b[a]; }"),
+        same("unsigned long f(int a) { return sizeof(int[a]); }"),
+        same("void *f() { return __builtin_operator_new(4); }"),
+        same("void f() { struct L {}; }"),
+        same("void f() { enum L { l }; }"),
+        same("void f() { [] {}; }"),
+    ];
+    for ((text, _), v) in cases.iter().zip(verdicts(&cases)) {
+        assert!(
+            match v {
+                RowVerdict::Unknown(_) => true,
+                RowVerdict::Equal
+                | RowVerdict::EqualInCore(_)
+                | RowVerdict::Different
+                | RowVerdict::Added
+                | RowVerdict::Removed => false,
+            },
+            "{v:?} {text}"
+        );
+    }
+}
+
+/// A unit or a map that the comparison says nothing about, and why.
+#[test]
+fn unit_level_unknowns_have_their_reason() {
+    let dir = scratch::scratch("outcome-unit");
+    let text = "namespace old { void put(double); inline void f() { put(1); } }\n\
+                namespace app { inline void put(double) {} }\n";
+    let cpp = dir.join("a.cpp");
+    std::fs::write(&cpp, text).unwrap();
+    let rename = |from: &str, to: &str| Map::Rename { from: from.into(), to: to.into() };
+    let reason = |p: &Path, args: &[&str], map: &Map| {
+        let args: Vec<String> = args.iter().map(|&a| a.to_owned()).collect();
+        let s = side(p, &args, map);
+        let c = compare(&s.outcome, &s.outcome);
+        match (s.outcome.unknown, c.unit) {
+            (Some(r), UnitVerdict::Unknown(Some(q))) if r == q && c.rows.is_empty() => {
+                r.to_string()
+            }
+            other => panic!("{map:?} {other:?}"),
+        }
+    };
+    assert_eq!(reason(&cpp, &[], &rename("old", "app")), "MapRejected(RenameCollision)");
+    assert_eq!(reason(&cpp, &[], &rename("old", "std")), "ReservedNamespace");
+    assert_eq!(reason(&cpp, &[], &rename("std::x", "app")), "ReservedNamespace");
+    let c = dir.join("a.c");
+    std::fs::write(&c, "int f(void) { return 1; }\n").unwrap();
+    assert_eq!(reason(&c, &["-x", "c", "-std=c17"], &Map::Identity), "CMode");
 }

@@ -16287,6 +16287,220 @@ table and the module docs give each non-state field its reason.
   refused. Errors are `SnapError`s, never panics. `snap_sizes` reports
   the encoded size of each part.
 
+## 8c. Outcome digest (`outcome/`)
+
+`kiln_sema::outcome` answers, for two parses of a translation unit (before
+and after an edit that moves declarations between namespaces), which function
+definitions still mean the same (WP-6892; the design and its reasons are in
+docs/design/wp-6891-outcome-digest.md). It reads a finished `Ast`,
+instantiates nothing, looks nothing up and writes nothing to the `Ast`.
+Nothing in the compiler calls it; it is for a tooling client.
+
+**What is computed.** `unit_outcome(ast, sm, cfg, map)` gives a
+`UnitOutcome`:
+
+- `scheme`, the name of the stream format (`"kiln-outcome-1"`), and `config`,
+  a digest of `OutcomeConfig` and of the settings the `Ast` holds
+  (freestanding, contract semantic). The rest of the command line and the
+  target are not in it: the caller compares only parses with the same ones.
+  Digests are comparable only within one build of kiln and are never stored;
+- `unknown`, a reason that covers the whole unit. Then there are no rows;
+- `unit`, the items that have no entity. A unit with a file-scope `asm` or a
+  `#pragma comment(lib)` is unknown here; ordered pragmas are not in the
+  `Ast`, and the caller compares them;
+- `rows`, from a row key (the hash of the row's kind and the identity key of
+  its entity under `map`, spec/ast.md §18.12.10) to a row, and `unkeyed`, the
+  rows of the entities that have no key, in declaration order.
+
+`map` is the identity, a namespace rename, or a move of some declarations of
+a namespace (`DeclIdentityMove`). The parse before the edit takes the edit's
+map and the parse after it the identity, so an entity has one key on both
+sides. A row has a kind, its declaration in this parse (to report, never
+compared), a `live` flag (true for every row today) and a digest or a reason.
+A digest has the components `core`, `position`, `name_text` and
+`spelled_text`; the last three are 0 today, and what they will hold is in
+`core`.
+
+**Rows.** An entity has one row, at its first declaration. A template pattern
+has none (`kiln_abi::odr::is_templated`), nor has a class or enumeration
+whose definition the compiler predeclares for the target (implicit and
+without a source location: `__va_list_tag` on x86-64, `std::__va_list` on
+AArch64). There is a row for each function
+with a body (written, instantiated, implicit or defaulted), complete class,
+complete enumeration, variable outside functions that has a definition or an
+initializer, field with a default member initializer, and for each function
+or variable that a written function row names and that has none of these
+(`declared`).
+
+**The comparison.** `compare(before, after)` pairs rows by key. A pair is
+*equal* (all components), *equal in core* (`core` equal, the pair names the
+components that differ), *different* (`core` or the kinds differ) or
+*unknown* (a side has no digest; the reason of the earlier side first). A row
+without a partner is *removed* or *added*; a row without a key is unknown on
+its own side. Over the live rows and `unit`, the unit is *different* when
+something is different, added or removed, else *unknown* when something is
+unknown, else *equal in core* or *equal*. A unit-level reason on either side,
+or another `scheme` or `config`, makes the unit unknown.
+
+Only *equal* and *equal in core* claim something, and an equal row claims it
+for that function alone: it is the same function of the entities and types it
+names. *Different* means not shown equal.
+
+**The stream.** A digest is the 128-bit FNV-1a hash of the bytes a walk over
+the definition writes. The walk has a work stack of its own and does not
+recurse on the depth of the program. Every item begins with a tag and every
+list with its length:
+
+| tag | item | then |
+|---|---|---|
+| 0 | an absent operand, or a local declaration that changes nothing (a typedef, a using-declaration, `static_assert`, a block-scope `extern`) | |
+| 1 | expression | kind, flags, type, operands |
+| 2 | statement | kind, operands |
+| 3 | type | the key of the canonical type |
+| 4 | function or variable outside the row | its key |
+| 5 | local variable, parameter or structured binding | its index by first appearance in the row |
+| 6 | label | its index by first appearance, then its attributes at the first |
+| 7 | field | its key (class and name) |
+| 8 | enumerator | its key, its value |
+| 9 | list | its length |
+| 10 | text | its length, its bytes |
+| 11, 12 | integer, boolean value | signedness and type and bits; the value and type |
+| 13 | attribute | kind, the flags of its kind, operands |
+| 14, 15, 16 | local variable or variable of a static compound literal, parameter, function | its facts |
+| 17 | constructor initializer | kind, target, initializer |
+| 18 | the result of an unevaluated expression | the value |
+| 19, 20 | an opaque value at its first use, and after it | its index; the expression at the first use |
+| 21 | a header word | an enumerator's number, a count, a boolean |
+| 22 | a variable's evaluation state | the state, the stored value |
+| 32, 33 | floating-point value, null pointer value | its kind, type and bits; its kind and type |
+| 34 | pointer value | past the end or not, type, offset, designated type, the union members its stored path names, what it points into |
+| 35 | member pointer value | its kind, whether the path goes to a derived class, type, member, the classes of the path |
+| 36 | aggregate value | type, bytes, padding, the active member of each union, the places of its pointers, then their values |
+| 37, 38 | an unnamed object a value points into, at its first appearance and after it | its index and what it holds; its index |
+| 39 | a default argument or default member initializer whose tree the uses share | the digest of the tree as a stream of its own |
+| 40 | one written at its use | whether sema rebuilt it, the tree |
+
+- Header words are written by their role in `kiln_ast::roles`: an operand is
+  walked, an entity or type is its key, a string its bytes, a location is
+  skipped. Of an expression's flags the bits in the kind's `semantic` and
+  `conditional_abi` masks are written, not the `spelling_only` ones.
+- Implicit conversions are written, with their cast kind and type. So are a
+  `ConstantExpr`'s stored value and a local variable's stored evaluation.
+- `ParenExpr` and `SubstNonTypeTemplateParmExpr` are walked through.
+- Not written, because the typed tree does not depend on them: locations,
+  written forms, qualifiers, the using-declaration a name was found through,
+  and the candidates of an overload resolution. One qualifier counts: a
+  member access to a virtual function writes whether its name was qualified,
+  since such a call does not dispatch ([class.virtual]/16). The
+  using-declaration counts under an `alignof` (below).
+- An unevaluated operand is not walked: `sizeof`, `alignof` and `typeid` of
+  one write its type, `noexcept`, the type traits, a requires-expression and
+  a concept-id their stored result. `offsetof` writes its value, or with an
+  index that is not constant its steps: a number of bytes, or the size of an
+  element and the index expression.
+- `alignof` and `__alignof__` of an expression that names a declaration
+  (under parentheses, `__extension__` and the like;
+  `kiln_oven::alignof_operand_decl`) have the alignment of that declaration,
+  not only of its type (WP-6893). After the type the stream has a reference
+  to the declaration, then the operands of the alignment attributes on it and
+  on the declarations of the entity before it; a later one's do not count.
+  Through a using-declaration it is the declaration the using-declaration
+  named. A member's packing and place are its class's. An `alignof` of an
+  opaque enumeration writes the value it keeps
+  (`ExprArena::fixed_alignof`) instead. When a typedef with attributes gives
+  the type, the declaration or an `alignas(T)` its alignment the row is
+  unknown: the key of a type is its canonical type's.
+- A default argument or default member initializer is written at each use, as
+  tag 39 or 40 after the header of the use (WP-6893). The tree that the uses
+  share is walked once in a run, as a stream with indices of its own, and
+  what it names counts as named by every row that uses it. A tree that sema
+  rebuilt for one use, and one with source-location values, are written in
+  place: source-location builtins and immediate calls in them have the values
+  they have at that use.
+- An immediate call writes its stored value and then the call. In a default
+  argument or default member initializer its value is the one recorded for
+  the uses, or for the one use with source-location values.
+- A compound literal writes its initializer. An array literal of a default
+  argument or default member initializer is a static variable without a name
+  (`file_scope_compound_literal`), whose own row has no key: its facts
+  and its initializer are written where the literal stands. A stored value
+  that points into such a variable makes the row unknown
+  (`RefersToUnkeyable`), unless the row has written the variable before it.
+- A stored value that points into a temporary with an extended lifetime, a
+  template parameter object or a constant the evaluator made has no name to
+  write: the object is written at its first appearance in the stream. A
+  temporary is its type, the variable that extends it, its number among that
+  variable's temporaries and its value; a template parameter object is its
+  type and value. Two values of a union with the same bytes and another
+  active member differ, and so do two pointers to different members of one
+  union.
+- Conversions and results that depend on operand facts the operands do not
+  show are written: the two types a compound assignment converts to and
+  computes in, the member a braced list initializes in a union, the
+  initializer of the array elements after the last written one. `co_await`
+  and `co_yield` write the awaiter and the three calls on it, a rewritten
+  comparison its semantic form, `_Generic` and `__builtin_choose_expr` the
+  selected operand.
+- A function row writes the kind, type and exception specification, the
+  `FnSpec` bits that are not spelling, the visibility, how the definition is
+  emitted (`kiln_abi::emission`), the attributes and `asm` label of all its
+  declarations, the parameters, an inherited constructor, the constructor
+  initializers in initialization order, the deallocation function of a
+  deleting destructor, and the body.
+- No arena id and nothing in the iteration order of a hash map is written:
+  two runs over one input give the same bytes.
+
+**Reasons.** What the walk cannot write makes the row unknown; no failure
+becomes an equal digest, and none is a panic: an accessor of the tree that
+asserts the kind of its node is called in the arm of that kind only, and a
+header word that must hold an id and holds none is an `ErrorNode`.
+
+| reason | when |
+|---|---|
+| `CMode` | the unit is C |
+| `UnitImportsModule` | the unit imports a module or a header unit |
+| `ReservedNamespace` | the map's source or target is `std` or inside it: code generation and the evaluator know some of its functions by name |
+| `MapRejected(r)` | the key encoder refuses the map: it is malformed, or an entity with a row or named by one is in the rename's target already. Such an edit is a move that lists the declarations |
+| `UnitHasErrors`, `UnitCutShort` | for the caller, which knows how the run ended |
+| `Unkeyable(r)` | the entity has no identity key |
+| `RefersToUnkeyable(d, r)` | the row names `d`, which has none |
+| `DuplicateKey` | two entities of the unit have one row key |
+| `Reflection` | a reflection expression or value |
+| `ErrorNode` | a recovery node, or a dependent one outside a pattern |
+| `SymbolNameString` | an `alias`, `ifunc` or `weakref` attribute |
+| `NotCovered(what)` | the list below |
+
+**`NotCovered` today.**
+
+- Rows: every class, enumeration, variable, member initializer and declared
+  row.
+- Closures, and the local classes and enumerations of a function.
+- A typedef with a run-time array bound, a reference to an unnamed field or to
+  a variable of an enclosing function.
+- `alignof` where a typedef with attributes gives the alignment, a call of
+  `__builtin_operator_new` or `__builtin_operator_delete`, code under a
+  floating-point pragma, a default initializer that contains itself, function
+  contracts, annotations (`[[=value]]`), a dynamic exception specification.
+
+Known gap: outside `alignof`, the alignment that a typedef with attributes
+gives a variable or an access is not written, and a row that differs in it
+alone is equal.
+
+A reflection, as an expression or as a stored value, is the reason
+`Reflection`. A pack length or pack element, a user-defined literal and an
+`#embed` have no node of their own in an instantiated tree; one that is met is
+an `ErrorNode`.
+
+Measured: when the operators of an enumeration move into a namespace whose
+class template applies unary `&` to a dependent operand, every function row is
+equal; when `old` moves into an `app` that has `put(int)`, the row of
+`old::emit<int>`, whose call then selects it instead of `put(double)`, is
+different, and the row of its caller is equal.
+
+Tests: `crates/kiln_driver/tests/outcome_pairs.rs`, over the pairs of
+`tests/outcome/` (each in both orders, and each unit with itself) and over
+single changes of a function.
+
 ## 8d. Outcome digest: masks (`outcome/masks.rs`, WP-6897)
 
 A digest has a `core` and three components beside it. At a *mask site* the

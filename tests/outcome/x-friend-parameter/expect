@@ -1,0 +1,4 @@
+# A friend function defined in a class template names its parameters: no dependence.
+identity
+unit different
+different use

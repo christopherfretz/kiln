@@ -1,0 +1,11 @@
+# The alignment a typedef gives a type is not in the type's key.
+identity
+args -Wno-everything
+unit unknown
+unknown NotCovered(alignment of a typedef) type
+unknown NotCovered(alignment of a typedef) expression
+unknown NotCovered(alignment of a typedef) reference
+unknown NotCovered(alignment of a typedef) declared
+unknown NotCovered(alignment of a typedef) specifier
+unknown NotCovered(alignment of a typedef) found
+equal same
