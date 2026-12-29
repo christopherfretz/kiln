@@ -51,6 +51,56 @@ pub enum Builtin {
     BuildingModule,
 }
 
+/// What the builtin-macro literal table (spec/pp.md "Builtin macros") has of
+/// a token: the recorded builtins whose results are in it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct BuiltinToken {
+    /// The builtin that made the token, or that of its first operand that
+    /// has one.
+    pub first: Builtin,
+    /// Whether the token is one result of `first` and nothing else: as it
+    /// is, the operand of `#`, or pasted to an encoding prefix.
+    pub whole: bool,
+    /// The recorded builtins in the token, a bit each.
+    all: u16,
+}
+
+impl BuiltinToken {
+    /// The builtins the table records.
+    pub const RECORDED: [Builtin; 10] = [
+        Builtin::Line,
+        Builtin::File,
+        Builtin::FileName,
+        Builtin::BaseFile,
+        Builtin::Counter,
+        Builtin::IncludeLevel,
+        Builtin::Date,
+        Builtin::Time,
+        Builtin::Timestamp,
+        Builtin::FltEvalMethod,
+    ];
+
+    /// The result of `b`, if the table records it.
+    pub(crate) fn result(b: Builtin) -> Option<Self> {
+        let i = Self::RECORDED.iter().position(|&r| r == b)?;
+        Some(Self { first: b, whole: true, all: 1 << i })
+    }
+
+    /// The token made from this one and then from `next`.
+    pub(crate) const fn with(self, next: Self) -> Self {
+        Self { first: self.first, whole: false, all: self.all | next.all }
+    }
+
+    /// The recorded builtins in the token.
+    pub fn builtins(self) -> impl Iterator<Item = Builtin> {
+        Self::RECORDED
+            .into_iter()
+            .enumerate()
+            .filter(move |(i, _)| self.all & (1 << i) != 0)
+            .map(|(_, b)| b)
+    }
+}
+
 /// Closed coordinate kind for position-dependent builtin macros (spec/ast.md
 /// §4.3.3, Rule C-pp).
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]

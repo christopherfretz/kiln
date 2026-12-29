@@ -835,8 +835,9 @@ pub struct Preprocessor<'a, 'd> {
     pub(crate) rec_hu: u32,
     /// The builtin-macro literal table ([`PpOptions::builtin_literals`],
     /// WP-2821): the macro location of each token a builtin macro made
-    /// (or `##` or `#` made from one), with the builtin. `None` when off.
-    pub(crate) builtin_lits: Option<Box<FxHashMap<Loc, crate::Builtin>>>,
+    /// (or `##` or `#` made from one), with the builtins in it. `None` when
+    /// off.
+    pub(crate) builtin_lits: Option<Box<FxHashMap<Loc, crate::BuiltinToken>>>,
     /// Shadow preprocessing's state ([`PpOptions::shadow`]; `None` when
     /// off).
     pub(crate) shadow: Option<Box<crate::shadow::ShadowState>>,
@@ -1420,6 +1421,12 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
     /// token's spelling chain, so a result substituted for a macro
     /// parameter is found too.
     pub fn builtin_literal_of(&self, loc: Loc) -> Option<crate::Builtin> {
+        self.builtin_token_of(loc).map(|t| t.first)
+    }
+
+    /// Every recorded builtin in the token at `loc`, and whether anything
+    /// else is in it; found as [`Self::builtin_literal_of`] finds the first.
+    pub fn builtin_token_of(&self, loc: Loc) -> Option<crate::BuiltinToken> {
         let t = self.builtin_lits.as_deref()?;
         if t.is_empty() {
             return None;
@@ -1445,14 +1452,17 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
     }
 
     /// Enters `made`, a token made from operands `ops` (by `##` or `#`),
-    /// in the builtin-macro literal table when one of them is in it.
+    /// in the builtin-macro literal table when one of them is in it. The
+    /// token is whole when its one operand is.
     pub(crate) fn inherit_builtin_literal(&mut self, made: Loc, ops: &[Loc]) {
         if self.builtin_lits.is_none() || !made.is_macro() {
             return;
         }
-        if let Some(b) = ops.iter().find_map(|&l| self.builtin_literal_of(l))
+        let of = ops.iter().filter_map(|&l| self.builtin_token_of(l));
+        if let Some(mut b) = of.reduce(crate::BuiltinToken::with)
             && let Some(t) = self.builtin_lits.as_deref_mut()
         {
+            b.whole &= ops.len() == 1;
             t.insert(made, b);
         }
     }
