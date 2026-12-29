@@ -1,5 +1,6 @@
 #line 1 "unit.cpp"
 int first(int a) { contract_assert(a > 0); return a; }
+int column(int a) {   contract_assert(a > 0); return a; }
 
 
 

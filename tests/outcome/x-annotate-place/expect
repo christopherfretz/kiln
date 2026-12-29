@@ -12,3 +12,4 @@ different changed
 equal none
 equal same_line
 equal-in-core redeclared position
+equal-in-core other_file position

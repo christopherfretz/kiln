@@ -10,3 +10,5 @@ int none() { int x = 0; return x; }
 __attribute__((annotate("a"))) int redeclared();
 int same_line() { __attribute__((annotate("a"))) int x = 0; return x; }
 int redeclared() { return 1; }
+#line 50 "unit.cpp"
+__attribute__((annotate("a"))) int other_file() { return 1; }
