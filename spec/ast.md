@@ -19072,34 +19072,53 @@ when encoding an entity or when preparation needs its placement.
 **Namespace qualifiers under a map (WP-6908).** The key of an unresolved
 name (`in::k` in `decltype(in::k(t))`) holds the name and its qualifier,
 not the declarations found. Under a `DeclIdentityMove` or a
-`NamespaceRename` a qualifier that names namespace `N` is written where
-the declarations found in it go, wherever `N` itself goes:
+`NamespaceRename` a qualifier that names namespace `N` (the global
+namespace included) in a lookup of `k` is placed by the closure of the two,
+taken at the end of the unit. The closure holds each declaration of `k` that
+is a member of `N`, of an inline namespace of it, or of a namespace that
+using-directives reach from `N`, transitively and without the hiding of
+[namespace.qual]. An enumerator of an unscoped enumeration is a member of
+the enumeration's namespace ([dcl.enum]); a hidden friend counts too. A
+using-declaration counts as itself and as each declaration it names. The
+routes of the closure are the other namespaces on the ways to those
+declarations: nominated by a using-directive, or inline and entered.
 
-- Members of `N` and of its inline namespaces decide, a using-declaration
-  in `N` for what it introduces. [namespace.qual] searches the
-  using-directives of `N` only when it has no such member. All move: the
-  mapped path. All stay: the original path.
-- Declarations reached only by a using-directive leave `N` at its own
-  placement: the map moves `N`, or nothing found moves. A using-directive
-  is no entity of a map.
-- Otherwise the map does not decide, and the key is refused with
-  `UndecidedQualifier { ns, name }`, the namespace the qualifier names and
-  the name looked up: a set of which a part moves, a moving declaration
-  found by a using-directive of a staying `N`, a moving member of an
-  inline namespace when `N` lies above the source path, and a qualifier
-  without a recorded lookup (then `name` can be empty) when `N` stays below
-  the source path. `UnkeyableReason`,
+- Every declaration of the closure moves, and the map moves `N` itself and
+  every namespace on a route: `N` is written at its mapped path.
+- Every declaration of the closure moves, and each is a direct member of `N`
+  that no using-declaration introduces: `N` is written at its mapped path,
+  also when a plan lists the members and not `N`.
+- No declaration of the closure moves, there is one, and the map does not
+  move `N` itself: `N` keeps its spelling.
+- Anything else refuses the key with `UndecidedQualifier { ns, name }`, the
+  namespace the qualifier names and the name looked up. `UnkeyableReason`,
   `NoKeyReason` and `DeclIdentityMoveError` have this variant.
   `DeclIdentityMove::new` reports it when the destination check needs the
   signature.
 
-The qualifier of a using-declaration follows the same rule. The key of a
-using-shadow places it by what that shadow names, the key of the
-declaration by all it introduces. An outer component goes where the next
-component found in it goes. Without a map no byte differs. Two keys are
-equal when the names and mapped qualifiers are: a change of the
-using-directives of `N` does not show in them
-(`crates/kiln_driver/tests/decl_identity_move/qualified.rs`).
+The lookup result an expression records does not enter: a canonical
+`decltype` or array bound keeps the expression of its first equivalent use
+([temp.over.link]), which can have found other declarations. So a key is
+also refused where the name's own lookup found only moving declarations and
+the closure holds one that stays. Measured with `k(T)` listed and `k(T *)`
+staying in `legacy::in`: `f` with `decltype(in::k(t))` is refused with and
+without an earlier equivalent use, and wherever `k(T *)` is declared.
+
+The qualifier of a using-declaration is placed by what that declaration
+found, which no other declaration shares. The key of a using-shadow places
+it by what the shadow names, the key of the declaration by all it
+introduces. Members of `N` and of its inline namespaces decide: all move,
+the mapped path; all stay, the original path; a set of which a part moves
+is refused. Declarations reached only by a using-directive leave `N` at its
+own placement if the map moves `N` or none of them moves. If they move and
+`N` stays, the key is refused; only a shadow's key, which also names what it
+found, keeps the spelling of an `N` outside the source path. An outer
+component goes where the next component found in it goes.
+
+Without a map no byte differs. Two keys are equal when the names and mapped
+qualifiers are: a change of the using-directives of `N` does not show in
+them (`crates/kiln_driver/tests/decl_identity_move/qualified.rs`,
+`qualified_closure.rs`).
 
 `entity_key(d)` follows using-shadows, a using-declaration with one target,
 and namespace aliases to their targets. A typedef or type alias denoting

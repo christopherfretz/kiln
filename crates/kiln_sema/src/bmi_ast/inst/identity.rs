@@ -35,7 +35,6 @@ mod qualifier;
 mod target;
 mod written;
 pub use movement::{DeclIdentityMove, DeclIdentityMoveError};
-use qualifier::Part;
 pub use target::{IdentityTarget, NoIdentityTarget, decl_identity_target};
 
 const ENT_IDENTITY: u8 = b'I';
@@ -807,9 +806,7 @@ impl<'a> IdentityCx<'a> {
             return None;
         }
         let mark = self.work.len();
-        let part = self.bare_qualifier_part(nns)?;
         match self.ast.types.nns_view(nns) {
-            _ if matches!(part, Part::At(_)) => self.push_qualifier_part(nns, part),
             Nns::Global => self.out.push(0),
             Nns::Namespace { ns, .. } => {
                 self.out.push(NNS_NAMESPACE);
