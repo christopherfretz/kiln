@@ -1,0 +1,5 @@
+# The declaration that a use names gives an undefined symbol its visibility.
+identity
+unit unknown
+ir differs
+unknown NotCovered(visibility) N::f()

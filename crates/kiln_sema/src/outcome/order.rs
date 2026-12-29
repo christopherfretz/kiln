@@ -4,9 +4,9 @@
 //! been emitted; and `llvm.used` is ordered. Start-up lists are in `init_order`.
 
 use kiln_abi::emission::{Always, Elsewhere, Emission, Emit, NoSymbol, OnUse, Unknown};
+use kiln_ast::DeclId;
 use kiln_ast::attr::AttrKind;
 use kiln_ast::templates::SpecKind;
-use kiln_ast::{Ast, DeclId};
 use kiln_source::fx::FxHashMap;
 
 use super::UnknownReason;
@@ -42,12 +42,12 @@ pub(super) enum Place {
 }
 
 impl Place {
-    pub(super) fn of(ast: &Ast, first: DeclId, rules: &[Emit<'_>; 2]) -> Self {
-        let [a, b] = [&rules[0], &rules[1]].map(|r| Self::from(ast, first, r.function(first)));
-        if a == b { a } else { Self::Unsure }
+    pub(super) fn of(emit: Emit<'_>, first: DeclId) -> Self {
+        Self::from(emit, first, emit.function(first))
     }
 
-    fn from(ast: &Ast, first: DeclId, emission: Emission) -> Self {
+    fn from(emit: Emit<'_>, first: DeclId, emission: Emission) -> Self {
+        let ast = emit.ast();
         let kind = ast
             .spec_info(first)
             .map(|(_, s)| s.kind)
@@ -71,7 +71,7 @@ impl Place {
             // read the declaration alone. An attribute that this does not
             // honor (`noinline` beside it) makes the order stricter.
             Emission::Elsewhere(Elsewhere::ExplicitInstDeclaration | Elsewhere::GnuInline)
-                if has_attr(ast, first, AttrKind::ALWAYS_INLINE) =>
+                if has_attr(emit, first, AttrKind::ALWAYS_INLINE) =>
             {
                 Self::Used
             }
@@ -108,7 +108,12 @@ impl Place {
 
 /// Writes the order of the functions whose code can depend on it. Nothing
 /// is written for functions that have no such relation.
-pub(super) fn order(ast: &Ast, all: &[Emitted], out: &mut Stream) -> Result<(), UnknownReason> {
+pub(super) fn order(
+    emit: Emit<'_>,
+    all: &[Emitted],
+    out: &mut Stream,
+) -> Result<(), UnknownReason> {
+    let ast = emit.ast();
     let unsure = || Err(fact("place where a function is emitted"));
     // Instantiations made at the end of the unit follow everything else.
     let late: FxHashMap<DeclId, usize> = ast
@@ -190,7 +195,7 @@ pub(super) fn order(ast: &Ast, all: &[Emitted], out: &mut Stream) -> Result<(), 
     }
 
     let listed = |i: usize, kind| {
-        has_attr(ast, all[i].first, kind) || ast.inherited_attr(all[i].def, kind).is_some()
+        has_attr(emit, all[i].first, kind) || ast.inherited_attr(all[i].def, kind).is_some()
     };
     let list: Vec<usize> = (0..all.len())
         .filter(|&i| listed(i, AttrKind::USED) || listed(i, AttrKind::RETAIN))

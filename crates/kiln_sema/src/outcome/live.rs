@@ -1,22 +1,21 @@
 //! Which rows are live: what the unit emits, and what the rows of that
 //! refer to. And the order in which the unit starts its variables.
 
-use kiln_abi::emission::{
-    EarlyLocalClass, Emission, EmissionOpts, EmissionQuery, Emit, Unknown, early_local_class,
-};
+use kiln_abi::emission::{EarlyLocalClass, Emission, Unknown, early_local_class};
 use kiln_abi::startup::{
-    CtorDtorFunction, StaticDestructors, ctor_dtor_functions, runs_code_at_start, start_sequence,
+    CtorDtorFunction, ctor_dtor_functions, runs_code_at_start, start_sequence,
 };
 use kiln_ast::consts::{ConstValue, Scalar};
 use kiln_ast::decl::DeclKind as K;
 use kiln_ast::stmt::IfKind;
 use kiln_ast::types::TypeView;
-use kiln_ast::{Ast, ConstValueId, DeclId, ExprId, QualType, StmtId};
+use kiln_ast::{ConstValueId, DeclId, ExprId, QualType, StmtId};
 use kiln_source::fx::{FxHashMap, FxHashSet};
 
 use super::class::named_class;
 use super::local::{embedded, holder};
 use super::names::Names;
+use super::queries::Queries;
 use super::rows::{core_only, is_pattern, is_predeclared_tag, row_key, row_kind};
 use super::stream::{Stream, Walker, fact, tag};
 use super::{RowKind, RowState, UnknownReason};
@@ -39,25 +38,27 @@ impl Live {
     /// `kiln_abi` answers for code generation, and what that answer leaves
     /// open. What is written inside another definition stands for the row
     /// expected to hold it.
-    pub(super) fn new(ast: &Ast) -> Self {
+    pub(super) fn new(queries: &Queries<'_>) -> Self {
+        let ast = queries.ast();
         let all: Vec<(DeclId, RowKind)> = ast
             .decls
             .ids()
             .filter(|&d| d == ast.first(d) && !is_predeclared_tag(ast, d))
-            .filter_map(|d| Some((d, row_kind(ast, d)?)))
+            .filter_map(|d| Some((d, row_kind(queries.emit, d)?)))
             .collect();
         let kinds = all.iter().copied().collect();
-        let forced = ast.decls.ids().filter(|&d| is_forced(ast, d)).map(|d| ast.first(d)).collect();
+        let forced =
+            ast.decls.ids().filter(|&d| is_forced(queries, d)).map(|d| ast.first(d)).collect();
         let mut live =
             Self { all, kinds, reached: FxHashSet::default(), queue: Vec::new(), forced };
         let handed_over = ast.handed_over_vars();
         let roots: Vec<DeclId> = live
             .all
             .iter()
-            .filter(|&&(d, kind)| is_root(ast, d, kind, &handed_over))
+            .filter(|&&(d, kind)| is_root(queries, d, kind, &handed_over))
             .map(|&(d, _)| d)
-            .chain(ast.decls.ids().filter(|&d| is_declared_root(ast, d)))
-            .chain(live.forced.iter().filter_map(|&d| holder(ast, d)))
+            .chain(ast.decls.ids().filter(|&d| is_declared_root(queries, d)))
+            .chain(live.forced.iter().filter_map(|&d| holder(queries.emit, d)))
             .collect();
         live.reach(&roots);
         live
@@ -89,8 +90,8 @@ impl Live {
 /// or emission leaves that open. An invalid declaration is a candidate that
 /// a failed substitution left: overload resolution dropped it, so it has no
 /// code and no valid use names it.
-fn emits_function(ast: &Ast, d: DeclId) -> bool {
-    match ast.fn_emission(d, EmissionOpts::default()) {
+fn emits_function(queries: &Queries<'_>, d: DeclId) -> bool {
+    match queries.emit.function(d) {
         Emission::Always(_)
         | Emission::Unknown(
             Unknown::NoTemplateLink
@@ -105,11 +106,17 @@ fn emits_function(ast: &Ast, d: DeclId) -> bool {
     }
 }
 
-fn is_root(ast: &Ast, d: DeclId, kind: RowKind, handed_over: &FxHashSet<DeclId>) -> bool {
-    let opts = EmissionOpts::default();
+fn is_root(
+    queries: &Queries<'_>,
+    d: DeclId,
+    kind: RowKind,
+    handed_over: &FxHashSet<DeclId>,
+) -> bool {
+    let ast = queries.ast();
+    let em = queries.emit;
     match kind {
-        RowKind::Function => emits_function(ast, d),
-        RowKind::Class => match ast.vtable_emission(d, opts) {
+        RowKind::Function => emits_function(queries, d),
+        RowKind::Class => match em.class(d) {
             Emission::Always(_)
             | Emission::Unknown(
                 Unknown::Invalid
@@ -124,8 +131,7 @@ fn is_root(ast: &Ast, d: DeclId, kind: RowKind, handed_over: &FxHashSet<DeclId>)
         // one with internal linkage too.
         RowKind::Variable if ast.alias_definition(d).is_some() => true,
         RowKind::Variable => {
-            let em = Emit::new(ast, opts);
-            let runs = |d: DeclId| runs_code_at_start(em, d, StaticDestructors::All);
+            let runs = |d: DeclId| runs_code_at_start(em, d, queries.dtors);
             // The declaration that is emitted: any of them can be the one
             // that is not discardable.
             ast.redecls_of(d).any(|r| {
@@ -144,26 +150,30 @@ fn is_root(ast: &Ast, d: DeclId, kind: RowKind, handed_over: &FxHashSet<DeclId>)
 /// A function without a body can have code of its own: the resolver of a
 /// `cpu_dispatch` declaration. Emission answers for it as for a definition.
 /// A `weakref` is emitted where it is used.
-fn is_declared_root(ast: &Ast, d: DeclId) -> bool {
-    row_kind(ast, d).is_none() && !embedded(ast, d) && emits_without_row(ast, d)
+fn is_declared_root(queries: &Queries<'_>, d: DeclId) -> bool {
+    row_kind(queries.emit, d).is_none()
+        && !embedded(queries.ast(), d)
+        && emits_without_row(queries, d)
 }
 
 /// Whether `d`, which is written inside another definition, is a function
 /// the unit emits whether or not something uses it, or a class for which code
 /// generation does something before any use: it emits a member, or takes the
 /// symbol name of one.
-fn is_forced(ast: &Ast, d: DeclId) -> bool {
+fn is_forced(queries: &Queries<'_>, d: DeclId) -> bool {
+    let ast = queries.ast();
     let EarlyLocalClass { module_members, inline_members } = early_local_class(ast, d);
     // The definition of the class can be a later declaration.
-    (module_members || inline_members || emits_without_row(ast, d)) && embedded(ast, d)
+    (module_members || inline_members || emits_without_row(queries, d)) && embedded(ast, d)
 }
 
-fn emits_without_row(ast: &Ast, d: DeclId) -> bool {
+fn emits_without_row(queries: &Queries<'_>, d: DeclId) -> bool {
+    let ast = queries.ast();
     d == ast.first(d)
         && ast.decls.function(d).is_some()
         && ast.weakref_target(d).is_none()
         && ast.redecls_of(d).any(|r| !is_pattern(ast, r))
-        && emits_function(ast, d)
+        && emits_function(queries, d)
 }
 
 /// The variables that need code at the start of the program, by row key and
@@ -171,9 +181,10 @@ fn emits_without_row(ast: &Ast, d: DeclId) -> bool {
 /// `constructor` or `destructor` attribute and their priorities, in the
 /// order they are defined, which is the order they run in only if each is
 /// emitted at its definition.
-pub(super) fn init_order(ast: &Ast, names: &mut Names<'_>) -> RowState {
-    let em = Emit::new(ast, EmissionOpts::default());
-    let sequence = start_sequence(em, StaticDestructors::All);
+pub(super) fn init_order(queries: &Queries<'_>, names: &mut Names<'_>) -> RowState {
+    let ast = queries.ast();
+    let em = queries.emit;
+    let sequence = start_sequence(em, queries.dtors);
     let mut s = Stream::new();
     s.byte(tag::LIST);
     s.u64(sequence.len() as u64);

@@ -1,0 +1,6 @@
+# Nothing is registered, so the order says nothing.
+identity
+args -fno-c++-static-destructors
+unit equal
+equal a
+equal b

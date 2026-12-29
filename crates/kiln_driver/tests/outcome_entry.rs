@@ -18,10 +18,10 @@ use kiln_driver::front_end::{FrontEnd, FrontEndOptions, UnitEnd, run_front_end};
 use kiln_driver::outcome::{
     EditSide, EntityInfo, NoRowStream, NodeInfo, NodeKind, OutcomeBytesError, OutcomeMap, RowKind,
     RowState, RowStream, RowVerdict, StreamNode, Uncovered, UnitOutcome, UnitVerdict,
-    UnknownReason, compare, first_difference, row_stream, unit_outcome,
+    UnknownReason, compare, first_difference, row_stream, unit_outcome, walker_config_of,
 };
 use kiln_driver::{DeclIdentityMove, NamespaceRename, UnkeyableReason};
-use kiln_sema::outcome::{OutcomeConfig, unit_type_steps};
+use kiln_sema::outcome::unit_type_steps;
 use kiln_source::Overlay;
 
 const _: () = {
@@ -539,7 +539,7 @@ fn type_steps(s: &Scratch, text: &str) -> u64 {
     on(&["-std=c++23", &main], FrontEndOptions::default(), |fe| {
         let o = unit_outcome(fe, OutcomeMap::Identity);
         assert_eq!(o.unknown, None, "{text}");
-        unit_type_steps(fe.ast, fe.sm, &OutcomeConfig::default(), OutcomeMap::Identity)
+        unit_type_steps(fe.ast, fe.sm, &walker_config_of(fe), OutcomeMap::Identity)
     })
 }
 

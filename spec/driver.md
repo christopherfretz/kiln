@@ -3503,6 +3503,24 @@ same; otherwise the unit verdict is unknown. It is one digest of
 
 A unit without rows has the same `config` as one with rows.
 
+The rows are made under the command line's own options too. What a symbol's
+visibility is, whether and where a function or a vtable is emitted, and
+whether a destructor is registered depend on `-fvisibility=`,
+`-fvisibility-inlines-hidden`, `-fvisibility-ms-compat`, `-fclang-compat=`
+and `-fno-c++-static-destructors`. The walker asks the same queries as code
+generation, with the values that `unit_codegen_options` gives. So under
+`-fvisibility=hidden` a variable of a namespace with
+`visibility("default")` is different from one of a plain namespace. The
+visibility of an undefined symbol is that of the declaration a use names;
+when the declarations of an entity give different ones, its row is unknown
+with `NotCovered(visibility)`.
+
+Two outcomes are promised to have an equal `config` only when both runs have
+the same command line. Other differences between two command lines may make
+them not comparable, also where the generated code is the same; they never
+make them equal. A client that wants a verdict uses one command line for both
+sides.
+
 `config` fails closed. The LLVM passes, their flags and the command lines of
 `opt` and `llc` are made from the parsed command line (`Args`) and the
 toolchain alone, and `config` takes `Args` apart field by field: a field is

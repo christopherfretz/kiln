@@ -2,14 +2,12 @@
 //! convention and code generation read of a class, and the address of a
 //! member of an anonymous struct or union.
 
-use kiln_abi::emission::{EmissionOpts, EmissionQuery, Emit};
 use kiln_ast::attr::AttrNode;
 use kiln_ast::decl::{
     BaseSpec, DeclFlags, DeclKind as K, DefinitionBits, EnumData, EnumeratorData, FieldData,
     FnSpec, FunctionData, RecordData, TagKind,
 };
 use kiln_ast::types::{FuncInfo, TypeView};
-use kiln_ast::visibility::VisibilityQuery;
 use kiln_ast::{Ast, DeclId, QualType};
 
 use super::UnknownReason;
@@ -26,17 +24,14 @@ impl Walker<'_, '_> {
     /// destructor's deallocation function, and what an alignment or a
     /// bit-field width names: a type or a member function that it writes
     /// otherwise is written by key alone.
-    pub(super) fn class_row(&mut self, d: DeclId, visibility: &VisibilityQuery<'_>) -> Written {
+    pub(super) fn class_row(&mut self, d: DeclId) -> Written {
         let ast = self.ast;
         let def = ast.definition(d).ok_or(UnknownReason::ErrorNode)?;
-        self.out.bytes(&[
-            tag::CLASS,
-            ast.decls.get(def).kind() as u8,
-            visibility.class_lv(d).vis as u8,
-        ]);
-        let emission = ast.vtable_emission(d, EmissionOpts::default());
-        self.out.text(format!("{emission:?}").as_bytes());
+        let queries = self.queries;
+        self.out.bytes(&[tag::CLASS, ast.decls.get(def).kind() as u8]);
         let chain = self.declarations(def);
+        queries.type_visibility(&chain, &mut self.out);
+        self.out.text(format!("{:?}", queries.emit.class(d)).as_bytes());
         self.attrs_of(&chain, AttrNode::INHERITED)?;
         self.run()?;
         self.out.byte(u8::from(ast.is_cxxabi_fundamental_type_info(d)));
@@ -54,10 +49,7 @@ impl Walker<'_, '_> {
             self.record(part, &mut parts)?;
         }
         let bits = ast.decls.record(def).ok_or(UnknownReason::ErrorNode)?.defn;
-        let key = bits
-            .is_dynamic()
-            .then(|| Emit::new(ast, EmissionOpts::default()).key_function(def))
-            .flatten();
+        let key = bits.is_dynamic().then(|| queries.emit.key_function(def)).flatten();
         match key {
             // A virtual member, reached as one.
             Some((f, body)) => {
@@ -298,17 +290,13 @@ impl Walker<'_, '_> {
     }
 
     /// The row of the enumeration whose first declaration is `d`.
-    pub(super) fn enumeration_row(
-        &mut self,
-        d: DeclId,
-        visibility: &VisibilityQuery<'_>,
-    ) -> Written {
+    pub(super) fn enumeration_row(&mut self, d: DeclId) -> Written {
         let ast = self.ast;
         // A fixed underlying type makes an opaque enumeration complete.
         let definition = ast.definition(d);
         self.out.byte(u8::from(definition.is_some()));
         let def = definition.unwrap_or(d);
-        self.enumeration_facts(def, visibility)?;
+        self.enumeration_facts(def)?;
         let enumerators: Vec<DeclId> = ast.members(def).collect();
         self.count(enumerators.len());
         for e in enumerators {
@@ -324,16 +312,14 @@ impl Walker<'_, '_> {
     }
 
     /// What a declaration of an enumeration says.
-    pub(super) fn enumeration_facts(
-        &mut self,
-        d: DeclId,
-        visibility: &VisibilityQuery<'_>,
-    ) -> Written {
+    pub(super) fn enumeration_facts(&mut self, d: DeclId) -> Written {
         let ast = self.ast;
         let data = ast.decls.enumeration(d).ok_or(UnknownReason::ErrorNode)?;
         // Identity: the links. The enumerators are read by their iterator.
         let EnumData { redecl: _, members: _, int_type, promotion_type, flags, templ: _ } = *data;
-        self.out.bytes(&[tag::ENUMERATION, visibility.class_lv(d).vis as u8]);
+        self.out.byte(tag::ENUMERATION);
+        let chain = self.declarations(d);
+        self.queries.type_visibility(&chain, &mut self.out);
         for t in [int_type, promotion_type] {
             match t {
                 Some(t) => self.name_type(t)?,
@@ -342,16 +328,13 @@ impl Walker<'_, '_> {
         }
         // The other flags are spelling and the state of the definition.
         self.out.u32(flags & (EnumData::SCOPED | EnumData::FIXED));
-        let chain = self.declarations(d);
         self.attrs_of(&chain, AttrNode::INHERITED)?;
         self.run()
     }
 
     /// The declarations of `d`'s entity, the first one first.
     pub(super) fn declarations(&self, d: DeclId) -> Vec<DeclId> {
-        let mut chain: Vec<DeclId> = self.ast.redecls_of(d).collect();
-        chain.reverse();
-        chain
+        super::rows::declarations(self.ast, d)
     }
 
     /// The class or enumeration an object of type `q` holds, by value.

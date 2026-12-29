@@ -742,7 +742,8 @@ that a macro's call gives) needs the marker. Lines that still owe one are in
 `position_lint.rs` pins its expect sites, the list of places in
 `kiln_codegen` and `kiln_oven` that derive a choice from a *name* or by a
 *lookup* (section 5.4). A new such place is a visible change of the pinned
-list and needs a line in the table of 5.4.
+list and needs a line in the table of 5.4. Two more rules, on the options
+the walker asks under and on visibility, are described in 5.3.
 
 ### 5.3 What code generation and the evaluator derive themselves
 
@@ -778,7 +779,16 @@ its inputs are in the rows. This is the list, from a reading pass over
 | layout: sizes, offsets, member pointers, `dynamic_cast` hints | `kiln_abi::record_layout(&Ast, ..)` | derived from classes | class rows |
 | guards, thread-local wrappers | linkage and storage | derived from declaration facts | the variable's row |
 | multiversion resolver | `multiversion.rs`, from `Ast::mv_versions` sorted by feature priority | derived from the versions' attributes | their rows |
+| visibility of a symbol | `kiln_ast`'s `VisibilityQuery`, asked by `Cg::decl_visibility`, `class_visibility` and `type_visibility` | derived from attributes, enclosing scopes, template arguments and the command line's options | the entity's row: the answer for each of its declarations, under the command line's options; unknown where an undefined symbol's declarations differ |
+| whether and where a function, a vtable or an explicit specialization is emitted; whether a destructor is registered | `kiln_abi`'s `Emit` and `startup`, with `emission_opts` and `StaticDestructors` | derived from declaration facts and the command line's options | the entity's row and the order of initialization, under the command line's options |
 | evaluator: destructor, `delete`, trivial members, virtual dispatch | `kiln_oven` `compile/class.rs` `dtor_of`; `vm/virt.rs` `resolve` through `SemaBridge::final_overrider` | as code generation | as code generation |
+
+The queries that depend on the command line are made in one place of the
+walker (`Queries::new` in `crates/kiln_sema/src/outcome/queries.rs`), from
+the options that the compile path gives to code generation. The source lint
+refuses a second place and options of the walker's own, and it pins the
+places of `kiln_codegen` that set a symbol's visibility, each with the query
+that feeds it (`xtask/outcome-visibility-sites.txt`).
 
 A default argument can contain a local class whose member is emitted
 even when no call uses the argument. In

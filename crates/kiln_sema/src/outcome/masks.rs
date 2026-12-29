@@ -168,7 +168,7 @@ struct Symbol {
 
 impl<'a> Sites<'a> {
     pub(super) fn new(ast: &'a Ast, sm: &'a SourceManager, cfg: OutcomeConfig) -> Self {
-        let OutcomeConfig { literal_table, node_places: _, ordered_pragmas: _ } = cfg;
+        let literal_table = cfg.literal_table;
         let object = |v: &SourceLocValues| {
             let Scalar::Pointer {
                 ty: _,
