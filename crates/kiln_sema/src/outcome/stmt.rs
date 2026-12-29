@@ -11,6 +11,7 @@ use kiln_ast::stmt::{
 use kiln_ast::{DeclId, StmtId};
 
 use super::UnknownReason;
+use super::masks::Site;
 use super::stream::{Walker, Work, Written, fact};
 
 impl Walker<'_, '_> {
@@ -222,7 +223,7 @@ impl Walker<'_, '_> {
     fn asm(&mut self, s: StmtId, n: &StmtNode) -> Written {
         let ast = self.ast;
         // Derived: where the operands start in their arena. Locations: the
-        // template, the closing parenthesis and the `!srcloc` values.
+        // template and the closing parenthesis.
         let AsmData {
             string,
             string_loc: _,
@@ -232,9 +233,15 @@ impl Walker<'_, '_> {
             clobbers,
             labels,
             rparen: _,
-            srclocs: _,
+            srclocs,
         } = *ast.stmts.asm_data(s);
         self.out.u32(u32::from(n.aux()));
+        self.masked(Site::Asm, |w| {
+            let places = ast.lists.get(srclocs);
+            w.count(places.len());
+            places.iter().for_each(|&at| w.out.u32(at));
+            Ok(())
+        })?;
         self.string(string);
         self.out.u32(num_outputs);
         self.out.u32(num_inputs);
@@ -274,8 +281,11 @@ impl Walker<'_, '_> {
                 self.value(file)?;
                 self.value(function)?;
                 self.value(comment)?;
-                self.out.u32(line);
-                self.out.u32(column);
+                self.masked(Site::ContractPlace, |w| {
+                    w.out.u32(line);
+                    w.out.u32(column);
+                    Ok(())
+                })?;
             }
             None => self.none(),
         }

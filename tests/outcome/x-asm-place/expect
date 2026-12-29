@@ -1,0 +1,8 @@
+# The `!srcloc` of an `asm` statement holds where its text is.
+identity
+unit different
+equal first
+equal-in-core moved position
+equal-in-core lines position
+different changed
+equal none

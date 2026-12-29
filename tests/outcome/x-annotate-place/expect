@@ -1,0 +1,14 @@
+# Code generation writes the file and the line of a declaration with an
+# `annotate` attribute beside the text. A function has those of its latest
+# declaration. The column is not written.
+identity
+unit different
+equal first
+equal-in-core local position
+equal-in-core fixed position
+equal-in-core parameter position
+equal-in-core function position
+different changed
+equal none
+equal same_line
+equal-in-core redeclared position

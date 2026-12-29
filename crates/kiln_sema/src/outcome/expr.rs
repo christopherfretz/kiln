@@ -75,8 +75,7 @@ impl Walker<'_, '_> {
         match n.kind() {
             kinds![
                 CXXBoolLiteralExpr CXXNullPtrLiteralExpr ImaginaryLiteral GNUNullExpr CXXThisExpr
-                BinaryOperator ArraySubscriptExpr CallExpr CXXMemberCallExpr
-                CXXOperatorCallExpr ImplicitValueInitExpr CXXConstructExpr
+                BinaryOperator ArraySubscriptExpr ImplicitValueInitExpr CXXConstructExpr
                 CXXTemporaryObjectExpr CXXInheritedCtorInitExpr
                 CXXScalarValueInitExpr ArrayInitIndexExpr
                 CXXStdInitializerListExpr NoInitExpr DesignatedInitUpdateExpr
@@ -90,6 +89,7 @@ impl Walker<'_, '_> {
                 CXXFunctionalCastExpr CXXStaticCastExpr CXXConstCastExpr
                 CXXReinterpretCastExpr CXXDynamicCastExpr BuiltinBitCastExpr
             ] => self.wrapper(e, &n),
+            kinds![CallExpr CXXMemberCallExpr CXXOperatorCallExpr] => self.call(e, &n),
             kinds![IntegerLiteral CharacterLiteral FloatingLiteral] => self.literal(e, &n),
             K::DeclRefExpr => self.decl_ref_expr(e, &n),
             K::MemberExpr => self.member_expr(e, &n),

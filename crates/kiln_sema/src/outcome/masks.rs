@@ -5,12 +5,14 @@
 
 use kiln_abi::mangle::Structor;
 use kiln_abi::unit_symbols::{Compiler, Role, Subject, unit_symbols};
+use kiln_ast::attr::AttrKind;
 use kiln_ast::builtin_literals::BuiltinMacro;
 use kiln_ast::consts::{PtrBase, Scalar};
 use kiln_ast::expr::{
     ExprKind, ExprNode, PredefinedKind, SourceLocValues, SrcLocRole, StringMaker, UnaryOp,
 };
 use kiln_ast::ids::StringLitId;
+use kiln_ast::side_effects::callee_decl;
 use kiln_ast::strings::StringEncoding;
 use kiln_ast::types::TypeKind;
 use kiln_ast::{Ast, ConstValueId, DeclId, ExprId};
@@ -42,6 +44,15 @@ pub(super) enum Site {
     Macro(BuiltinMacro),
     /// Another literal the preprocessor made.
     Spelled,
+    /// The file and line that code generation writes beside an `annotate`
+    /// attribute.
+    Annotation,
+    /// The `!srcloc` of an `asm` statement.
+    Asm,
+    /// The line and column of a contract assertion.
+    ContractPlace,
+    /// The `!srcloc` of a call of a function with `error` or `warning`.
+    Call,
 }
 
 /// Adjacent pieces of a string literal that the preprocessor made, or that
@@ -72,6 +83,10 @@ impl Site {
             Self::Predefined(k) => (5, k as u8),
             Self::Macro(b) => (6, b as u8),
             Self::Spelled => (7, 0),
+            Self::Annotation => (8, 0),
+            Self::Asm => (9, 0),
+            Self::ContractPlace => (10, 0),
+            Self::Call => (11, 0),
         };
         [tag::MASK, kind, detail]
     }
@@ -82,7 +97,11 @@ impl Site {
             | Self::Column
             | Self::Location
             | Self::SourceLoc(SrcLocRole::File | SrcLocRole::FileName)
-            | Self::Macro(_) => Component::Position,
+            | Self::Macro(_)
+            | Self::Annotation
+            | Self::Asm
+            | Self::ContractPlace
+            | Self::Call => Component::Position,
             Self::SourceLoc(SrcLocRole::Function | SrcLocRole::PrettyFunction)
             | Self::Contract
             | Self::Predefined(_) => Component::NameText,
@@ -147,7 +166,7 @@ struct Symbol {
 
 impl<'a> Sites<'a> {
     pub(super) fn new(ast: &'a Ast, sm: &'a SourceManager, cfg: OutcomeConfig) -> Self {
-        let OutcomeConfig { literal_table } = cfg;
+        let OutcomeConfig { literal_table, node_places: _ } = cfg;
         let object = |v: &SourceLocValues| {
             let Scalar::Pointer {
                 ty: _,
@@ -277,6 +296,12 @@ impl<'a> Sites<'a> {
         Some(out)
     }
 
+    /// The offset in its file that code generation writes for a call that is
+    /// reported at `loc`.
+    fn offset(&self, loc: Loc) -> Option<u32> {
+        self.sm.offset_of(self.sm.expansion_loc(loc)).map(|(_, at)| at)
+    }
+
     /// The entity of the unit whose symbol is `name`.
     fn symbol(&mut self, name: &[u8]) -> Option<Symbol> {
         let ast = self.ast;
@@ -329,6 +354,49 @@ impl Walker<'_, '_> {
         let written = write(self);
         std::mem::swap(&mut self.out, self.masks.stream(c));
         written
+    }
+
+    /// The place of declaration `d`, which has an `annotate` attribute.
+    #[expect(clippy::disallowed_methods, reason = "position: outcome digest")]
+    pub(super) fn annotated(&mut self, d: DeclId) -> Written {
+        let place = self.names.sites.sm.presumed_line_col(self.ast.decls.get(d).loc());
+        self.masked(Site::Annotation, |w| {
+            if let Some(p) = place {
+                w.out.text(p.file_name.as_bytes());
+                w.out.u32(p.line);
+            } else {
+                w.none();
+            }
+            Ok(())
+        })
+    }
+
+    /// A call, with its place where the back end can report it: when it
+    /// calls a function with `error` or `warning`, or one that is not known.
+    pub(super) fn call(&mut self, e: ExprId, n: &ExprNode) -> Written {
+        let ast = self.ast;
+        // Code generation finds the function behind a constant pointer.
+        let known = |d: &DeclId| ast.decls.get(*d).kind().is_function();
+        if ast.attrs.has_kind(AttrKind::ERROR)
+            && callee_decl(ast, e)
+                .filter(known)
+                .is_none_or(|d| ast.inherited_attr(d, AttrKind::ERROR).is_some())
+        {
+            // Where `call_report_loc` of code generation has it.
+            let loc = if n.kind() == ExprKind::CXXMemberCallExpr {
+                ast.exprs.get(ast.exprs.member_call_callee(e)).loc()
+            } else if n.kind() == ExprKind::CXXOperatorCallExpr {
+                n.loc()
+            } else {
+                ast.begin_loc(e)
+            };
+            let at = self.names.sites.offset(loc);
+            self.masked(Site::Call, |w| {
+                w.out.u32(at.map_or(0, |at| at + 1));
+                Ok(())
+            })?;
+        }
+        self.node(e, n)
     }
 
     /// The digest of what is written so far.
@@ -385,7 +453,11 @@ impl Walker<'_, '_> {
                 | Site::Location
                 | Site::SourceLoc(_)
                 | Site::Contract
-                | Site::Predefined(_)),
+                | Site::Predefined(_)
+                | Site::Annotation
+                | Site::Asm
+                | Site::ContractPlace
+                | Site::Call),
             ) => Some((site, self.whole(lit))),
             None => None,
         })

@@ -37,7 +37,7 @@ pub(super) fn unit(
     let mut out = UnitOutcome {
         scheme: SCHEME,
         config: config(ast, cfg),
-        unknown: unit_unknown(ast, map),
+        unknown: unit_unknown(ast, cfg, map),
         unit: unit_items(ast),
         rows: BTreeMap::new(),
         unkeyed: Vec::new(),
@@ -120,13 +120,17 @@ const fn core_only(s: Stream) -> Digest {
 /// The settings the [`Ast`] holds. The rest of the command line and the
 /// target are the caller's.
 fn config(ast: &Ast, cfg: OutcomeConfig) -> u128 {
-    let OutcomeConfig { literal_table } = cfg;
+    // With `node_places` the unit has no rows.
+    let OutcomeConfig { literal_table, node_places: _ } = cfg;
     let mut s = Stream::new();
     s.bytes(&[u8::from(literal_table), u8::from(ast.freestanding), ast.contract_semantic as u8]);
     s.finish()
 }
 
-fn unit_unknown(ast: &Ast, map: OutcomeMap<'_>) -> Option<UnknownReason> {
+fn unit_unknown(ast: &Ast, cfg: OutcomeConfig, map: OutcomeMap<'_>) -> Option<UnknownReason> {
+    if cfg.node_places {
+        return Some(UnknownReason::NodePlaces);
+    }
     if ast.lang_c {
         return Some(UnknownReason::CMode);
     }

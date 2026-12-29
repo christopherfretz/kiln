@@ -256,6 +256,7 @@ Unit level:
 | `UnitImportsModule` | the unit imports a module or a header unit (section 6.3) |
 | `CMode` | the unit is C (section 6.6) |
 | `ReservedNamespace` | the map's source or target is `std` or inside it (section 5.4) |
+| `NodePlaces` | the client says that the output has the places of nodes (section 4.1) |
 | `MapRejected` | the key encoder refuses the map (`InvalidRename`, `RenameCollision`) |
 
 Row level:
@@ -478,6 +479,21 @@ the row different.
 | `__builtin_LINE`, `__builtin_FILE`, `__builtin_COLUMN`, `__builtin_source_location` and what the library builds on them | the node kind `SourceLocExpr`, its `SourceLocKind`, and `ColdExprData::source_loc` (`SourceLocValues`: file, file name, function, line, column, the location object) | `crates/kiln_ast/src/expr.rs` |
 | a string the compiler made for a file name, wherever a pointer to it ends up (in a stored constant too) | `ColdExprData::string_maker` on the literal that is the pointer's origin: `StringMaker::SourceLoc` with role `File` or `FileName` | same |
 | `__LINE__`, `__FILE__`, `__FILE_NAME__`, `__BASE_FILE__`, `__INCLUDE_LEVEL__` as tokens | `Ast::literal_builtin(e)`, when the unit was parsed with `builtin_literals` | spec/ast.md §22 |
+| the file and line beside an `annotate` attribute | the attribute on the entity, and its latest declaration | `crates/kiln_codegen/src/annotate.rs` |
+| the `!srcloc` of an `asm` statement | `AsmData::srclocs` | `crates/kiln_codegen/src/asm.rs` |
+| the line and column of a contract assertion | `Ast::contract_sites` | `crates/kiln_codegen/src/contracts.rs` |
+| the `!srcloc` of a call of a function with `error` or `warning` | the attribute on the callee | `crates/kiln_codegen/src/eh.rs`, `call_srcloc` |
+
+The last four are written by code generation itself, without debug
+information. The list is closed by a lint: every decoding of a position in
+`kiln_codegen` and `kiln_oven` carries an `expect` with its reason
+(`xtask/position-disallowed-expects.txt`), and the two that only take the
+offset in the file are the `!srcloc`s. What is left there besides debug
+information is written for any node or definition: the data of UBSan checks,
+the coverage mapping and the link-time metadata. The `Ast` does not say that
+they are on, so the client does (`OutcomeConfig::node_places`), and the unit
+is `NodePlaces`. A sanitizer's ignorelist reads the name of a file, which a
+shift does not change.
 
 Without the literal table, a literal token made by a builtin macro can still
 be told from a written one: its spelling is in the source manager's scratch

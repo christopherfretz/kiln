@@ -301,7 +301,10 @@ fn side(path: &Path, args: &[String], map: &Map) -> Side {
     let mut line = vec!["-fsyntax-only".to_owned(), "-std=c++20".to_owned()];
     line.extend(args.iter().cloned());
     line.push(path.to_str().unwrap().to_owned());
-    let cfg = OutcomeConfig { literal_table: args.iter().any(|a| a == TABLE) };
+    let cfg = OutcomeConfig {
+        literal_table: args.iter().any(|a| a == TABLE),
+        node_places: args.iter().any(|a| a.starts_with("-fsanitize=")),
+    };
     // A closure's name holds its file's path.
     let dir = format!("{}/", path.parent().unwrap().display());
     let report = run_front_end("kiln++", &line, FrontEndOptions::default(), |fe| {
@@ -807,6 +810,7 @@ fn unit_level_unknowns_have_their_reason() {
     assert_eq!(reason(&cpp, &[], &rename("old", "app")), "MapRejected(RenameCollision)");
     assert_eq!(reason(&cpp, &[], &rename("old", "std")), "ReservedNamespace");
     assert_eq!(reason(&cpp, &[], &rename("std::x", "app")), "ReservedNamespace");
+    assert_eq!(reason(&cpp, &["-fsanitize=undefined"], &Map::Identity), "NodePlaces");
     let c = dir.join("a.c");
     std::fs::write(&c, "int f(void) { return 1; }\n").unwrap();
     assert_eq!(reason(&c, &["-x", "c", "-std=c17"], &Map::Identity), "CMode");
@@ -1119,7 +1123,12 @@ fn outcomes_of_other_settings_are_not_compared() {
     let outcome = |literal_table: bool| {
         let line = ["-fsyntax-only".to_owned(), p.to_str().unwrap().to_owned()];
         run_front_end("kiln++", &line, FrontEndOptions::default(), |fe| {
-            unit_outcome(fe.ast, fe.sm, &OutcomeConfig { literal_table }, OutcomeMap::Identity)
+            unit_outcome(
+                fe.ast,
+                fe.sm,
+                &OutcomeConfig { literal_table, node_places: false },
+                OutcomeMap::Identity,
+            )
         })
         .unwrap()
         .value

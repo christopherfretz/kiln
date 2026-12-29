@@ -16489,6 +16489,7 @@ header word that must hold an id and holds none is an `ErrorNode`.
 | `UnitImportsModule` | the unit imports a module or a header unit |
 | `ReservedNamespace` | the map's source or target is `std` or inside it: code generation and the evaluator know some of its functions by name |
 | `MapRejected(r)` | the key encoder refuses the map: it is malformed, or an entity with a row or named by one is in the rename's target already. Such an edit is a move that lists the declarations |
+| `NodePlaces` | the caller says that the output has the places of nodes (section 8d) |
 | `UnitHasErrors`, `UnitCutShort` | for the caller, which knows how the run ended |
 | `Unkeyable(r)` | the entity has no identity key |
 | `RefersToUnkeyable(d, r)` | the row names `d`, which has none |
@@ -16551,6 +16552,10 @@ core*, and the comparison names the components.
 | `__func__`, `__FUNCTION__`, `__PRETTY_FUNCTION__` | `PredefinedExpr`, `PredefinedKind` | `name_text` |
 | a literal from `__LINE__`, `__FILE__`, `__FILE_NAME__`, `__BASE_FILE__`, `__INCLUDE_LEVEL__` | the literal table (spec/ast.md §22) | `position` |
 | another literal with a token spelled in the scratch space | the source manager | `spelled_text` |
+| the file and line beside an `annotate` attribute of a function, a parameter or a variable | the attribute; the place is that of the entity's latest declaration | `position` |
+| the `!srcloc` of an `asm` statement | `AsmData::srclocs` | `position` |
+| the line and column of a contract assertion | `Ast::contract_sites` | `position` |
+| the `!srcloc` of a call of a function with `error` or `warning` | the attribute on the callee, or a callee that is not known in a unit with such an attribute | `position` |
 
 - The literal table is read only with `OutcomeConfig::literal_table`, and the
   unit must then have been parsed with it. A literal from `__COUNTER__`,
@@ -16585,8 +16590,18 @@ core*, and the comparison names the components.
   for a builtin written directly in an immediate invocation of a default
   argument has no record and is in the core.
 - A value *computed* from a site is not masked: a `constexpr` variable
-  initialized from `__LINE__` holds a plain integer. So are the line and
-  column of a contract assertion.
+  initialized from `__LINE__` holds a plain integer.
+- The last four sites are the places that code generation takes from a node
+  itself and writes without debug information. `!srcloc` is an offset in the
+  file, so any text put in before it changes it. An `error` attribute on a
+  constructor, a destructor or an allocation function makes a row that names
+  it `NotCovered`: the place reported is that of a node around the call. The
+  annotation of a field that a function accesses is part of the class's row,
+  which is not covered yet.
+- UBSan checks that report, a coverage mapping and the link-time metadata
+  have the place of any node or definition. The `Ast` does not say that they
+  are on: a caller whose command line asks for one of them sets
+  `OutcomeConfig::node_places`, and the unit is `NodePlaces`.
 - A default argument or member initializer that its uses share has a digest
   of four components, each written to its own stream at the use.
 
