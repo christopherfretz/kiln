@@ -4,51 +4,66 @@
 //! are substitutions (`_ZN3old1fEN3app1XE` becomes `_ZN3app1fENS_1XE`), so
 //! no replacement of bytes gives the new name. A name is read here, every
 //! substitution is replaced by what it stands for, and in the full paths
-//! that this gives the one path of the map becomes the other. Nothing else
-//! is left out. A name that cannot be read is compared as it is written:
+//! that this gives the map's paths become others. Nothing else is left out.
+//! A name that cannot be read is compared as it is written:
 //! two sides can then differ that agree, and never the other way round.
 
 use std::fmt::Write as _;
+use std::rc::Rc;
 
 use super::fnv;
 
-/// The paths that the edit makes one of the other.
-#[derive(Clone, Debug)]
-pub struct Moved {
-    from: String,
-    to: String,
+/// What a path becomes: a full one, from the global namespace on, and of a
+/// function also its types as they are compared (`ci` for `(char, int)`,
+/// after the type that a template returns).
+pub type PathMap = dyn Fn(&str, Option<&str>) -> String;
+
+/// The map of the names of one side.
+#[derive(Clone)]
+pub struct Moved(pub Rc<PathMap>);
+
+impl std::fmt::Debug for Moved {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Moved")
+    }
 }
 
 impl Moved {
-    pub fn new(from: &[String], to: &[String]) -> Self {
-        Self { from: from.join("::"), to: to.join("::") }
+    /// What follows `prefix` in `path` when `path` is that entity or in it:
+    /// nothing, or a text that starts with `::`, with the `{` of arguments or
+    /// with the `[` of a mark.
+    pub fn below<'a>(path: &'a str, prefix: &str) -> Option<&'a str> {
+        if prefix.is_empty() {
+            return Some(path);
+        }
+        let rest = path.strip_prefix(prefix)?;
+        (rest.is_empty() || rest.starts_with([':', '{', '['])).then_some(rest)
     }
 
-    /// `path`, from the global namespace on, with `from` for `to`.
+    /// Everything below either path as if it were below `from`, for a map
+    /// that is used for both sides.
+    pub fn new(from: &[String], to: &[String]) -> Self {
+        let (from, to) = (from.join("::"), to.join("::"));
+        Self(Rc::new(move |path, _| {
+            // Of `a` and `a::b` it is the longer one that a name is below.
+            let (long, short) = if from.len() > to.len() { (&from, &to) } else { (&to, &from) };
+            let rest = Self::below(path, long).or_else(|| Self::below(path, short));
+            let Some(rest) = rest else { return path.to_owned() };
+            join(&from, rest.strip_prefix("::").unwrap_or(rest), rest)
+        }))
+    }
+
     fn path(&self, path: &str) -> String {
-        let below = |prefix: &str| {
-            if prefix.is_empty() {
-                return Some(path);
-            }
-            let rest = path.strip_prefix(prefix)?;
-            // The namespace itself has no symbol, but a renamed entity has.
-            (rest.is_empty() || rest.starts_with([':', '{', '['])).then_some(rest)
-        };
-        // Of `a` and `a::b` it is the longer one that a name is below.
-        let (long, short) = if self.from.len() > self.to.len() {
-            (&self.from, &self.to)
-        } else {
-            (&self.to, &self.from)
-        };
-        let Some(rest) = below(long).or_else(|| below(short)) else { return path.to_owned() };
-        join(&self.from, rest.strip_prefix("::").unwrap_or(rest), rest)
+        (self.0)(path, None)
     }
 
     /// The name of a type, `%struct.old::S`: the path after its kind, and
     /// those among template arguments.
     fn type_text(&self, name: &str) -> String {
         let word = |c: char| c.is_alphanumeric() || c == '_' || c == ':';
-        let (kind, rest) = name.split_once('.').unwrap_or(("", name));
+        // As in a mangled name, so that it is one component.
+        let name = name.replace("(anonymous namespace)", "_GLOBAL__N_1");
+        let (kind, rest) = name.split_once('.').unwrap_or(("", &name));
         let mut out = format!("{kind}.");
         for part in rest.split_inclusive(|c| !word(c)) {
             let path = part.trim_end_matches(|c| !word(c));
@@ -208,17 +223,20 @@ impl<'a> Reader<'a> {
             return self.special();
         }
         let path = self.name("")?;
-        let mut out = self.bracket(&path);
+        let mut types = String::new();
         loop {
             match self.peek(0) {
-                0 | b'E' | b'.' => return Some(out),
+                0 | b'E' | b'.' => break,
                 b'Q' => {
                     self.at += 1;
-                    let _ = write!(out, "Q({})", self.expr()?);
+                    let _ = write!(types, "Q({})", self.expr()?);
                 }
-                _ => out.push_str(&self.ty()?),
+                _ => types.push_str(&self.ty()?),
             }
         }
+        // A variable has none.
+        let of = (!types.is_empty()).then_some(types.as_str());
+        Some(format!("<{}>{types}", (self.map.0)(&path, of)))
     }
 
     fn special(&mut self) -> Option<String> {
