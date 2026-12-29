@@ -16398,7 +16398,9 @@ list with its length:
   two runs over one input give the same bytes.
 
 **Reasons.** What the walk cannot write makes the row unknown; no failure
-becomes an equal digest.
+becomes an equal digest, and none is a panic: an accessor of the tree that
+asserts the kind of its node is called in the arm of that kind only, and a
+header word that must hold an id and holds none is an `ErrorNode`.
 
 | reason | when |
 |---|---|

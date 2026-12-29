@@ -12,13 +12,13 @@ use kiln_ast::decl::{
 use kiln_ast::types::ExcSpec;
 use kiln_ast::types::NoexceptValue;
 use kiln_ast::visibility::{VisibilityOptions, VisibilityQuery};
-use kiln_ast::{Ast, DeclId, QualType, TypeId};
+use kiln_ast::{Ast, DeclId, QualType};
 use kiln_source::SourceManager;
 use kiln_source::fx::FxHashSet;
 
 use super::local::in_function;
 use super::names::Names;
-use super::stream::{Stream, Walker, Work, Written, fact, not_covered, tag};
+use super::stream::{Stream, Walker, Work, Written, fact, id, not_covered, tag};
 use super::{
     Digest, OutcomeConfig, OutcomeMap, Row, RowKind, RowState, SCHEME, Uncovered, UnitOutcome,
     UnknownReason,
@@ -339,10 +339,10 @@ impl Walker<'_, '_> {
         self.out.bytes(&[tag::CTOR_INIT, kind as u8]);
         match kind {
             CtorInitKind::Base | CtorInitKind::VirtualBase => {
-                self.ty(QualType::unqual(TypeId::new(target)))?;
+                self.ty(QualType::unqual(id(target)?))?;
             }
             CtorInitKind::Field | CtorInitKind::IndirectField => {
-                self.decl_ref(DeclId::new(target))?;
+                self.decl_ref(id(target)?)?;
             }
             CtorInitKind::Delegating => {}
         }

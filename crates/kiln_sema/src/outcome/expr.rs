@@ -2,11 +2,10 @@
 
 use kiln_ast::ExprId;
 use kiln_ast::expr::{DeclRefExtra, ExprKind as K, ExprNode, TraitKind, TypeidOperand};
-use kiln_ast::ids::ListId;
 use kiln_ast::roles::{Words, expr_roles};
 
 use super::local::closure;
-use super::stream::{Walker, Work, Written, fact, not_covered, tag};
+use super::stream::{Walker, Work, Written, fact, id, not_covered, tag};
 use super::{Uncovered, UnknownReason};
 
 /// A pattern of kinds that are written the same way.
@@ -166,7 +165,8 @@ impl Walker<'_, '_> {
             {
                 return Err(fact("alignment of an expression"));
             }
-            x.get(ExprId::new(n.a())).ty()
+            // `operand()` does not take this kind.
+            x.get(id(n.a())?).ty()
         };
         self.result(n, fixed.unwrap_or(0))?;
         self.ty(operand)
@@ -215,7 +215,7 @@ impl Walker<'_, '_> {
         let is_virtual = self.ast.decls.function(d).is_some_and(|f| f.spec.is_virtual());
         self.out.bytes(&[n.aux(), u8::from(qualified && is_virtual)]);
         self.decl_ref(d)?;
-        self.through(ExprId::new(n.a()));
+        self.through(id(n.a())?);
         Ok(())
     }
 
@@ -228,7 +228,7 @@ impl Walker<'_, '_> {
 
     /// GNU `a ?: b`: the common operand is written once.
     fn binary_conditional(&mut self, _: ExprId, n: &ExprNode) -> Written {
-        if let Some(common) = self.ast.lists.at::<ExprId>(ListId::new(n.a()), 0) {
+        if let Some(common) = self.ast.lists.at::<ExprId>(id(n.a())?, 0) {
             self.locals.opaque(common);
         }
         self.node(n)
@@ -236,7 +236,7 @@ impl Walker<'_, '_> {
 
     /// The array being copied is written once.
     fn array_init_loop(&mut self, _: ExprId, n: &ExprNode) -> Written {
-        self.locals.opaque(ExprId::new(n.a()));
+        self.locals.opaque(id(n.a())?);
         self.node(n)
     }
 

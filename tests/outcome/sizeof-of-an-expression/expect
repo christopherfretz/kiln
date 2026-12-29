@@ -1,0 +1,4 @@
+# The operand of `sizeof` is an expression, not a type.
+rename legacy -> modern
+unit equal
+equal legacy::f
