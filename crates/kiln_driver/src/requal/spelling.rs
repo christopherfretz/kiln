@@ -223,12 +223,36 @@ impl SpellingRefusal {
 
 const VIEW: R = R::Undecided(Undecided::View);
 
-#[derive(Debug)]
 pub struct SpellingSession<'a> {
     session: RequalSession<'a, 'static>,
     rows: HashMap<Span, Vec<WrittenRefId>>,
     names: HashMap<DeclName, Vec<Denoted>>,
     unit_has_errors: bool,
+    members: super::position::Positions<()>,
+    declarations: HashMap<DeclName, Vec<Loc>>,
+}
+
+impl std::fmt::Debug for SpellingSession<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SpellingSession").field("session", &self.session).finish_non_exhaustive()
+    }
+}
+
+// A member of a local class can see declarations in the containing
+// function. Stop only at a namespace or a chain of non-local classes.
+fn member_boundary(ast: &Ast, d: DeclId) -> bool {
+    let mut parent = ast.decls.get(d).ctx();
+    while let Some(c) = parent {
+        let node = ast.decls.get(c);
+        if c == ast.tu || node.kind() == DeclKind::Namespace {
+            return true;
+        }
+        if node.kind().payload() != PayloadClass::Record || ast.closure_lambda(c).is_some() {
+            return false;
+        }
+        parent = node.ctx();
+    }
+    false
 }
 
 struct NameSite<'a> {
@@ -290,7 +314,35 @@ impl<'a> SpellingSession<'a> {
             entries
                 .sort_unstable_by_key(|e| (e.entity.index(), e.found.index(), e.context.index()));
         }
-        Ok(Self { session, rows, names, unit_has_errors: !fe.error_diags.is_empty() })
+        // Parameter extents can have the TU as their context. Only whole
+        // declarations (through ';' or '}') bound the search. The full
+        // extent includes a template head, unlike the declarator alone.
+        let members = super::position::Positions::new(
+            fe.sm,
+            ast.decl_extents
+                .iter()
+                .filter(|&(d, e)| {
+                    e.end != kiln_ast::decl_extents::DeclEnd::Other
+                        && ast.decls.get(d).kind() != DeclKind::Namespace
+                        && member_boundary(ast, d)
+                })
+                .map(|(_, e)| (e.full, ())),
+        );
+        let mut declarations = HashMap::<_, Vec<_>>::new();
+        for d in ast.decls.ids() {
+            let node = ast.decls.get(d);
+            if !node.name().is_empty() && node.loc().is_valid() {
+                declarations.entry(node.name()).or_default().push(node.loc());
+            }
+        }
+        Ok(Self {
+            session,
+            rows,
+            names,
+            members,
+            declarations,
+            unit_has_errors: !fe.error_diags.is_empty(),
+        })
     }
 
     /// Table entries in declaration order, including using-shadows and hidden friends.
@@ -695,12 +747,43 @@ impl SpellingSession<'_> {
         }
     }
 
+    // The parse retains positions even where it has lost the scope. A
+    // sibling block may therefore block a spelling too. Never use a row's
+    // enclosing id or the declaration's context to discard a possible hider.
+    fn may_hide(&self, start: Loc, name: DeclName) -> bool {
+        use kiln_ast::decl_order::tu_cmp;
+        let sm = self.session.sm;
+        let at = sm.expansion_loc(start);
+        let Some((span, ())) = self
+            .members
+            .at(sm, at)
+            .max_by(|(a, _), (b, _)| tu_cmp(sm, a.lo, b.lo).then_with(|| tu_cmp(sm, b.hi, a.hi)))
+        else {
+            return true;
+        };
+        self.declarations.get(&name).is_some_and(|positions| {
+            positions.iter().any(|&pos| {
+                let loc = sm.expansion_loc(pos);
+                // Within a macro expansion the file position alone cannot
+                // establish that a declaration follows the site.
+                super::position::contains(sm, span, loc)
+                    && (pos.is_macro() || !is_before_in_tu(sm, at, loc))
+            })
+        })
+    }
+
     fn replay(&self, p: &NameSite<'_>, text: &SpellingText, wanted: DeclId) -> Replay {
         let s = &self.session;
         let Ok(view) = s.original_lookup() else {
             return Replay::Blocked(BlockedBy::View);
         };
         let first = text.components.first().copied().or_else(|| p.name.as_ident());
+        if !text.rooted
+            && text != &p.written
+            && (p.argument || self.may_hide(p.start, first.map_or(p.name, DeclName::ident)))
+        {
+            return Replay::Blocked(BlockedBy::LocalScope);
+        }
         let scopes = match scope_set(
             s,
             p.row,

@@ -242,7 +242,7 @@ fn macro_landings() {
             &format!(
                 "#define ID(x) x\n#define OUTER(x) ID(x)\nnamespace n{{int v;}} int g(){{return {arg};}}"
             ),
-            "Expr Plain Agrees 1 arg | n::_* Binds Entity Direct Same NotChecked | ::n::_ Binds Entity Direct Same NotChecked",
+            "Expr Plain Agrees 1 arg | _ Undecided(LocalScope) Entity Direct Same NotChecked | n::_* Binds Entity Direct Same NotChecked | ::n::_ Binds Entity Direct Same NotChecked",
         );
     }
     check("#define BAD n::@v\nnamespace n{int v;} int g(){return BAD;}", "MacroBody");
@@ -503,7 +503,7 @@ fn a_nested_argument_uses_the_invocations_scope() {
     // using-directive makes the bare name visible.
     check(
         "#define INNER(x) x\n#define OUTER(x) INNER(x)\nnamespace n {int v;} namespace b {using namespace n; int q=OUTER(@v);}",
-        "Expr Plain Agrees 0 arg | _* Binds Entity UsingDirective Same NotChecked | n::_ Binds Entity Direct Same NotChecked | ::n::_ Binds Entity Direct Same NotChecked",
+        "Expr Plain Agrees 0 arg | _* Binds Entity UsingDirective Same NotChecked | n::_ Undecided(LocalScope) Entity Direct Same NotChecked | ::n::_ Binds Entity Direct Same NotChecked",
     );
 }
 
@@ -512,4 +512,99 @@ fn a_matching_identifier_does_not_make_a_type_a_value_or_a_value_a_type() {
     check("namespace a {struct v{};} namespace b { int v; int q=@v;}", "NotDenoted");
     check("namespace a {int v;} namespace b { struct v{}; @v q;}", "NotDenoted");
     check("struct S {static int v;}; int v; int q=@v;", "Later/ClassMember");
+}
+
+#[test]
+fn parameters_and_enumerators_can_hide_a_bare_name() {
+    for program in [
+        "long v; using F = void(int v, decltype(::@v));",
+        "long v; typedef void F(int v, decltype(::@v));",
+        "long v; void (*fp)(int v, decltype(::@v) w);",
+        "long v; void g(int (&r)(int v, decltype(::@v)));",
+        "long v; template<class> struct F {}; F<void(int v, decltype(::@v))> x;",
+        "long v; auto p = static_cast<void(*)(int v, decltype(::@v))>(nullptr);",
+        "long v; using F = auto(int v) -> decltype(::@v);",
+        "long v; template<class T> concept C = requires(int v) { sizeof(::@v); };",
+        "constexpr int v = 5; struct S { enum class E : int { v = 1, w = ::@v }; };",
+        "constexpr int v = 5; enum class E { v = 1, w = ::@v };",
+        "constexpr int v = 5; void g(){ enum E { v = 1, w = ::@v }; }",
+        "long v; int f(){return sizeof(static_cast<void(*)(int v, decltype(::@v))>(nullptr));}",
+        "long v; void f(int v, decltype(::@v));",
+        "long v; auto f = [](int v, decltype(::@v)){};",
+        "long v; auto f = [v=0](){return ::@v;};",
+        "long v; struct S { using F = void(int v, decltype(::@v)); };",
+        "long v; static_assert(requires(int v){sizeof(::@v);});",
+        "long v; template <typename T> requires requires(int v) {sizeof(::@v);} void f();",
+    ] {
+        check(
+            program,
+            "Expr Plain Agrees ::0 | _ Undecided(LocalScope) Entity Direct Same No | ::_* Binds Entity Direct Same No",
+        );
+    }
+    check(
+        "namespace a { constexpr int v = 1; } using namespace a; enum class E { v = 2, w = a::@v }; static_assert(int(E::w) == 1);",
+        "Expr Plain Agrees 1 | _ Undecided(LocalScope) Entity Direct Same No | a::_* Binds Entity Direct Same No | ::a::_ Binds Entity Direct Same No",
+    );
+}
+
+#[test]
+fn the_search_includes_template_heads_and_declarations_in_other_scopes() {
+    for program in [
+        "long v; template<class v, class U = decltype(::@v)> struct S;",
+        "long v; template<template<class v, class U = decltype(::@v)> class T> struct S;",
+        "long v; template<class v> requires (sizeof(::@v)>0) struct S;",
+        "long v;\n#define V int v;\nvoid g(){V (void)::@v;}",
+        "long v; void f(){if(int v=1;v)(void)::@v;}",
+        "long v; void f(){int a[1]{}; auto [v] = a; (void)::@v;}",
+        "long v; void f(){try{}catch(int v){(void)::@v;}}",
+        "long v; void f(){for(int v: \"a\")(void)::@v;}",
+    ] {
+        check(
+            program,
+            "Expr Plain Agrees ::0 | _ Undecided(LocalScope) Entity Direct Same No | ::_* Binds Entity Direct Same No",
+        );
+    }
+    check(
+        "namespace a {int v;} void g(){typedef int a; struct L {void m(){(void)::a::@v;}};}",
+        "Expr Plain Agrees ::1 | a::_ Undecided(LocalScope) Entity Direct Same No | ::a::_* Binds Entity Direct Same No",
+    );
+}
+
+#[test]
+fn an_unshadowed_name_survives_write_back() {
+    for program in [
+        "long v; using F = void(int i, decltype(::@v));",
+        "long v; template<class T> concept C = requires(int i) { sizeof(::@v); };",
+        "constexpr int v = 5; enum class E { i = 1, w = ::@v };",
+    ] {
+        check(
+            program,
+            "Expr Plain Agrees ::0 | _ Binds Entity Direct Same No | ::_* Binds Entity Direct Same No",
+        );
+        confirm(&program.replace("::@", "[::]"));
+    }
+}
+
+#[test]
+fn a_replacement_list_can_open_a_scope_around_an_argument() {
+    check(
+        "namespace a { int v; } using namespace a;\n#define CHECK(x) do { int v = 0; (void)(x); } while (0)\nvoid g() { CHECK(a::@v); }",
+        "Expr Plain Agrees 1 arg | _ Undecided(LocalScope) Entity Direct Same NotChecked | a::_* Binds Entity Direct Same NotChecked | ::a::_ Binds Entity Direct Same NotChecked",
+    );
+    check(
+        "int v;\n#define IN(x) namespace z { int v; int q = x; }\nIN(::@v)",
+        "Expr Plain Agrees ::0 arg | _ Undecided(LocalScope) Entity Direct Same NotChecked | ::_* Binds Entity Direct Same NotChecked",
+    );
+    check(
+        "int v;\n#define WITH(x) [](int v) { return x; }\nauto f = WITH(::@v);",
+        "Expr Plain Agrees ::0 arg | _ Undecided(LocalScope) Entity Direct Same NotChecked | ::_* Binds Entity Direct Same NotChecked",
+    );
+    check(
+        "namespace a {struct I{};} using namespace a;\n#define IN(x) namespace z { struct I{}; x obj; }\nIN(a::@I)",
+        "Type Plain Agrees 1 arg | _ Undecided(LocalScope) Entity Direct Same NotChecked | a::_* Binds Entity Direct Same NotChecked | ::a::_ Binds Entity Direct Same NotChecked",
+    );
+    check(
+        "namespace a {void run(int);} using namespace a;\n#define IN(x) namespace z { void run(char*); void g(){ x(1); } }\nIN(a::@run)",
+        "Expr Call Agrees 1 arg | _ Undecided(LocalScope) LookupSetOnly Direct Starts NotChecked | a::_* Binds LookupSetOnly Direct Same NotChecked | ::a::_ Binds LookupSetOnly Direct Same NotChecked",
+    );
 }
