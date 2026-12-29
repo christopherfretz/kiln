@@ -104,14 +104,20 @@ fn emits_function(ast: &Ast, d: DeclId) -> bool {
     }
 }
 
+/// Whether the unit emits the vtable of class `d` whether or not something
+/// uses it, or emission leaves that open.
+fn emits_vtable(ast: &Ast, d: DeclId) -> bool {
+    match ast.vtable_emission(d, EmissionOpts::default()) {
+        Emission::Always(_) | Emission::Unknown(_) => true,
+        Emission::OnUse(_) | Emission::Elsewhere(_) | Emission::NoSymbol(_) => false,
+    }
+}
+
 fn is_root(ast: &Ast, d: DeclId, kind: RowKind, handed_over: &FxHashSet<DeclId>) -> bool {
     let opts = EmissionOpts::default();
     match kind {
         RowKind::Function => emits_function(ast, d),
-        RowKind::Class => match ast.vtable_emission(d, opts) {
-            Emission::Always(_) | Emission::Unknown(_) => true,
-            Emission::OnUse(_) | Emission::Elsewhere(_) | Emission::NoSymbol(_) => false,
-        },
+        RowKind::Class => emits_vtable(ast, d),
         // Code generation emits every alias at namespace scope, an unused
         // one with internal linkage too.
         RowKind::Variable if ast.alias_definition(d).is_some() => true,
@@ -142,12 +148,17 @@ fn is_declared_root(ast: &Ast, d: DeclId) -> bool {
 
 /// Whether `d`, which is written inside another definition, is a function
 /// the unit emits whether or not something uses it, or a class for which code
-/// generation does something before any use: it emits a member, or takes the
-/// symbol name of one.
+/// generation does something before any use: it emits the vtable or, for its
+/// attribute, a member, or it takes the symbol name of one.
 fn is_forced(ast: &Ast, d: DeclId) -> bool {
-    let EarlyLocalClass { module_members, inline_members } = early_local_class(ast, d);
+    // Of a class in a module purview code generation emits the members that
+    // are not inline and the vtable, which emission answers for one by one.
+    // One that has neither has no code.
+    let EarlyLocalClass { module_members: _, inline_members } = early_local_class(ast, d);
+    let is_class = || d == ast.first(d) && ast.decls.get(d).kind() == K::CXXRecord;
     // The definition of the class can be a later declaration.
-    (module_members || inline_members || emits_without_row(ast, d)) && embedded(ast, d)
+    (inline_members || emits_without_row(ast, d) || is_class() && emits_vtable(ast, d))
+        && embedded(ast, d)
 }
 
 fn emits_without_row(ast: &Ast, d: DeclId) -> bool {

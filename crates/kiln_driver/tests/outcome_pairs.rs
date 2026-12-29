@@ -2659,6 +2659,66 @@ fn a_closure_of_a_template_is_owed_for_its_instantiations_alone() {
     assert!(wrong.is_empty(), "\n{wrong}");
 }
 
+/// The unit emits a member of a local class in a module purview if it is not
+/// inline, and the vtable of the class. A class that has neither is not owed,
+/// and neither is one for which nothing at all is emitted.
+#[test]
+fn a_local_class_in_a_module_purview_is_owed_for_its_code_alone() {
+    let module = |text: &str| format!("export module m;\n{text}");
+    let same = [
+        "static_assert([] { struct P { int a; }; return P{1}.a == 1; }());
+         export int h() { return 1; }",
+        "export using T = decltype([] { struct L { int v; }; return 0; }());",
+        "export void g(int x = [] { struct L { int v = 1; }; return L{}.v; }()) {}",
+        "export struct S { void g(int x = [] { struct L { int v = 1; }; return L{}.v; }()) {} };",
+    ]
+    .map(module);
+    let mut wrong = String::new();
+    let same: Vec<(&str, &str)> = same.iter().map(|s| (&**s, &**s)).collect();
+    wrong += &unit_verdicts(&["-std=c++23"], &same, UnitVerdict::Equal);
+    // Nothing uses the function around these, and their code is emitted.
+    let emitted = [
+        "int k() { return 1; }",
+        "static int k() { return 1; }",
+        "__attribute__((used)) int k() { return 1; }",
+        "virtual int k() { return 1; }",
+        "constexpr virtual int k() { return 1; }",
+        "inline virtual int k() { return 1; }",
+        "struct M { constexpr virtual int k() { return 1; } };",
+        "operator int() { return 1; }",
+    ];
+    let edited: Vec<(String, String)> = emitted
+        .iter()
+        .flat_map(|m| {
+            [
+                "inline void f() { struct L { @ }; }",
+                "inline int v = [] { struct L { @ }; return 0; }();",
+            ]
+            .map(|around| module(&around.replace('@', m)))
+        })
+        .map(|b| (b.clone(), b.replace("return 1", "return 2")))
+        .collect();
+    let edited: Vec<(&str, &str)> = edited.iter().map(|(b, a)| (&**b, &**a)).collect();
+    wrong += &unit_verdicts(&["-std=c++23"], &edited, UnitVerdict::Different);
+    assert!(wrong.is_empty(), "\n{wrong}");
+}
+
+/// No row writes the default argument of a member function that nothing
+/// calls, but the unit emits the code of a local class in it.
+#[test]
+fn emitted_code_in_an_unused_default_argument_is_unknown() {
+    let cases = ["int k() { return 1; }", "constexpr virtual int k() { return 1; }"].map(|m| {
+        let b = format!(
+            "export module m; export struct S {{ void g(int x = [] {{ struct L {{ {m} }}; return 0; }}()) {{}} }};"
+        );
+        let a = b.replace("return 1", "return 2");
+        (b, a)
+    });
+    let cases: Vec<(&str, &str)> = cases.iter().map(|(b, a)| (&**b, &**a)).collect();
+    let wrong = unit_verdicts(&["-std=c++23"], &cases, UnitVerdict::Unknown(None));
+    assert!(wrong.is_empty(), "\n{wrong}");
+}
+
 /// Kiln accepts a non-static member without an object in an evaluated
 /// typeid operand today. If that becomes an error, this pair needs a
 /// different form. The walked glvalue has type P, and neither an object
