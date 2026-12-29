@@ -1,0 +1,4 @@
+# A member template assigns a prvalue of a class whose move assignment is
+# implicit: the type of the callee has a key.
+identity
+unit equal

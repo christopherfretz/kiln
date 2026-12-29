@@ -1,0 +1,8 @@
+# The class gets another data member.
+identity
+unit different
+different d::State
+different d::State::make(const char *, unsigned long)
+added d::State::a2
+different d::State::operator=(d::State &&)
+different d::State::State(d::State &&)

@@ -1,0 +1,6 @@
+# Two members change places.
+identity
+unit different
+different d::State<unsigned long>
+different d::State<unsigned long>::operator=(d::State<unsigned long> &&)
+different d::State<unsigned long>::State(d::State<unsigned long> &&)
