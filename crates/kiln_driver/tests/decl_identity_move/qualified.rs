@@ -91,8 +91,9 @@ enum Plan {
 
 type Key = Result<Box<[u8]>, DeclIdentityMoveError>;
 
+/// The declarations of every opening of `ns` and of the namespaces in it.
 fn listed(ast: &Ast, ns: DeclId, out: &mut Vec<DeclId>) {
-    for d in ast.members(ns) {
+    for d in ast.redecls_of(ns).flat_map(|opening| ast.members(opening)) {
         match ast.decls.get(d).kind() {
             DeclKind::Namespace => listed(ast, d, out),
             DeclKind::UsingDirective | DeclKind::Empty => {}
@@ -314,6 +315,152 @@ template <class T> auto f(T t) -> decltype(legacy::k(t)); }\n";
             assert_eq!(why, UnkeyableReason::UndecidedQualifier { ns, name });
             assert_eq!(NoKeyReason::from(why), NoKeyReason::UndecidedQualifier { ns, name });
         });
+    }
+}
+
+/// The one using-declaration of the unit, keyed as the declaration (what it finds is
+/// only in its qualifier) and through each shadow.
+fn using_keys(
+    path: &Path,
+    text: &str,
+    compat: u8,
+    ns: &str,
+    plan: Option<(NamespaceRename<'_>, Plan)>,
+) -> Vec<Key> {
+    parse(path, text, compat, |fe| {
+        let ast = fe.ast;
+        let ns = lookup(ast, ast.tu, ns);
+        let mut selected = Vec::new();
+        if let Some((_, plan)) = plan {
+            selected = everything(plan)(ast, ns);
+        }
+        let plan = plan
+            .map(|(rename, _)| DeclIdentityMove::new(ast, fe.sm, rename, &selected, &[]).unwrap());
+        let using = ast.decls.ids().find(|&d| ast.decls.get(d).kind() == DeclKind::Using);
+        let using = using.unwrap();
+        assert_ne!(ast.using_shadows(using).len(), 0);
+        std::iter::once(using)
+            .chain(ast.using_shadows(using))
+            .map(|d| plan.as_ref().map_or_else(|| Ok(plain(fe, d)), |p| p.declaration_key(d)))
+            .collect()
+    })
+}
+
+#[test]
+fn a_using_declaration_moves_with_what_it_introduces() {
+    const USES: &[&str] = &[
+        "namespace u { using in::k; }",
+        "namespace u { using @::in::k; }",
+        "namespace u { using ::@::in::k; }",
+        "namespace u { using al::k; }",
+        "namespace u { using @::j::k; }",
+        "namespace u { using al::sub::m; }",
+        "namespace u { using @::over; }",
+        "struct u : in::B { using in::B::m; };",
+        "struct u : @::in::B { using @::in::B::m; };",
+        "struct u : in::B { using al::B::m; };",
+        "struct u : in::B { using in::Named::m; };",
+        "struct u : @::in::T<int> { using @::in::T<int>::m; };",
+    ];
+    const TARGETS: &str = "namespace in { int k(int); template <class T> int k(T);
+  namespace sub { int m(); }
+  struct B { int m(); }; typedef B Named; template <class> struct T { int m(); }; }
+namespace al = in;
+inline namespace v1 { namespace j { int k(int); } int over(int); }
+int over(char);
+";
+    let dir = scratch("wp6908-using");
+    let path = dir.join("unit.cpp");
+    let library = |ns: &str| format!("namespace {ns} {{ {TARGETS} }}\n");
+    for (using, compat) in USES.iter().flat_map(|u| LEVELS.map(|c| (u, c))) {
+        let user = |ns: &str, target: &str| {
+            format!("namespace {ns} {{ {} }}\n", using.replace('@', target))
+        };
+        let before = library("legacy") + &user("legacy", "legacy");
+        let after = library("acme") + &user("acme", "acme");
+        let old = using_keys(&path, &before, compat, "legacy", None);
+        let new = using_keys(&path, &after, compat, "acme", None);
+        for plan in [Plan::Namespace, Plan::Listed] {
+            let there = using_keys(&path, &before, compat, "legacy", Some((RENAME, plan)));
+            assert_eq!(there, new, "{using} {plan:?} {compat}");
+            let back = using_keys(&path, &after, compat, "acme", Some((BACK, plan)));
+            assert_eq!(back, old, "{using} {plan:?} {compat} back");
+        }
+        if using.contains('@') {
+            let left = library("legacy") + &library("acme") + &user("acme", "legacy");
+            let left = using_keys(&path, &left, compat, "acme", None);
+            for plan in [Plan::Namespace, Plan::Listed] {
+                let there = using_keys(&path, &before, compat, "legacy", Some((RENAME, plan)));
+                for (a, b) in there.iter().zip(&left) {
+                    assert_ne!(a, b, "{using} {plan:?} {compat}");
+                }
+            }
+        }
+    }
+}
+
+/// The key leaves out `legacy::`, which only repeats the parent of `in`, so
+/// it is no matter that the map gives it no destination.
+#[test]
+fn a_parent_above_the_source_path_does_not_refuse_a_using_declaration() {
+    const INNER: NamespaceRename<'_> =
+        NamespaceRename { from: &["legacy", "in"], to: &["acme", "in"] };
+    let dir = scratch("wp6908-using-parent");
+    let path = dir.join("unit.cpp");
+    let text = "namespace legacy { namespace in { int k(int); } }
+namespace keep { using legacy::in::k; }\n";
+    for compat in LEVELS {
+        let new = parse(&path, &text.replace("legacy", "acme"), compat, |fe| {
+            plain(fe, lookup(fe.ast, lookup(fe.ast, fe.ast.tu, "keep"), "k"))
+        });
+        parse(&path, text, compat, |fe| {
+            let ast = fe.ast;
+            let shadow = lookup(ast, lookup(ast, ast.tu, "keep"), "k");
+            let ns = lookup(ast, lookup(ast, ast.tu, "legacy"), "in");
+            for moved in [ns, lookup(ast, ns, "k")] {
+                let plan = DeclIdentityMove::new(ast, fe.sm, INNER, &[moved], &[]).unwrap();
+                assert_eq!(plan.declaration_key(shadow).as_ref(), Ok(&new));
+            }
+            let renamed = decl_identity_key_or_reason(ast, fe.sm, shadow, Some(INNER));
+            assert_eq!(renamed.as_ref(), Ok(&new));
+        });
+    }
+}
+
+/// Each shadow of a split overload set is introduced by its own
+/// using-declaration after the edit; the one declaration has no key.
+#[test]
+fn a_using_declaration_of_a_split_set_is_placed_per_shadow() {
+    let dir = scratch("wp6908-using-split");
+    let path = dir.join("unit.cpp");
+    let before = "namespace legacy { namespace in { int k(int); int k(char); }
+namespace u { using in::k; } }\n";
+    let after = "namespace legacy { namespace in { int k(char); } }
+namespace acme { namespace in { int k(int); }
+namespace u { using acme::in::k; using legacy::in::k; } }\n";
+    for compat in LEVELS {
+        let there = parse(&path, before, compat, |fe| {
+            let ast = fe.ast;
+            let legacy = lookup(ast, ast.tu, "legacy");
+            let user = lookup(ast, legacy, "u");
+            let using = ast.members(user).find(|&d| ast.decls.get(d).kind() == DeclKind::Using);
+            let using = using.unwrap();
+            let shadows: Vec<DeclId> = ast.using_shadows(using).collect();
+            let first = ast.strip_shadow(shadows[0]);
+            let plan = DeclIdentityMove::new(ast, fe.sm, RENAME, &[first, using], &[]).unwrap();
+            assert!(matches!(
+                plan.declaration_key(using),
+                Err(DeclIdentityMoveError::UndecidedQualifier { .. })
+            ));
+            shadows.iter().map(|&s| plan.declaration_key(s).unwrap()).collect::<Vec<_>>()
+        });
+        let new = parse(&path, after, compat, |fe| {
+            let ast = fe.ast;
+            let user = lookup(ast, lookup(ast, ast.tu, "acme"), "u");
+            let usings = ast.members(user).filter(|&d| ast.decls.get(d).kind() == DeclKind::Using);
+            usings.flat_map(|u| ast.using_shadows(u)).map(|s| plain(fe, s)).collect::<Vec<_>>()
+        });
+        assert_eq!(there, new, "{compat}");
     }
 }
 

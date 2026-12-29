@@ -48,6 +48,7 @@ const TY_DEPENDENT_NAME: u8 = 18;
 const TY_DEPENDENT_TEMPLATE: u8 = 19;
 const TY_PLACEHOLDER: u8 = 20;
 const NNS_NAMESPACE: u8 = 1;
+const NNS_ALIAS: u8 = 2;
 const ARG_EXPRESSION: u8 = b'E';
 const ARG_TEMPLATE_EXPANSION: u8 = b'X';
 /// Linkage tag for a non-`static`, non-`[[clang::internal_linkage]]` `const`
@@ -166,7 +167,11 @@ pub(super) enum Work {
     Expr(ExprId),
     OptExpr(Option<ExprId>),
     Nns(NnsId),
-    UsingScope(NnsId),
+    /// The written qualifier of using-declaration or using-shadow `of`.
+    UsingScope {
+        nns: NnsId,
+        of: DeclId,
+    },
     Head(TemplateParamListId),
     TemplateName(TemplateNameId),
     WrittenName(DeclId),
@@ -323,7 +328,7 @@ fn encode_overload_signature<'a>(
     }
     cx.work.push(Work::FnSig { pattern, templated: template.is_some(), overload_only: true });
     cx.reverse_from(mark);
-    cx.run().ok_or_else(|| match (cx.unknown_placement, cx.why) {
+    cx.run().ok_or(match (cx.unknown_placement, cx.why) {
         (Some(d), _) => DeclIdentityMoveError::Unkeyable(d),
         (None, Some(UnkeyableReason::UndecidedQualifier { ns, name })) => {
             DeclIdentityMoveError::UndecidedQualifier { ns, name }
@@ -433,7 +438,7 @@ impl<'a> IdentityCx<'a> {
                             }
                         }
                         Work::Nns(nns) => self.step_nns(nns)?,
-                        Work::UsingScope(nns) => self.step_using_scope(nns)?,
+                        Work::UsingScope { nns, of } => self.step_using_scope(nns, of)?,
                         Work::Head(head) => self.step_head(head)?,
                         Work::TemplateName(name) => self.step_template_name(name)?,
                         Work::WrittenName(d) => self.step_written_name(d)?,
@@ -639,7 +644,7 @@ impl<'a> IdentityCx<'a> {
             return Some(());
         }
         if kind == DeclKind::Using {
-            self.work.push(Work::UsingScope(ast.using_qualifier(d)?));
+            self.work.push(Work::UsingScope { nns: ast.using_qualifier(d)?, of: d });
             return Some(());
         }
         if linkage == LanguageLinkage::C {
@@ -732,7 +737,9 @@ impl<'a> IdentityCx<'a> {
         let mark = self.work.len();
         self.work.push(Work::Ent { d: parent, moved });
         match using_kind {
-            DeclKind::Using => self.work.push(Work::UsingScope(ast.using_qualifier(using)?)),
+            DeclKind::Using => {
+                self.work.push(Work::UsingScope { nns: ast.using_qualifier(using)?, of: d });
+            }
             DeclKind::UsingEnum => {}
             _ => return None,
         }
@@ -746,7 +753,7 @@ impl<'a> IdentityCx<'a> {
         Some(())
     }
 
-    fn step_using_scope(&mut self, nns: NnsId) -> Option<()> {
+    fn step_using_scope(&mut self, nns: NnsId, of: DeclId) -> Option<()> {
         let ast = self.ast;
         // Keep lookup through alias and non-enclosing namespace
         // components. An ordinary namespace ancestor is already in
@@ -754,24 +761,29 @@ impl<'a> IdentityCx<'a> {
         let mut extra = Vec::new();
         let mut seen = FxHashSet::default();
         let mut inner = nns;
+        let last = self.using_qualifier_part(nns, of)?;
+        let mut outer = last;
         seen.insert(inner);
         while let Some(prefix) = ast.types.nns_prefix(inner) {
             if !seen.insert(prefix) {
                 return None;
             }
-            match ast.types.nns_view(prefix) {
-                Nns::Global => {}
-                Nns::Namespace { ns, .. }
-                    if self.identity_nns_parent(inner) == Some(ast.first(ns)) => {}
-                _ => extra.push(prefix),
+            let written = match ast.types.nns_view(prefix) {
+                Nns::Global => false,
+                Nns::Namespace { ns, .. } => self.identity_nns_parent(inner) != Some(ast.first(ns)),
+                _ => true,
+            };
+            outer = self.outer_qualifier_part(prefix, inner, outer, written)?;
+            if written {
+                extra.push((prefix, outer));
             }
             inner = prefix;
         }
         let mark = self.work.len();
-        self.work.push(Work::Nns(nns));
+        self.push_qualifier_part(nns, last);
         self.work.push(Work::U32(u32::try_from(extra.len()).ok()?));
-        for part in extra.into_iter().rev() {
-            self.work.push(Work::Nns(part));
+        for (part, moved) in extra.into_iter().rev() {
+            self.push_qualifier_part(part, moved);
         }
         self.reverse_from(mark);
         Some(())
@@ -801,7 +813,7 @@ impl<'a> IdentityCx<'a> {
                 self.work.push(Work::Ent { d: ns, moved: None });
             }
             Nns::NamespaceAlias { alias, ns, .. } => {
-                self.out.push(2);
+                self.out.push(NNS_ALIAS);
                 self.work.push(Work::Ent { d: alias, moved: None });
                 self.work.push(Work::Ent { d: ns, moved: None });
             }
