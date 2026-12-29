@@ -848,7 +848,10 @@ oracle is the LLVM IR that kiln emits for both versions (WP-6898).
   edits: `shift` (lines added before the first token), `rename` (a
   namespace, with the map that says so), `swap` (two neighbouring
   declarations at namespace scope), `literal` (one integer literal) and
-  `wrap` (a class moved into a further namespace, with its map).
+  `wrap` (one declaration of a named namespace moved into a further
+  namespace in it, with its map). What `wrap` moves is a class, an
+  enumeration, a function, a variable, a `typedef` or alias, or a template of
+  a class, function, variable or alias, when the unit declares it once.
 
 What is asserted (the design's 5.5):
 
@@ -864,15 +867,21 @@ IR is compared as a set of top-level items. What the compiler numbered
 (string literals, attribute groups, metadata, types that share a name) is
 compared by its content, and the lists whose order no program can observe
 (`@llvm.used`, `@llvm.compiler.used`, `@llvm.global.annotations`) by their
-elements. Source positions in the IR do count. Under a map, names are
-compared by their identifiers.
+elements. Source positions in the IR do count. Under a map that moves
+something, a name is compared by what it stands for: each substitution of a
+mangled name is replaced by what it refers to, and only the path that the map
+names is compared as the other one (`xtask/outcome-diff/src/names.rs`). In
+the pairs of the unit tests, two symbols of one side that get one name by
+that are an error.
 
 Two pinned lists hold what is known. `xtask/outcome-diff-known.txt` has the
 violations of 1, 2 and 4, each with its cause. `xtask/outcome-diff-misses.txt`
 has the pairs that miss 3: the digest says less than it could, which is no
 error. A run fails on a finding outside its list, and on a listed one that no
-longer occurs, so that a cure also shortens the list. The output names each
-in the form of the lists. `-v` lists every pair, and `differ in function
+longer occurs, so that a cure also shortens the list. A line of the first
+list can name the assertion after the generator (`swap:4`) and is then for
+that one only; a line without one is for all of them. The output names each
+finding in the form of the lists. `-v` lists every pair, and `differ in function
 attributes only` counts the pairs whose IR differs in nothing else.
 
 ```
@@ -880,9 +889,9 @@ cargo xtask outcome-diff --shard 3/8                      # one shard, all gener
 cargo xtask outcome-diff --generator swap --filter dcl.asm # some files, one generator
 ```
 
-A shard of 8 takes two to four minutes on eight processors. The run is not
-part of the per-change checks. Run it after a change to the digest, to its
-walker or to code generation.
+A shard of 8 takes one to four minutes on eight processors. No job of the CI
+runs it, neither for a change nor in a sweep: run it by hand after a change
+to the digest, to its walker or to code generation.
 `cargo test -p xtask` holds the walker's source lint
 (`xtask/src/outcome_lint.rs`), which is part of every change's checks.
 
