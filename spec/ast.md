@@ -19271,9 +19271,10 @@ Measured in both declaration orders, moving `legacy` to `acme` gives
 `g()` makes the move fail with `DestinationCollision`. Its `incoming` and
 `existing` fields identify the two functions.
 
-The check compares an arriving declaration with the declarations that are
-members of its landing namespace itself. Hidden friends and block-scope
-extern declarations with that namespace as their home count. A
+For each arriving name kiln looks up declarations in the landing
+namespace. It compares those whose canonical declaration or introducing
+using-declaration has that namespace as its home. Hidden friends and
+block-scope extern declarations with that home count. A
 declaration that the landing namespace reaches through an inline
 namespace, an unnamed namespace or a using-directive is not compared: it
 has another key, or none. The check of explicit specializations below is
@@ -19281,6 +19282,24 @@ the exception. A member that introduces no name, such as the body of a
 requires-expression, is not compared either. Declarations
 moving together from one scope already coexisted, so they do not compete
 with each other, and what moves away is not there.
+
+**Measured exception for C linkage.** Move `legacy` to `acme` in this program.
+
+```cpp
+namespace other { extern "C" void f(int); }
+namespace acme { extern "C" void f(int); }
+namespace legacy { void f(int) {} }
+void call() { legacy::f(1); }
+```
+
+The check sees the first declaration in `other` and accepts the plan.
+In the edited unit the definition redeclares that C function. With the
+first two namespaces exchanged the check refuses the same move with
+`OneEntity(Function)`. Measured with `extern "C" int x;` in both
+namespaces and `int x;` arriving, the answers are acceptance and
+`OneEntity(Variable)` respectively.
+
+The check uses these introductions.
 
 - A function (including a friend), variable, binding, member of an anonymous
   union, tag, alias, typedef, template or concept introduces its name.
@@ -19308,25 +19327,29 @@ that rule. A typedef-name can stand beside the class or enumeration it
 names, and beside a using-declaration that brings in a typedef-name of
 the same type ([dcl.typedef]): the kinds differ, and so do the keys.
 
-A plan is refused when two such members would be one entity or cannot be
-declared together, when a namespace on the path would be opened inside an
-inline namespace instead of at the path the keys name, when an arriving
-inline namespace meets one that is not inline, and when an explicit
-specialization would meet another function template. Each reason names
-the arriving declaration and the one already there. For a name that a
-using-declaration brings in, that is the using-declaration.
+Kiln refuses the plan when it classifies two compared introductions as
+one entity or as a clash, when it finds that a namespace on the path
+would be opened inside an inline namespace instead of at the path the
+keys name, when an arriving inline namespace meets one that is not
+inline, and when an explicit specialization would meet another function
+template. Each reason names the arriving declaration and the one already
+there. For a name that a using-declaration brings in, that is the
+using-declaration.
 
 | Result | When kiln refuses |
 |---|---|
-| `DestinationCollision` with `OneEntity` | The edited unit reads the second declaration as a redeclaration of the first, so two entities of the parse become one. `MergedEntity` says which kind: a function, a variable, a class or enumeration, a typedef-name, a namespace alias. A template counts as what it declares. Examples are two `extern int v;`, two `struct S;`, two `void f();` and two typedefs for one type. Drop one, or let the arriving one stay. |
-| `DestinationCollision` with `Clash` | The two cannot stand in one namespace: a name for different things, two definitions, or declarations that disagree in type, linkage, `constexpr` or template head. Rename one. |
+| `DestinationCollision` with `OneEntity` | The check treats the second declaration as a redeclaration of the first. `MergedEntity` says which kind: a function, a variable, a class or enumeration, a typedef-name, a namespace alias. A template counts as what it declares. Examples are two `extern int v;`, two `struct S;`, two `void f();` and two typedefs for one type. Drop one, or let the arriving one stay. |
+| `DestinationCollision` with `Clash` | The check finds conflicting introductions, for example two definitions or declarations that disagree in type, linkage, `constexpr` or template head. Rename one. |
 | `DestinationCollision` with `SpecializationMayRebind` | An explicit specialization of a function template would stand beside another function template of its name, as described below. One of `incoming` and `existing` is the specialization, the other that template, and `primary` in the kind is the template that the specialization belongs to. |
 | `DestinationAmbiguous` | A namespace on the path is no member of `scope` itself but one of its inline namespace set holds it. |
 | `DestinationInlineMismatch` | An arriving inline namespace meets one that is not inline. |
 
 Of the refusals for one arriving declaration, a clash takes precedence.
 `OneEntity` says that kiln found no disagreement. It does not compare
-default arguments or attributes. Measured in one program,
+default arguments, attributes, thread storage or `constinit`, or check
+whether `inline` follows a definition. Measured beside `extern int x;`,
+an arriving `thread_local int x;` gives `OneEntity(Variable)` although
+kiln rejects the edited unit. Measured in one program,
 `void f(int = 1);` beside `void f(int = 2);` gives `OneEntity`, and the
 edited unit has an error for the second default argument. It also cannot
 tell a deduced return type from a written one: `int f();` beside
@@ -19347,18 +19370,34 @@ have keys of their own. This holds as well where the move makes two keys
 equal in another scope, as in
 `namespace p { using acme::f; using legacy::f; }`.
 
+**Measured clashes involving using-declarations.** Beside
+`void f(int); using acme::f;` in `acme`, an arriving `void f(int);`
+gives `Clash` although kiln accepts the edited redeclaration. With
+`void f(int);` in each of `o` and `p`, moving `using p::f;` beside
+`using o::f;` also gives `Clash`. The edited unit parses and the two
+functions have distinct keys. Moving `using o::f;` where both imports
+already stand succeeds as a repetition.
+
 For each component of the destination path kiln follows the rule by which
 the parser reopens a namespace ([namespace.def.general]). If the scope has
 members of that name, a namespace among them is the one that is opened,
 and anything else, a namespace alias included, is a collision. If it has
 none, a namespace of that name in the inline namespace set would be
-opened: `DestinationAmbiguous`, unless that namespace moves too.
-Otherwise the edited unit opens a new namespace. Using-directives are not
-consulted. Measured, with `inline namespace v { namespace sub {} }` in
+opened. Kiln reports `DestinationAmbiguous` unless the plan moves that
+namespace too. The check treats a selected namespace as moving even
+when a member stays. If neither lookup finds a namespace, the edited
+unit opens a new one. Using-directives are not consulted. Measured, with `inline namespace v { namespace sub {} }` in
 `acme`, a later `namespace acme { namespace sub { int q; } }` declares
 `acme::v::sub::q`. Omitting `inline` when reopening an inline namespace is
 allowed. Two unnamed namespaces merge without a comparison: nothing in
 them has a key.
+
+**Measured exception for a stay.** In
+`namespace acme { inline namespace v { namespace sub { void keep(); int q; } } }`,
+move `acme::v::sub` to `acme::sub` with `keep()` staying. Kiln accepts
+the plan. The opening left for `keep()` makes the edited definition
+of `q` a member of `acme::v::sub` again. Listing only `q` for the
+same move gives `DestinationAmbiguous`.
 
 An explicit specialization of a function template does not merge beside
 another function template of its name, whatever their signatures and

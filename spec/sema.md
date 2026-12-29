@@ -16356,10 +16356,10 @@ not among the live rows.
 
 `map` is the identity, a namespace rename, or a move of some declarations of
 a namespace (`DeclIdentityMove`). The parse before the edit takes the edit's
-map and the parse after it the identity, so an entity has one key on both
-sides. A row has a kind, its declaration in this parse (to report, never
-compared), a `live` flag, and a digest, a reason, or neither when it is not
-live.
+map and the parse after it the identity. The comparison pairs rows
+by the resulting keys. A row has a kind, its declaration in this parse
+(to report, never compared), a `live` flag, and a digest, a reason, or
+neither when it is not live.
 A move can merge a namespace into one that exists (spec/ast.md §18.12.9).
 Measured in `tests/outcome/move-merge-nested`, the keys pair across the
 merge. The row of `acme::there()` stays *equal*, though its call to
@@ -16367,6 +16367,15 @@ merge. The row of `acme::there()` stays *equal*, though its call to
 A using-declaration has no row. In `move-merge-repeated-using` a repeated
 using-declaration leaves the callers equal. In `move-merge-lookup`
 lookup selects a different overload and the caller reads different.
+
+In the two measured exceptions in spec/ast.md §18.12.9 the plan succeeds
+and the digest reads *unit different*. With the first C declaration in
+`other`, the comparison removes `legacy::f(int)`, adds `other::f(int)`
+and finds a different caller. With `keep()` staying inside the inline
+namespace, it removes and adds a row printed as `acme::v::sub::q` under
+different keys and finds a different reader. Check the projected keys
+against the edited parse even when the plan succeeds.
+
 A digest has the components `core`, `position`, `name_text` and
 `spelled_text`; section 8d says what the last three hold.
 

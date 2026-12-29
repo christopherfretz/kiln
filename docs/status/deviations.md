@@ -533,3 +533,9 @@ symbol markings.
 |---|---|---|
 | A partial specialization matches only at the end of the unit ([temp.point]/7), with a constant member or an enumerator | `static-plain=yes` for `X<int>::m` in both | On AArch64 at `-O0` and `-O2`, g++ 14.2 ran start-up code for the member in both programs. Clang 22.1 and 19.1 did not. With the constant member and a read in place of the address, g++ 13 and 16.1 also ran start-up code for the member. |
 | A friend naming a function template specialization, a GNU attribute after a trailing return type, `.weak` in a function body, and a macro in `#pragma weak` | `static-plain=yes` for each pointer, should be `other` | For the friend and the function body, clang 22 and 19 and g++ 13, 14 and 16.1 emitted weak references. For the trailing return type and the pragma, g++ 13, 14 and 16.1 emitted weak references to `g` and `hh` respectively. The corresponding references from clang 22 and 19 were strong. |
+
+## Measured limits of namespace merge plans
+
+| Forms in spec/ast.md §18.12.9 | Measured kiln answer | Advice |
+|---|---|---|
+| A C declaration first seen in another namespace, a stay inside an inline namespace, incompatible thread storage, and same-signature functions brought together by a using-declaration | The first two moves succeed with differing keys in the edited unit. The storage conflict gives `OneEntity(Variable)` despite an error in the edit. The using cases give `Clash` for edits that parse. | Parse the edited source. For an accepted plan compare the projected keys with the edited keys as the outcome digest does (spec/sema.md, “Outcome digest”). |
