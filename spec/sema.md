@@ -16462,6 +16462,15 @@ the row of `t`. When the first member of `S` has a class `I` whose `int x = 0`
 becomes `unsigned x = 0`, the symbol stays, since trailing zeros are not
 spelled, and the unit is different by the row of `I`.
 
+A class made live by a value brings its own row's limits with it. Measured,
+each program against the same text:
+
+| program | unit |
+|---|---|
+| `struct T { decltype([](int){}) l{}; int y = 5; }; extern T t; template <T *P> int f() { return 1; } int g() { return f<&t>(); }` | unknown: the rows of `T` and `T::l` are `RefersToUnkeyable(Local)` |
+| `struct S { decltype([](int){}) l{}; int y = 5; }; template <S V> int f() { return 1; } int g() { return f<S{}>(); }` | unknown: the rows of `S` and `S::l` are `RefersToUnkeyable(Local)` |
+| `struct __attribute__((annotate("a"))) S { int x = 1; };` with the same `f` and `g` | equal in core: `position` of the row of `S` |
+
 What a row writes it also refers to. The places that write a key and make
 nothing live are in `KEY_ONLY` (`outcome/tables.rs`), each with what makes the
 entity live instead; a test compares the list with the source of the walk.

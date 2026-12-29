@@ -1,0 +1,5 @@
+# The class of the value is local to a function that nothing calls. `w` is
+# only declared: the code is the same.
+identity
+args -std=c++23
+unit equal

@@ -2820,10 +2820,14 @@ fn a_shared_stream_holds_its_definitions_for_every_row() {
 
 /// The live rows of a program and the rows each refers to, by name.
 fn references(text: &str) -> Vec<(String, Vec<String>)> {
+    references_with(&[], text)
+}
+
+fn references_with(args: &[&str], text: &str) -> Vec<(String, Vec<String>)> {
     let dir = scratch::scratch("outcome-references");
     let p = dir.join("unit.cpp");
     std::fs::write(&p, text).unwrap();
-    let input = alone(&p, &["-std=c++23", "-Wno-everything"]);
+    let input = alone(&p, &[&["-std=c++23", "-Wno-everything"], args].concat());
     let report = run_front_end("kiln++", &input.line, FrontEndOptions::default(), |fe| {
         let names = AstNames::for_keys(fe.ast, fe.sm);
         let name = |d: DeclId| name_of(&names, fe.ast, d);
@@ -2961,6 +2965,69 @@ fn a_row_that_holds_a_value_refers_to_its_class() {
         "m<",
         &["S", "M", "D"],
     );
+}
+
+/// So does one whose key has a pointer into a temporary object that a
+/// structured binding keeps: the key has the binding and the type's name.
+#[test]
+fn a_row_that_points_into_a_temporary_refers_to_its_class() {
+    let text = "namespace std { template <class> struct tuple_size;
+          template <__SIZE_TYPE__, class> struct tuple_element; }
+        struct S { int x = 0; int y = 0; }; struct T {};
+        template <> struct std::tuple_size<T> { static constexpr __SIZE_TYPE__ value = 1; };
+        template <> struct std::tuple_element<0, T> { using type = S; };
+        template <__SIZE_TYPE__ I> S get(T) { return S{}; }
+        static auto [a] = T{};
+        template <const int *P> struct B; void h(B<&a.y> *); void g() { h(nullptr); }";
+    refer_to(text, "h(", &["S"]);
+}
+
+/// The class of a value can be one that the compiler predeclares, as
+/// `va_list` on aarch64. It has no row, and a value does not give it one.
+#[test]
+fn a_value_of_a_predeclared_class_makes_no_row() {
+    let text = "template <__builtin_va_list V> int f() { return 1; }
+        int g() { return f<__builtin_va_list{}>(); }";
+    let all = references_with(&["--target=aarch64-unknown-linux-gnu"], text);
+    assert!(all.iter().any(|(row, _)| row.starts_with("f<")), "{all:?}");
+    assert!(!all.iter().any(|(row, _)| row == "std::__va_list"), "{all:?}");
+}
+
+/// Values that only a reflection query makes. A pointer to the first element
+/// of a static array has the array as its object: the row refers to the class
+/// of the elements. The type of an anonymous union's member is the union,
+/// whose facts are in the row of the class around it. Each edit changes a
+/// letter of the symbol name of `h`, as `Li1E` to `Lj1E`.
+#[test]
+fn a_value_from_a_reflection_query_refers_to_its_class() {
+    let support = concat!("-I", env!("CARGO_MANIFEST_DIR"), "/../../tests/support");
+    let array = |member: &str| {
+        format!(
+            "#include \"kiln_meta.h\"
+             struct I {{ {member} x = 1; }};
+             consteval I const *mk() {{ I a[2] = {{}}; return std::define_static_array(a).data(); }}
+             template <const I *P> struct B; void h(B<mk()> *); void g() {{ h(nullptr); }}"
+        )
+    };
+    let union = |member: &str| {
+        format!(
+            "#include \"kiln_meta.h\"
+             struct S {{ union {{ {member} a; int b; }}; }};
+             using U = [: std::meta::type_of(std::meta::nonstatic_data_members_of(
+                 ^^S, std::meta::access_context::unchecked())[0]) :];
+             template <U V> struct B; void h(B<U{{1}}> *); void g() {{ h(nullptr); }}"
+        )
+    };
+    let mut wrong = String::new();
+    for (one, two) in [(array("int"), array("unsigned")), (union("int"), union("unsigned"))] {
+        for target in ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"] {
+            let target = format!("--target={target}");
+            let args = ["-std=c++26", "-freflection", support, target.as_str()];
+            wrong += &unit_verdicts(&args, &[(&one, &two)], UnitVerdict::Different);
+            wrong += &unit_verdicts(&args, &[(&one, &one)], UnitVerdict::Equal);
+        }
+    }
+    assert!(wrong.is_empty(), "\n{wrong}");
 }
 
 /// The key of a pointer or reference to a subobject has the offset, which

@@ -292,6 +292,13 @@ i; int y = 5; };` an edit of `int x` to `unsigned x` leaves the symbol of
 `f<S{}>` as it is, since a trailing zero is not spelled, and the unit is
 different by the row of `I`.
 
+A class made live by a value brings its own row's limits with it. Measured,
+each program against the same text: with `struct S { decltype([](int){}) l{};
+int y = 5; };` the unit of `f<S{}>` is unknown, since the closure type has no
+key; so is that of `f<&t>` for an object `t` of such a class; and with `struct
+__attribute__((annotate("a"))) S { int x = 1; };` the unit of `f<S{}>` is equal
+in core, by the position in the row of `S`.
+
 The live rows are meant to hold every entity that code generation declares,
 defines or lays out. That is not proved from these rules: the differential
 test over the corpus (5.5) checks it. A larger live set only makes the
