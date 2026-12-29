@@ -294,13 +294,29 @@ spec/abi.md "Definition hash"), which is the model for the walker (section
 5.1 says why it is not reused).
 
 **Every node.** The node kind, the node's flag bits under the kind's
-`semantic` and `conditional_abi` masks of `kiln_ast::roles::EXPR_ROLES`, the
-node's type as a type key, then each header word by its role in the table:
-an expression or statement is walked, a declaration is an entity reference,
-a type is a type key, a symbol is its text, a constant is a value, an enum
-discriminant, boolean or count is written raw, a location is skipped. A
-word whose role is a side record or a cold-map value goes to the function
-written for that record (section 5.2).
+`semantic` mask of `kiln_ast::roles::EXPR_ROLES`, for each bit of its
+`conditional_abi` mask the answer of the ABI query that reads it at the place
+where the node stands (never the stored bit), the node's type, then each
+header word by its role in the table: an expression or statement is walked,
+a declaration is an entity reference, a type is a type key, a symbol is its
+text, a constant is a value, an enum discriminant, boolean or count is
+written raw, a location is skipped. The radix of an integer literal is
+skipped too: it is spelling. A word whose role is a side record or a
+cold-map value goes to the function written for that record (section 5.2).
+
+**Types.** A type is the key of its canonical type *and* the facts that code
+generation reads from the type as it is written and that the canonical type
+does not hold. The canonical type drops typedef-names, and these can carry
+`aligned`, `may_alias` and `align_value`; before C++17 it also drops the
+exception specification of a function type. An access through a pointer to
+such a typedef-name has another alignment or another alias class, so two
+bodies with the same canonical types can give different code. Each fact is
+asked of the function that code generation itself calls, for the type and
+for every type it is made of, and written only where it differs from the
+canonical type's: a typedef-name that carries nothing changes no row. The
+functions are named in spec/sema.md 8c. This holds at every place where the
+text below says "type key" of a type in the tree. The keys of entities are
+made of canonical types only.
 
 **Entity references.** A local variable or parameter is the index of its
 first appearance in the row (as `DefHasher::local` does). A block-scope
@@ -601,8 +617,8 @@ how it is hashed.
 **(2) The role tables.** `kiln_ast::roles` (spec/ast.md §20.1) describes
 every header word of every expression, statement, type and attribute kind,
 gives per expression kind the flag masks `semantic`, `spelling_only` and
-`conditional_abi`, and lists every cold side map in `COLD_MAPS`; its tests
-check that every kind has a row and that the listed maps are the maps that
+`conditional_abi` (section 2 says how the bits of each are written), and
+lists every cold side map in `COLD_MAPS`; its tests check that every kind has a row and that the listed maps are the maps that
 exist. The walker uses them as data:
 
 - header words and flags are handled by role (section 2), so there is no
@@ -860,10 +876,14 @@ leaving out the non-dependent part:
   encoder has a long list of refusals (spec/ast.md §18.12.10). Rows for
   patterns would be mostly unknown.
 
-What "is a pattern" means is one test, `kiln_abi::odr::is_templated`
+What "is a pattern" means is asked of the definition, not of the first
+declaration (a block-scope declaration in a template can name an entity of
+the namespace). The test is `kiln_abi::odr::is_templated`
 (`crates/kiln_abi/src/odr.rs`: the declaration or an enclosing one is a
-partial specialization or has a pattern link). The flag `DEPENDENT_CTX` is
-not that test.
+partial specialization or has a pattern link), or that the definition is or
+is in a function with the flag `DEPENDENT_CTX`: a friend that a class
+template defines has no pattern link. The flag on other declarations is not
+that test.
 
 An edit that makes a pattern ill-formed gives P' an error, and the unit is
 `UnitHasErrors`.
@@ -890,12 +910,12 @@ for this closed list of kinds:
 
 | kind | written |
 |---|---|
-| `UnaryExprOrTypeTraitExpr` (`sizeof`, `alignof`) | the trait and the operand's *type* as a key. The number is computed from the class's layout, which is the class row's. |
+| `UnaryExprOrTypeTraitExpr` (`sizeof`, `alignof`) | the trait and the operand's *type* (section 2: with the alignment that a typedef-name carries). The number is computed from the type and the class's layout, which is the class row's. |
 | `CXXNoexceptExpr` | the stored boolean (`noexcept_value`) |
 | `RequiresExpr`, `ConceptSpecializationExpr` | the stored satisfaction (`ExprArena::satisfied`). Not the concept's arguments, not the requirement bodies. |
 | `TypeTraitExpr`, `ArrayTypeTraitExpr` | the stored result |
-| `CXXTypeidExpr` with an unevaluated operand | the operand's type as a key |
-| `decltype` | nothing: types are canonical in keys |
+| `CXXTypeidExpr` with an unevaluated operand | the operand's type |
+| `decltype` | nothing: the type it names is written with its written facts (section 2), its operand is not |
 
 A reference inside such an operand is no reference for the live set.
 

@@ -3514,7 +3514,7 @@ changes nothing:
   `any p<depth> pointer` node itself). Everything else (complex,
   vectors, member pointers, arrays, unions) is "omnipotent char". A
   vtable pointer is "vtable pointer" (child of the root).
-- **`may_alias`** (WP-423; `Cg::tbaa_may_alias`, clang
+- **`may_alias`** (WP-423; `Ast::type_may_alias`, clang
   `TypeHasMayAlias`): a type whose class or enumeration carries GNU
   `may_alias` (on any declaration), or with a typedef-name carrying it
   anywhere in its sugar (`typedef int __attribute__((may_alias)) T;`,
