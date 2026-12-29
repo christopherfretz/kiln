@@ -1,5 +1,7 @@
 //! Expressions: one arm per kind.
 
+use kiln_abi::emission::EmissionOpts;
+use kiln_abi::{CallSpellingContext, call_spelling_uses_dependent_lookup_in};
 use kiln_ast::expr::{
     CoawaitParts, CompoundAssignExtra, DeclRefExtra, ExprDeps, ExprKind as K, ExprNode,
     InitListExtra, NewExtra, OffsetofStep, SourceLocKind, SourceLocValues, TraitKind,
@@ -7,7 +9,7 @@ use kiln_ast::expr::{
 };
 use kiln_ast::fp::FpOverride;
 use kiln_ast::ids::ListId;
-use kiln_ast::roles::{Words, expr_roles};
+use kiln_ast::roles::{ExprFlagRoles, Words, expr_roles};
 use kiln_ast::{DeclId, ExprId, QualType};
 use kiln_source::fx::{FxHashMap, FxHashSet};
 
@@ -61,12 +63,6 @@ struct Outer {
     reached_types: FxHashSet<(QualType, bool)>,
 }
 
-/// The flags of a node that are not spelling.
-pub(super) fn meaning_flags(n: &ExprNode) -> u8 {
-    let roles = expr_roles(n.kind()).flag_roles;
-    n.raw_bits() & (roles.semantic | roles.conditional_abi)
-}
-
 impl Walker<'_, '_> {
     /// Writes expression `e`; its operands are deferred.
     ///
@@ -98,7 +94,7 @@ impl Walker<'_, '_> {
                 CXXDeleteExpr CXXPseudoDestructorExpr CXXThrowExpr VAArgExpr
                 AtomicExpr ShuffleVectorExpr ConvertVectorExpr
                 ExtVectorElementExpr StmtExpr AddrLabelExpr
-            ] => self.node(&n),
+            ] => self.node(e, &n),
             K::CallExpr => self.call(e, &n),
             kinds![IntegerLiteral CharacterLiteral FloatingLiteral] => self.literal(e, &n),
             K::DeclRefExpr => self.decl_ref_expr(e, &n),
@@ -127,13 +123,13 @@ impl Walker<'_, '_> {
             }
             K::ArrayInitLoopExpr => self.array_init_loop(e, &n),
             K::OpaqueValueExpr => self.opaque(e),
-            K::CXXNoexceptExpr => self.result(&n, u64::from(x.noexcept_value(e))),
+            K::CXXNoexceptExpr => self.result(e, &n, u64::from(x.noexcept_value(e))),
             K::CXXTypeidExpr => self.typeid(e, &n),
             K::UnaryExprOrTypeTraitExpr => self.unary_trait(e, &n),
             K::TypeTraitExpr | K::ExpressionTraitExpr => {
-                self.result(&n, u64::from(x.type_trait_int(e)))
+                self.result(e, &n, u64::from(x.type_trait_int(e)))
             }
-            K::ArrayTypeTraitExpr => self.result(&n, x.array_trait(e).value),
+            K::ArrayTypeTraitExpr => self.result(e, &n, x.array_trait(e).value),
             K::RequiresExpr | K::ConceptSpecializationExpr => self.satisfaction(e, &n),
             K::LambdaExpr => closure(self, e),
             K::ConstantExpr => self.constant_expr(e, &n),
@@ -146,7 +142,7 @@ impl Walker<'_, '_> {
             K::CXXRewrittenBinaryOperator => {
                 // Spelling: the operator and the operands as written. The
                 // semantic form holds the selected call.
-                self.header(&n)?;
+                self.header(e, &n)?;
                 self.through(x.rewritten_semantic(e));
                 Ok(())
             }
@@ -175,13 +171,57 @@ impl Walker<'_, '_> {
     }
 
     /// The node's kind, its flags that are not spelling, its type.
-    pub(super) fn header(&mut self, n: &ExprNode) -> Written {
-        self.expr_header(n.kind(), meaning_flags(n), n.ty())
+    pub(super) fn header(&mut self, e: ExprId, n: &ExprNode) -> Written {
+        self.expr_header(n.kind(), self.meaning_flags(e, n), n.ty())
+    }
+
+    /// The flags of `e` that are not spelling.
+    pub(super) fn meaning_flags(&self, e: ExprId, n: &ExprNode) -> u8 {
+        let ExprFlagRoles { semantic, spelling_only: _, conditional_abi } =
+            expr_roles(n.kind()).flag_roles;
+        n.raw_bits() & semantic | self.abi_flags(e, n, conditional_abi)
+    }
+
+    /// The flags of `mask`, which mean what an ABI query makes of them
+    /// where `e` stands: the answer is written, not the flag.
+    fn abi_flags(&self, e: ExprId, n: &ExprNode, mask: u8) -> u8 {
+        // `DEPENDENT_CALLEE_LOOKUP`, the one flag of its mask. Only mangling
+        // reads it, and a row's stream holds bodies and initializers, which
+        // are no part of a signature: the types and template arguments that
+        // are go into the keys.
+        if n.kind() == K::CallExpr
+            && !call_spelling_uses_dependent_lookup_in(
+                self.ast,
+                e,
+                CallSpellingContext::NonSignature,
+                EmissionOpts::default().clang_compat,
+            )
+        {
+            return 0;
+        }
+        // `DESIGNATED`, the one flag of its mask, has no query: only the
+        // extent as written reads it. The list holds what each designator
+        // chose.
+        if n.kind() == K::InitListExpr {
+            return 0;
+        }
+        n.raw_bits() & mask
+    }
+
+    /// The header words of a literal token: its value.
+    pub(super) fn literal_words(&mut self, n: &ExprNode) -> Written {
+        if n.kind() != K::IntegerLiteral {
+            return self.node_words(n);
+        }
+        // Spelling: `aux`, the radix.
+        let roles = expr_roles(n.kind());
+        let words = Words { flags: n.raw_bits(), aux: u16::from(n.aux()), a: n.a(), b: n.b() };
+        self.words(words, &[(&roles.a, n.a()), (&roles.b, n.b())])
     }
 
     /// The header, then every header word by its role.
-    pub(super) fn node(&mut self, n: &ExprNode) -> Written {
-        self.header(n)?;
+    pub(super) fn node(&mut self, e: ExprId, n: &ExprNode) -> Written {
+        self.header(e, n)?;
         self.node_words(n)
     }
 
@@ -193,8 +233,8 @@ impl Walker<'_, '_> {
 
     /// An expression whose operand is not evaluated: what the compiler
     /// computed from it, never the operand.
-    fn result(&mut self, n: &ExprNode, value: u64) -> Written {
-        self.header(n)?;
+    fn result(&mut self, e: ExprId, n: &ExprNode, value: u64) -> Written {
+        self.header(e, n)?;
         self.out.bytes(&[tag::RESULT, n.aux()]);
         self.out.u64(value);
         Ok(())
@@ -203,7 +243,7 @@ impl Walker<'_, '_> {
     fn satisfaction(&mut self, e: ExprId, n: &ExprNode) -> Written {
         match self.ast.exprs.satisfied(e) {
             Some(v) => {
-                self.header(n)?;
+                self.header(e, n)?;
                 self.out.bytes(&[tag::RESULT, u8::from(v)]);
                 Ok(())
             }
@@ -230,7 +270,7 @@ impl Walker<'_, '_> {
             // `operand()` does not take this kind.
             x.get(id(n.a())?).ty()
         };
-        self.result(n, fixed.unwrap_or(0))?;
+        self.result(e, n, fixed.unwrap_or(0))?;
         self.ty(operand)
     }
 
@@ -238,7 +278,7 @@ impl Walker<'_, '_> {
     fn typeid(&mut self, e: ExprId, n: &ExprNode) -> Written {
         let x = &self.ast.exprs;
         let evaluated = x.typeid_potentially_evaluated(e);
-        self.result(n, u64::from(evaluated))?;
+        self.result(e, n, u64::from(evaluated))?;
         match x.typeid_operand(e) {
             TypeidOperand::Type(t) => self.ty(t),
             TypeidOperand::Expr(o) if evaluated => {
@@ -257,7 +297,7 @@ impl Walker<'_, '_> {
             // decides nothing. Lookup provenance: the found declaration.
             let DeclRefExtra { qualifier: _, template_args: _, found_decl: _ } = *extra;
         }
-        self.header(n)?;
+        self.header(e, n)?;
         self.out.byte(n.aux());
         self.decl_ref(x.decl(e))
     }
@@ -271,7 +311,7 @@ impl Walker<'_, '_> {
             let DeclRefExtra { qualifier, template_args: _, found_decl: _ } = *extra;
             qualifier.is_some()
         });
-        self.header(n)?;
+        self.header(e, n)?;
         // A qualified name calls a virtual function without dispatch
         // ([class.virtual]/16): there the qualifier is not only spelling.
         let is_virtual = self.ast.decls.function(d).is_some_and(|f| f.spec.is_virtual());
@@ -284,7 +324,7 @@ impl Walker<'_, '_> {
     /// The stored value, then the operand. An immediate call in a default
     /// argument or default member initializer has its value at the use.
     fn constant_expr(&mut self, e: ExprId, n: &ExprNode) -> Written {
-        self.node(n)?;
+        self.node(e, n)?;
         let x = &self.ast.exprs;
         if x.constant_value(e).is_some() {
             return Ok(());
@@ -302,17 +342,17 @@ impl Walker<'_, '_> {
     }
 
     /// GNU `a ?: b`: the common operand is written once.
-    fn binary_conditional(&mut self, _: ExprId, n: &ExprNode) -> Written {
+    fn binary_conditional(&mut self, e: ExprId, n: &ExprNode) -> Written {
         if let Some(common) = self.ast.lists.at::<ExprId>(id(n.a())?, 0) {
             self.locals.opaque(common);
         }
-        self.node(n)
+        self.node(e, n)
     }
 
     /// The array being copied is written once.
-    fn array_init_loop(&mut self, _: ExprId, n: &ExprNode) -> Written {
+    fn array_init_loop(&mut self, e: ExprId, n: &ExprNode) -> Written {
         self.locals.opaque(id(n.a())?);
-        self.node(n)
+        self.node(e, n)
     }
 
     /// A value computed once and named by several nodes: walked through at
@@ -331,7 +371,7 @@ impl Walker<'_, '_> {
             return Ok(());
         }
         // The exception object a handler's variable is initialized from.
-        self.header(x.get(e))?;
+        self.header(e, x.get(e))?;
         self.none();
         Ok(())
     }
@@ -361,7 +401,7 @@ impl Walker<'_, '_> {
     /// written in. It has none in the initializer itself.
     fn source_loc(&mut self, e: ExprId, n: &ExprNode) -> Written {
         let x = &self.ast.exprs;
-        self.header(n)?;
+        self.header(e, n)?;
         self.out.byte(n.aux());
         let Some(values) = x.source_loc_values(self.uses.located.unwrap_or(e)) else {
             self.none();
@@ -397,7 +437,7 @@ impl Walker<'_, '_> {
     /// `a op= b`: the operator, the types it converts to and computes in.
     fn compound_assign(&mut self, e: ExprId, n: &ExprNode) -> Written {
         let CompoundAssignExtra { rhs, lhs_ty, result_ty } = *self.ast.exprs.compound_assign(e);
-        self.header(n)?;
+        self.header(e, n)?;
         self.out.byte(n.aux());
         self.ty(lhs_ty)?;
         self.ty(result_ty)?;
@@ -407,7 +447,7 @@ impl Walker<'_, '_> {
 
     fn conditional(&mut self, e: ExprId, n: &ExprNode) -> Written {
         let [yes, no] = self.ast.exprs.cond_arms(e);
-        self.header(n)?;
+        self.header(e, n)?;
         self.defer(&[Work::Expr(id(n.a())?), Work::Expr(yes), Work::Expr(no)]);
         Ok(())
     }
@@ -417,7 +457,7 @@ impl Walker<'_, '_> {
     fn init_list(&mut self, e: ExprId, n: &ExprNode) -> Written {
         // Location: the closing brace.
         let InitListExtra { array_filler, union_field, rbrace: _ } = *self.ast.exprs.init_list(e);
-        self.header(n)?;
+        self.header(e, n)?;
         self.opt_ref(union_field)?;
         self.exprs(id(n.a())?, &[Work::OptExpr(array_filler)]);
         Ok(())
@@ -426,7 +466,7 @@ impl Walker<'_, '_> {
     /// `T(a, b)` of an aggregate, as a braced list.
     fn paren_list(&mut self, e: ExprId, n: &ExprNode) -> Written {
         let x = &self.ast.exprs;
-        self.header(n)?;
+        self.header(e, n)?;
         self.opt_ref(x.paren_list_union_field(e))?;
         self.exprs(x.paren_list_inits(e), &[Work::OptExpr(x.paren_list_filler(e))]);
         Ok(())
@@ -452,7 +492,7 @@ impl Walker<'_, '_> {
         if fp != FpOverride::NONE {
             return Err(fact("floating-point pragma"));
         }
-        self.header(n)?;
+        self.header(e, n)?;
         let rebuilt = x.default_arg_rewritten(e).is_some();
         let outer = self.uses.located;
         let located = outer.or_else(|| x.source_loc_values(e).map(|_| e));
@@ -520,7 +560,7 @@ impl Walker<'_, '_> {
     /// `(T){...}`: the initializer, or the static variable without a name
     /// that an array literal at namespace scope is.
     fn compound_literal(&mut self, e: ExprId, n: &ExprNode) -> Written {
-        self.header(n)?;
+        self.header(e, n)?;
         self.out.byte(n.aux());
         let x = &self.ast.exprs;
         self.defer(&[match x.compound_literal_var(e) {
@@ -543,7 +583,7 @@ impl Walker<'_, '_> {
             operator_delete,
             type_loc: _,
         } = *self.ast.exprs.new_extra(e);
-        self.header(n)?;
+        self.header(e, n)?;
         self.out.byte(n.aux());
         self.ty(allocated_ty)?;
         self.opt_ref(operator_new)?;
@@ -563,9 +603,9 @@ impl Walker<'_, '_> {
     fn offsetof(&mut self, e: ExprId, n: &ExprNode) -> Written {
         let x = &self.ast.exprs;
         let Some(steps) = x.offsetof_layout(e) else {
-            return self.result(n, x.offsetof_value(e));
+            return self.result(e, n, x.offsetof_value(e));
         };
-        self.header(n)?;
+        self.header(e, n)?;
         self.out.byte(n.aux());
         self.count(steps.len());
         let mut indices = Vec::new();
@@ -596,7 +636,7 @@ impl Walker<'_, '_> {
         // Spelling: the operand as written; the awaiter is made from it.
         // The opaque value stands for the awaiter in the calls.
         let CoawaitParts { operand: _, common, ready, suspend, resume, opaque: _ } = parts;
-        self.header(n)?;
+        self.header(e, n)?;
         self.out.byte(n.aux());
         self.locals.opaque(common);
         self.defer(&[
@@ -614,7 +654,7 @@ impl Walker<'_, '_> {
         let Some(selected) = self.ast.exprs.selected_operand(e) else {
             return Err(UnknownReason::ErrorNode);
         };
-        self.header(n)?;
+        self.header(e, n)?;
         self.through(selected);
         Ok(())
     }
@@ -625,7 +665,7 @@ impl Walker<'_, '_> {
     fn pseudo_object(&mut self, e: ExprId, n: &ExprNode) -> Written {
         let ast = self.ast;
         let semantic = ast.exprs.pseudo_semantics(e, &ast.lists);
-        self.header(n)?;
+        self.header(e, n)?;
         self.out.u32(n.b());
         self.count(semantic.len());
         let items: Vec<Work> = semantic.into_iter().map(Work::Expr).collect();

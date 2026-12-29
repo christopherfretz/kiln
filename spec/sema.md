@@ -16338,9 +16338,13 @@ live.
 A digest has the components `core`, `position`, `name_text` and
 `spelled_text`; section 8d says what the last three hold.
 
-**Rows.** An entity has one row, at its first declaration. A template pattern
-has none (`kiln_abi::odr::is_templated`), nor has a class or enumeration
-whose definition the compiler predeclares for the target (implicit and
+**Rows.** An entity has one row, at its first declaration, and all its
+declarations decide whether it has one: a variable first declared by a
+block-scope `extern` and defined in a namespace has a row. A template pattern
+has none, with all that is in it: the definition or a scope around it is
+templated (`kiln_abi::odr::is_templated`) or is a function in a dependent
+context (a friend that a class template defines). Nor has a class or
+enumeration whose definition the compiler predeclares for the target (implicit and
 without a source location: `__va_list_tag` on x86-64, `std::__va_list` on
 AArch64). There is a row for each function
 with a body (written, instantiated, implicit or defaulted), complete class,
@@ -16422,7 +16426,7 @@ list with its length:
 | 0 | an absent operand, or a local declaration that changes nothing (a typedef, a using-declaration, `static_assert`, a block-scope `extern`) | |
 | 1 | expression | kind, flags, type, operands |
 | 2 | statement | kind, operands |
-| 3 | type | the key of the canonical type |
+| 3 | type | the key of the canonical type; 0, or 1 and the digest of what only the type as written holds |
 | 4 | function or variable outside the row | its key |
 | 5 | local variable, parameter or structured binding | its index by first appearance in the row |
 | 6 | label | its index by first appearance, then its attributes at the first |
@@ -16459,8 +16463,31 @@ list with its length:
 
 - Header words are written by their role in `kiln_ast::roles`: an operand is
   walked, an entity or type is its key, a string its bytes, a location is
-  skipped. Of an expression's flags the bits in the kind's `semantic` and
-  `conditional_abi` masks are written, not the `spelling_only` ones.
+  skipped. The radix of an integer literal is spelling and is not written.
+- Of an expression's flags the bits in the kind's `semantic` mask are written,
+  not the `spelling_only` ones. A bit in the `conditional_abi` mask is never
+  written as it is stored: what is written is the answer of the ABI query that
+  reads it, for the place where the expression stands. There are two such
+  bits. For `DEPENDENT_CALLEE_LOOKUP` of a `CallExpr` the query is
+  `call_spelling_uses_dependent_lookup_in` with
+  `CallSpellingContext::NonSignature`: a body or an initializer adds nothing
+  to a mangled signature, so the answer there is always no, and a call's row
+  does not change with the number of candidates its lookup found. `DESIGNATED`
+  of an `InitListExpr` has no query (only the written extent reads it) and is
+  not written: the list holds the initializers where the designators put
+  them.
+- A type is written as the key of its canonical type and, where they differ
+  from the canonical type's, the facts that code generation, layout and the
+  evaluator read from the type as it is written: the alignment
+  (`Layouter::type_layout`, and `Layouter::typedef_align_attr` even when it
+  asks for the alignment the type has), `may_alias` (`Ast::type_may_alias`),
+  `align_value` of the first typedef-name (`Ast::typedef_align_value`), and
+  before C++17 whether a function type can throw. The facts are those of the
+  type and of every type it is made of (pointee, element, return type and
+  parameters, `Ast::written_parts`). Code generation calls the same
+  functions. The name of a typedef is no such fact: the type names in the
+  descriptors that UBSan checks pass to their run-time library, and debug
+  information, are outside the claim.
 - Implicit conversions are written, with their cast kind and type. So are a
   `ConstantExpr`'s stored value and a local variable's stored evaluation.
 - `ParenExpr` and `SubstNonTypeTemplateParmExpr` are walked through.
@@ -16474,7 +16501,8 @@ list with its length:
   a concept-id their stored result.
 - A function row writes the kind, type and exception specification, the
   `FnSpec` bits that are not spelling, the visibility, how the definition is
-  emitted (`kiln_abi::emission`), the attributes and `asm` label of all its
+  emitted (`kiln_abi::emission`), how a specialization came to be (its own
+  `SpecKind` and the explicit instantiation that governs it), the attributes and `asm` label of all its
   declarations, the parameters, an inherited constructor, the constructor
   initializers in initialization order, the deallocation function of a
   deleting destructor, the library function or builtin it is by the identity
@@ -16569,9 +16597,9 @@ header word that must hold an id and holds none is an `ErrorNode`.
 | `RefersToUnkeyable(d, r)` | the row names `d`, which has none |
 | `DuplicateKey` | two entities of the unit have one row key |
 | `Reflection` | a reflection expression or value |
-| `ErrorNode` | a recovery node, or a dependent one outside a pattern |
+| `ErrorNode` | a recovery node, or a dependent one outside a pattern. A limit: a call of a friend of a class template specialization that a block-scope declaration declared first keeps a dependence flag, so the row of its caller is unknown too |
 | `SymbolNameString` | the string of an `alias`, `ifunc` or `weakref` attribute is the symbol of no function or variable of the unit, or of more than one |
-| `NotCovered(what)` | the list below |
+| `NotCovered(what)` | a construct the walk has no rule for, see below |
 
 **The order of initialization.** `init_order` lists the row keys of the
 namespace-scope variables and static data members that need code at the start
@@ -16591,9 +16619,12 @@ patterns, for symbol names only, location, spelling, lookup provenance, read
 by the front end alone, or a setting. A new map or field fails a test, and a
 new field fails to compile first, until it has a policy.
 
-**`NotCovered` today.**
+**`NotCovered` today.** The list is the code: every `match` of the walk over
+a kind is exhaustive, without a catch-all, and an arm that returns
+`NotCovered` names what is missing. What was seen, as examples and not as a
+complete list:
 
-- A typedef with a run-time array bound, a reference to a variable of an
+- A typedef or a parameter type with a run-time array bound, a reference to a variable of an
   enclosing function, a structured binding or an anonymous union outside a
   class and outside a function.
 - `alignof` of an expression, code under a floating-point pragma, a default

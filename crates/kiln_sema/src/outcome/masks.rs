@@ -15,7 +15,6 @@ use kiln_ast::{Ast, ConstValueId, DeclId, ExprId};
 use kiln_source::fx::{FxHashMap, FxHashSet};
 use kiln_source::{Loc, SourceManager};
 
-use super::expr::meaning_flags;
 use super::stream::{Stream, Walker, Written, tag};
 use super::{Digest, OutcomeConfig, UnknownReason};
 
@@ -278,19 +277,17 @@ impl Walker<'_, '_> {
     /// A literal token. Its type stays in the core, except a string's: the
     /// array type holds the length.
     pub(super) fn literal(&mut self, e: ExprId, n: &ExprNode) -> Written {
+        self.header(e, n)?;
         match self.names.sites.literal(e, n) {
-            Some(site) => {
-                self.header(n)?;
-                self.masked(site, |w| w.node_words(n))
-            }
-            None => self.node(n),
+            Some(site) => self.masked(site, |w| w.literal_words(n)),
+            None => self.literal_words(n),
         }
     }
 
     pub(super) fn string_literal(&mut self, e: ExprId, n: &ExprNode) -> Written {
         match self.names.sites.string(e)? {
-            Some(site) => self.masked_string(n, site, e),
-            None => self.node(n),
+            Some(site) => self.masked_string(e, n, site, e),
+            None => self.node(e, n),
         }
     }
 
@@ -300,13 +297,14 @@ impl Walker<'_, '_> {
         let Some(name) = x.predefined_name(e) else {
             return Err(UnknownReason::ErrorNode);
         };
-        self.masked_string(n, Site::Predefined(x.predefined_kind(e)), name)
+        self.masked_string(e, n, Site::Predefined(x.predefined_kind(e)), name)
     }
 
-    /// The expression `n` whose value is the string of literal `lit`: the
+    /// The expression `e` whose value is the string of literal `lit`: the
     /// header without the array type in the core.
-    fn masked_string(&mut self, n: &ExprNode, site: Site, lit: ExprId) -> Written {
-        self.out.bytes(&[tag::EXPR, n.kind() as u8, meaning_flags(n), n.aux()]);
+    fn masked_string(&mut self, e: ExprId, n: &ExprNode, site: Site, lit: ExprId) -> Written {
+        let flags = self.meaning_flags(e, n);
+        self.out.bytes(&[tag::EXPR, n.kind() as u8, flags, n.aux()]);
         let s = self.ast.exprs.string_lit(lit);
         self.masked(site, |w| w.string_object(s, lit))
     }

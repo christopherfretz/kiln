@@ -2123,39 +2123,9 @@ impl Cg<'_> {
         self.pointee_layout(p).1
     }
 
-    /// The alignment of the first typedef in the sugar of `q` (clang
-    /// `getAs<TypedefType>`) when that typedef carries an `aligned`
-    /// attribute (`getMaxAlignment` is nonzero).
+    /// [`kiln_abi::layout::Layouter::typedef_align_attr`].
     pub(crate) fn typedef_align_attr(&mut self, q: QualType) -> Option<u64> {
-        let ast = self.ast;
-        let mut q = q;
-        loop {
-            if let kiln_ast::types::TypeView::Attributed {
-                kind: kiln_ast::types::TypeAttrKind::Aligned,
-                ..
-            } = ast.types.view(q.ty())
-            {
-                return ast.types.attributed_alignment(q.ty()).map(u64::from);
-            }
-            if let kiln_ast::types::TypeView::Typedef { decl, .. } = ast.types.view(q.ty()) {
-                // The named declaration and those before it (WP-2830).
-                let aligned = ast.self_and_prev(decl).any(|r| {
-                    ast.decls.cold.alignment.get(r).is_some()
-                        || ast
-                            .lists
-                            .iter::<kiln_ast::AttrId>(ast.attrs.of_decl(r))
-                            .any(|a| ast.attrs.get(a).kind == kiln_ast::attr::AttrKind::ALIGNED)
-                });
-                return aligned.then(|| self.size_align(q).1);
-            }
-            // A function or variable template's substituted argument is
-            // canonical (`Ast::layout_desugar_once`, as clang instantiates).
-            let d = ast.layout_desugar_once(q);
-            if d.ty() == q.ty() {
-                return None;
-            }
-            q = d;
-        }
+        self.tys.layouter().typedef_align_attr(q)
     }
 
     /// Whether a math library builtin that may set `errno` lowers to its

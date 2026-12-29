@@ -30,6 +30,7 @@ mod stream;
 mod tables;
 mod trace;
 mod value;
+mod written;
 
 use std::collections::BTreeMap;
 use std::fmt;
