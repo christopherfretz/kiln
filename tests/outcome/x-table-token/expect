@@ -1,0 +1,26 @@
+# One token made by `#` or `##`. With the literal table it is a place only
+# when nothing but one place is in it, `#` or an encoding prefix aside.
+identity
+plain unit equal-in-core
+table unit different
+plain equal-in-core text spelled_text
+table equal-in-core text position
+plain equal-in-core text_twice spelled_text
+table equal-in-core text_twice position
+equal-in-core beside spelled_text
+equal-in-core after spelled_text
+equal-in-core two spelled_text
+plain equal-in-core with_counter spelled_text
+table different with_counter
+plain equal-in-core with_clock spelled_text
+table different with_clock
+plain equal-in-core nested_clock spelled_text
+table different nested_clock
+equal-in-core pasted spelled_text
+plain equal-in-core pasted_counter spelled_text
+table different pasted_counter
+plain equal-in-core pasted_alone spelled_text
+table equal-in-core pasted_alone position
+plain equal-in-core wide spelled_text
+table equal-in-core wide position
+equal-in-core wide_text spelled_text

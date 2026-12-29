@@ -539,9 +539,10 @@ space, which is the test `DefHasher::in_scratch` uses
 (`crates/kiln_abi/src/odr_def/expr.rs`). That test does not tell `__LINE__`
 from the result of `#` or `##`. So without the table every scratch-space
 literal goes to `spelled_text`, and `position` holds only the builtin sites.
-With the table the split is exact for a literal of one token; of a string
-literal of several the table lists the first builtin macro, whose component
-takes everything the preprocessor made in it (4.4). The outcome records which of the two
+With the table each token goes by its own origin: the result of a place
+macro and nothing else is `position`, a token with a counter or the clock in
+it is `core`, any other made token is `spelled_text`, a place macro pasted or
+stringized together with other text too. The outcome records which of the two
 modes it was computed in, and outcomes of different modes are not comparable
 (the mode is part of `config`).
 
@@ -594,14 +595,15 @@ rewrites a qualified name inside the condition, the string changes; a client
 that accepts that ignores this component.
 
 A string literal of several pieces keeps its written pieces in `core`; only
-the made ones go to the component. `"cannot open A: " __FILE__` and
+the made ones go to a component, each to that of its own token. `"cannot open A: " __FILE__` and
 `"cannot open B: " __FILE__` differ in what the program says, not in where it
 is. The tree holds the joined string only, so the walker decodes each piece
 again at its spelling and checks that they give the stored string; where they
 do not, the whole literal is `core`.
 
-The array type of a masked string holds its length, so it goes to the
-component with the string. `__extension__` or a cast that passes the string
+The array type of a masked string holds its length, which follows from the
+parts and is not written; the element type, and the bound of an array that
+the string initializes, are `core`. `__extension__` or a cast that passes the string
 on has the same type, and a marker stands for it in `core`: the usual
 assertion macro passes `__extension__ __PRETTY_FUNCTION__`. A cast to a
 typedef-name with written facts (section 2) keeps its type in `core`.

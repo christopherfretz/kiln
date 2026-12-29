@@ -53,7 +53,7 @@ pub mod state;
 mod tok;
 
 pub use builtin::{
-    Builtin, BuiltinPositionClass, CoordinateBuiltinKind, FeatureQueries, NoFeatures,
+    Builtin, BuiltinPositionClass, BuiltinToken, CoordinateBuiltinKind, FeatureQueries, NoFeatures,
     StatefulBuiltinKind, TargetQuery,
 };
 pub use callbacks::{

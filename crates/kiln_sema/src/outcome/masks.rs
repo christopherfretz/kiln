@@ -25,7 +25,7 @@ use super::stream::{Stream, Walker, Written, tag};
 use super::{Digest, OutcomeConfig, UnknownReason};
 
 /// What made the value at a masked site.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Site {
     /// `__builtin_LINE()`.
     Line,
@@ -55,11 +55,12 @@ pub(super) enum Site {
     Call,
 }
 
-/// Adjacent pieces of a string literal that the preprocessor made, or that
-/// are written, as one: the code units they give the string.
+/// Adjacent pieces of a string literal that one kind of site made, or that
+/// are in the core (`site` is `None`), as one: the code units they give the
+/// string.
 #[derive(Debug)]
 struct Run {
-    made: bool,
+    site: Option<Site>,
     bytes: Vec<u8>,
 }
 
@@ -195,64 +196,74 @@ impl<'a> Sites<'a> {
         loc.is_macro() && self.sm.is_written_in_scratch_space(self.sm.spelling_loc(loc))
     }
 
-    /// The site of literal `e`, if the preprocessor made it or a piece of
-    /// it. The table lists the first builtin of a string literal, so all its
-    /// made pieces are of that site.
-    fn literal(&self, e: ExprId, n: &ExprNode) -> Option<Site> {
+    /// The site of the literal token at `loc`, if the preprocessor made it.
+    /// With the table it is a place when one place is all that is in it. A
+    /// token with something else beside a place is spelled by its operands.
+    fn token(&self, loc: Loc) -> Option<Site> {
         if self.literal_table
-            && let Some(b) = self.ast.literal_builtin(e)
+            && let Some(t) = self.ast.builtin_literals.token(loc)
         {
-            return match b {
-                BuiltinMacro::Line
-                | BuiltinMacro::File
-                | BuiltinMacro::FileName
-                | BuiltinMacro::BaseFile
-                | BuiltinMacro::IncludeLevel => Some(Site::Macro(b)),
-                // State, the clock and the target: no place.
-                BuiltinMacro::Counter
-                | BuiltinMacro::Date
-                | BuiltinMacro::Time
-                | BuiltinMacro::Timestamp
-                | BuiltinMacro::FltEvalMethod => None,
-            };
+            let mut place = None;
+            for b in t.iter() {
+                match b {
+                    BuiltinMacro::Line
+                    | BuiltinMacro::File
+                    | BuiltinMacro::FileName
+                    | BuiltinMacro::BaseFile
+                    | BuiltinMacro::IncludeLevel => place = Some(Site::Macro(b)),
+                    // State, the clock and the target: no place, and the
+                    // whole token is in the core.
+                    BuiltinMacro::Counter
+                    | BuiltinMacro::Date
+                    | BuiltinMacro::Time
+                    | BuiltinMacro::Timestamp
+                    | BuiltinMacro::FltEvalMethod => return None,
+                }
+            }
+            return if t.is_whole() { place } else { Some(Site::Spelled) };
         }
-        let made = if n.kind() == ExprKind::StringLiteral {
-            self.ast.string_token_locs(e).any(|l| self.in_scratch(l))
-        } else {
-            self.in_scratch(n.loc())
-        };
-        made.then_some(Site::Spelled)
+        self.in_scratch(loc).then_some(Site::Spelled)
     }
 
-    /// The site of the string that literal `e` made.
-    fn string(&self, e: ExprId) -> Result<Option<Site>, UnknownReason> {
+    /// The string `lit` that literal `e` made, as runs; `None` when all of
+    /// it is in the core.
+    fn string(&self, e: ExprId, lit: StringLitId) -> Result<Option<Vec<Run>>, UnknownReason> {
         match self.ast.exprs.string_maker(e) {
             Some(StringMaker::Reflection) => Err(UnknownReason::Reflection),
             // The declaration is where the string was made: its name is in
             // the string.
-            Some(StringMaker::SourceLoc { role, decl: _ }) => Ok(Some(Site::SourceLoc(role))),
-            Some(StringMaker::ContractSite) => Ok(Some(Site::Contract)),
-            None => Ok(self.literal(e, self.ast.exprs.get(e))),
+            Some(StringMaker::SourceLoc { role, decl: _ }) => {
+                Ok(Some(self.whole(Site::SourceLoc(role), lit)))
+            }
+            Some(StringMaker::ContractSite) => Ok(Some(self.whole(Site::Contract, lit))),
+            None => Ok(self.runs(e, lit)),
         }
     }
 
+    /// The string `lit`, all of it from `site`.
+    fn whole(&self, site: Site, lit: StringLitId) -> Vec<Run> {
+        vec![Run { site: Some(site), bytes: self.ast.strings.bytes(lit).to_vec() }]
+    }
+
     /// The runs of string literal `e`, whose string is `lit`: each piece is
-    /// read again where it is spelled. `None` when the preprocessor made no
-    /// piece, or when the pieces do not give the string that is stored, as
-    /// one with a trigraph does: then no piece is known to be the made one.
+    /// read again where it is spelled. `None` when no piece is a site, or
+    /// when the pieces do not give the string that is stored, as one with a
+    /// trigraph does: then no piece is known to be the made one.
     fn runs(&self, e: ExprId, lit: StringLitId) -> Option<Vec<Run>> {
+        if !self.ast.string_token_locs(e).any(|l| self.token(l).is_some()) {
+            return None;
+        }
         let (encoding, stored) = self.ast.strings.get(lit);
         let mut runs: Vec<Run> = Vec::new();
         for loc in self.ast.string_token_locs(e) {
             let bytes = self.piece(loc, encoding)?;
-            let made = self.in_scratch(loc);
+            let site = self.token(loc);
             match runs.last_mut() {
-                Some(last) if last.made == made => last.bytes.extend(bytes),
-                Some(_) | None => runs.push(Run { made, bytes }),
+                Some(last) if last.site == site => last.bytes.extend(bytes),
+                Some(_) | None => runs.push(Run { site, bytes }),
             }
         }
-        let same = runs.iter().flat_map(|r| &r.bytes).eq(stored);
-        (same && runs.iter().any(|r| r.made)).then_some(runs)
+        runs.iter().flat_map(|r| &r.bytes).eq(stored).then_some(runs)
     }
 
     /// The code units that the string literal token at `loc` gives a string
@@ -418,52 +429,20 @@ impl Walker<'_, '_> {
     /// A literal token. Its type stays in the core, except a string's: the
     /// array type holds the length.
     pub(super) fn literal(&mut self, e: ExprId, n: &ExprNode) -> Written {
-        self.header(e, n)?;
-        match self.names.sites.literal(e, n) {
-            Some(site) => self.masked(site, |w| w.node_words(n)),
-            None => self.node_words(n),
-        }
-    }
-
-    pub(super) fn string_literal(&mut self, e: ExprId, n: &ExprNode) -> Written {
-        match self.string_site(e, self.ast.exprs.string_lit(e))? {
-            Some((site, runs)) => self.masked_string(e, n, site, e, &runs),
+        match self.names.sites.token(n.loc()) {
+            Some(site) => {
+                self.header(e, n)?;
+                self.masked(site, |w| w.node_words(n))
+            }
             None => self.node(e, n),
         }
     }
 
-    /// The site of the string `lit` that literal `e` made, and what of it is
-    /// made.
-    fn string_site(
-        &self,
-        e: ExprId,
-        lit: StringLitId,
-    ) -> Result<Option<(Site, Vec<Run>)>, UnknownReason> {
-        let sites = &self.names.sites;
-        Ok(match sites.string(e)? {
-            Some(site @ (Site::Macro(_) | Site::Spelled)) => {
-                sites.runs(e, lit).map(|runs| (site, runs))
-            }
-            // The compiler made the string.
-            Some(
-                site @ (Site::Line
-                | Site::Column
-                | Site::Location
-                | Site::SourceLoc(_)
-                | Site::Contract
-                | Site::Predefined(_)
-                | Site::Annotation
-                | Site::Asm
-                | Site::ContractPlace
-                | Site::Call),
-            ) => Some((site, self.whole(lit))),
-            None => None,
-        })
-    }
-
-    /// The string `lit` as one run that is made.
-    fn whole(&self, lit: StringLitId) -> Vec<Run> {
-        vec![Run { made: true, bytes: self.ast.strings.bytes(lit).to_vec() }]
+    pub(super) fn string_literal(&mut self, e: ExprId, n: &ExprNode) -> Written {
+        match self.names.sites.string(e, self.ast.exprs.string_lit(e))? {
+            Some(runs) => self.masked_string(e, n, e, &runs),
+            None => self.node(e, n),
+        }
     }
 
     /// `__func__` and the like: the kind, and the string.
@@ -472,8 +451,9 @@ impl Walker<'_, '_> {
         let Some(name) = x.predefined_name(e) else {
             return Err(UnknownReason::ErrorNode);
         };
-        let runs = self.whole(x.string_lit(name));
-        self.masked_string(e, n, Site::Predefined(x.predefined_kind(e)), name, &runs)
+        let site = Site::Predefined(x.predefined_kind(e));
+        let runs = self.names.sites.whole(site, x.string_lit(name));
+        self.masked_string(e, n, name, &runs)
     }
 
     /// `__extension__` or a cast, whose operand is evaluated. Where it only
@@ -491,7 +471,7 @@ impl Walker<'_, '_> {
         self.node_words(n)
     }
 
-    /// The site of the string that `e` passes on with its array type.
+    /// The first site of the string that `e` passes on with its array type.
     fn passed_on(&self, e: ExprId, n: &ExprNode) -> Result<Option<Site>, UnknownReason> {
         let x = &self.ast.exprs;
         let types = &self.ast.types;
@@ -507,7 +487,8 @@ impl Walker<'_, '_> {
                 return Ok(None);
             }
             if kind == ExprKind::StringLiteral {
-                return Ok(self.string_site(e, x.string_lit(e))?.map(|(site, _)| site));
+                let runs = self.names.sites.string(e, x.string_lit(e))?;
+                return Ok(runs.and_then(|runs| runs.iter().find_map(|r| r.site)));
             }
             if kind == ExprKind::PredefinedExpr {
                 return Ok(Some(Site::Predefined(x.predefined_kind(e))));
@@ -523,24 +504,17 @@ impl Walker<'_, '_> {
     }
 
     /// The expression `e` whose value is the string of literal `lit`: the
-    /// header without the array type in the core.
-    fn masked_string(
-        &mut self,
-        e: ExprId,
-        n: &ExprNode,
-        site: Site,
-        lit: ExprId,
-        runs: &[Run],
-    ) -> Written {
+    /// header without the array type.
+    fn masked_string(&mut self, e: ExprId, n: &ExprNode, lit: ExprId, runs: &[Run]) -> Written {
         self.out.bytes(&[tag::EXPR, n.kind() as u8, self.meaning_flags(e, n), n.aux()]);
-        self.runs(self.ast.exprs.string_lit(lit), lit, site, runs)
+        self.runs(self.ast.exprs.string_lit(lit), lit, runs)
     }
 
     /// The object of string `lit` that literal `origin` made, for a pointer
     /// into it.
     pub(super) fn pointee_string(&mut self, lit: StringLitId, origin: ExprId) -> Written {
-        if let Some((site, runs)) = self.string_site(origin, lit)? {
-            self.runs(lit, origin, site, &runs)
+        if let Some(runs) = self.names.sites.string(origin, lit)? {
+            self.runs(lit, origin, &runs)
         } else {
             self.string(lit);
             self.ty(self.ast.exprs.get(origin).ty())
@@ -548,26 +522,36 @@ impl Walker<'_, '_> {
     }
 
     /// String `lit` that literal `origin` made. The core has its encoding,
-    /// what is written of it and where the made parts are; the component has
-    /// those and the array type, which holds the length of the whole.
-    fn runs(&mut self, lit: StringLitId, origin: ExprId, site: Site, runs: &[Run]) -> Written {
-        let (encoding, _) = self.ast.strings.get(lit);
+    /// the type of its elements, what is written of it and a marker where a
+    /// made part is, whose component has the text. The parts give the length
+    /// of the whole, so an array bound that is just that is not written. Any
+    /// other one is that of an array the literal initializes.
+    fn runs(&mut self, lit: StringLitId, origin: ExprId, runs: &[Run]) -> Written {
+        let ast = self.ast;
+        let (encoding, stored) = ast.strings.get(lit);
         self.out.byte(encoding as u8);
+        let ty = ast.exprs.get(origin).ty();
+        let Some(element) = ast.types.element(ty) else { return Err(UnknownReason::ErrorNode) };
+        self.ty(element)?;
+        let own = (stored.len() / encoding.unit_bytes() as usize) as u64 + 1;
+        match ast.types.array_size(ty).filter(|&n| n != own) {
+            Some(bound) => {
+                self.out.byte(1);
+                self.out.u64(bound);
+            }
+            None => self.none(),
+        }
         self.count(runs.len());
-        for Run { made, bytes } in runs {
-            self.out.byte(u8::from(*made));
-            if !made {
-                self.out.text(bytes);
+        for Run { site, bytes } in runs {
+            match *site {
+                None => self.out.text(bytes),
+                Some(site) => self.masked(site, |w| {
+                    w.out.text(bytes);
+                    Ok(())
+                })?,
             }
         }
-        self.masked(site, |w| {
-            for Run { made, bytes } in runs {
-                if *made {
-                    w.out.text(bytes);
-                }
-            }
-            w.ty(w.ast.exprs.get(origin).ty())
-        })
+        Ok(())
     }
 
     /// The entity whose symbol an attribute names. The string is not

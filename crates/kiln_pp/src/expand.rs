@@ -1077,9 +1077,11 @@ impl Preprocessor<'_, '_> {
         cx: &PasteCx,
     ) -> PpTok {
         let start = lhs.tok.span.lo;
-        // The builtin-macro literal table: the first operand that is (or
-        // was pasted from) a builtin's result (WP-2821).
-        let mut mark = None;
+        // The builtin-macro literal table: the operands (WP-2821).
+        let mut marks = Vec::new();
+        if self.builtin_lits.is_some() && !self.is_encoding_prefix(&lhs) {
+            marks.push(start);
+        }
         let mut shifted = self.is_position_literal(start);
         let mut buf = std::mem::take(&mut self.paste_buf);
         // While recording: the operands' locations before pasting.
@@ -1121,10 +1123,8 @@ impl Preprocessor<'_, '_> {
             {
                 r.op(rhs.tok.span.lo);
             }
-            if self.builtin_lits.is_some() && mark.is_none() {
-                mark = [start, rhs.tok.span.lo]
-                    .into_iter()
-                    .find(|&l| self.builtin_literal_of(l).is_some());
+            if self.builtin_lits.is_some() {
+                marks.push(rhs.tok.span.lo);
             }
             shifted |= self.is_position_literal(rhs.tok.span.lo);
             let Some(t) = res else {
@@ -1168,9 +1168,7 @@ impl Preprocessor<'_, '_> {
         {
             r.made_ops(l, invalid, false);
         }
-        if let Some(m) = mark {
-            self.inherit_builtin_literal(l, &[m]);
-        }
+        self.inherit_builtin_literal(l, &marks);
         lhs.tok.span = Span::new(l, l.with_offset(len));
         if shifted {
             self.note_position_paste(lhs.tok.span);
@@ -1179,6 +1177,12 @@ impl Preprocessor<'_, '_> {
             self.macro_history_name(l, name);
         }
         lhs
+    }
+
+    /// Whether `t` before a string or character literal only says its
+    /// encoding ([lex.string]/1): that is a fact of the literal made.
+    fn is_encoding_prefix(&self, t: &PpTok) -> bool {
+        t.ident().is_some_and(|s| matches!(self.interner.as_str(s), "L" | "u" | "U" | "u8"))
     }
 
     /// Pastes the token `t` just read from the top macro frame with what
@@ -1818,22 +1822,10 @@ impl Preprocessor<'_, '_> {
         // expansion, or of the target; not the feature queries.
         if r.tok.span.lo.is_macro()
             && r.tok.span.lo != at.lo
-            && matches!(
-                b,
-                Builtin::Line
-                    | Builtin::File
-                    | Builtin::BaseFile
-                    | Builtin::FileName
-                    | Builtin::Date
-                    | Builtin::Time
-                    | Builtin::Timestamp
-                    | Builtin::IncludeLevel
-                    | Builtin::Counter
-                    | Builtin::FltEvalMethod
-            )
             && let Some(lits) = self.builtin_lits.as_deref_mut()
+            && let Some(made) = crate::BuiltinToken::result(b)
         {
-            lits.insert(r.tok.span.lo, b);
+            lits.insert(r.tok.span.lo, made);
         }
         r.set_flag(TokFlags::START_OF_LINE, t.has(TokFlags::START_OF_LINE));
         r.set_flag(TokFlags::LEADING_SPACE, t.has(TokFlags::LEADING_SPACE));

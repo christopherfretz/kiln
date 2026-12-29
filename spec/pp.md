@@ -3724,8 +3724,11 @@ and the dump goldens under `tests/conformance/cpp.cond/shadow`.
   location (each result has its own expansion entry; the scratch
   spelling is shared between equal texts, so it is not the key). A token
   `##` or `#` makes from operands one of which is recorded is recorded
-  with the first such operand's builtin. `Preprocessor::builtin_literal_of(loc)`
-  answers for a token as delivered, following its immediate-spelling
+  with the first such operand's builtin, the set of all operands' builtins,
+  and whether it is one result and nothing else (an encoding prefix pasted
+  to a string is not counted). `Preprocessor::builtin_token_of(loc)`
+  answers for a token as delivered, `builtin_literal_of(loc)` with the first
+  builtin alone, following its immediate-spelling
   chain (a result substituted for a parameter has a macro-argument
   location whose spelling is the result's). Off: nothing is kept, and
   paste and `#` pay one branch. The parser turns it into the AST's

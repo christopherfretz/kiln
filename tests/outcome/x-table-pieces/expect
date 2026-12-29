@@ -1,0 +1,38 @@
+# A string literal of several pieces the preprocessor made. With the literal
+# table each piece goes where its own origin says: a place to `position`, an
+# operand of `#` to `spelled_text`, a counter and the clock to the core.
+identity
+unit different
+equal-in-core note spelled_text
+equal-in-core note_first spelled_text
+plain equal-in-core moved spelled_text
+table equal-in-core moved position
+plain equal-in-core both spelled_text
+table equal-in-core both position spelled_text
+equal-in-core touching spelled_text
+plain equal-in-core counter spelled_text
+table different counter
+plain equal-in-core counter_first spelled_text
+table different counter_first
+plain equal-in-core clock spelled_text
+table different clock
+plain equal-in-core clock_first spelled_text
+table different clock_first
+plain equal-in-core three spelled_text
+table different three
+equal-in-core argument spelled_text
+equal-in-core utf8 spelled_text
+equal-in-core wide spelled_text
+plain equal-in-core wide_clock spelled_text
+table different wide_clock
+equal-in-core raw spelled_text
+equal-in-core stored spelled_text
+equal-in-core passed_on spelled_text
+different order
+plain equal order_table
+table different order_table
+plain equal-in-core array spelled_text
+table equal-in-core array position
+different written
+different bound
+different T
