@@ -47,6 +47,10 @@ impl<'a> Places<'a> {
         Self { sm, files: FxHashMap::default() }
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "position: a place is reported and never compared"
+    )]
     pub(super) fn of(&mut self, loc: Loc) -> Option<Place> {
         let (file, offset) = self.sm.file_and_offset(self.sm.expansion_loc(loc))?;
         let sm = self.sm;
@@ -65,13 +69,12 @@ pub(super) fn entities(
     let mut places = Places::new(sm);
     let mut all = BTreeMap::new();
     for row in out.rows.values().chain(&out.unkeyed) {
-        for d in [Some(row.decl), row.state.unknown().and_then(UnknownReason::decl)] {
-            if let Some(d) = d {
-                all.entry(d).or_insert_with(|| EntityInfo {
-                    name: name(&names, d),
-                    place: places.of(pattern(ast, d)),
-                });
-            }
+        let of_reason = row.state.unknown().and_then(UnknownReason::decl);
+        for d in std::iter::once(row.decl).chain(of_reason) {
+            all.entry(d).or_insert_with(|| EntityInfo {
+                name: name(&names, d),
+                place: places.of(pattern(ast, d)),
+            });
         }
     }
     all

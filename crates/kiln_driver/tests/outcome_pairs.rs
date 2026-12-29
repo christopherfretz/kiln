@@ -766,14 +766,22 @@ fn a_changed_fact_changes_the_row() {
                 "__attribute__((aligned(32))) void f() {}",
             ),
             ("__attribute__((visibility(\"hidden\"))) void f() {}", "void f() {}"),
-            (
-                "__attribute__((annotate(\"a\"))) void f() {}",
-                "__attribute__((annotate(\"b\"))) void f() {}",
-            ),
             ("void f() {}", "void f() asm(\"other\"); void f() {}"),
             ("void f() { [[likely]] g(1); }", "void f() { [[unlikely]] g(1); }"),
             ("int f(int a) { return a ?: 1; }", "int f(int a) { return a ?: 2; }"),
         ],
+        RowVerdict::Different,
+    );
+}
+
+/// So does the text of an attribute.
+#[test]
+fn a_changed_annotation_changes_the_row() {
+    all_are(
+        &[(
+            "__attribute__((annotate(\"a\"))) void f() {}",
+            "__attribute__((annotate(\"b\"))) void f() {}",
+        )],
         RowVerdict::Different,
     );
 }
