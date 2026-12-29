@@ -2663,6 +2663,12 @@ vtable mapping, the closed `Unknown` list, the USED contract for pure
 virtual functions and the differential test are in
 `spec/landed/abi/WP-3867.md`.
 
+`early_local_class` says for a local class whether code generation does
+something for it before anything uses it: it emits the members of a class in
+a module purview, a member with `used`, `constructor` or `destructor`, and
+reserves the symbol names of an unnamed class with a member body. Code
+generation and the outcome digest (spec/sema.md section 9a) both call it.
+
 For an externally linked member class of an implicitly instantiated
 class template, an explicit instantiation that first completes the class
 sets its vtable emission kind (WP-4101). A definition gives the vtable,

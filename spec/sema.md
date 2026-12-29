@@ -16317,7 +16317,8 @@ through `kiln_driver::outcome` (spec/driver.md "Outcome entry").
   its entity under `map`, spec/ast.md §18.12.10) to a row, and `unkeyed`, the
   rows of the entities that have no key, the live ones first;
 - `init_order`, the variables that need code at the start of the program, in
-  the order the unit starts them (below);
+  the order the unit starts them, and the members of local classes that the
+  unit runs at its start or end (below);
 - `entities`, for every declaration that a row or a reason names, its printed
   name and the file and offset of its name, as data that needs no parse.
   `compare` does not read it.
@@ -16327,7 +16328,8 @@ build. The bytes begin with the scheme and a digest of the layout of the
 types and end with a digest of themselves; bytes with another one of these
 are an error. `row_stream` writes the `core` of one row again and keeps its
 bytes with the node of each, and `first_difference` finds where two such
-streams part.
+streams part. `row_references` walks the unit again and lists, for each live
+row, the rows it refers to; the stored form does not hold them.
 
 `map` is the identity, a namespace rename, or a move of some declarations of
 a namespace (`DeclIdentityMove`). The parse before the edit takes the edit's
@@ -16371,7 +16373,9 @@ when it is a root or a live row refers to it. Roots are
 - a function without a body for which emission still answers `Always` or
   `Unknown`, such as a `cpu_dispatch` declaration, whose resolver is emitted.
   It has a declared row. A `weakref` is emitted where it is used and is no
-  root, nor is a specialization whose signature could not be formed.
+  root, nor is a specialization whose signature could not be formed;
+- the row expected to hold a member of a local class or closure that the unit
+  emits without a use (section 9a).
 
 A function, variable or member-initializer row refers to every entity its
 stream names and to every class and enumeration in a type it writes, through
@@ -16384,9 +16388,9 @@ destructor and that destructor's deallocation function; to no other member. A
 declared row refers to the classes and enumerations in its type. The row of a
 member function that is not static, defined or only declared, refers to its
 class: `this` points to an object of it, and a constructor or destructor
-stores its vtables. A reference to what is written inside a function, as a
-local class that a function returns, is one to the function whose row holds
-it.
+stores its vtables. A reference to what is written inside another definition,
+as a local class that a function returns, is one to the rows whose streams hold
+it (section 9a).
 
 Code generation emits only one branch of an `if constexpr`, also in a
 function that is no instantiation and also when the other branch holds a
@@ -16667,7 +16671,9 @@ read from the finished tree without evaluating anything, and errs on the side
 of code: an initializer that sema did not evaluate counts unless it is a
 literal or a trivial default construction, and a non-trivial destructor counts
 although the destruction may be constant. So `init_order` can differ when two
-variables with such initializers change places and neither runs code.
+variables with such initializers change places and neither runs code. After the
+variables come the members of local classes with the attribute `constructor` or
+`destructor`, by the key of the member, in the order of their declarations.
 
 **The policy tables.** `outcome/tables.rs` gives every map of
 `kiln_ast::roles::COLD_MAPS` and every field of the `Ast` one policy: hashed
@@ -16877,7 +16883,8 @@ ordinal. For a closure the owner is `Ast::closure_owner`. A lambda in a
 function body belongs to the function, one in a namespace-scope
 variable's initializer to the variable, one in a default member
 initializer to the field, and one in a default argument to the function
-with slot one plus the parameter's zero-based index. All other slots
+with slot one plus the parameter's zero-based index. That is the owner for
+the key alone: the definition is in the streams that use the argument. All other slots
 are zero. For a nested body the owner can itself be a member of a
 local class or a call operator. Its key includes its enclosing type,
 continuing up to a keyed declaration. A definition without a key is
@@ -16902,10 +16909,10 @@ At the end of a row of any kind, every numbered type in its body or
 initializer and in the member bodies and field initializers it writes
 must have a definition in that stream. A default argument or default
 member initializer that its uses share is a stream of its own and is
-checked where that ends, with the types of the parameter or field.
-Otherwise the row is `NotCovered(unwritten block-scope definition)`. A
-reference to a type from another row leaves this check to the defining
-row. The requirements of a
+checked where that ends, with the types of the parameter or field. The
+types such a stream defines count as defined by every row that uses it.
+Otherwise the row is `NotCovered(unwritten block-scope definition)`. The
+requirements of a
 requires-expression do not: only its answer is written, so a closure
 there needs no ordinal. The walk does not enter types,
 and it does not list the declarations an expression, a condition or a
@@ -16914,6 +16921,58 @@ only there has no ordinal and no key, and what names it is unknown. The
 pattern of an expansion statement is not walked either, only its copies:
 a copy's own types have ordinals, but the key of a member function names
 the member of the pattern it was instantiated from.
+
+**Which row holds a definition.** The walk records it and assumes nothing.
+For each live row it keeps the block-scope types and member functions that the
+stream defines, and the block-scope types that the row's key and the keys in
+its stream name (`Ordinals::get`, the one place that gives them an ordinal).
+When all live rows are written the two are held against each other:
+
+- A row that names a block-scope type it does not define refers to the rows
+  whose streams wrote that definition. If the type has a definition and no row
+  with a digest holds it, the reference is the row expected to hold it when
+  that one is live and unknown; otherwise the row is
+  `NotCovered(block-scope definition held by no row)`. The key of an
+  instantiated member can name a type in the pattern: a pattern has no code
+  and is owed no row.
+- A member that is emitted when unused (`used`, `constructor`, `destructor`),
+  and a local class for which code generation does something before any use
+  (`kiln_abi::emission::early_local_class`: also an unnamed class with a
+  member body, whose symbol names are reserved, and a class in a module
+  purview), makes the row expected to hold it live. If no live row with a
+  digest wrote it, the unit has one live row without a key for it,
+  `NotCovered(emitted block-scope definition held by no row)`, and the row
+  expected to hold it, if it has a digest, gets that reason instead. There is
+  none of this when the row expected to hold it is live and unknown for a
+  reason of its own.
+
+The member has no declared row of its own: such a row could be equal while the
+body changes.
+
+Measured, for `used-k` = `struct L { __attribute__((used)) static int k()
+{ return 1; } };` against the same with `return 2`:
+
+| program | unit |
+|---|---|
+| `inline void f() { used-k }` | different, by the row of `f` |
+| the same in a `constexpr` function that only a `static_assert` calls, plain or an instantiation | different, by its row |
+| the same in a closure in the initializer of an unused inline variable | different, by the row of the variable |
+| `struct S { int m = [] { used-k return 0; }(); };` | different, by the member-initializer row |
+| `void g(int x = [] { used-k return L::k(); }()) {}` without a call | unknown: a row for `L::k()` and the row of `g` |
+| the closure in a `static_assert`, an alias, an enumerator, a bit-field width, a return type, a `noexcept`, a default template argument | unknown: a row for `L::k()` |
+
+And for `h([a = 1] { return a; })`, `h` a template, in a default argument of
+`g`, against `a = 1L`: the row of the specialization of `h` is equal and refers
+to the row of `f`, which calls `g` and is different. With two callers it refers
+to both. A closure that is the default argument of `g`, with `g()` as a template
+argument of `t` its only use, is in no stream: the row of `t<g()>` names it by
+its key alone and is unknown. When `std::sort` gets a closure whose body changes, the rows of its
+specializations are equal and refer to the calling function, and no row is
+unknown.
+
+The unnamed class in `inline void u() { struct { int m() { return 1; } } a; }`
+makes the row of `u` live. When `u` goes, the unit is different, although kiln
+numbers such classes per function and the output does not change here.
 
 Measured examples (`f` compared with itself):
 
