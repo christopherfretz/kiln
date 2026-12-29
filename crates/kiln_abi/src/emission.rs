@@ -522,8 +522,8 @@ impl<'a> Emit<'a> {
     }
 
     /// The first redeclaration of function `first` with a body that is
-    /// not a template pattern.
-    fn fn_body(&self, first: DeclId) -> Option<DeclId> {
+    /// not a template pattern: the definition code generation emits.
+    pub fn fn_body(&self, first: DeclId) -> Option<DeclId> {
         let ast = self.ast;
         ast.redecls_of(first).find(|&r| {
             ast.decls.function(r).is_some_and(|f| {
