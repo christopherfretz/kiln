@@ -11896,9 +11896,13 @@ sema is gone) sees them in a template pattern:
 Tests: `crates/kiln_parse/tests/sema_facts.rs` (a non-dependent object, an
 implicit `this->`, `p->Base::f<int>(x)` and `p->Base::f<T>(x)`).
 
-- For a dependent destructor call (WP-6864), the callee's
-  `templates.pseudo_dtor_first` holds a first type-name and its source
-  location. Which type kiln keeps depends on how it forms the pattern.
+- For some forms of a destructor call written with a type qualifier in a
+  template (WP-6864), the callee's `templates.pseudo_dtor_first` holds a
+  first type-name and its source location. Not every such call has an entry:
+  the examples at the end of this list are measured forms with and without
+  one, and a consumer reads a missing entry as "not recorded", never as
+  "no qualifier was written". Where kiln records one, the type it keeps
+  depends on how it forms the pattern.
   - In pseudo-destructor lookup on a dependent object, kiln keeps a
     first type-name it resolved without a prefix, even when it names
     the same type as the destructor.
@@ -11910,21 +11914,34 @@ implicit `this->`, `p->Base::f<int>(x)` and `p->Base::f<T>(x)`).
     with the destroyed type ignoring top-level cv.
   - When the object's class definition and a non-dependent destroyed type
     are known, a dependent written qualifier still needs a separate check.
-    Kiln keeps its type (or the dependent name for a prefixed identifier)
-    and sets `templates.expr_begin` to the start of the qualifier.
+    For a qualifier without a prefix (for example `w.T::~W()`) kiln keeps
+    its type in `pseudo_dtor_first` and sets `templates.expr_begin` to the
+    start of the qualifier. For a qualifier with a prefix (measured:
+    `w.T::type::~W()`, `w.T::W::~W()`, `w.TT<T>::W2::~W()`, `w.TT<T>::type::~W()`
+    on `W& w`) `pseudo_dtor_first` has no entry in the pattern or the instance;
+    the pattern's `templates.expr_nns` holds the written name and the
+    instance has no `expr_nns`.
 - When the pattern has no `templates.expr_begin` and the first type-name
   agrees with the destroyed type ignoring top-level cv, kiln reuses the
   substituted destroyed type. A rebuilt member's `templates.expr_nns`
   holds its resolved qualifier and `templates.expr_begin` the first
   type-name's location. A scalar pseudo-destructor keeps the substituted
   type at that location in `templates.pseudo_dtor_first`. When the first
-  type-name is checked separately on a non-dependent object and starts
-  at the pattern's `expr_begin`, kiln records the rebuilt member's
-  qualifier in `expr_nns` and inherits that start. These entries are
-  independent of written-reference recording.
+  type-name is checked separately on a non-dependent object, starts at
+  the pattern's `expr_begin`, and substitution rebuilds the member access
+  (measured: the object is a function parameter or a local variable of the
+  template), kiln records the rebuilt member's qualifier in `expr_nns`
+  and inherits that start. When the instance reuses the pattern's expression
+  unchanged (measured: a namespace-scope object, a namespace-scope reference
+  `extern W& w;`, a data member named in a member template of a non-template
+  class, a static data member, a prvalue `make()`), the instance has the
+  pattern's entries: `pseudo_dtor_first` names the dependent type and there
+  is no `expr_nns`. These entries are independent of written-reference
+  recording.
 - For example, `p->X<T>::~X()` on `X<T>*` keeps `X<T>` in the pattern
-  and gives `X<int>` for `T = int`. On `W& w`, `w.T::~W()` keeps `T` and
-  gives `W` for `T = W`. On an object derived from `Base<int>`,
+  and gives `X<int>` for `T = int`. With `w` a function parameter of type
+  `W&`, `w.T::~W()` keeps `T` and gives `W` for `T = W`. With `d` a function
+  parameter of type `D&` where `D` derives from `Base<int>`,
   `d.Base<T>::~Base()` gives `Base<int>` after the base conversion.
 - For example, `this->N::Rep<T>::~Rep()`, `p->N::Y<T>::~Y()`,
   `p->::N::Rep<T>::~Rep()` and `p->A<T>::~X()` with
@@ -11932,7 +11949,11 @@ implicit `this->`, `p->Base::f<int>(x)` and `p->Base::f<T>(x)`).
   the pattern or the instance. With `using U = X<T>`, `p->U::~X()` keeps
   `U` in the pattern only. For `p->N::S::~S()` on a dependent object and
   `p->T::type::~type()`, the pattern retains lookup information but the
-  instantiated member has no `expr_nns`.
+  instantiated member has no `expr_nns`. `i.T::~T()` on `int& i` has no
+  entry in the pattern or the instance (measured with `T = int`).
+  For `p->Self::template AL<int>::~TI<int>()` on `T* p` (measured with
+  `T = S::TI<int>`), the pattern's `pseudo_dtor_first` holds
+  `Self::template AL<int>` and the instance has no `expr_nns`.
 
 Tests: `crates/kiln_parse/tests/destructor_qualifier.rs`.
 
@@ -20766,7 +20787,7 @@ without them the rows of the failed trial are dropped, and the candidates
 with them.
 
 **An incomplete set** records the causes in its flags. See "Limits" below
-for three examples where the mark is missing. A consumer that finds a
+for examples where the mark is missing. A consumer that finds a
 cause through `incomplete()` must not conclude from what is absent.
 
 - `FOUND_INCOMPLETE_UNMAPPED`: a module image does not carry a candidate,
@@ -20847,10 +20868,16 @@ place holds a function of the name.
   classes in the associated and named sets, and among the namespaces last
   those of befriended functions. No place is listed twice, and none that
   the lookup searched.
-- For a nested closure kiln takes the namespace of the outermost
-  lambda-expression, as measured for `g(lib::f2)` below, where the list
+- For a closure written in the body, a capture or a parameter of another
+  lambda, kiln takes the namespace of the outermost lambda-expression,
+  as measured for `g(lib::f2)` below, where the list
   includes `al` alongside `lib`, `user` and the two closure classes
   (`a_nested_closure_named_by_an_overload_brings_the_alias_namespace`, WP-6876).
+  For a closure in the default of a type template parameter of the outer
+  lambda (measured: `decltype([]<class U = decltype([]{})>() { return U{}; }())`
+  in an alias template) kiln takes the namespace where the alias is used
+  and does not list the alias's namespace; g++ 14 and 16.1 and clang 19
+  and 22 select the same function as kiln in that program.
 
   ```cpp
   namespace al { template<class T> using L = decltype([]{ return []{}; }()); }
@@ -20899,7 +20926,7 @@ void f(legacy::Log& l) { l << std::endl; }
 has the place `std`: `std::endl` is a function template, whose type names
 `std::basic_ostream`.
 
-**Limits.** In these three examples kiln misses a candidate and leaves
+**Limits.** In these examples kiln misses a candidate and leaves
 the row unmarked (WP-6193). Each has an `xfail(kiln)` test in
 `written_refs/` whose golden states the mark the row should have.
 
@@ -20910,6 +20937,14 @@ the row unmarked (WP-6193). Each has an `xfail(kiln)` test in
 - That closure type is an explicit template argument of the function named
   as the argument, `f(h<C>)`. g++ 13, 14 and 16.1 search the namespace;
   clang 19 and 22 do not (`call-candidates-limit-closure-argument.cpp`).
+- A class is derived from the closure type of a lambda's parameter, the
+  outer lambda in an alias template. The row has no mark. In the measured
+  example kiln and clang 19 and 22 select `::g`, g++ 14 and 16.1 `al::g`
+  (`call-candidates-limit-parameter-closure-base.cpp`).
+- That closure type is an explicit template argument of the function named
+  as the argument, `g(lib2::h<user::C>)`. The row has no mark and an empty
+  `adl-ns=`. In the measured example g++ 16.1 selects `al::g`
+  (`call-candidates-limit-parameter-closure-argument.cpp`).
 - An exported class of a module befriends a function that is not exported,
   in an associated namespace: the class's own, or one that another argument
   associates. clang 22 finds it, clang 19 does not; g++ 14 and 16.1 try it

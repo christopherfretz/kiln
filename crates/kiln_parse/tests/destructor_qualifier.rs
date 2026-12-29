@@ -1,14 +1,14 @@
 //! The qualifier on the callee of a dependent destructor call (WP-6864).
 use std::sync::Arc;
 
-use kiln_ast::expr::ExprKind::{CXXPseudoDestructorExpr, MemberExpr};
+use kiln_ast::expr::ExprKind::{CXXPseudoDestructorExpr, ExprWithCleanups, MemberExpr};
 use kiln_ast::types::{Nns, PrintOptions, print_type};
-use kiln_ast::{Ast, QualType, StmtId};
+use kiln_ast::{Ast, ExprId, QualType, StmtId};
 use kiln_diag::{DiagEngine, DiagOptions, MemorySink};
 use kiln_parse::{ConstexprLimits, ParseOptions, parse_tu};
 use kiln_sema::target::{Arch, Target};
-use kiln_source::SourceManager;
 use kiln_source::symbol::Interner;
+use kiln_source::{FileId, SourceManager};
 
 /// Expected location and type are independent of written-reference recording.
 fn inspect(src: &str, method: &str, pattern: &str, instance: Option<&str>) {
@@ -26,7 +26,11 @@ fn show(ast: &Ast, ty: QualType) -> String {
     print_type(&ast.types, &kiln_ast::dump::AstNames::new(ast), ty, PrintOptions::SUGARED)
 }
 
-fn inspect_tables(src: &str, method: &str, tables: Tables<'_>) {
+fn with_callees(
+    src: &str,
+    method: &str,
+    check: impl Fn(&Ast, &SourceManager, FileId, ExprId, Option<ExprId>),
+) {
     for clang_compat in [22, 19] {
         for written_refs in [false, true] {
             let sm = SourceManager::new();
@@ -49,9 +53,9 @@ fn inspect_tables(src: &str, method: &str, tables: Tables<'_>) {
                 ConstexprLimits::default(),
             );
             let ast = &tu.ast;
-            assert_eq!(engine.error_count(), 0);
+            assert_eq!(engine.error_count(), 0, "{src}");
 
-            let mut seen = [false; 2];
+            let mut callees = [None; 2];
             for d in ast.decls.ids() {
                 if ast.decls.get(d).name().as_ident() != interner.get(method) {
                     continue;
@@ -59,73 +63,86 @@ fn inspect_tables(src: &str, method: &str, tables: Tables<'_>) {
                 let Some(body) = ast.decls.function(d).and_then(|f| f.body) else { continue };
                 let instantiated = ast.instantiated_from(d).is_some();
                 let slot = usize::from(instantiated);
-                assert!(!seen[slot]);
-                seen[slot] = true;
                 let stmt = ast.lists.iter::<StmtId>(ast.stmts.compound_body(body)).last().unwrap();
                 let call = ast.stmts.expr_stmt_expr(stmt);
-                let e = ast.exprs.callee(call);
-                let kind = ast.exprs.get(e).kind();
-                let nns = ast.templates.expr_nns.get(e).copied();
-                let begin = ast.templates.expr_begin.get(e).copied();
-                let first = ast.templates.pseudo_dtor_first.get(e).copied();
-                eprintln!(
-                    "{method} {clang_compat} inst={instantiated} {kind:?} nns={nns:?} first={first:?} begin={begin:?}"
-                );
-                let (pattern, instance) = match tables {
-                    Tables::Names { pattern, instance } => (pattern, instance),
-                    Tables::PatternOnly(pattern) if !instantiated => (pattern, None),
-                    Tables::PatternOnly(_) | Tables::EmptyInBoth => {
-                        assert_eq!((nns, first), (None, None), "{method} {clang_compat}");
-                        assert_eq!(
-                            kind,
-                            if instantiated { MemberExpr } else { CXXPseudoDestructorExpr }
-                        );
-                        continue;
-                    }
-                };
-                let expected = if instantiated { instance.unwrap() } else { pattern };
-                if expected.is_empty() {
-                    assert_eq!((nns, first, begin), (None, None, None));
-                    if instance.is_some() && !instantiated {
-                        assert_eq!(kind, CXXPseudoDestructorExpr);
-                        assert!(!ast.exprs.pseudo_destructor_qualified(e));
-                    } else {
-                        assert_eq!(kind, MemberExpr);
-                        // The ordinary non-template qualified access still
-                        // records its qualifier on the member itself.
-                        assert_eq!(
-                            ast.member_access_name(e).unwrap().qualifier.is_some(),
-                            instance.is_none()
-                        );
-                    }
-                    continue;
-                }
-                let offset = src.find(&format!("{pattern}::~")).unwrap();
-                let at = sm.loc(file, u32::try_from(offset).unwrap());
-                if !instantiated || expected == "int" {
-                    assert_eq!(kind, CXXPseudoDestructorExpr);
-                    if !matches!(tables, Tables::PatternOnly(_)) {
-                        assert!(ast.exprs.pseudo_destructor_qualified(e));
-                    }
-                    assert_eq!(nns, None);
-                    let (ty, loc) = first.expect("written first type-name");
-                    assert_eq!(show(ast, ty), expected);
-                    assert_eq!(loc, at);
+                let call = if ast.exprs.get(call).kind() == ExprWithCleanups {
+                    ast.exprs.operand(call)
                 } else {
-                    assert_eq!(kind, MemberExpr);
-                    assert_eq!(first, None);
-                    assert_eq!(begin, Some(at));
-                    assert_eq!(nns, ast.member_access_name(e).unwrap().qualifier);
-                    let Nns::Type { prefix: None, ty, .. } = ast.types.nns_view(nns.unwrap())
-                    else {
-                        panic!("expected a class qualifier");
-                    };
-                    assert_eq!(show(ast, ty), expected);
-                }
+                    call
+                };
+                let e = ast.exprs.callee(call);
+                assert!(callees[slot].replace(e).is_none());
             }
-            assert_eq!(seen, [true, !matches!(tables, Tables::Names { instance: None, .. })]);
+            eprintln!("{method} {clang_compat} written_refs={written_refs}");
+            check(ast, &sm, file, callees[0].expect("pattern"), callees[1]);
         }
     }
+}
+
+fn inspect_tables(src: &str, method: &str, tables: Tables<'_>) {
+    with_callees(src, method, |ast, sm, file, pattern, instance| {
+        assert_eq!(instance.is_some(), !matches!(tables, Tables::Names { instance: None, .. }));
+        for (slot, e) in std::iter::once(pattern).chain(instance).enumerate() {
+            let instantiated = slot == 1;
+            let kind = ast.exprs.get(e).kind();
+            let nns = ast.templates.expr_nns.get(e).copied();
+            let begin = ast.templates.expr_begin.get(e).copied();
+            let first = ast.templates.pseudo_dtor_first.get(e).copied();
+            eprintln!(
+                "{method} inst={instantiated} {kind:?} nns={nns:?} first={first:?} begin={begin:?}"
+            );
+            let (pattern, instance) = match tables {
+                Tables::Names { pattern, instance } => (pattern, instance),
+                Tables::PatternOnly(pattern) if !instantiated => (pattern, None),
+                Tables::PatternOnly(_) | Tables::EmptyInBoth => {
+                    assert_eq!((nns, first), (None, None), "{method}");
+                    assert_eq!(
+                        kind,
+                        if instantiated { MemberExpr } else { CXXPseudoDestructorExpr }
+                    );
+                    continue;
+                }
+            };
+            let expected = if instantiated { instance.unwrap() } else { pattern };
+            if expected.is_empty() {
+                assert_eq!((nns, first, begin), (None, None, None));
+                if instance.is_some() && !instantiated {
+                    assert_eq!(kind, CXXPseudoDestructorExpr);
+                    assert!(!ast.exprs.pseudo_destructor_qualified(e));
+                } else {
+                    assert_eq!(kind, MemberExpr);
+                    // The ordinary non-template qualified access still
+                    // records its qualifier on the member itself.
+                    assert_eq!(
+                        ast.member_access_name(e).unwrap().qualifier.is_some(),
+                        instance.is_none()
+                    );
+                }
+                continue;
+            }
+            let offset = src.find(&format!("{pattern}::~")).unwrap();
+            let at = sm.loc(file, u32::try_from(offset).unwrap());
+            if !instantiated || expected == "int" {
+                assert_eq!(kind, CXXPseudoDestructorExpr);
+                if !matches!(tables, Tables::PatternOnly(_)) {
+                    assert!(ast.exprs.pseudo_destructor_qualified(e));
+                }
+                assert_eq!(nns, None);
+                let (ty, loc) = first.expect("written first type-name");
+                assert_eq!(show(ast, ty), expected);
+                assert_eq!(loc, at);
+            } else {
+                assert_eq!(kind, MemberExpr);
+                assert_eq!(first, None);
+                assert_eq!(begin, Some(at));
+                assert_eq!(nns, ast.member_access_name(e).unwrap().qualifier);
+                let Nns::Type { prefix: None, ty, .. } = ast.types.nns_view(nns.unwrap()) else {
+                    panic!("expected a class qualifier");
+                };
+                assert_eq!(show(ast, ty), expected);
+            }
+        }
+    });
 }
 
 #[test]
@@ -324,5 +341,130 @@ fn dependent_destructor_qualifier_on_a_known_object() {
         "multiple",
         "Base<T>",
         Some("Base<int>"),
+    );
+}
+
+#[test]
+fn a_reused_callee_keeps_the_dependent_first_type() {
+    for src in [
+        "struct W { ~W(); };
+         extern W& w;
+         template<class T> void a() { w.T::~W(); }
+         void use() { a<W>(); }",
+        "struct W { ~W(); };
+         W g;
+         template<class T> void a() { g.T::~W(); }
+         void use() { a<W>(); }",
+        "struct W { ~W(); };
+         struct H { W m; template<class T> void a() { m.T::~W(); } };
+         void use(H& h) { h.a<W>(); }",
+        "struct W { ~W(); };
+         struct H { static W m; template<class T> void a() { m.T::~W(); } };
+         void use(H& h) { h.a<W>(); }",
+        "struct W { ~W(); };
+         W make();
+         template<class T> void a() { make().T::~W(); }
+         void use() { a<W>(); }",
+    ] {
+        with_callees(src, "a", |ast, sm, file, pattern, instance| {
+            assert_eq!(instance, Some(pattern), "{src}");
+            assert_eq!(ast.exprs.get(pattern).kind(), CXXPseudoDestructorExpr);
+            let (ty, loc) = ast.templates.pseudo_dtor_first.get(pattern).copied().unwrap();
+            assert_eq!(show(ast, ty), "T");
+            assert_eq!(loc, sm.loc(file, u32::try_from(src.find("T::~W").unwrap()).unwrap()));
+            assert_eq!(ast.templates.expr_begin.get(pattern), Some(&loc));
+            assert_eq!(ast.templates.expr_nns.get(pattern), None);
+        });
+    }
+}
+
+#[test]
+fn a_local_object_gets_a_rebuilt_member() {
+    inspect(
+        "struct W { ~W(); };
+         template<class T> void a() { W w; w.T::~W(); }
+         void use() { a<W>(); }",
+        "a",
+        "T",
+        Some("W"),
+    );
+}
+
+#[test]
+fn a_prefixed_qualifier_on_a_known_object_is_in_the_pattern_only() {
+    for (src, name) in [
+        (
+            "struct W { ~W(); };
+             template<class T> struct TT { using type = W; using W2 = W; };
+             template<class T> void a(W& w) { w.T::type::~W(); }
+             void use(W& w) { a<TT<int>>(w); }",
+            "T::type::",
+        ),
+        (
+            "struct W { ~W(); };
+             template<class T> void a(W& w) { w.T::W::~W(); }
+             void use(W& w) { a<W>(w); }",
+            "T::W::",
+        ),
+        (
+            "struct W { ~W(); };
+             template<class T> struct TT { using type = W; using W2 = W; };
+             template<class T> void a(W& w) { w.TT<T>::W2::~W(); }
+             void use(W& w) { a<int>(w); }",
+            "TT<T>::W2::",
+        ),
+        (
+            "struct W { ~W(); };
+             template<class T> struct TT { using type = W; using W2 = W; };
+             template<class T> void a(W& w) { w.TT<T>::type::~W(); }
+             void use(W& w) { a<int>(w); }",
+            "TT<T>::type::",
+        ),
+    ] {
+        with_callees(src, "a", |ast, sm, file, pattern, instance| {
+            let member = instance.expect("instantiated call");
+            assert_eq!(ast.exprs.get(pattern).kind(), CXXPseudoDestructorExpr);
+            assert_eq!(ast.exprs.get(member).kind(), MemberExpr);
+            let at = sm.loc(file, u32::try_from(src.find(name).unwrap()).unwrap());
+            for e in [pattern, member] {
+                assert_eq!(ast.templates.pseudo_dtor_first.get(e), None);
+                assert_eq!(ast.templates.expr_begin.get(e), Some(&at));
+            }
+            let nns = ast.templates.expr_nns.get(pattern).copied().unwrap();
+            let mut written = String::new();
+            kiln_ast::types::write_nns(
+                &ast.types,
+                &kiln_ast::dump::AstNames::new(ast),
+                nns,
+                &mut written,
+            );
+            assert_eq!(written, name);
+            assert_eq!(ast.templates.expr_nns.get(member), None);
+        });
+    }
+}
+
+#[test]
+fn a_known_scalar_has_neither_qualifier_entry() {
+    let src = "template<class T> void a(int& i) { i.T::~T(); }
+         void u(int& i) { a<int>(i); }";
+    with_callees(src, "a", |ast, _, _, pattern, instance| {
+        for e in [pattern, instance.expect("instantiated call")] {
+            assert_eq!(ast.exprs.get(e).kind(), CXXPseudoDestructorExpr);
+            assert_eq!(ast.templates.pseudo_dtor_first.get(e), None);
+            assert_eq!(ast.templates.expr_nns.get(e), None);
+        }
+    });
+}
+
+#[test]
+fn a_dependent_object_with_a_qualified_alias_has_no_member_entry() {
+    inspect_tables(
+        "struct S { template<class X> struct TI { using Self = S; ~TI() {} };
+                    template<class X> using AL = TI<X>; };
+         template<class T> void a(T* p) { p->Self::template AL<int>::~TI<int>(); }
+         void f(S::TI<int>* p) { a(p); }",
+        "a",
+        Tables::PatternOnly("Self::template AL<int>"),
     );
 }
