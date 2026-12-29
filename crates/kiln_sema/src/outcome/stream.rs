@@ -231,12 +231,18 @@ impl<'a, 'n> Walker<'a, 'n> {
         self.out.bytes(&[tag::STMT, kind as u8]);
     }
 
-    /// A type, by its key.
+    /// A type, by the key of its canonical type and what only the type as
+    /// written holds.
     pub(super) fn ty(&mut self, q: QualType) -> Written {
         match self.names.type_key(q) {
             Ok(k) => {
+                let facts = self.names.written_facts(q)?;
                 self.out.byte(tag::TYPE);
                 self.out.u128(k);
+                self.out.byte(u8::from(facts.is_some()));
+                if let Some(f) = facts {
+                    self.out.u128(f);
+                }
                 Ok(())
             }
             Err(r) => {

@@ -1,5 +1,7 @@
-# A function without a body whose attribute names another function.
+# A function without a body whose attribute names another function. The first
+# declaration of `n::later` is one in the block of a template.
 identity
 unit different
 different g
 different i
+different n::later

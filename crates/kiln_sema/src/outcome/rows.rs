@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::collections::btree_map::Entry;
 
 use kiln_abi::emission::{EmissionOpts, EmissionQuery};
-use kiln_ast::attr::AttrNode;
+use kiln_ast::attr::{AttrKind, AttrNode};
 use kiln_ast::decl::{
     CtorInit, CtorInitKind, DeclFlags, DeclKind as K, FieldData, FnSpec, FunctionData,
 };
@@ -13,7 +13,7 @@ use kiln_ast::multiversion::MvKind;
 use kiln_ast::types::ExcSpec;
 use kiln_ast::types::NoexceptValue;
 use kiln_ast::visibility::{VisibilityOptions, VisibilityQuery};
-use kiln_ast::{Ast, DeclId, QualType};
+use kiln_ast::{Ast, AttrId, DeclId, QualType};
 use kiln_source::SourceManager;
 use kiln_source::fx::FxHashSet;
 
@@ -25,6 +25,7 @@ use super::{
     Digest, OutcomeConfig, OutcomeMap, Row, RowKind, RowState, SCHEME, Uncovered, UnitOutcome,
     UnknownReason,
 };
+use crate::target::target_of;
 
 /// The outcome of one unit.
 pub(super) fn unit(
@@ -44,7 +45,8 @@ pub(super) fn unit(
     if out.unknown.is_some() {
         return out;
     }
-    let mut names = Names::new(ast, map, Sites::new(ast, sm, cfg));
+    let target = target_of(ast);
+    let mut names = Names::new(ast, &target, map, Sites::new(ast, sm, cfg));
     let visibility = VisibilityQuery::new(ast, VisibilityOptions::default());
     let mut functions = FxHashSet::default();
     let mut refs = Vec::new();
@@ -165,40 +167,67 @@ fn is_predeclared_tag(ast: &Ast, d: DeclId) -> bool {
     })
 }
 
+/// Whether the definition `at` is a template's pattern or inside one.
+///
+/// A friend that a class template defines has no pattern link, and neither
+/// has what is in its body: the function says that it stands in a dependent
+/// context.
+fn is_pattern(ast: &Ast, at: DeclId) -> bool {
+    let mut scope = Some(at);
+    while let Some(d) = scope {
+        let n = ast.decls.get(d);
+        if n.kind().is_function() && n.flags().contains(DeclFlags::DEPENDENT_CTX) {
+            return true;
+        }
+        scope = n.ctx();
+    }
+    kiln_abi::odr::is_templated(ast, at)
+}
+
+/// The declaration that defines function `d` without a body: with `alias`,
+/// `ifunc` or `cpu_dispatch`.
+fn defined_without_body(ast: &Ast, d: DeclId) -> Option<DeclId> {
+    if ast.alias_definition(d).is_none() && ast.mv_kind(d) != MvKind::CpuDispatch {
+        return None;
+    }
+    let defines = |&r: &DeclId| {
+        ast.lists.iter::<AttrId>(ast.attrs.of_decl(r)).any(|a| {
+            let kind = ast.attrs.get(a).kind;
+            kind == AttrKind::ALIAS || kind == AttrKind::IFUNC || kind == AttrKind::CPU_DISPATCH
+        })
+    };
+    ast.redecls_of(d).find(defines)
+}
+
 /// The kind of the row entity `d` (a first declaration) has: `None` for a
 /// declaration without a definition, a pattern, and what is written inside
-/// another row.
+/// another row. All declarations of `d` decide it: the first can be one in
+/// a block.
 fn row_kind(ast: &Ast, d: DeclId) -> Option<RowKind> {
-    let kind = match ast.decls.get(d).kind() {
+    let (kind, at) = match ast.decls.get(d).kind() {
         K::Function | K::CXXMethod | K::CXXConstructor | K::CXXDestructor | K::CXXConversion => {
-            // `alias`, `ifunc` and `cpu_dispatch` define a function without
-            // a body.
-            if ast.alias_definition(d).is_none() && ast.mv_kind(d) != MvKind::CpuDispatch {
-                ast.decls.function(ast.definition(d)?)?.body?;
+            if let Some(at) = defined_without_body(ast, d) {
+                (RowKind::Function, at)
+            } else {
+                let def = ast.definition(d)?;
+                ast.decls.function(def)?.body?;
+                (RowKind::Function, def)
             }
-            RowKind::Function
         }
-        K::CXXRecord | K::ClassTemplateSpecialization => {
-            ast.definition(d)?;
-            RowKind::Class
-        }
-        K::Enum => {
-            ast.definition(d)?;
-            RowKind::Enumeration
-        }
+        K::CXXRecord | K::ClassTemplateSpecialization => (RowKind::Class, ast.definition(d)?),
+        K::Enum => (RowKind::Enumeration, ast.definition(d)?),
         K::Field => {
             let FieldData { bit_width: _, init, flags: _ } = *ast.decls.field(d)?;
             init?;
-            RowKind::MemberInit
+            (RowKind::MemberInit, d)
         }
         K::Var | K::VarTemplateSpecialization => {
-            if in_function(ast, d)
-                || (ast.definition(d).is_none()
-                    && ast.redecls_of(d).all(|r| ast.decls.var(r).is_none_or(|v| v.init.is_none())))
-            {
+            let initialized = |&r: &DeclId| ast.decls.var(r).is_some_and(|v| v.init.is_some());
+            let def = ast.definition(d).or_else(|| ast.redecls_of(d).find(initialized))?;
+            if in_function(ast, def) {
                 return None;
             }
-            RowKind::Variable
+            (RowKind::Variable, def)
         }
         K::TranslationUnit
         | K::Namespace
@@ -247,7 +276,7 @@ fn row_kind(ast: &Ast, d: DeclId) -> Option<RowKind> {
         | K::ContractResultName
         | K::ConstevalBlock => return None,
     };
-    (!kiln_abi::odr::is_templated(ast, d)).then_some(kind)
+    (!is_pattern(ast, at)).then_some(kind)
 }
 
 impl Walker<'_, '_> {
@@ -256,7 +285,8 @@ impl Walker<'_, '_> {
         let ast = self.ast;
         let def = ast.definition(d).unwrap_or(d);
         let Some(f) = ast.decls.function(def) else { return Err(UnknownReason::ErrorNode) };
-        // Identity: the redeclaration and template links.
+        // Identity: the redeclaration link and the template link's target.
+        // How the specialization came to be is written by `origin`.
         let FunctionData { redecl: _, params, body, spec, templ: _ } = *f;
         let node = ast.decls.get(def);
         self.out.bytes(&[tag::FUNCTION, node.kind() as u8]);
@@ -270,6 +300,7 @@ impl Walker<'_, '_> {
         // and what every declaration says of `inline` decide it.
         let emission = ast.fn_emission(d, EmissionOpts::default());
         self.out.text(format!("{emission:?}").as_bytes());
+        self.origin(d);
         // Every declaration can add an attribute or an `asm` label; one
         // copied from an earlier declaration is there too.
         let mut chain: Vec<DeclId> = ast.redecls_of(def).collect();
@@ -287,6 +318,19 @@ impl Walker<'_, '_> {
         self.special_member(d, def)?;
         self.defer(&[Work::OptStmt(body)]);
         self.run()
+    }
+
+    /// How the specialization `d` came to be, and the explicit
+    /// instantiation that governs it: its own or that of a class around it.
+    fn origin(&mut self, d: DeclId) {
+        let ast = self.ast;
+        let own = ast
+            .spec_info(d)
+            .map(|(_, s)| s.kind)
+            .or_else(|| ast.member_spec_info(d).map(|(_, m)| m.kind));
+        for kind in [own, ast.governing_explicit_inst_kind(d)] {
+            self.out.byte(kind.map_or(0, |k| k as u8 + 1));
+        }
     }
 
     /// The function's type, and whether it can throw: the canonical type

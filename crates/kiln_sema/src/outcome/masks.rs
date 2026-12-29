@@ -19,7 +19,6 @@ use kiln_lex::{Encoding, LexOptions, Lexer, Std};
 use kiln_source::fx::{FxHashMap, FxHashSet};
 use kiln_source::{Loc, SourceManager};
 
-use super::expr::meaning_flags;
 use super::stream::{Stream, Walker, Written, tag};
 use super::{Digest, OutcomeConfig, UnknownReason};
 
@@ -353,17 +352,17 @@ impl Walker<'_, '_> {
     pub(super) fn literal(&mut self, e: ExprId, n: &ExprNode) -> Written {
         match self.names.sites.literal(e, n) {
             Some(site) => {
-                self.header(n)?;
+                self.header(e, n)?;
                 self.masked(site, |w| w.node_words(n))
             }
-            None => self.node(n),
+            None => self.node(e, n),
         }
     }
 
     pub(super) fn string_literal(&mut self, e: ExprId, n: &ExprNode) -> Written {
         match self.string_site(e, self.ast.exprs.string_lit(e))? {
-            Some((site, runs)) => self.masked_string(n, site, e, &runs),
-            None => self.node(n),
+            Some((site, runs)) => self.masked_string(e, n, site, e, &runs),
+            None => self.node(e, n),
         }
     }
 
@@ -404,7 +403,7 @@ impl Walker<'_, '_> {
             return Err(UnknownReason::ErrorNode);
         };
         let runs = self.whole(x.string_lit(name));
-        self.masked_string(n, Site::Predefined(x.predefined_kind(e)), name, &runs)
+        self.masked_string(e, n, Site::Predefined(x.predefined_kind(e)), name, &runs)
     }
 
     /// `__extension__` or a cast, whose operand is evaluated. Where it only
@@ -412,8 +411,12 @@ impl Walker<'_, '_> {
     /// length: the marker stands for it, and the component has it with the
     /// string.
     pub(super) fn wrapper(&mut self, e: ExprId, n: &ExprNode) -> Written {
-        let Some(site) = self.passed_on(e, n)? else { return self.node(n) };
-        self.out.bytes(&[tag::EXPR, n.kind() as u8, meaning_flags(n)]);
+        let Some(site) = self.passed_on(e, n)? else { return self.node(e, n) };
+        if self.names.written_facts(n.ty())?.is_some() {
+            // The type says more than the length.
+            return self.node(e, n);
+        }
+        self.out.bytes(&[tag::EXPR, n.kind() as u8, self.meaning_flags(e, n)]);
         self.out.bytes(&site.marker());
         self.node_words(n)
     }
@@ -449,10 +452,17 @@ impl Walker<'_, '_> {
         }
     }
 
-    /// The expression `n` whose value is the string of literal `lit`: the
+    /// The expression `e` whose value is the string of literal `lit`: the
     /// header without the array type in the core.
-    fn masked_string(&mut self, n: &ExprNode, site: Site, lit: ExprId, runs: &[Run]) -> Written {
-        self.out.bytes(&[tag::EXPR, n.kind() as u8, meaning_flags(n), n.aux()]);
+    fn masked_string(
+        &mut self,
+        e: ExprId,
+        n: &ExprNode,
+        site: Site,
+        lit: ExprId,
+        runs: &[Run],
+    ) -> Written {
+        self.out.bytes(&[tag::EXPR, n.kind() as u8, self.meaning_flags(e, n), n.aux()]);
         self.runs(self.ast.exprs.string_lit(lit), lit, site, runs)
     }
 

@@ -5,3 +5,8 @@ extern "C" int (*ra())() { return f; }
 extern "C" int (*rb())() { return f; }
 extern "C" int i() __attribute__((ifunc("ra")));
 extern "C" int same() __attribute__((alias("f")));
+namespace n {
+int target() { return 3; }
+template <class T> int first() { int later(); return later(); }
+int later() __attribute__((alias("_ZN1n6targetEv")));
+}

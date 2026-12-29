@@ -1,6 +1,6 @@
 # `__extension__`, parentheses and a cast that pass a masked string on have
-# its type, which holds the length. A cast to another array type and
-# `sizeof` say a type of their own.
+# its type, which holds the length. A cast to another array type or to a
+# typedef-name with an alignment, and `sizeof`, say a type of their own.
 rename old -> application
 unit different
 equal-in-core old::bare name_text
@@ -13,4 +13,5 @@ different old::written
 different old::dropped
 different old::shorter
 different old::length
+different old::aligned
 unknown NotCovered(declared) log

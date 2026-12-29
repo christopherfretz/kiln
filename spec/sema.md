@@ -16320,9 +16320,13 @@ compared), a `live` flag (true for every row today) and a digest or a reason.
 A digest has the components `core`, `position`, `name_text` and
 `spelled_text`; section 8d says what the last three hold.
 
-**Rows.** An entity has one row, at its first declaration. A template pattern
-has none (`kiln_abi::odr::is_templated`), nor has a class or enumeration
-whose definition the compiler predeclares for the target (implicit and
+**Rows.** An entity has one row, at its first declaration, and all its
+declarations decide whether it has one: a variable first declared by a
+block-scope `extern` and defined in a namespace has a row. A template pattern
+has none, with all that is in it: the definition or a scope around it is
+templated (`kiln_abi::odr::is_templated`) or is a function in a dependent
+context (a friend that a class template defines). Nor has a class or
+enumeration whose definition the compiler predeclares for the target (implicit and
 without a source location: `__va_list_tag` on x86-64, `std::__va_list` on
 AArch64). There is a row for each function
 with a body (written, instantiated, implicit or defaulted) or defined without
@@ -16356,7 +16360,7 @@ list with its length:
 | 0 | an absent operand, or a local declaration that changes nothing (a typedef, a using-declaration, `static_assert`, a block-scope `extern`) | |
 | 1 | expression | kind, flags, type, operands |
 | 2 | statement | kind, operands |
-| 3 | type | the key of the canonical type |
+| 3 | type | the key of the canonical type; 0, or 1 and the digest of what only the type as written holds |
 | 4 | function or variable outside the row | its key |
 | 5 | local variable, parameter or structured binding | its index by first appearance in the row |
 | 6 | label | its index by first appearance, then its attributes at the first |
@@ -16383,8 +16387,31 @@ list with its length:
 
 - Header words are written by their role in `kiln_ast::roles`: an operand is
   walked, an entity or type is its key, a string its bytes, a location is
-  skipped. Of an expression's flags the bits in the kind's `semantic` and
-  `conditional_abi` masks are written, not the `spelling_only` ones.
+  skipped. The radix of an integer literal is spelling and is not written.
+- Of an expression's flags the bits in the kind's `semantic` mask are written,
+  not the `spelling_only` ones. A bit in the `conditional_abi` mask is never
+  written as it is stored: what is written is the answer of the ABI query that
+  reads it, for the place where the expression stands. There are two such
+  bits. For `DEPENDENT_CALLEE_LOOKUP` of a `CallExpr` the query is
+  `call_spelling_uses_dependent_lookup_in` with
+  `CallSpellingContext::NonSignature`: a body or an initializer adds nothing
+  to a mangled signature, so the answer there is always no, and a call's row
+  does not change with the number of candidates its lookup found. `DESIGNATED`
+  of an `InitListExpr` has no query (only the written extent reads it) and is
+  not written: the list holds the initializers where the designators put
+  them.
+- A type is written as the key of its canonical type and, where they differ
+  from the canonical type's, the facts that code generation, layout and the
+  evaluator read from the type as it is written: the alignment
+  (`Layouter::type_layout`, and `Layouter::typedef_align_attr` even when it
+  asks for the alignment the type has), `may_alias` (`Ast::type_may_alias`),
+  `align_value` of the first typedef-name (`Ast::typedef_align_value`), and
+  before C++17 whether a function type can throw. The facts are those of the
+  type and of every type it is made of (pointee, element, return type and
+  parameters, `Ast::written_parts`). Code generation calls the same
+  functions. The name of a typedef is no such fact: the type names in the
+  descriptors that UBSan checks pass to their run-time library, and debug
+  information, are outside the claim.
 - Implicit conversions are written, with their cast kind and type. So are a
   `ConstantExpr`'s stored value and a local variable's stored evaluation.
 - `ParenExpr` and `SubstNonTypeTemplateParmExpr` are walked through.
@@ -16402,15 +16429,14 @@ list with its length:
 - `alignof` and `__alignof__` of an expression that names a declaration
   (under parentheses, `__extension__` and the like;
   `kiln_oven::alignof_operand_decl`) have the alignment of that declaration,
-  not only of its type (WP-6893). After the type the stream has a reference
-  to the declaration, then the operands of the alignment attributes on it and
-  on the declarations of the entity before it; a later one's do not count.
+  not only of its type (WP-6893). After the operand's type the stream has a
+  reference to the declaration, its type, then the operands of the alignment
+  attributes on it and on the declarations of the entity before it; a later
+  one's do not count.
   Through a using-declaration it is the declaration the using-declaration
   named. A member's packing and place are its class's. An `alignof` of an
   opaque enumeration writes the value it keeps
-  (`ExprArena::fixed_alignof`) instead. When a typedef with attributes gives
-  the type, the declaration or an `alignas(T)` its alignment the row is
-  unknown: the key of a type is its canonical type's.
+  (`ExprArena::fixed_alignof`) instead.
 - A default argument or default member initializer is written at each use, as
   tag 39 or 40 after the header of the use (WP-6893). The tree that the uses
   share is walked once in a run, as a stream with indices of its own, and
@@ -16444,7 +16470,8 @@ list with its length:
   selected operand.
 - A function row writes the kind, type and exception specification, the
   `FnSpec` bits that are not spelling, the visibility, how the definition is
-  emitted (`kiln_abi::emission`), the attributes and `asm` label of all its
+  emitted (`kiln_abi::emission`), how a specialization came to be (its own
+  `SpecKind` and the explicit instantiation that governs it), the attributes and `asm` label of all its
   declarations, the parameters, an inherited constructor, the constructor
   initializers in initialization order, the deallocation function of a
   deleting destructor, and the body.
@@ -16467,25 +16494,26 @@ header word that must hold an id and holds none is an `ErrorNode`.
 | `RefersToUnkeyable(d, r)` | the row names `d`, which has none |
 | `DuplicateKey` | two entities of the unit have one row key |
 | `Reflection` | a reflection expression or value |
-| `ErrorNode` | a recovery node, or a dependent one outside a pattern |
+| `ErrorNode` | a recovery node, or a dependent one outside a pattern. A limit: a call of a friend of a class template specialization that a block-scope declaration declared first keeps a dependence flag, so the row of its caller is unknown too |
 | `SymbolNameString` | the string of an `alias`, `ifunc` or `weakref` attribute is the symbol of no function or variable of the unit, or of more than one |
-| `NotCovered(what)` | the list below |
+| `NotCovered(what)` | a construct the walk has no rule for, see below |
 
-**`NotCovered` today.**
+**`NotCovered` today.** The list is the code: every `match` of the walk over
+a kind is exhaustive, without a catch-all, and an arm that returns
+`NotCovered` names what is missing (`expr.rs`, `stmt.rs`, `local.rs`,
+`value.rs`; for header words `stream.rs`, for rows `rows.rs`). No row of a
+class, enumeration, variable, member initializer or `declared` entity is
+covered. What was seen in function rows, as examples and not as a complete
+list:
 
-- Rows: every class, enumeration, variable, member initializer and declared
-  row.
 - Closures, and the local classes and enumerations of a function.
-- A typedef with a run-time array bound, a reference to an unnamed field or to
-  a variable of an enclosing function.
-- `alignof` where a typedef with attributes gives the alignment, a call of
-  `__builtin_operator_new` or `__builtin_operator_delete`, code under a
-  floating-point pragma, a default initializer that contains itself, function
-  contracts, annotations (`[[=value]]`), a dynamic exception specification.
-
-Known gap: outside `alignof`, the alignment that a typedef with attributes
-gives a variable or an access is not written, and a row that differs in it
-alone is equal.
+- `Label` (GNU `__label__`), `ConstevalBlock`.
+- Facts that the node alone does not hold: a typedef or a parameter type with
+  a run-time array bound, an unnamed field (a member of an anonymous union), a
+  variable of an enclosing function, a call of `__builtin_operator_new` or
+  `__builtin_operator_delete`, a floating-point pragma, a default initializer
+  that contains itself, function contracts, annotations (`[[=value]]`), a
+  dynamic exception specification.
 
 A reflection, as an expression or as a stored value, is the reason
 `Reflection`. A pack length or pack element, a user-defined literal and an
@@ -16546,8 +16574,9 @@ core*, and the comparison names the components.
   the type holds the length. `__extension__` and a cast that pass the string
   on with that same type, through parentheses and each other, have the marker
   of the string's site in the core in place of their type. A
-  type elsewhere that holds the length, as `sizeof(__func__)` writes, and a
-  cast to another array type are in the core.
+  type elsewhere that holds the length, as `sizeof(__func__)` writes, is in
+  the core, and so is that of a cast to another array type or to a
+  typedef-name with facts of its own (an alignment, section 8c).
 - The object of `__builtin_source_location()` in a stored constant is a
   `PtrBase::Const`. When it is the object of a recorded use its line and
   column go to `position` and its two strings are masked by their makers. It
@@ -16568,6 +16597,7 @@ that has the symbol, and the row holds a reference to it and which of the
 symbols of a constructor or destructor it is. A string that is the symbol of
 none, or of more than one, makes the row `SymbolNameString`. A function that
 `alias`, `ifunc` or `cpu_dispatch` defines has a function row without a body.
+The declaration with the attribute decides whether it is a pattern.
 `#pragma weak a = b` declares such a function, an alias of the symbol `b`; no
 C++ function has the symbol its name spells, so that target is
 `SymbolNameString` unless it is `extern "C"`. `#pragma weak f` is an

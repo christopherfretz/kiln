@@ -12,4 +12,8 @@ char written(int) { return (__extension__ "new")[0]; }
 char dropped(int) { return (__PRETTY_FUNCTION__)[0]; }
 char shorter(int) { return reinterpret_cast<const char(&)[5]>(__PRETTY_FUNCTION__)[0]; }
 char length(int) { return sizeof(__extension__ __PRETTY_FUNCTION__); }
+char aligned(int) {
+  typedef __typeof__(__PRETTY_FUNCTION__) name __attribute__((aligned(32)));
+  return const_cast<name&>(__PRETTY_FUNCTION__)[0];
+}
 }
