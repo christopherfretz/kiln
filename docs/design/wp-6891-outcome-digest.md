@@ -875,7 +875,9 @@ demangled or re-mangled:
 without errors:
 
 1. unit verdict **equal** implies that the item sets are equal after the
-   substitution (for *shift* and *rename*: the whole text);
+   substitution (for *shift* and *rename*: the whole text). For the pairs of
+   `tests/outcome` whose `order.sequence` is equal, the functions that the
+   text defines, and the variables, also come in the same order;
 2. for every function row that is **equal** and whose references are all
    equal rows, in units whose `unit` is equal: the item of that function is
    equal after the substitution;

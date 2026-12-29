@@ -1014,8 +1014,8 @@ fn ir_of(input: &Input) -> Result<String, Lacks> {
 
 /// The unit of a pair that is equal has equal LLVM IR under the map. One
 /// that is equal in core has a position or a spelling in its IR that
-/// changed: it is not compared. A pair with the line `ir differs` has IR that
-/// is not equal.
+/// changed: it is not compared. Compare the IR items and then the order
+/// of their definitions. A pair marked `ir differs` must differ in its items.
 fn ir_agrees(dir: &Path, e: &Expect) -> Result<String, Lacks> {
     if e.ir_differs {
         assert_ne!(e.unit, "equal");
@@ -1034,7 +1034,21 @@ fn ir_agrees(dir: &Path, e: &Expect) -> Result<String, Lacks> {
         return Ok(String::new());
     }
     let (p, q) = inputs(dir, e);
-    Ok(ir_difference(&ir_of(&p)?, &ir_of(&q)?, &e.map))
+    let (before, after) = (ir_of(&p)?, ir_of(&q)?);
+    let mut out = ir_difference(&before, &after, &e.map);
+    // Equal sequences claim the order of the definitions too. A unit whose
+    // sequences differ does not.
+    let order = order_difference(&before, &after, &e.map);
+    if !order.is_empty() {
+        let [one, two] = [side(&p, &e.map)?, side(&q, &Map::Identity)?].map(|s| s.outcome.order);
+        if one.sequence == two.sequence {
+            out.push_str(&order);
+        } else {
+            let name = dir.file_name().unwrap().display();
+            let _ = write!(std::io::stderr(), "{name}: the sequences differ. {order}");
+        }
+    }
+    Ok(out)
 }
 
 /// What differs in two IR texts when the names of the first are changed as
@@ -1059,6 +1073,59 @@ fn ir_difference(before: &str, after: &str, map: &Map) -> String {
         let _ = writeln!(out, "IR: {d}");
     }
     out
+}
+
+/// The functions that an IR text defines and the variables, each in its
+/// order, by the names that [`ir_difference`] compares. What has a number for
+/// a name is not in them.
+fn defined_in_order(ir: &str, map: Option<&Map>) -> [Vec<String>; 2] {
+    let path = map.and_then(path_map).unwrap_or_else(|| ir::Moved(Rc::new(|p, _| p.to_owned())));
+    let items = ir::items(ir, &ir::Names::Moved(path));
+    let names = |defines: fn(&str) -> bool| {
+        let defined = items.iter().filter(|i| !i.unnamed && defines(&i.text));
+        defined.map(|i| i.compared_name.clone()).collect()
+    };
+    let is_variable = |text: &str| {
+        text.starts_with('@') && !text.split(' ').any(|w| w == "external" || w == "extern_weak")
+    };
+    [names(|text| text.starts_with("define ")), names(is_variable)]
+}
+
+/// Whether two IR texts with the same items define them in another order.
+fn order_difference(before: &str, after: &str, map: &Map) -> String {
+    let (before, after) = (defined_in_order(before, Some(map)), defined_in_order(after, None));
+    let mut out = String::new();
+    for (what, (b, a)) in ["functions", "variables"].iter().zip(before.iter().zip(&after)) {
+        if let Some(i) = (0..b.len().max(a.len())).find(|&i| b.get(i) != a.get(i)) {
+            let _ = writeln!(
+                out,
+                "IR: {what} in another order: {:?} became {:?} at {i}",
+                b.get(i),
+                a.get(i)
+            );
+        }
+    }
+    out
+}
+
+#[test]
+fn the_order_of_the_definitions_in_ir_is_seen() {
+    let dir = scratch::scratch("outcome-define-order");
+    let p = dir.join("unit.cpp");
+    let ir = |text: &str| {
+        std::fs::write(&p, text).unwrap();
+        ir_of(&alone(&p, &[])).unwrap()
+    };
+    for (what, one, two) in [
+        ("functions", "void a() {} void b() {}", "void b() {} void a() {}"),
+        ("variables", "int a = 1; int b = 2;", "int b = 2; int a = 1;"),
+    ] {
+        let (one, two) = (ir(one), ir(two));
+        assert_eq!(ir_difference(&one, &two, &Map::Identity), "");
+        assert_eq!(order_difference(&one, &one, &Map::Identity), "");
+        let found = order_difference(&one, &two, &Map::Identity);
+        assert!(found.contains(what) && found.lines().count() == 1, "{found}");
+    }
 }
 
 /// What the map of an `expect` file makes of a full path in the IR of the
@@ -6001,12 +6068,12 @@ fn first_needed(
     (part, class): (&str, &str),
     early: &[u8],
     users: [u8; 2],
-    ns: &str,
+    (ext, ns): (&str, &str),
 ) -> String {
     let name =
         |text: &str, i: u8| text.replace('K', &format!("K{i}")).replace("u(", &format!("u{i}("));
     let mut out = format!(
-        "bool ext();\nnamespace {ns} {{\ntemplate<class K, class T> K &lv();\n\
+        "bool ext(){ext};\nnamespace {ns} {{\ntemplate<class K, class T> K &lv();\n\
          template<class K, class T> struct id {{ using type = K; }};\n{part}\n"
     );
     for i in [0, 1] {
@@ -6058,7 +6125,7 @@ fn the_order_in_which_implicit_members_are_declared_changes_nothing() {
         all.sort_unstable();
         all.into_iter().map(|(_, key)| key).collect::<Vec<_>>()
     };
-    let check = |i: usize, members: &str, asks: &str, user: &str| -> (usize, usize) {
+    let check = |i: usize, members: &str, asks: &str, user: &str| -> (usize, usize, usize) {
         let part = |spec: &str| {
             format!("struct Part {{ Part() SPEC BODY {members} }};")
                 .replace("BODY", "{ ext(); }")
@@ -6071,18 +6138,25 @@ fn the_order_in_which_implicit_members_are_declared_changes_nothing() {
             let input = alone(&p, &["-Wno-everything"]);
             (side(&input, map).unwrap().outcome, ir_of(&input).unwrap())
         };
-        let (mut pairs, mut declared) = (0, 0);
-        for part in &parts {
+        let (mut pairs, mut declared, mut reordered) = (0, 0, 0);
+        // Without a specification `nounwind` is read from the bodies that are
+        // emitted already, so this alone shows the order of emission.
+        let specs = [(0, ""), (1, ""), (2, ""), (2, " noexcept")];
+        for (part, ext) in specs.map(|(i, ext): (usize, _)| (&parts[i], ext)) {
             for class in classes {
                 let class = class.replace('V', "VK").replace('M', "MK");
                 for early in [&[0][..], &[1], &[0, 1], &[1, 0]] {
                     for users in [[0, 1], [1, 0]] {
-                        let text =
-                            |ns| first_needed((asks, user), (part, &class), early, users, ns);
+                        let text = |ns| {
+                            first_needed((asks, user), (part, &class), early, users, (ext, ns))
+                        };
                         let (before, after) = (text("old"), text("neu"));
                         let ((one, ir), (two, other)) =
                             (read(&before, &map), read(&after, &Map::Identity));
                         assert_eq!(ir_difference(&ir, &other, &map), "", "{before}");
+                        reordered += usize::from(
+                            defined_in_order(&ir, Some(&map)) != defined_in_order(&other, None),
+                        );
                         assert_eq!(compare(&one, &two).unit, UnitVerdict::Equal, "{before}");
                         assert!(!model_objects(&one, &two), "{before}");
                         pairs += 1;
@@ -6091,7 +6165,7 @@ fn the_order_in_which_implicit_members_are_declared_changes_nothing() {
                 }
             }
         }
-        (pairs, declared)
+        (pairs, declared, reordered)
     };
     let check = &check;
     std::thread::scope(|s| {
@@ -6107,9 +6181,190 @@ fn the_order_in_which_implicit_members_are_declared_changes_nothing() {
             })
             .collect();
         for (what, found) in threads.into_iter().flat_map(|t| t.join().unwrap()) {
-            let (pairs, declared) = found;
-            println!("{what}: {pairs} pairs, {declared} with another order of the declarations");
+            let (pairs, declared, reordered) = found;
+            println!(
+                "{what}: {pairs} pairs, {declared} with another order of the declarations, {reordered} of the definitions in the IR"
+            );
             assert!(declared > 0, "{what}: no member is declared earlier");
         }
     });
+}
+
+/// An instantiation that a call can ask for: the templates, a candidate of
+/// `f(0)` that makes it and is not chosen, and the functions that use it.
+const INSTANTIATED: &[(&str, &str, &str, &[&str])] = &[
+    (
+        "class",
+        "template<class T> struct W { T t; W(T a) : t(a) { ext(); } ~W() { ext(); } T get() const { return t; } };",
+        "void f(W<int>);",
+        &["int a() { return W<int>(1).get(); }", "long b() { return W<long>(1).get(); }"],
+    ),
+    (
+        "class that nothing uses",
+        "template<class T> struct W { T t; W(T a) : t(a) { ext(); } ~W() { ext(); } T get() const { return t; } };",
+        "void f(W<int>);",
+        &["long b() { return W<long>(1).get(); }", "short c() { return W<short>(1).get(); }"],
+    ),
+    (
+        "class with a deduced candidate",
+        "template<class T> struct W { T t; W(T a) : t(a) { ext(); } ~W() { ext(); } T get() const { return t; } };",
+        "template<class T> void f(W<T>); void f(W<W<int>>);",
+        &["int a() { return W<int>(1).get(); }", "long b() { return W<long>(1).get(); }"],
+    ),
+    (
+        "class with implicit members",
+        "struct P { P(const P &) { ext(); } P(int) {} }; template<class T> struct W { T t; P p; W(T a) : t(a), p(1) {} };",
+        "void f(W<int>);",
+        &["W<int> a(W<int> &w) { return w; }", "W<long> b(W<long> &w) { return w; }"],
+    ),
+    (
+        "static data member",
+        "template<class T> struct W { static inline T s = T(ext()); W(T) {} };",
+        "void f(W<int>);",
+        &["int a() { return W<int>::s; }", "long b() { return W<long>::s; }"],
+    ),
+    (
+        "friend",
+        "template<class T> struct W { W(T) {} friend int fr(const W &) { return ext(); } };",
+        "void f(W<int>);",
+        &["int a() { return fr(W<int>(1)); }", "int b() { return fr(W<long>(1)); }"],
+    ),
+    (
+        "vtable",
+        "template<class T> struct W { W(T) {} virtual T get() { return T(ext()); } virtual ~W() {} };",
+        "void f(W<int>);",
+        &["int a() { W<int> w(1); return w.get(); }", "long b() { W<long> w(1); return w.get(); }"],
+    ),
+    (
+        "deduced result",
+        "template<class T> auto make(T t) { ext(); return t; }",
+        "template<class T, class = decltype(make(T())), class = typename T::none> void f(T);",
+        &["int a() { return make(1); }", "long b() { return make(1L); }"],
+    ),
+    (
+        "deduced result, unused",
+        "template<class T> auto make(T t) { ext(); return t; }",
+        "template<class T, class = decltype(make(T())), class = typename T::none> void f(T);",
+        &["short c() { return make(short(1)); }", "long b() { return make(1L); }"],
+    ),
+    (
+        "deduced result that calls",
+        "template<class T> T help(T t) { ext(); return t; } template<class T> auto make(T t) { return help(t); }",
+        "template<class T, class = decltype(make(T())), class = typename T::none> void f(T);",
+        &["int a() { return help(1) + make(1); }", "long b() { return make(1L); }", "int c() { return help(1); }"],
+    ),
+    (
+        "deduced result that calls, unused",
+        "template<class T> T help(T t) { ext(); return t; } template<class T> auto make(T t) { return help(t); }",
+        "template<class T, class = decltype(make(T())), class = typename T::none> void f(T);",
+        &["long b() { return help(1L); }", "int c() { return help(1); }"],
+    ),
+    (
+        "chain",
+        "template<class T> T last(T t) { ext(); return t; } template<class T> T mid(T t) { return last(t); }
+         template<class T> auto make(T t) { return last(t); }",
+        "template<class T, class = decltype(make(T())), class = typename T::none> void f(T);",
+        &["int a() { return mid(1); }", "int c() { return last(1); }", "long b() { return mid(1L); }"],
+    ),
+    (
+        "constant function",
+        "template<class T> constexpr int size(T) { return sizeof(T); }",
+        "template<class T, int = size(T()), class = typename T::none> void f(T);",
+        &["int a() { return size(1); }", "int b() { return size(1L); }"],
+    ),
+    (
+        "constant function that calls",
+        "template<class T> constexpr int part(T) { return sizeof(T); } template<class T> constexpr int size(T t) { return part(t); }",
+        "template<class T, int = size(T()), class = typename T::none> void f(T);",
+        &["int a() { return size(1); }", "int b() { return size(1L); }", "int c() { return part(1); }"],
+    ),
+    (
+        "constant variable",
+        "template<class T> constexpr int size = sizeof(T);",
+        "template<class T, int = size<T>, class = typename T::none> void f(T);",
+        &["const int *a() { return &size<int>; }", "const int *b() { return &size<long>; }"],
+    ),
+    (
+        "variable",
+        "template<class T> inline T var = T(ext());",
+        "template<class T, class = decltype(var<T>), class = typename T::none> void f(T);",
+        &["int a() { return var<int>; }", "long b() { return var<long>; }"],
+    ),
+    (
+        "exception specification",
+        "template<class T> constexpr bool is(T) { return sizeof(T) > 4; } template<class T> void n(T) noexcept(is(T())) { ext(); }",
+        "template<class T, bool = noexcept(n(T())), class = typename T::none> void f(T);",
+        &["void a() { n(1); }", "void b() { n(1L); }"],
+    ),
+    (
+        "generic closure",
+        "inline auto call = [](auto x) { ext(); return x; };",
+        "template<class T, class = decltype(call(T())), class = typename T::none> void f(T);",
+        &["int a() { return call(1); }", "long b() { return call(1L); }"],
+    ),
+    (
+        "default argument",
+        "template<class T> T zero() { return T(ext()); } template<class T> struct W { T t; W(T a, T b = zero<T>()) : t(a + b) {} };",
+        "void f(W<int>);",
+        &["int a() { return W<int>(1).t; }", "long b() { return W<long>(1).t; }", "int c() { return zero<int>(); }"],
+    ),
+];
+
+/// A candidate that arrives with a move and is not chosen can instantiate
+/// something before anything else asks for it. Never equal with other IR.
+#[test]
+fn an_arriving_candidate_that_instantiates_is_equal_only_with_equal_ir() {
+    let map = Map::Move {
+        from: "old".to_owned(),
+        to: "neu".to_owned(),
+        names: None,
+        stay: Vec::new(),
+        there: Vec::new(),
+    };
+    let dir = scratch::scratch("outcome-instantiated");
+    let mut wrong = String::new();
+    for (what, templates, candidate, users) in INSTANTIATED {
+        let (mut n, mut same, mut re) = ([0; 4], 0, [0; 2]);
+        let mut first = String::new();
+        for users in orders(users) {
+            for ext in ["", " noexcept"] {
+                let text = |ns: &str| {
+                    format!(
+                        "int ext(){ext};\nnamespace {ns} {{\n{templates}\n{candidate}\n}}\n\
+                         namespace neu {{\nvoid f(long);\nvoid g() {{ f(0); }}\n}}\n\
+                         namespace {ns} {{\n{users}}}\n"
+                    )
+                };
+                let read = |text: &str, map: &Map| {
+                    let p = dir.join("unit.cpp");
+                    std::fs::write(&p, text).unwrap();
+                    let input = alone(&p, &["-Wno-everything"]);
+                    (side(&input, map).unwrap().outcome, ir_of(&input).unwrap())
+                };
+                let ((one, ir), (two, other)) =
+                    (read(&text("old"), &map), read(&text("neu"), &Map::Identity));
+                let c = compare(&one, &two);
+                let d = ir_difference(&ir, &other, &map);
+                let equal = c.unit == UnitVerdict::Equal;
+                n[usize::from(!equal) * 2 + usize::from(!d.is_empty())] += 1;
+                same += usize::from(one.order.sequence == two.order.sequence);
+                re[usize::from(!equal)] += usize::from(
+                    defined_in_order(&ir, Some(&map)) != defined_in_order(&other, None),
+                );
+                if equal && !d.is_empty() {
+                    let _ = writeln!(wrong, "== {what}\n{}\n{d}", text("neu"));
+                } else if !equal && !d.is_empty() && first.is_empty() {
+                    first = format!("    {:?}\n    {d}", c.unit);
+                    for r in c.rows.iter().filter(|r| r.live && r.verdict != RowVerdict::Equal) {
+                        let _ = write!(first, "    {:?}", r.verdict);
+                    }
+                }
+            }
+        }
+        println!(
+            "{what}: equal {}, wrong {}, not decided {}, other {}; same sequence {same}; defines reordered: equal {}, not equal {}\n{first}",
+            n[0], n[1], n[2], n[3], re[0], re[1]
+        );
+    }
+    assert!(wrong.is_empty(), "{wrong}");
 }
