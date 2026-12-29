@@ -15,6 +15,7 @@ use kiln_ast::names::DeclName;
 use kiln_ast::templates::SpecKind;
 use kiln_ast::written_refs::{RefLookup, WrittenRefId};
 use kiln_ast::{Ast, DeclId};
+use kiln_driver::DestinationCollisionKind::Clash;
 use kiln_driver::front_end::{FrontEnd, FrontEndOptions, run_front_end};
 use kiln_driver::{
     DeclIdentityMove, DeclIdentityMoveError, DefinitionCandidates, NamespaceRename,
@@ -878,7 +879,11 @@ namespace acme { int f(legacy::Shared) { return 13; } }
                 }
                 assert_eq!(
                     DeclIdentityMove::new(ast, fe.sm, RENAME, &ids, &[]).err(),
-                    Some(DeclIdentityMoveError::DestinationCollision { incoming, existing }),
+                    Some(DeclIdentityMoveError::DestinationCollision {
+                        incoming,
+                        existing,
+                        kind: Clash
+                    }),
                 );
             });
         }
@@ -953,7 +958,7 @@ export inline int from_import() { return acme::conflict(0) + acme::distinct(0); 
             );
             assert_eq!(
                 DeclIdentityMove::new(ast, fe.sm, RENAME, &[incoming], &[]).unwrap_err(),
-                DeclIdentityMoveError::DestinationCollision { incoming, existing }
+                DeclIdentityMoveError::DestinationCollision { incoming, existing, kind: Clash }
             );
 
             let incoming = lookup(ast, source, "distinct");
@@ -1011,6 +1016,7 @@ namespace acme {
                 Some(DeclIdentityMoveError::DestinationCollision {
                     incoming: ast.first(f("legacy")),
                     existing: ast.first(f("acme")),
+                    kind: Clash,
                 })
             );
         });

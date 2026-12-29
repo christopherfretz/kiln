@@ -34,7 +34,7 @@ mod movement;
 mod target;
 mod unit;
 mod written;
-pub use movement::{DeclIdentityMove, DeclIdentityMoveError};
+pub use movement::{DeclIdentityMove, DeclIdentityMoveError, DestinationCollisionKind};
 pub use target::{IdentityTarget, NoIdentityTarget, decl_identity_target};
 
 const ENT_IDENTITY: u8 = b'I';
