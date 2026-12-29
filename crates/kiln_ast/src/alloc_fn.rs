@@ -43,6 +43,28 @@ impl Ast {
         }
     }
 
+    /// Whether class `d` is `::__cxxabiv1::__fundamental_type_info`: it is
+    /// named so, its context is a namespace `__cxxabiv1` and that
+    /// namespace's context is the translation unit itself (clang 22's test:
+    /// not through an inline namespace, a linkage specification or an
+    /// export declaration). Where its vtable is defined, code generation
+    /// defines the `type_info` objects of the fundamental types.
+    pub fn is_cxxabi_fundamental_type_info(&self, d: DeclId) -> bool {
+        let named = |x: DeclId, n: &str| {
+            self.decls.get(x).name().as_ident().is_some_and(|s| self.symbols().as_str(s) == n)
+        };
+        named(d, "__fundamental_type_info")
+            && self.decls.get(d).ctx().is_some_and(|ns| {
+                self.decls.get(ns).kind() == DeclKind::Namespace
+                    && named(ns, "__cxxabiv1")
+                    && self
+                        .decls
+                        .get(ns)
+                        .ctx()
+                        .is_some_and(|tu| self.decls.get(tu).kind() == DeclKind::TranslationUnit)
+            })
+    }
+
     /// Whether `d` is named `name` and declared in namespace `std`
     /// (through inline namespaces), that namespace being declared at the
     /// translation unit directly or through linkage specifications (clang

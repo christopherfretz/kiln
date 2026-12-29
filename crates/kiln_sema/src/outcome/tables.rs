@@ -187,6 +187,66 @@ pub(super) static OUTCOME_TABLES: &[(&str, Policy)] = &[
     ("inst", P::FrontEnd),
 ];
 
+/// The places that write the key of an entity or a type without making it
+/// live there: file, function, the function that writes the key, how often,
+/// and who makes the entity live instead. Everywhere else what a row writes
+/// it also reaches.
+#[cfg(test)]
+static KEY_ONLY: &[(&str, &str, &str, usize, &str)] = &[
+    (
+        "class.rs",
+        "class_row",
+        "name_entity",
+        2,
+        "the key function is a virtual member of the class, which `member_function` reaches; the selected destructor is reached on the next line",
+    ),
+    ("class.rs", "record", "name_type", 1, "a base, reached on the next line"),
+    (
+        "class.rs",
+        "member_field",
+        "name_type",
+        1,
+        "a class or enumeration the field holds by value is reached on the next line; what is done through a pointer or reference in it writes that type itself",
+    ),
+    (
+        "class.rs",
+        "member_function",
+        "name_entity",
+        2,
+        "a virtual function is reached there; any other by what calls it. An overridden function by its class, a base of this one",
+    ),
+    (
+        "class.rs",
+        "member_signature",
+        "name_type",
+        1,
+        "the function's own row, which writes the same types and reaches them",
+    ),
+    ("class.rs", "enumeration_facts", "name_type", 1, "an integer type names no entity"),
+    ("class.rs", "path", "name_entity", 1, "reached on the next line"),
+    (
+        "decl.rs",
+        "stored_exception",
+        "name_type",
+        1,
+        "nothing: of a function without a definition only that it can throw is read, and with a definition the row is unknown",
+    ),
+    ("local.rs", "entity", "name_entity", 1, "reached on the line before"),
+    ("local.rs", "name_entity", "key", 1, "whatever calls it: it is in this list by its callers"),
+    ("local.rs", "field", "key", 1, "`reach_field`, on the first line"),
+    ("local.rs", "enumerator", "key", 1, "its enumeration is reached on the lines before"),
+    ("local.rs", "key", "decl_key", 1, "the three above"),
+    ("rows.rs", "row_key", "decl_key", 1, "the key of a row that is there"),
+    ("stream.rs", "ty", "name_type", 1, "`reach_type`, on the line before"),
+    (
+        "stream.rs",
+        "name_type",
+        "type_key",
+        1,
+        "whatever calls it: it is in this list by its callers",
+    ),
+];
+
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeSet;
@@ -194,17 +254,88 @@ mod tests {
     use super::*;
 
     /// The walker's sources.
-    const SOURCES: &[&str] = &[
-        include_str!("class.rs"),
-        include_str!("decl.rs"),
-        include_str!("expr.rs"),
-        include_str!("local.rs"),
-        include_str!("names.rs"),
-        include_str!("rows.rs"),
-        include_str!("stmt.rs"),
-        include_str!("stream.rs"),
-        include_str!("value.rs"),
+    const SOURCES: &[(&str, &str)] = &[
+        ("class.rs", include_str!("class.rs")),
+        ("decl.rs", include_str!("decl.rs")),
+        ("expr.rs", include_str!("expr.rs")),
+        ("live.rs", include_str!("live.rs")),
+        ("local.rs", include_str!("local.rs")),
+        ("names.rs", include_str!("names.rs")),
+        ("rows.rs", include_str!("rows.rs")),
+        ("stmt.rs", include_str!("stmt.rs")),
+        ("stream.rs", include_str!("stream.rs")),
+        ("value.rs", include_str!("value.rs")),
+        ("written.rs", include_str!("written.rs")),
     ];
+
+    /// The module's own files, for a list that must not miss one.
+    #[test]
+    fn the_sources_are_all_of_the_module() {
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/src/outcome");
+        let files: BTreeSet<String> = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        // What walks nothing: the entry, the comparison, this file and the
+        // symbols of a unit.
+        let others = ["compare.rs", "mod.rs", "symbol.rs", "tables.rs"];
+        let ours = SOURCES.iter().map(|&(f, _)| f).chain(others).map(str::to_owned).collect();
+        assert_eq!(files, ours);
+    }
+
+    /// The calls in `text` of the functions that write a key, each with the
+    /// function around it.
+    fn key_sites(text: &str) -> Vec<(String, &'static str)> {
+        const WRITERS: [&str; 5] = ["name_entity", "name_type", "key", "decl_key", "type_key"];
+        let word = |c: char| c.is_alphanumeric() || c == '_';
+        let mut around = String::new();
+        let mut found = Vec::new();
+        for line in text.lines().map(|l| l.split("//").next().unwrap_or_default()) {
+            if let Some((_, head)) = line.split_once("fn ")
+                && let Some((name, _)) = head.split_once(['(', '<'])
+            {
+                name.clone_into(&mut around);
+            }
+            for w in WRITERS {
+                // A call or a mention as a value; not the definition.
+                let uses = line.match_indices(w).filter(|&(i, _)| {
+                    line[..i].ends_with(['.', ':']) && !line[i + w.len()..].starts_with(word)
+                });
+                found.extend(uses.map(|_| (around.clone(), w)));
+            }
+        }
+        found
+    }
+
+    #[test]
+    fn a_key_without_a_reference_has_its_reason() {
+        let mut found = std::collections::BTreeMap::new();
+        // `names.rs` makes the keys and writes no stream.
+        for &(file, text) in SOURCES.iter().filter(|(f, _)| *f != "names.rs") {
+            for (function, writer) in key_sites(text) {
+                *found.entry((file.to_owned(), function, writer)).or_insert(0) += 1;
+            }
+        }
+        let listed: std::collections::BTreeMap<_, _> = KEY_ONLY
+            .iter()
+            .map(|&(file, function, writer, n, reason)| {
+                assert!(!reason.is_empty());
+                ((file.to_owned(), function.to_owned(), writer), n)
+            })
+            .collect();
+        assert_eq!(listed.len(), KEY_ONLY.len(), "a place is there twice");
+        assert_eq!(found, listed);
+    }
+
+    #[test]
+    fn a_key_site_is_found() {
+        let text = "fn a(&mut self) {\n self.name_type(q)?; // self.name_type(q)\n}\n\
+                    fn b<T>() { x.map(Self::name_entity); self.key(d); type_key_of(q) }\n\
+                    fn name_type(&mut self) {}";
+        let sites = key_sites(text);
+        let sites: Vec<_> = sites.iter().map(|(f, w)| (f.as_str(), *w)).collect();
+        assert_eq!(sites, [("a", "name_type"), ("b", "name_entity"), ("b", "key")]);
+    }
 
     #[test]
     fn every_cold_map_has_one_policy() {
@@ -230,7 +361,7 @@ mod tests {
         for (table, p) in policies {
             if let Policy::Hashed(f) | Policy::Unknown(f) = p {
                 let head = format!("fn {f}(");
-                assert!(SOURCES.iter().any(|s| s.contains(&head)), "{table}: no function {f}");
+                assert!(SOURCES.iter().any(|(_, s)| s.contains(&head)), "{table}: no function {f}");
             }
         }
     }

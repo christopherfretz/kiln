@@ -16313,7 +16313,12 @@ Nothing in the compiler calls it; it is for a tooling client.
   its entity under `map`, spec/ast.md §18.12.10) to a row, and `unkeyed`, the
   rows of the entities that have no key, the live ones first;
 - `init_order`, the variables that need code at the start of the program, in
-  the order the unit starts them (below).
+  the order the unit starts them, and the functions that a `constructor` or
+  `destructor` attribute runs (below).
+
+`UnitOutcome::live_unknown()` counts the live rows without a digest. While
+there is one the unit is not equal, and what that row would have made live is
+not among the live rows.
 
 `map` is the identity, a namespace rename, or a move of some declarations of
 a namespace (`DeclIdentityMove`). The parse before the edit takes the edit's
@@ -16345,7 +16350,9 @@ that class.
 when it is a root or a live row refers to it. Roots are
 
 - a function whose emission `kiln_abi::emission` answers with `Always` or
-  `Unknown`, and a class whose vtable it answers so for;
+  `Unknown`, and a class whose vtable it answers so for. An invalid function
+  is no root: it is a candidate that a failed substitution left, and has no
+  code;
 - a variable that is not discardable (`Emit::discardable_var`), or that has
   to be emitted because it is `used`, or because its initializer or its
   destructor can run code at the start (`Emit::var_must_emit`);
@@ -16361,10 +16368,20 @@ stream names and to every class and enumeration in a type it writes, through
 pointers, references, arrays, function and member pointer types. The type of
 an unevaluated operand counts, its expression does not. A field refers to its
 class and to its own default member initializer, an enumerator to its
-enumeration. A class row refers to its bases, the classes and enumerations
-its fields hold by value, its virtual member functions, the selected
-destructor and that destructor's deallocation function; to no other member. A
-declared row refers to nothing.
+enumeration. The row of a member function that is not static, a function row
+or a declared one, refers to the class. A class row refers to its bases, the
+classes and enumerations its fields hold by value, its virtual member
+functions, the selected destructor and that destructor's deallocation
+function; to no other member. A declared row refers to the classes and
+enumerations in its type.
+
+What a row writes it also refers to. The places that write a key and make
+nothing live are in `KEY_ONLY` (`outcome/tables.rs`), each with what makes the
+entity live instead; a test compares the list with the source of the walk.
+The live rows are meant to hold every entity that code generation declares,
+defines or lays out. This is not proved from the rules; it is what the
+comparison with the emitted code over the test corpus checks. For every
+function in the vtable layout of a live class a test checks it.
 
 Code generation emits only one branch of an `if constexpr`, also in a
 function that is no instantiation and also when the other branch holds a
@@ -16460,7 +16477,8 @@ list with its length:
   functions. The name of a typedef is no such fact: the type names in the
   descriptors that UBSan checks pass to their run-time library, and debug
   information, are outside the claim.
-- Implicit conversions are written, with their cast kind and type. So are a
+- Implicit conversions are written, with their cast kind and type, and the
+  path of base classes, each with its type and whether it is virtual. So are a
   `ConstantExpr`'s stored value and a local variable's stored evaluation.
 - `ParenExpr` and `SubstNonTypeTemplateParmExpr` are walked through.
 - Not written, because the typed tree does not depend on them: locations,
@@ -16480,27 +16498,27 @@ list with its length:
   deleting destructor, the library function or builtin it is by the identity
   sema stored, and the body.
 - A **class row** writes the class key, the visibility, how the vtable is
-  emitted, the attributes and alignment of all its declarations, the
+  emitted, the attributes and alignment of all its declarations, whether it is
+  the class whose key function brings the type infos of the fundamental types
+  (`Ast::is_cxxabi_fundamental_type_info`, which code generation calls too), the
   definition bits (but not the one that a use after the definition sets), the
   `#pragma pack` value, the bases in order (type, `virtual`, access), and the
   members in order: a field with its name, type, access, bit width, flags
   (`mutable`, `[[no_unique_address]]`, whether it has an initializer),
   attributes and alignment; a member function as below. An anonymous struct
-  or union is a mark at its field, and its own fields follow those of the
-  class. Then the key function and the selected destructor. Whether there is
+  or union is a mark and the qualifiers at its field; its own attributes and
+  alignment, and then its fields, follow those of the class. Then the key function and the selected destructor. Whether there is
   a constructor template is written; other members have rows of their own or
   mean nothing to a complete class.
 - Of a member function a class row writes the key and storage class, and
   whether it is defaulted, pure, deleted, trivial, not selected
   ([class.dtor]/4, [special]/6), `final`, has an explicit object parameter or
   is `consteval`. That it is user-provided follows from the defaulted and
-  deleted facts, a ref-qualifier is in the key. A default, copy or move
-  constructor, a copy or move assignment operator and the destructor also
-  write the exception specification as stored. A virtual function writes all
-  its `FnSpec` bits that are not spelling, its type, its exception
-  specification and the functions it overrides. The deduced return type and
-  the exception specification of any other member are not written: a dropped
-  candidate can complete them. An implicit member that is not virtual is not
+  deleted facts, a ref-qualifier is in the key. A virtual function writes all
+  its `FnSpec` bits that are not spelling, its type and the functions it
+  overrides. The exception specification of a member is not written, nor is
+  the deduced return type of one that is not virtual: a dropped candidate can
+  complete them. The function's own row holds them. An implicit member that is not virtual is not
   written either, since it is declared when something first names it; the
   definition bits hold what the class says of it. A selected destructor that
   is implicit, trivial and not virtual is written as none.
@@ -16517,7 +16535,9 @@ list with its length:
   promoted type, whether it is scoped and whether its type is fixed, the
   attributes, and each enumerator's name, value and attributes.
 - A **variable row** writes the type, the visibility, the specifiers of its
-  first declaration and those of all of them, how it is instantiated and
+  first declaration (but not that it is `extern`: the order of a definition
+  and an `extern` declaration changes only the linkage) and those of all of
+  them, how it is instantiated and
   linked and with which group it starts (`kiln_abi::emission`), the
   attributes and `asm` label, the stored evaluation, and the initializer. A
   `static` variable of a function is in the function's row.
@@ -16575,6 +16595,14 @@ of code: an initializer that sema did not evaluate counts unless it is a
 literal or a trivial default construction, and a non-trivial destructor counts
 although the destruction may be constant. So `init_order` can differ when two
 variables with such initializers change places and neither runs code.
+
+After the variables `init_order` lists the functions with a body that have a
+`constructor` or `destructor` attribute (`kiln_abi::startup::ctor_dtor_functions`),
+in the order of their definitions, each with its priority as a constructor and
+as a destructor. The list does not separate the two, so it also differs when a
+constructor function and a destructor function change places, which changes no
+code. The place of a definition that an instantiation made is that of its
+first use; with one of those `init_order` is unknown.
 
 **The policy tables.** `outcome/tables.rs` gives every map of
 `kiln_ast::roles::COLD_MAPS` and every field of the `Ast` one policy: hashed

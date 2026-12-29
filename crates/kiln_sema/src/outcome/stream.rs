@@ -2,6 +2,7 @@
 //! writes it: an explicit work stack, header words by their role in
 //! `kiln_ast::roles`.
 
+use kiln_ast::decl::BaseSpec;
 use kiln_ast::expr::ExprKind;
 use kiln_ast::ids::{ListId, RawId, StringLitId};
 use kiln_ast::roles::{Role, Words};
@@ -327,6 +328,13 @@ impl<'a, 'n> Walker<'a, 'n> {
             Role::DeclName => return Err(fact("DeclName word")),
             Role::StringLit => self.string(id(w)?),
             Role::ConstValue => self.value(id(w)?)?,
+            // A step of a cast's path: the base, not its number.
+            Role::BaseSpec => {
+                let BaseSpec { ty, loc: _, is_virtual, access: _, pack_expansion: _ } =
+                    *self.ast.decls.base_spec(w);
+                self.ty(ty)?;
+                self.out.byte(u8::from(is_virtual));
+            }
             Role::Reflection => return Err(UnknownReason::Reflection),
             Role::Lambda => return Err(fact("Lambda word")),
             Role::Annotation => return Err(fact("Annotation word")),

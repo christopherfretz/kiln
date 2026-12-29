@@ -836,6 +836,7 @@ impl Walk<'_> {
             Role::Bool
             | Role::Enum { ty: _, max: _ }
             | Role::Value(_)
+            | Role::BaseSpec
             | Role::Bits(_)
             // Interned: one word tells two apart.
             | Role::Symbol
