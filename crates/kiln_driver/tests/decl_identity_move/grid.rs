@@ -153,7 +153,7 @@ fn destination_grid() {
                     for (mode, result) in [("ns", Some(whole)), ("list", list)] {
                         let Some(r) = result else { continue };
                         count += 1;
-                        let tag = format!("{reach} {mode} {compat} {} {}", arriving, existing);
+                        let tag = format!("{reach} {mode} {compat} {arriving} {existing}");
                         let code = match r {
                             Ok(projected) => {
                                 let parsed = after.as_ref().unwrap_or_else(|| {
@@ -179,7 +179,7 @@ fn destination_grid() {
                             Err(Error::DestinationAmbiguous { .. }) => 'i',
                             Err(err) => panic!("{tag}: {err:?}"),
                         };
-                        let row = format!("{reach} {mode} {compat} {}", arriving);
+                        let row = format!("{reach} {mode} {compat} {arriving}");
                         rows.entry(row).or_default().push(if after.is_some() {
                             code
                         } else {
