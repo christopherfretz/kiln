@@ -1,0 +1,8 @@
+identity
+args -std=c++23
+unit different
+# The definitions stay in place. Only the order of the calls changes.
+ir differs
+different g()
+equal a()
+equal b()
