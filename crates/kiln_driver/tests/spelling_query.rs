@@ -1,0 +1,477 @@
+//! Candidate spellings and their replay at a written name.
+mod scratch;
+
+use std::fmt::Write as _;
+
+use kiln_ast::{DeclId, names::DeclName, written_refs::WrittenRefId};
+use kiln_driver::front_end::{FrontEnd, FrontEndOptions, run_front_end};
+use kiln_driver::spelling::*;
+
+fn parse<T: Send>(text: &str, visit: impl FnOnce(&FrontEnd<'_, '_>) -> T + Send) -> T {
+    let dir = scratch::scratch("spell");
+    let file = dir.join("unit.cpp");
+    std::fs::write(&file, text).unwrap();
+    let mut opts = FrontEndOptions::default();
+    opts.written_refs = true;
+    opts.written_ref_marks = true;
+    opts.ns_layout = true;
+    opts.decl_extents = true;
+    opts.pp_record = true;
+    let line = ["-std=c++20", "-fsyntax-only", file.to_str().unwrap()].map(str::to_owned);
+    run_front_end("kiln++", &line, opts, visit).unwrap().value.unwrap()
+}
+
+fn at(fe: &FrontEnd<'_, '_>, offset: usize) -> (WrittenRefId, Site) {
+    let (id, r) = fe
+        .ast
+        .written_refs
+        .iter()
+        .find(|(_, r)| {
+            fe.sm
+                .offset_of(fe.sm.spelling_loc(r.range.lo))
+                .is_some_and(|(_, i)| i as usize == offset)
+        })
+        .unwrap_or_else(|| panic!("no row at {offset}"));
+    (id, Site { range: r.range, role: Some(r.role) })
+}
+fn named(fe: &FrontEnd<'_, '_>, name: &str) -> DeclId {
+    let n = DeclName::ident(fe.ast.symbols().intern(name));
+    fe.ast
+        .decls
+        .ids()
+        .find(|&d| fe.ast.decls.get(d).name() == n)
+        .unwrap_or_else(|| panic!("no {name}"))
+}
+// In the snapshots _ stands for the unchanged terminal, * marks the
+// original spelling. Check the invariant fields here for every entry.
+fn report(list: &SpellingList, fe: &FrontEnd<'_, '_>) -> String {
+    let site = &list.site;
+    assert!(!site.selection_at_instantiation);
+    let mut text = format!(
+        "{:?} {:?} {:?} {}{}{}{}",
+        site.role,
+        site.class,
+        site.calibration,
+        if site.written_rooted { "::" } else { "" },
+        site.written_components,
+        if site.in_macro_argument { " arg" } else { "" },
+        if site.unit_has_errors { " errors" } else { "" }
+    );
+    for c in &list.candidates {
+        assert_eq!(c.text.replaced, site.written_components);
+        assert_eq!(c.several_scopes, SeveralScopes::NotComputed);
+        let mut prefix = if c.text.rooted { "::".to_owned() } else { String::new() };
+        for &s in &c.text.components {
+            prefix.push_str(fe.ast.symbols().as_str(s));
+            prefix.push_str("::");
+        }
+        write!(
+            text,
+            " | {prefix}_{} {:?} {:?} {:?} {:?} {:?}",
+            if c.as_written { "*" } else { "" },
+            c.decided,
+            c.proved,
+            c.via,
+            c.adl,
+            c.glues
+        )
+        .unwrap();
+    }
+    text
+}
+
+// The first declaration with this name is K, independently of the
+// session's index and the binding at the marked occurrence.
+fn check(program: &str, expected: &str) {
+    let offset = program.find('@').unwrap();
+    let source = program.replace('@', "");
+    let name = source[offset..].split(|c: char| !c.is_ascii_alphanumeric()).next().unwrap();
+    parse(&source, |fe| {
+        let query = SpellingSession::new(fe).unwrap();
+        let (id, site) = at(fe, offset);
+        let wanted = named(fe, name);
+        let answer = query.spellings_at(&site, wanted);
+        assert_eq!(query.spellings_at(&Site { role: None, ..site }, wanted), answer);
+        assert_eq!(query.spellings_at(&site, wanted), answer);
+        let actual = match answer {
+            Ok(list) => {
+                assert_eq!(list.site.row, Some(id));
+                report(&list, fe)
+            }
+            Err(e) => e.word().to_owned(),
+        };
+        assert_eq!(actual, expected, "{program}");
+    });
+}
+
+#[test]
+fn bare_relative_full_rooted_and_alias() {
+    check(
+        "namespace a { namespace b {int v;} using namespace b; int q=@v; }",
+        "Expr Plain Agrees 0 | _* Binds Entity UsingDirective Same No | b::_ Binds Entity Direct Same No | a::b::_ Binds Entity Direct Same No | ::a::b::_ Binds Entity Direct Same No",
+    );
+    check(
+        "namespace a {int v;} namespace b=a; int q=b::@v;",
+        "Expr Plain Agrees 1 | b::_* Binds Entity Direct Same No | a::_ Binds Entity Direct Same No | ::a::_ Binds Entity Direct Same No",
+    );
+    check(
+        "namespace n{int v;} int g(){return ::n::@v;}",
+        "Expr Plain Agrees ::1 | n::_ Binds Entity Direct Same No | ::n::_* Binds Entity Direct Same No",
+    );
+}
+
+#[test]
+fn shadowed_or_unanswerable() {
+    check(
+        "namespace a {int v;} namespace z {namespace a {int v;} int q=a::@v;}",
+        "Expr Plain Agrees 1 | ::a::_ Binds Entity Direct Same No",
+    );
+    check(
+        "int v; int g(){int v;return @v;}",
+        "Expr Plain Blocked 0 | _* Undecided(LocalScope) Entity Direct Same No | ::_ Binds Entity Direct Same No",
+    );
+    check(
+        "namespace a{int v;} int g(){int v;return @v;}",
+        "Expr Plain Blocked 0 | _* Undecided(LocalScope) Entity Direct Same No | a::_ Binds Entity Direct Same No | ::a::_ Binds Entity Direct Same No",
+    );
+}
+
+#[test]
+fn inline_and_unnamed() {
+    check(
+        "namespace a {inline namespace b {int v;}} int q=a::@v;",
+        "Expr Plain Agrees 1 | a::_* Binds Entity Direct Same No | ::a::_ Binds Entity Direct Same No | a::b::_ Binds Entity Direct Same No | ::a::b::_ Binds Entity Direct Same No",
+    );
+    check(
+        "namespace a {inline namespace b {int v;} int v;} int q=a::b::@v;",
+        "Expr Plain Agrees 2 | a::b::_* Binds Entity Direct Same No | ::a::b::_ Binds Entity Direct Same No",
+    );
+    check(
+        "namespace a {namespace {int v;}} int q=a::@v;",
+        "Expr Plain Agrees 1 | a::_* Binds Entity UsingDirective Same No | ::a::_ Binds Entity UsingDirective Same No",
+    );
+    check("namespace a {namespace {int v;} int v;} int q=a::@v;", "Unnameable/UnnamedNamespace");
+}
+
+#[test]
+fn the_role_selects_the_lookup() {
+    for (program, role) in [
+        ("namespace a {enum E{v};} int q=a::@v;", "Expr"),
+        ("namespace a {struct I{};} a::@I f();", "Type"),
+        ("namespace a {struct I{static int k;};} int g(){return a::@I::k;}", "Nns"),
+        ("namespace a {struct I{};} struct C: a::@I{};", "Base"),
+        ("namespace a {template<class>struct I{};} a::@I<int> x;", "Template"),
+        ("namespace a {template<class> concept C=true;} static_assert(a::@C<int>);", "Concept"),
+        ("namespace a {namespace b {}} using namespace a::@b;", "UsingDirective"),
+        ("namespace a {namespace b {}} namespace c=a::@b;", "NamespaceAlias"),
+    ] {
+        check(
+            program,
+            &format!(
+                "{role} Plain Agrees 1 | a::_* Binds Entity Direct Same No | ::a::_ Binds Entity Direct Same No"
+            ),
+        );
+    }
+}
+
+#[test]
+fn recovery_replays_even_the_original() {
+    check(
+        "void run(int); namespace n {void run(int,int); void g(){@run(1);}}",
+        "Expr Call Skipped(Unresolved) 0 errors | ::_ Binds LookupSetOnly Direct Ends No",
+    );
+    check(
+        "namespace n {void run(const char*); void run(double*); void g(){@run(1);}}",
+        "Expr Call Skipped(Unresolved) 0 errors | _* Binds LookupSetOnly Direct Same No | n::_ Binds LookupSetOnly Direct Ends No | ::n::_ Binds LookupSetOnly Direct Ends No",
+    );
+    check(
+        "namespace legacy {void run(int);} namespace acme {void run(int,int); void go(){@run(1);}}",
+        "Expr Call Skipped(Unresolved) 0 errors | legacy::_ Binds LookupSetOnly Direct Ends No | ::legacy::_ Binds LookupSetOnly Direct Ends No",
+    );
+    // With one conversion failure the parser still records the selected function.
+    check(
+        "namespace legacy {void run(int);} namespace acme {void run(const char*); void go(){@run(1);}}",
+        "Expr Call Agrees 0 errors | legacy::_ Binds LookupSetOnly Direct Ends No | ::legacy::_ Binds LookupSetOnly Direct Ends No",
+    );
+}
+
+#[test]
+fn function_membership_specialization_and_adl() {
+    check(
+        "namespace n {void run(int);void run(float);} using namespace n; void g(){n::@run(1);}",
+        "Expr Call Agrees 1 | _ Binds LookupSetOnly UsingDirective Starts No | n::_* Binds LookupSetOnly Direct Same No | ::n::_ Binds LookupSetOnly Direct Same No",
+    );
+    check(
+        "namespace n {template<class T> int f(T);} int q=n::@f(1);",
+        "Expr Call Agrees 1 | n::_* Binds LookupSetOnly Direct Same No | ::n::_ Binds LookupSetOnly Direct Same No",
+    );
+    check(
+        "int run(double); namespace n{struct A {friend int run(A);};} int g(n::A a){return @run(a);}",
+        "Expr Call Skipped(FoundByAdl) 0 | _* Binds LookupSetOnly Direct Same No | ::_ Binds LookupSetOnly Direct Ends No",
+    );
+    check(
+        "namespace n{struct A {friend int run(A);};} int g(n::A a){return @run(a);}",
+        "Unnameable/HiddenFriend",
+    );
+    check(
+        "namespace n{int run(int);} auto p=&n::@run;",
+        "Expr Plain Agrees 1 | n::_* Binds LookupSetOnly Direct Same No | ::n::_ Binds LookupSetOnly Direct Same No",
+    );
+}
+
+#[test]
+fn root_boundary() {
+    check(
+        "using Ret=int; namespace a{struct I {int f();};} Ret a::@I::f(){return 0;}",
+        "Nns Plain Agrees 1 | a::_* Binds Entity Direct Same No | ::a::_ Binds Entity Direct Same Yes",
+    );
+    check(
+        "namespace a{struct I {}; } template<class T> a::@I f();",
+        "Type Plain Agrees 1 | a::_* Binds Entity Direct Same No | ::a::_ Binds Entity Direct Same Yes",
+    );
+    check(
+        "namespace a {int v;} int g(){return (a::@v);}",
+        "Expr Plain Agrees 1 | a::_* Binds Entity Direct Same No | ::a::_ Binds Entity Direct Same No",
+    );
+}
+
+#[test]
+fn macro_landings() {
+    for arg in ["ID(n::@v)", "OUTER(n::@v)"] {
+        check(
+            &format!(
+                "#define ID(x) x\n#define OUTER(x) ID(x)\nnamespace n{{int v;}} int g(){{return {arg};}}"
+            ),
+            "Expr Plain Agrees 1 arg | n::_* Binds Entity Direct Same NotChecked | ::n::_ Binds Entity Direct Same NotChecked",
+        );
+    }
+    check("#define BAD n::@v\nnamespace n{int v;} int g(){return BAD;}", "MacroBody");
+}
+
+#[test]
+fn named_refusals() {
+    check("int q=@v; int v;", "DeclaredLater");
+    check("namespace n { struct stat{}; int stat(int); } n::@stat s;", "HiddenInOwnScope");
+    check(
+        "namespace acme { int v; inline namespace old { int v; } } int x = acme::@v;",
+        "Ambiguous",
+    );
+    check("namespace a {struct I{static int k;};} int g(){return a::I::@k;}", "NotLeader");
+    check("struct S {int k; int g(){return @k;}};", "MemberAccess");
+    check("struct S {int k;}; int g(S s){return s.@k;}", "MemberAccess");
+    check("namespace n{int v;} using n::@v;", "Later/UsingDecl");
+    check("struct I { I(); }; I::@I(){}", "SpecialName");
+    let src = "struct S {}; int operator+(S,S); int g(S s){return s+s;}";
+    parse(src, |fe| {
+        let q = SpellingSession::new(fe).unwrap();
+        let (_, site) = at(fe, src.rfind('+').unwrap());
+        assert_eq!(q.spellings_at(&site, named(fe, "S")).unwrap_err().word(), "NoNameWritten");
+    });
+    let src = "int v; int k; int q=v;";
+    parse(src, |fe| {
+        let q = SpellingSession::new(fe).unwrap();
+        let (_, site) = at(fe, src.rfind('v').unwrap());
+        assert_eq!(q.spellings_at(&site, named(fe, "k")).unwrap_err().word(), "NotDenoted");
+    });
+}
+
+#[test]
+fn denotable_preserves_entries_and_contexts() {
+    use kiln_ast::decl::DeclKind;
+    let src = "namespace n {int v;} using n::v; namespace alias=n;
+          struct I {int m; friend void hidden(I);}; static void local();
+          namespace {int internal;} int g(){int automatic;return v;}";
+    parse(src, |fe| {
+        let ast = fe.ast;
+        let q = SpellingSession::new(fe).unwrap();
+        let all = |name| q.denotable(DeclName::ident(ast.symbols().intern(name)));
+        let v = named(fe, "v");
+        let shadow = ast
+            .decls
+            .ids()
+            .find(|&d| ast.decls.get(d).kind() == DeclKind::UsingShadow && ast.strip_shadow(d) == v)
+            .unwrap();
+        let n = named(fe, "n");
+        let direct = Denoted { entity: v, found: v, context: n, in_class: false, adl_only: false };
+        assert_eq!(all("v"), [direct, Denoted { found: shadow, context: ast.tu, ..direct }]);
+        for (name, in_class, adl_only) in [
+            ("alias", false, false),
+            ("m", true, false),
+            ("local", false, false),
+            ("internal", false, false),
+            ("hidden", false, true),
+        ] {
+            let d = named(fe, name);
+            let context = ast.decls.get(d).ctx().unwrap();
+            assert_eq!(
+                all(name),
+                [Denoted { entity: d, found: d, context, in_class, adl_only }],
+                "{name}"
+            );
+        }
+        assert!(all("automatic").is_empty());
+        let (id, site) = at(fe, src.rfind('v').unwrap());
+        let list = q.spellings_at(&site, shadow).unwrap();
+        assert_eq!(list, q.spellings_at(&site, v).unwrap());
+        assert_eq!(list.site.row, Some(id));
+        let using = ast.shadow_using(shadow).unwrap();
+        assert_eq!(
+            report(&list, fe),
+            format!(
+                "Expr Plain Agrees 0 | _* Binds Entity UsingDeclaration({using:?}) Same No | n::_ Binds Entity Direct Same No | ::n::_ Binds Entity Direct Same No"
+            )
+        );
+    });
+}
+
+#[test]
+fn refusal_words() {
+    use SpellingRefusal as R;
+    use kiln_source::Span;
+    for (refusal, word) in [
+        (R::UnitNotUsable, "UnitNotUsable"),
+        (R::NoSuchSite, "NoSuchSite"),
+        (R::NotLeader { leader: Span::INVALID }, "NotLeader"),
+        (R::MemberAccess, "MemberAccess"),
+        (R::SpecialName, "SpecialName"),
+        (R::NoNameWritten, "NoNameWritten"),
+        (R::MacroBody, "MacroBody"),
+        (R::Dependent, "Dependent"),
+        (R::NotDenoted, "NotDenoted"),
+        (R::Unnameable(Unnameable::Label), "Unnameable/Label"),
+        (R::Unnameable(Unnameable::UnnamedNamespace), "Unnameable/UnnamedNamespace"),
+        (R::Unnameable(Unnameable::HiddenFriend), "Unnameable/HiddenFriend"),
+        (R::Unnameable(Unnameable::Local), "Unnameable/Local"),
+        (R::Unnameable(Unnameable::TemplateParameter), "Unnameable/TemplateParameter"),
+        (R::Unnameable(Unnameable::Unnamed), "Unnameable/Unnamed"),
+        (R::DeclaredLater, "DeclaredLater"),
+        (R::HiddenInOwnScope, "HiddenInOwnScope"),
+        (R::Ambiguous, "Ambiguous"),
+        (R::NoCandidate { disproofs: vec![] }, "NoCandidate"),
+        (R::Undecided(Undecided::ReplayDisagrees), "Undecided/ReplayDisagrees"),
+        (R::Undecided(Undecided::View), "Undecided/View"),
+        (R::Later(Later::ClassMember), "Later/ClassMember"),
+        (R::Later(Later::UsingDecl), "Later/UsingDecl"),
+        (R::Later(Later::Declarator), "Later/Declarator"),
+        (R::Later(Later::Friend), "Later/Friend"),
+        (R::Later(Later::MemInit), "Later/MemInit"),
+        (R::Later(Later::ClosedDependentCall), "Later/ClosedDependentCall"),
+    ] {
+        assert_eq!(refusal.word(), word);
+    }
+}
+
+// Start and end of the prefix to replace. All the declarations of interest
+// precede the site, so their source locations identify them across parses.
+fn confirm(program: &str) {
+    let (before, rest) = program.split_once('[').unwrap();
+    let (written, after) = rest.split_once(']').unwrap();
+    let name = after.split(|c: char| !c.is_ascii_alphanumeric()).next().unwrap();
+    let source = format!("{before}{written}{after}");
+    let (wanted_at, forms) = parse(&source, |fe| {
+        let q = SpellingSession::new(fe).unwrap();
+        let (_, site) = at(fe, before.len() + written.len());
+        let wanted = named(fe, name);
+        let list = q.spellings_at(&site, wanted).unwrap();
+        let mut forms = vec![];
+        for c in list.candidates {
+            if c.decided != Decided::Binds || c.glues != Glue::No {
+                continue;
+            }
+            let mut prefix = if c.text.rooted { "::".to_owned() } else { String::new() };
+            for s in c.text.components {
+                prefix.push_str(s.as_str(fe.ast.symbols()));
+                prefix.push_str("::");
+            }
+            if prefix != written {
+                forms.push(prefix);
+            }
+        }
+        (fe.sm.offset_of(fe.ast.decls.get(wanted).loc()).unwrap().1, forms)
+    });
+    assert!(!forms.is_empty(), "{program}");
+    for prefix in forms {
+        let edited = format!("{before}{prefix}{after}");
+        parse(&edited, |fe| {
+            let (id, _) = at(fe, before.len() + prefix.len());
+            let row = fe.ast.written_refs.get(id);
+            assert_eq!(row.flags & kiln_ast::written_refs::REF_UNRESOLVED, 0, "{edited}");
+            let decl = fe.ast.first(fe.ast.strip_shadow(row.entity.unwrap()));
+            assert_eq!(
+                fe.sm.offset_of(fe.ast.decls.get(decl).loc()).unwrap().1,
+                wanted_at,
+                "{edited}"
+            );
+        });
+    }
+}
+
+#[test]
+fn writing_the_candidates_and_parsing_again_finds_the_wanted_entity() {
+    for program in [
+        "namespace a { namespace b {int v;} using namespace b; int q=[]v; }",
+        "namespace a {int v;} namespace z {namespace a {int v;} int q=[a::]v;}",
+        "int v; int g(){int v;return []v;}",
+        "namespace a {inline namespace b {int v;}} int q=[a::b::]v;",
+        "namespace a {enum E{v};} int q=[a::]v;",
+        "namespace n {void run(int);void run(float);} using namespace n; void g(){[n::]run(1);}",
+        "namespace a {int v;} namespace b=a; int q=[b::]v;",
+        "namespace a {struct I{};} struct C: [a::]I{};",
+        "namespace a {struct I{static int k;};} int g(){return [a::]I::k;}",
+        "void run(int); namespace n {void run(int,int); void g(){[]run(1);}}",
+    ] {
+        confirm(program);
+    }
+}
+
+#[test]
+fn a_written_operator_name_is_a_function() {
+    let src =
+        "namespace n { struct S {}; int operator+(S,S); } int g(n::S s){return n::operator+(s,s);}";
+    parse(src, |fe| {
+        let q = SpellingSession::new(fe).unwrap();
+        let (id, site) = at(fe, src.rfind("operator").unwrap());
+        let wanted = fe.ast.written_refs.get(id).entity.unwrap();
+        let list = q.spellings_at(&site, wanted).unwrap();
+        assert_eq!(list.site.row, Some(id));
+        assert_eq!(
+            report(&list, fe),
+            "Expr Call Agrees 1 | n::_* Binds LookupSetOnly Direct Same No | ::n::_ Binds LookupSetOnly Direct Same No"
+        );
+    });
+}
+
+#[test]
+fn adl_does_not_add_to_the_replay() {
+    let src = "namespace n {struct A{}; int run(A);} int g(n::A a){return run(a);}";
+    parse(src, |fe| {
+        let q = SpellingSession::new(fe).unwrap();
+        let (id, site) = at(fe, src.rfind("run").unwrap());
+        assert_eq!(fe.ast.written_refs.get(id).how, kiln_ast::written_refs::RefLookup::Adl);
+        let list = q.spellings_at(&site, named(fe, "run")).unwrap();
+        assert_eq!(list.site.row, Some(id));
+        assert_eq!(
+            report(&list, fe),
+            "Expr Call Skipped(FoundByAdl) 0 | n::_ Binds LookupSetOnly Direct Ends No | ::n::_ Binds LookupSetOnly Direct Ends No"
+        );
+    });
+}
+
+#[test]
+fn an_unusable_session_and_an_absent_row() {
+    let dir = scratch::scratch("spell-empty");
+    let file = dir.join("unit.cpp");
+    std::fs::write(&file, "int v;").unwrap();
+    let args = ["-std=c++20", "-fsyntax-only", file.to_str().unwrap()].map(str::to_owned);
+    run_front_end("kiln++", &args, FrontEndOptions::default(), |fe| {
+        assert_eq!(SpellingSession::new(fe).unwrap_err().word(), "UnitNotUsable");
+    })
+    .unwrap()
+    .value
+    .unwrap();
+    parse("int v;", |fe| {
+        let q = SpellingSession::new(fe).unwrap();
+        let site = Site { range: kiln_source::Span::INVALID, role: None };
+        assert_eq!(q.spellings_at(&site, named(fe, "v")).unwrap_err().word(), "NoSuchSite");
+    });
+}
