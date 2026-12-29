@@ -428,8 +428,7 @@ namespace u {{ using namespace top; }} }} }} }}\n{using}"
     let after = format!(
         "namespace acme {{ namespace mid {{ namespace in {{ int k(int); }} }} }}
 namespace top {{ namespace mid {{ namespace in {{ namespace u {{ using namespace acme; }} }} }} }}
-{}",
-        using.replace("mid::in::k", "mid::in::k")
+{using}"
     );
     using_equal(&before, &after, INNER, "wp6908-above");
 }
