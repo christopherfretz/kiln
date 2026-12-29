@@ -914,7 +914,7 @@ fn path_map(map: &Map) -> Option<ir::Moved> {
     let (from, to) = (from.clone(), to.clone());
     Some(ir::Moved(Rc::new(move |path, types| {
         let is_in = |list: &[Named]| list.iter().any(|n| n.holds(path, types));
-        match ir::rest_below(path, &from) {
+        match ir::Moved::below(path, &from) {
             Some(rest) if names.as_deref().is_none_or(is_in) && !is_in(&stay) => {
                 format!("{to}{rest}")
             }
@@ -942,28 +942,28 @@ impl Named {
         };
         let (scope, last) = text.rsplit_once("::").map_or(("", &*text), |(s, l)| (s, l));
         let (last, parameters) = match last.split_once('(') {
-            Some((name, list)) if word(name) && name != "operator" => {
-                let list = list.strip_suffix(')').unwrap_or_else(|| panic!("{text:?}"));
-                (name, Some(parameter_codes(list)))
+            Some((name, types)) if word(name) && name != "operator" => {
+                let types = types.strip_suffix(')').unwrap_or_else(|| panic!("{text:?}"));
+                (name, Some(parameter_codes(types)))
             }
             Some(_) | None => (last, None),
         };
-        let components = match last.strip_prefix("operator") {
+        let codes = match last.strip_prefix("operator") {
             Some(symbol) if !word(last) => operator_codes(symbol),
             Some(_) | None => vec![last.to_owned()],
         };
-        let read = scope.split("::").all(|c| scope.is_empty() || word(c))
-            && components.iter().all(|c| word(c.trim_start_matches('\'')));
-        assert!(read, "the IR check cannot read the name {text:?} of a move");
+        let is_read = scope.split("::").all(|c| scope.is_empty() || word(c))
+            && codes.iter().all(|c| word(c.trim_start_matches('\'')));
+        assert!(is_read, "the IR check cannot read the name {text:?} of a move");
         let scope = if scope.is_empty() { from.to_owned() } else { format!("{from}::{scope}") };
         let one = |c| Self { path: format!("{scope}::{c}"), parameters: parameters.clone() };
-        components.into_iter().map(one).collect()
+        codes.into_iter().map(one).collect()
     }
 
     /// Whether `path` is this declaration or in it; `types` are those of a
     /// function.
     fn holds(&self, path: &str, types: Option<&str>) -> bool {
-        let Some(rest) = ir::rest_below(path, &self.path) else { return false };
+        let Some(rest) = ir::Moved::below(path, &self.path) else { return false };
         let Some(parameters) = &self.parameters else { return true };
         let plain = types.filter(|_| rest.is_empty() || rest.starts_with('['));
         plain.unwrap_or_else(|| panic!("the IR check cannot tell which overload {path} is of"))
@@ -1209,7 +1209,7 @@ fn the_ir_check_moves_only_the_names_of_a_list() {
             format!(
                 "namespace app {{ {app} }}\nnamespace old {{ {old} }}\n\
                  namespace {k} {{ inline void k() {{}} }}\n{}\n",
-                use_of.replace("K", k).replace("OF", of)
+                use_of.replace('K', k).replace("OF", of)
             )
         };
         (unit("old", "old"), unit("app", "app"))

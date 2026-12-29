@@ -15,7 +15,7 @@ use std::fmt::Write as _;
 #[path = "names.rs"]
 mod names;
 
-pub use names::{Moved, rest_below};
+pub use names::Moved;
 
 /// How the symbol and type names of the two texts are compared.
 #[derive(Clone, Debug)]

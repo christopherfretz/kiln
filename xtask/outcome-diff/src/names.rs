@@ -28,18 +28,18 @@ impl std::fmt::Debug for Moved {
     }
 }
 
-/// What follows `prefix` in `path` when `path` is that entity or in it:
-/// nothing, or a text that starts with `::`, with the `{` of arguments or
-/// with the `[` of a mark.
-pub fn rest_below<'a>(path: &'a str, prefix: &str) -> Option<&'a str> {
-    if prefix.is_empty() {
-        return Some(path);
-    }
-    let rest = path.strip_prefix(prefix)?;
-    (rest.is_empty() || rest.starts_with([':', '{', '['])).then_some(rest)
-}
-
 impl Moved {
+    /// What follows `prefix` in `path` when `path` is that entity or in it:
+    /// nothing, or a text that starts with `::`, with the `{` of arguments or
+    /// with the `[` of a mark.
+    pub fn below<'a>(path: &'a str, prefix: &str) -> Option<&'a str> {
+        if prefix.is_empty() {
+            return Some(path);
+        }
+        let rest = path.strip_prefix(prefix)?;
+        (rest.is_empty() || rest.starts_with([':', '{', '['])).then_some(rest)
+    }
+
     /// Everything below either path as if it were below `from`, for a map
     /// that is used for both sides.
     pub fn new(from: &[String], to: &[String]) -> Self {
@@ -47,7 +47,7 @@ impl Moved {
         Self(Rc::new(move |path, _| {
             // Of `a` and `a::b` it is the longer one that a name is below.
             let (long, short) = if from.len() > to.len() { (&from, &to) } else { (&to, &from) };
-            let rest = rest_below(path, long).or_else(|| rest_below(path, short));
+            let rest = Self::below(path, long).or_else(|| Self::below(path, short));
             let Some(rest) = rest else { return path.to_owned() };
             join(&from, rest.strip_prefix("::").unwrap_or(rest), rest)
         }))

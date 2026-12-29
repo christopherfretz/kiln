@@ -478,7 +478,7 @@ fn pattern<'a>(toks: &[Tok<'a>], line: usize, macros: &[&str]) -> Pat<'a> {
             }
             Pat::Named(None, by_place(&parts, line, macros))
         }
-        (Kind::Word, _) | (Kind::Punct, _) => path_pattern(toks, line, macros).unwrap_or(unread),
+        (Kind::Word | Kind::Punct, _) => path_pattern(toks, line, macros).unwrap_or(unread),
         (Kind::Text | Kind::Other, _) => unread,
     }
 }
@@ -1048,7 +1048,11 @@ fn every_open_pattern_is_found_in_every_place() {
             assert!(!scan_walker(&src).is_empty(), "{src}");
         }
     }
-    // A macro that stands for a pattern: paths only are closed.
+}
+
+/// A macro that stands for a pattern is closed when it gives paths only.
+#[test]
+fn an_open_pattern_of_a_macro_is_found() {
     for rule in ["() => { _ }", "($a:ident) => { K::$a | _ }", "($a:pat) => { $a }", "() => { K }"]
     {
         let src = format!(
