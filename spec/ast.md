@@ -20878,14 +20878,13 @@ place holds a function of the name.
   `g(lib::f2)` below, where the list
   includes `al` alongside `lib`, `user` and the two closure classes
   (`a_nested_closure_named_by_an_overload_brings_the_alias_namespace`, WP-6876).
-  For a closure that is the default of a type template parameter of the
-  outer lambda, or is written in the body or a capture of a lambda in
-  that default, kiln takes the namespace where the alias is used and does
-  not list the alias's namespace. Measured in an alias template:
-  `decltype([]<class U = decltype([]{})>() { return U{}; }())`, for which
-  g++ 14 and 16.1 and clang 19 and 22 select the same function as kiln;
-  and the defaults `decltype([]{ return []{}; }())` and
-  `decltype([x = []{}]{ return x; }())`.
+  In an alias template declared in a namespace, with the type template
+  parameter default `decltype([]{})`, `decltype([]{ return []{}; }())` or
+  `decltype([x = []{}]{ return x; }())` on the outermost lambda, kiln
+  takes the namespace where the alias is used and does not list the
+  alias's namespace; for
+  `decltype([]<class U = decltype([]{})>() { return U{}; }())` g++ 14 and
+  16.1 and clang 19 and 22 select the same function as kiln.
 
   ```cpp
   namespace al { template<class T> using L = decltype([]{ return []{}; }()); }
