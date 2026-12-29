@@ -215,13 +215,11 @@ impl Walker<'_, '_> {
             return Ok(());
         }
         self.no_typedef_alignment(operand)?;
-        match kiln_oven::alignof_operand_decl(self.ast, e) {
-            Some(d) => self.declared_alignment(d),
-            None => {
-                self.none();
-                Ok(())
-            }
+        if let Some(d) = kiln_oven::alignof_operand_decl(self.ast, e) {
+            return self.declared_alignment(d);
         }
+        self.none();
+        Ok(())
     }
 
     /// `typeid`: the operand when it is evaluated, else its type.
