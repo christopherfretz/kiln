@@ -16371,7 +16371,12 @@ when it is a root or a live row refers to it. Roots are
 - a function without a body for which emission still answers `Always` or
   `Unknown`, such as a `cpu_dispatch` declaration, whose resolver is emitted.
   It has a declared row. A `weakref` is emitted where it is used and is no
-  root, nor is a specialization whose signature could not be formed.
+  root, nor is a specialization whose signature could not be formed;
+- the row that holds a function written inside it, as a member of a local
+  class, whose emission is `Always` or `Unknown` in the same way. A `used`
+  or `constructor` member of a local class has code even when nothing uses
+  the function or variable around it. This rule is interim: a scan of all
+  forced entities replaces it (WP-6918).
 
 A function, variable or member-initializer row refers to every entity its
 stream names and to every class and enumeration in a type it writes, through
@@ -16905,9 +16910,37 @@ member initializer that its uses share is a stream of its own and is
 checked where that ends, with the types of the parameter or field.
 Otherwise the row is `NotCovered(unwritten block-scope definition)`. A
 reference to a type from another row leaves this check to the defining
-row. The requirements of a
-requires-expression do not: only its answer is written, so a closure
-there needs no ordinal. The walk does not enter types,
+row.
+
+A parameter slot gives the identity of a type in a default argument.
+The function's parameter stream omits the default. A row of any kind
+that names such a type in any key, including its own, must hold its
+definition or give `NotCovered(unwritten default-argument type)`.
+The shared stream of a default holds the definitions it writes. What it
+names and does not define counts as named by every row that uses it.
+A cached key reports the same types as a fresh encoding.
+
+A class or enumeration in a default argument, or an attribute on a
+closure's call operator there, makes the function's row
+`NotCovered(unwritten default-argument definition)`. This includes
+declarations without a definition and defaults nested inside defaults.
+A plain closure alone does not have this effect. A function that would
+have no row gets a live unkeyed row naming it. For a member marked
+`used`, `constructor` or `destructor` inside a closure outside the
+numbered scopes, the member itself gets a diagnostic row with
+`NotCovered(emitted member outside a numbered scope)`.
+
+In `void g(int x = []{return 1;}()) {}` with two callers using the
+default, changing `1` to `2` leaves `g` equal. Both callers are
+different: a use writes the default. In a default argument
+`h([a=1]{return a;})`, changing `1` to `1L` leaves a specialization
+`h<T>(T t)` returning `sizeof(t)` with an unwritten default-argument
+type, and a caller that uses the default is different. The closure's
+position is the same on both sides.
+
+The ordinal walk skips the requirements of a requires-expression.
+Only its answer is written, so a closure there needs no ordinal.
+The walk does not enter types,
 and it does not list the declarations an expression, a condition or a
 class body introduces into the enclosing block. An entity that appears
 only there has no ordinal and no key, and what names it is unknown. The

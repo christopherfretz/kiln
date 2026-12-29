@@ -19,7 +19,7 @@ use kiln_source::SourceManager;
 
 use super::class::named_class;
 use super::live::{Live, init_order};
-use super::local::in_function;
+use super::local::{check_defaults, in_function, unwritten_defaults};
 use super::masks::Sites;
 use super::names::Names;
 use super::stream::{SideIndex, Stream, Walker, Work, Written, fact, id, tag};
@@ -71,6 +71,7 @@ pub(super) fn unit(
         add(&mut out, &mut names, Row { kind, decl: d, live: false, state });
     }
     out.init_order = init_order(ast, &mut names);
+    check_defaults(ast, &names, &mut out);
     if let Some(r) = names.rejected {
         out.unknown = Some(UnknownReason::MapRejected(r));
         out.rows.clear();
@@ -120,6 +121,7 @@ pub(super) const fn core_only(s: &Stream) -> Digest {
 
 /// Writes the row of `d`.
 fn write(w: &mut Walker<'_, '_>, kind: RowKind, d: DeclId, vis: &VisibilityQuery<'_>) -> Written {
+    w.names.begin_row(d);
     let written = match kind {
         RowKind::Function => w.function(d, vis),
         RowKind::Variable => w.variable_row(d, vis),
@@ -169,7 +171,11 @@ pub(super) fn stream(
     let visibility = VisibilityQuery::new(ast, VisibilityOptions::default());
     let mut w = Walker::new(ast, &mut names, d).indexed();
     write(&mut w, kind, d, &visibility).map_err(NoRowStream::Unknown)?;
-    Ok(w.out.into_side())
+    let side = w.out.into_side();
+    match unwritten_defaults(ast, &names).remove(&d) {
+        Some(r) => Err(NoRowStream::Unknown(r)),
+        None => Ok(side),
+    }
 }
 
 /// The settings the [`Ast`] holds. The rest of the command line and the

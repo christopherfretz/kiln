@@ -11,6 +11,7 @@ use kiln_ast::{Ast, ConstValueId, DeclId, ExprId, QualType, StmtId};
 use kiln_source::fx::{FxHashMap, FxHashSet};
 
 use super::class::named_class;
+use super::local::{embedded, holder};
 use super::names::Names;
 use super::rows::{core_only, is_pattern, is_predeclared_tag, row_key, row_kind};
 use super::stream::{Stream, Walker, tag};
@@ -46,6 +47,7 @@ impl Live {
             .filter(|&&(d, kind)| is_root(ast, d, kind, &handed_over))
             .map(|&(d, _)| d)
             .chain(ast.decls.ids().filter(|&d| is_declared_root(ast, d)))
+            .chain(ast.decls.ids().filter_map(|d| forced_holder(ast, d)))
             .collect();
         live.reach(&roots);
         live
@@ -132,6 +134,20 @@ fn is_declared_root(ast: &Ast, d: DeclId) -> bool {
         && ast.weakref_target(d).is_none()
         && ast.redecls_of(d).any(|r| !is_pattern(ast, r))
         && emits_function(ast, d)
+}
+
+/// The entity whose row holds function `d` where the unit emits `d` whether
+/// or not something uses it: a `used` member of a local class has code even
+/// when nothing uses the function around the class.
+///
+/// Interim: replaced by WP-6918's forced scan.
+fn forced_holder(ast: &Ast, d: DeclId) -> Option<DeclId> {
+    let forced = d == ast.first(d)
+        && ast.decls.function(d).is_some()
+        && embedded(ast, d)
+        && !is_pattern(ast, d)
+        && emits_function(ast, d);
+    if forced { holder(ast, d) } else { None }
 }
 
 /// The variables that need code at the start of the program, by row key and
