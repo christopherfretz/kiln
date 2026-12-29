@@ -63,8 +63,9 @@ impl Walker<'_, '_> {
     pub(super) fn expr(&mut self, e: ExprId) -> Written {
         let x = &self.ast.exprs;
         let n = *x.get(e);
-        // A generic lambda's instantiated body keeps the mark of a reference
-        // to a variable of the function around it: no dependence.
+        // The mark of a reference to a local variable of a templated function,
+        // as a friend function defined in a class template is, is no
+        // dependence.
         if n.deps().bits() & !ExprDeps::LOCAL.bits() != 0 {
             return Err(UnknownReason::ErrorNode);
         }

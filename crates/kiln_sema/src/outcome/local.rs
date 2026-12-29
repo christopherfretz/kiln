@@ -365,6 +365,12 @@ impl Walker<'_, '_> {
 
     /// The attributes of `decls`, without those that have a bit of `skip`.
     pub(super) fn attrs_of(&mut self, decls: &[DeclId], skip: u8) -> Written {
+        self.attrs_where(decls, |a| a.flags & skip == 0)
+    }
+
+    /// The alignment operands of `decls` and those of their attributes that
+    /// `counts` says yes to.
+    fn attrs_where(&mut self, decls: &[DeclId], counts: impl Fn(&AttrNode) -> bool) -> Written {
         let ast = self.ast;
         let mut list = Vec::new();
         for &d in decls {
@@ -377,7 +383,7 @@ impl Walker<'_, '_> {
             list.extend(
                 ast.lists
                     .iter::<AttrId>(ast.attrs.of_decl(d))
-                    .filter(|&a| ast.attrs.get(a).flags & skip == 0),
+                    .filter(|&a| counts(ast.attrs.get(a))),
             );
         }
         self.count(list.len());
@@ -396,26 +402,17 @@ impl Walker<'_, '_> {
             self.no_typedef_alignment(t)?;
         }
         self.decl_ref(d)?;
-        let (mut attrs, mut operands) = (Vec::new(), Vec::new());
-        for r in ast.attr_self_and_prev(d) {
-            operands.extend(ast.decls.cold.alignment.get(r).map(|&e| Work::Expr(e)));
-            attrs.extend(
-                ast.lists
-                    .iter::<AttrId>(ast.attrs.of_decl(r))
-                    .filter(|&a| ast.attrs.get(a).kind == AttrKind::ALIGNED),
-            );
-        }
-        self.count(attrs.len());
-        self.count(operands.len());
-        for a in attrs {
+        let decls: Vec<DeclId> = ast.attr_self_and_prev(d).collect();
+        for a in decls.iter().flat_map(|&r| ast.lists.iter::<AttrId>(ast.attrs.of_decl(r))) {
+            let a = ast.attrs.get(a);
             // `b` is the type of an `alignas(T)`.
-            if let Some(t) = QualType::from_raw(ast.attrs.get(a).b) {
+            if a.kind == AttrKind::ALIGNED
+                && let Some(t) = QualType::from_raw(a.b)
+            {
                 self.no_typedef_alignment(t)?;
             }
-            self.attr(a)?;
         }
-        self.defer(&operands);
-        Ok(())
+        self.attrs_where(&decls, |a| a.kind == AttrKind::ALIGNED)
     }
 
     /// Fails when the alignment of `q` is that of a typedef with attributes:

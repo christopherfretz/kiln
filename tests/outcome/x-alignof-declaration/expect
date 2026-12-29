@@ -11,6 +11,7 @@ different selected
 different parameter
 different local
 different used
+different inherited
 different standard
 equal same
 unknown NotCovered(class) Wide
@@ -19,3 +20,4 @@ added b
 unknown NotCovered(declared) c
 unknown NotCovered(declared) d
 unknown NotCovered(declared) e
+unknown NotCovered(declared) i
