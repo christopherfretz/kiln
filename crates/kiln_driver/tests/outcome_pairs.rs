@@ -607,10 +607,6 @@ fn a_changed_fact_changes_the_row() {
                 "unsigned long f() { return alignof(int); }",
             ),
             ("unsigned long f() { return sizeof n; }", "unsigned long f() { return sizeof l; }"),
-            (
-                "unsigned long f() { return __alignof__(n); }",
-                "unsigned long f() { return __alignof__(l); }",
-            ),
             ("bool f() { return noexcept(h(1)); }", "bool f() { return noexcept(1); }"),
             (
                 "bool f() { return __is_same(int, int); }",
@@ -630,13 +626,27 @@ fn a_changed_fact_changes_the_row() {
                 "__attribute__((aligned(32))) void f() {}",
             ),
             ("__attribute__((visibility(\"hidden\"))) void f() {}", "void f() {}"),
+            ("void f() {}", "void f() asm(\"other\"); void f() {}"),
+            ("void f() { [[likely]] g(1); }", "void f() { [[unlikely]] g(1); }"),
+            ("int f(int a) { return a ?: 1; }", "int f(int a) { return a ?: 2; }"),
+        ],
+        RowVerdict::Different,
+    );
+}
+
+/// The declaration an `alignof` names and the string of an attribute.
+#[test]
+fn a_changed_declaration_or_string_changes_the_row() {
+    all_are(
+        &[
+            (
+                "unsigned long f() { return __alignof__(n); }",
+                "unsigned long f() { return __alignof__(l); }",
+            ),
             (
                 "__attribute__((annotate(\"a\"))) void f() {}",
                 "__attribute__((annotate(\"b\"))) void f() {}",
             ),
-            ("void f() {}", "void f() asm(\"other\"); void f() {}"),
-            ("void f() { [[likely]] g(1); }", "void f() { [[unlikely]] g(1); }"),
-            ("int f(int a) { return a ?: 1; }", "int f(int a) { return a ?: 2; }"),
         ],
         RowVerdict::Different,
     );
