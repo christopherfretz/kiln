@@ -95,6 +95,16 @@ pub fn vtable_blocks(&str) -> BTreeSet<String>;          // a set, `Original map
   session laid out while they were incomplete (no definition, or not yet
   at `}`): sema lays out a class still being defined over its cache and
   keeps only its complete bases and members (WP-428, sema-class.md §6.5).
+- **Recorded layout reads** (WP-6909). While a `LayoutReads` lives, its
+  thread notes every class that a `Layouter` lays out, those inside another
+  class too, and every class whose stored layout `LayoutCache::get` gives
+  (the printer of names reads one for a subobject, `&s.b`), each with the
+  entity named by `set_reader` at the first read. A `Layouter` starts
+  empty, so its first question about a class is noted. One resumed with
+  `with_cache` does not note the classes of its cache. A client that keeps
+  a layout longer than its session notes the later uses itself
+  (`LayoutReads::note`). `LayoutReads::take` gives what was noted since the
+  last call and goes on without it. Used by spec/codegen.md §11.
 - **Complete classes only.** `ensure_layout` returns `None` for a class
   that is incomplete ([basic.types.general]/5): it has no definition, or
   its definition has not reached `}` (`DefinitionBits::COMPLETE` is
@@ -858,6 +868,8 @@ points, thunks and method indices are clang's.
   query is refuelled to the builders' full step budget (`Classes::refuel`),
   so a session returns exactly what the free functions return, each of
   which runs in a fresh session. Codegen holds one per module.
+  `requested` gives the classes with a vtable group, a construction group
+  or a VTT in it, in declaration order (WP-6909).
 
 ### 8.6 Landed (WP-079): class lowering, argument passing, mangling, member pointers
 - **Record lowering** (`irtype.rs`, clang `CGRecordLowering`):

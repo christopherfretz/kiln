@@ -307,6 +307,13 @@ static KEY_ONLY: &[(&str, &str, &str, usize, &str)] = &[
         "whatever calls it: it is in this list by its callers",
     ),
     (
+        "touched.rs",
+        "shares_live_key",
+        "row_key",
+        1,
+        "the check looks up a row with a duplicate key after the live set is complete",
+    ),
+    (
         "value.rs",
         "scalar",
         "key",
@@ -335,6 +342,7 @@ mod tests {
         ("sequence.rs", include_str!("sequence.rs")),
         ("stmt.rs", include_str!("stmt.rs")),
         ("stream.rs", include_str!("stream.rs")),
+        ("touched.rs", include_str!("touched.rs")),
         ("value.rs", include_str!("value.rs")),
         ("written.rs", include_str!("written.rs")),
     ];

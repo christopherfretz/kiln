@@ -28,6 +28,7 @@ use kiln_llvm::{
 
 use crate::fir::{Op, V};
 use crate::module::{Cg, R, err, gval};
+use crate::touched::{Own, Symbol};
 
 impl Cg<'_> {
     /// Whether variable `d` has thread storage duration.
@@ -243,7 +244,7 @@ impl Cg<'_> {
         }
         let name = mangle::mangle_thread_local(ast, &mut self.anon, first, "_ZTW");
         let fty = self.m.types.function(LTy::PTR, &[], false);
-        let w = match self.m.add_function(&name, fty) {
+        let w = match self.add_function(Symbol::Variable(first), &name, fty) {
             Ok(w) => w,
             Err(e) => {
                 return err(Some(ast.decls.get(d).loc()), format!("bad thread wrapper: {e:?}"));
@@ -289,7 +290,7 @@ impl Cg<'_> {
         let mut tls_init = None;
         if !ordered.is_empty() {
             let f = self.tls_init_function()?;
-            let guard = self.m.add_global("__tls_guard", LTy::I8);
+            let guard = self.add_global(Symbol::Own(Own::Startup), "__tls_guard", LTy::I8);
             let zero = self.m.const_int(LTy::I8, 0);
             if let Err(e) = self.m.set_initializer(guard, Some(zero)) {
                 return err(None, format!("bad __tls_guard: {e:?}"));
@@ -325,7 +326,7 @@ impl Cg<'_> {
     /// `CreateGlobalInitOrCleanUpFunction` with `TLS`: no section).
     fn tls_init_function(&mut self) -> R<FuncId> {
         let fty = self.m.types.function(LTy::VOID, &[], false);
-        let f = match self.m.add_function("__tls_init", fty) {
+        let f = match self.add_function(Symbol::Own(Own::Startup), "__tls_init", fty) {
             Ok(f) => f,
             Err(e) => return err(None, format!("bad __tls_init: {e:?}")),
         };
@@ -369,7 +370,12 @@ impl Cg<'_> {
         } else if defined {
             match init {
                 Some(f) => {
-                    let a = match self.m.add_alias(&name, void_fn, Value::func(f)) {
+                    let a = match self.add_alias(
+                        Symbol::Variable(first),
+                        &name,
+                        void_fn,
+                        Value::func(f),
+                    ) {
                         Ok(a) => a,
                         Err(e) => return err(loc, format!("bad thread-local init alias: {e:?}")),
                     };
@@ -382,7 +388,7 @@ impl Cg<'_> {
                 None => None,
             }
         } else {
-            let f = match self.m.add_function(&name, void_fn) {
+            let f = match self.add_function(Symbol::Variable(first), &name, void_fn) {
                 Ok(f) => f,
                 Err(e) => return err(loc, format!("bad thread-local init declaration: {e:?}")),
             };

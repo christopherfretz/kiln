@@ -1178,6 +1178,8 @@ pub struct LayoutCache { /* FxHashMap<DeclId /*first decl*/, Box<RecordLayout>> 
   computes without caching (tests, the layout dump). Inserting twice is a
   `debug_assert!` failure. Vtable layouts follow the same pattern in
   `Ast::vtables` (`kiln_abi::vtable::ensure_vtable`, sema-class.md §3.5).
+- `LayoutCache::get` is the only way to one stored layout, and notes the read
+  while a `LayoutReads` lives (spec/abi.md §1 "Recorded layout reads").
 - `size_align(q)` for non-record types is computed (not cached) by kiln_abi
   from `TargetTypes` (arrays multiply, references are pointers, member
   pointers are 1 or 2 pointer words, etc.).

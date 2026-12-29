@@ -20,6 +20,7 @@ use kiln_llvm::{
 use crate::fir::{Fir, Op, V};
 use crate::func::{Addr, CallArg};
 use crate::module::{Cg, R, err};
+use crate::touched::{Own, Symbol};
 use kiln_llvm::intrinsics::TargetMem;
 
 /// The builtin `e` calls directly, if it is a call of one: its declaration
@@ -1746,7 +1747,7 @@ impl Cg<'_> {
         // The prepass found it where a default argument is written, which is
         // not its size in a use with source-location values (WP-5556).
         let located = self.srcloc.is_some() && self.folds.located.contains(&a);
-        if let Some(&n) = self.folds.obj_size.get(&(a, t)).filter(|_| !located) {
+        if let Some(n) = self.folds.object_size(a, t).filter(|_| !located) {
             return V::C(self.m.const_int(rt, i128::from(n)));
         }
         if let Some(d) = self.ps_param_ref(a)
@@ -2208,7 +2209,7 @@ impl Cg<'_> {
         if let Some(f) = self.m.get_function(name) {
             return Ok((f, extra));
         }
-        let f = match self.m.add_function(name, sig.fn_ty) {
+        let f = match self.add_function(Symbol::Own(Own::LibraryBuiltin), name, sig.fn_ty) {
             Ok(f) => f,
             Err(x) => {
                 return err(Some(ast.decls.get(d).loc()), format!("cannot declare {name}: {x:?}"));

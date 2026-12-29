@@ -465,7 +465,7 @@ impl Cg<'_> {
         let t = &self.ast.types;
         let ty = self.ast.decls.get(d).ty()?;
         let p = t.proto_of(ty.ty()).or_else(|| t.proto(ty))?;
-        match t.exc_spec(p) {
+        match self.exc_spec(p) {
             ExcSpec::DynamicNone => Some(Vec::new()),
             ExcSpec::Dynamic(l) => Some(t.type_list_types(l).to_vec()),
             _ => None,
@@ -482,6 +482,16 @@ impl Cg<'_> {
     /// `EmitCallAndReturnForThunk` + `FinishThunk`) for the method
     /// definition `d` into the thunk function `f`.
     pub(crate) fn gen_code_or_thunk(
+        &mut self,
+        d: DeclId,
+        f: FuncId,
+        structor: Option<mangle::Structor>,
+        thunk: Option<kiln_ast::class::Thunk>,
+    ) -> R<()> {
+        self.code_of(d, |cg| cg.gen_body(d, f, structor, thunk))
+    }
+
+    fn gen_body(
         &mut self,
         d: DeclId,
         f: FuncId,

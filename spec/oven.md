@@ -6228,6 +6228,17 @@ impl Oven {
 pub mod report { pub fn render(..) -> String; pub fn write(..) -> io::Result<()>; }
 ```
 
+## Noted classes (WP-6909)
+
+The type table keeps a class's layout from the first evaluation that asked
+the bridge for it, so the bridge does not see a later use. After
+`Oven::note_classes` the table also keeps which types the evaluations ask
+for, and `Oven::take_noted_classes` gives the classes among them (an array
+counts for its element's class) since the last call, in declaration order.
+The body of a function is compiled once: its types are noted for the
+evaluation that compiled it. Off, which is the default, this is one test per
+type looked up. It changes no answer.
+
 ## Integration — normative (WP-054)
 `kiln_oven` is the only constant evaluator: sema calls it for every
 constant it needs (spec/sema.md §8), and the driver reaches it through

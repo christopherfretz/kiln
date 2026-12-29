@@ -595,7 +595,10 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// to the layout of version 413.
 /// Version 415 (WP-6895) carries whether a pragma that names a symbol
 /// changed no declaration (`AttrArena::silent_pragma`).
-pub(crate) const FORMAT_VERSION: u32 = 415;
+/// Version 416 (WP-6909) gives the Oven's type table the classes that a
+/// recording notes. They are not stored: no byte of a snapshot changes, but
+/// the schema hash has every field.
+pub(crate) const FORMAT_VERSION: u32 = 416;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 

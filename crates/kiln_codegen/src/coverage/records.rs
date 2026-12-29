@@ -17,6 +17,7 @@ use super::encode::{md5_hash, write_filenames};
 use super::mapping::{self, Files, Locs};
 use super::skipped::{SkippedRange, scan_entry};
 use crate::module::Cg;
+use crate::touched::{Own, Symbol};
 
 /// One `__covrec_` record (clang `FunctionInfo`).
 #[derive(Debug)]
@@ -362,7 +363,7 @@ impl Cg<'_> {
                 bytes,
             ];
             let Ok(init) = self.m.const_struct(sty, &vals) else { continue };
-            let g = self.m.add_global(&name, sty);
+            let g = self.add_global(Symbol::Own(Own::Coverage), &name, sty);
             let _ = self.m.set_initializer(g, Some(init));
             let c = self.m.comdat(&name, kiln_llvm::ComdatKind::Any);
             let gv = self.m.global_mut(g);
@@ -388,7 +389,7 @@ impl Cg<'_> {
         if let Ok(h) = self.m.const_struct(hty, &hv)
             && let Ok(init) = self.m.const_struct(sty, &[h, bytes])
         {
-            let g = self.m.add_global("__llvm_coverage_mapping", sty);
+            let g = self.add_global(Symbol::Own(Own::Coverage), "__llvm_coverage_mapping", sty);
             let _ = self.m.set_initializer(g, Some(init));
             let gv = self.m.global_mut(g);
             gv.linkage = Linkage::Private;
@@ -403,7 +404,7 @@ impl Cg<'_> {
             let elems: Vec<Value> = unused.iter().map(|&g| Value::global(g)).collect();
             if let Ok(init) = self.m.const_array(LTy::PTR, &elems) {
                 let ty = self.m.const_type(init);
-                let g = self.m.add_global("__llvm_coverage_names", ty);
+                let g = self.add_global(Symbol::Own(Own::Coverage), "__llvm_coverage_names", ty);
                 let _ = self.m.set_initializer(g, Some(init));
                 let gv = self.m.global_mut(g);
                 gv.linkage = Linkage::Internal;

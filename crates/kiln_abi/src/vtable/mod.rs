@@ -267,6 +267,16 @@ impl<'a> VTableSession<'a> {
         self.cx.lay.layouts()
     }
 
+    /// The classes a vtable group, a construction group or a VTT was asked
+    /// for so far and exists, by first declaration (in no particular
+    /// order, a class once per request).
+    pub fn requested(&self) -> impl Iterator<Item = DeclId> + '_ {
+        let groups = self.groups.iter().filter(|(_, r)| r.is_ok()).map(|(&d, _)| d);
+        let vtts = self.vtts.iter().filter(|(_, r)| r.is_ok()).map(|(&d, _)| d);
+        let construction = self.construction.iter().filter(|(_, r)| r.is_ok());
+        groups.chain(vtts).chain(construction.map(|(&(d, _), _)| d))
+    }
+
     /// [`vtable_layout`], cached by first declaration.
     pub fn vtable_layout(&mut self, record: DeclId) -> Result<Rc<VTableLayout>, VTableError> {
         let first = self.cx.ast().first(record);

@@ -486,7 +486,7 @@ impl Cg<'_> {
             return err(loc, "allocation function without a prototype");
         };
         let params: Vec<QualType> = t.params(&proto).to_vec();
-        let nothrow = t.exc_spec(&proto).is_nothrow();
+        let nothrow = self.exc_spec(&proto).is_nothrow();
         let af = self.alloc_fn(op_new).unwrap_or_default();
 
         // minElements: a braced initializer's explicit elements.
