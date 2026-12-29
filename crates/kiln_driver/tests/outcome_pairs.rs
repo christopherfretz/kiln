@@ -2450,10 +2450,10 @@ fn references(text: &str) -> Vec<(String, Vec<String>)> {
         let names = AstNames::for_keys(fe.ast, fe.sm);
         let name = |d: DeclId| name_of(&names, fe.ast, d);
         let all = row_references(fe.ast, fe.sm, &OutcomeConfig::default(), OutcomeMap::Identity);
-        let named = |RowReferences { decl, references }: &RowReferences| {
+        let entry = |RowReferences { decl, references }: &RowReferences| {
             (name(*decl), references.iter().map(|&d| name(d)).collect())
         };
-        all.iter().map(named).collect()
+        all.iter().map(entry).collect()
     })
     .unwrap();
     assert_eq!(report.errors, 0, "{:?} in {text}", report.first_error);

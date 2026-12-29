@@ -76,11 +76,11 @@ pub(super) fn unit(
         let is_owed = |e: &DeclId| {
             defined.binary_search_by_key(&e.index(), |d| d.index()).is_err() && !is_pattern(ast, *e)
         };
-        let named: Box<[DeclId]> = names.take_named().into_iter().filter(is_owed).collect();
-        for &e in &named {
+        let owed: Box<[DeclId]> = names.take_named().into_iter().filter(is_owed).collect();
+        for &e in &owed {
             live.reach(holder(ast, e).as_slice());
         }
-        cover.add(Recorded { decl: d, refs, defined, named });
+        cover.add(Recorded { decl: d, refs, defined, named: owed });
     }
     let forced = std::mem::take(&mut live.forced);
     for (d, kind) in live.rest() {
