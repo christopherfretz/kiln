@@ -3491,28 +3491,64 @@ line. It writes nothing and instantiates nothing. No option of
 same; otherwise the unit verdict is unknown. It is one digest of
 
 - the kiln build (`version::build_id`) and the walker's scheme;
-- the language and its year, the GNU dialect, and the target description;
-- the options that sema's trees or the constant evaluator depend on by
-  value: exceptions, RTTI, `-fno-builtin` and its list of functions, the
-  floating-point semantics, the target features, `-fclang-compat=`, the
-  allocation functions' options, `-fshort-enums`, `-fchar8_t`, contracts,
-  the evaluator's budget;
-- the options of code generation, as the compiler driver sets them for the
-  same command line (one function, `unit_codegen_options`, serves both);
+- every option of the command line that is not in the list below, by its
+  parsed value;
+- what those become with the toolchain and the machine: the language and its
+  year, the target description, the target features, the evaluator's limits,
+  the back end, and the options of code generation, as the compiler driver
+  sets them for the same command line (one function, `unit_codegen_options`,
+  serves both);
 - whether the run recorded the literal table (`builtin_literals`) and the
   ordered pragmas (`decl_extents`), since each changes what a digest holds.
 
-Not in it: warnings, recorded tables, debug information, limits whose
-excess is an error, the names of the input and of the output, search
-directories and macros. What those change in the program is in the rows. The
-structures are taken apart field by field, so a new option does not compile
-until it is classed.
+A unit without rows has the same `config` as one with rows.
 
-**`unit`.** One digest of the items that have no entity, each kind in the
-order of the unit: the strings of file-scope `asm` declarations, the aliases
-that `#pragma weak alias = target` declares, the libraries of `#pragma
-comment(lib, ...)`, and, when the run recorded them, the ordered pragmas
-with their kinds and names. No position is in it.
+`config` fails closed. The LLVM passes, their flags and the command lines of
+`opt` and `llc` are made from the parsed command line (`Args`) and the
+toolchain alone, and `config` takes `Args` apart field by field: a field is
+read, or it is named in the function `command_line` as not read. A new option
+does not compile until it is one of the two. So
+`-fsanitize-address-use-after-return=`, `-fsanitize-memory-track-origins` or
+`-fprofile-update=atomic`, which only the passes see, make two outcomes not
+comparable. Not read are:
+
+- the words of the command line as given (each option is also a field of its
+  own), and the name and directories of the process;
+- the inputs, search directories, macros, `-include` files, and precompiled
+  header and module files: what they change in the program is in the rows;
+- the output's name and kind, and dependency files;
+- diagnostics, reports and dumps, `-fno-access-control`, and limits whose
+  excess is an error;
+- recorded tables, and checks of kiln itself;
+- debug information, which an outcome says nothing about.
+
+An option that is read and changes nothing for a unit still makes its
+outcomes not comparable: the verdict is then unknown, never wrong.
+
+**`unit`.** One digest of the items that no row describes, each kind in the
+order of the unit: the strings of file-scope `asm` declarations; the symbols
+that an `alias` or `ifunc` attribute, or `#pragma weak alias = target`, makes
+of a function declaration, with its key, which of the two it is, the target
+and all that the row of a defined function holds before the body (the type,
+linkage, visibility, weak, the `asm` label, the section and the other
+attributes, wherever a declaration or a pragma gives them); the
+declarations that `#pragma weak` or `#pragma redefine_extname` changed, with
+the key and the new name; the libraries of `#pragma comment(lib, ...)`; and,
+when the run recorded them, the ordered pragmas with their kinds and names.
+No position is in it. A variable that an `alias` makes a symbol of has facts
+that nothing writes yet: it makes `unit` unknown (`NotCovered(variable)`).
+
+A pragma that names a symbol can change no declaration: `#pragma weak f`
+where nothing declares `f`, `#pragma redefine_extname` of a function already
+defined, or a `#pragma unused` of a name that is not local. When the run did
+not record the pragmas, such a pragma makes `unit` unknown
+(`NotCovered(pragma that changed no declaration)`); the rows stay. So a
+pragma added to a unit never reads equal, and no option is needed for that.
+
+**Verdicts.** `RowVerdict::Unknown` and `UnitVerdict::Unknown` hold with the
+reason the side it is of, `EditSide::Before` or `EditSide::After`. A `DeclId`
+in the reason (`RefersToUnkeyable`) is a declaration of that side's parse, to
+be looked up with `UnitOutcome::entity` of that side's outcome.
 
 **Unknown units.** The outcome has no row, and `unknown` holds the reason:
 
@@ -3535,7 +3571,11 @@ parse. `UnitOutcome::entity` gives for each the printed qualified name with
 template arguments and parameters (the key printer, spec/ast.md §20.5, in
 the names of its own parse) and the file and byte offset of the name of the
 first declaration; for an instantiation, of the name in its pattern; in a
-macro expansion, of the invocation. A `RowPair` holds the row key.
+macro expansion, of the invocation. A `RowPair` holds the row key. The name
+is for people and is no identity: it has at most `EntityInfo::MAX_NAME`
+(1024) bytes, and a longer one is cut and ends in `...`. Its cost follows
+what is printed, not the number of paths through a type that names another
+many times.
 
 **Bytes.** `UnitOutcome::to_bytes` and `UnitOutcome::from_bytes` carry an
 outcome between two processes of one kiln build, so the two sides of a
@@ -3551,11 +3591,14 @@ keeps the bytes that its digest is the hash of with the node that wrote each
 part. `first_difference` returns the first offset at which two such streams
 differ and, on each side, the nodes that hold the byte there, from the
 innermost outward to the row's own entity: each with its kind, its place and
-its id. A `RowStream` is owned data too. Kinds and places can be read after
-both parses are gone. The ids can be followed only while their parses are
-alive: a client that needs the nodes of both sides starts the second run
-inside the closure of the first, and takes the first side's stream before
-it, because a `FrontEnd` cannot be shared with another run's closure.
+its id. For a child that only one side has (a `for` without a condition, an
+`if` without an `else`) the innermost node on the other side is the
+statement that lacks it. A `RowStream` is owned data too. Kinds and places
+can be read after both parses are gone. The ids can be followed only while
+their parses are alive: a client that needs the nodes of both sides starts
+the second run inside the closure of the first, and takes the first side's
+stream before it, because a `FrontEnd` cannot be shared with another run's
+closure.
 
 Tests: `crates/kiln_driver/tests/outcome_entry.rs`, and the pairs of
 `tests/outcome/`, which `crates/kiln_driver/tests/outcome_pairs.rs` runs

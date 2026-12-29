@@ -11,13 +11,15 @@ use kiln_oven::Budget;
 use kiln_parse::{ConstexprLimits, ParseOptions};
 
 pub use kiln_sema::outcome::{
-    Comparison, Components, Digest, EntityInfo, NoRowStream, NodeInfo, NodeKind, OutcomeBytesError,
-    OutcomeMap, Place, Row, RowKind, RowPair, RowState, RowStream, RowVerdict, SCHEME,
-    StreamDifference, StreamNode, Uncovered, UnitOutcome, UnitVerdict, UnknownReason, compare,
-    first_difference,
+    Comparison, Components, Digest, EditSide, EntityInfo, NoRowStream, NodeInfo, NodeKind,
+    OutcomeBytesError, OutcomeMap, Place, Row, RowKind, RowPair, RowState, RowStream, RowVerdict,
+    SCHEME, StreamDifference, StreamNode, Uncovered, UnitOutcome, UnitVerdict, UnknownReason,
+    compare, first_difference,
 };
 use kiln_sema::outcome::{OutcomeConfig, unit_outcome as walk};
 
+use crate::args::{Args, PredefArgs};
+use crate::constexpr_opts::ConstexprOpts;
 use crate::front_end::{FrontEnd, UnitEnd};
 use crate::toolchain::LangStd;
 
@@ -47,7 +49,8 @@ pub fn unit_outcome(fe: &FrontEnd<'_, '_>, map: OutcomeMap<'_>) -> UnitOutcome {
         };
     }
     let mut out = walk(fe.ast, fe.sm, &walker_config(fe), map);
-    out.config = fnv1a_128(&format!("{config:032x}{:032x}", out.config));
+    // What the walker's holds is in this one.
+    out.config = config;
     if let RowState::Digest(items) = &mut out.unit {
         items.core = fnv1a_128(&format!("{:032x}{}", items.core, ordered_pragmas(fe)));
     }
@@ -91,13 +94,18 @@ fn unknown(fe: &FrontEnd<'_, '_>) -> Option<UnknownReason> {
 }
 
 const fn walker_config(fe: &FrontEnd<'_, '_>) -> OutcomeConfig {
-    OutcomeConfig { literal_table: fe.args.builtin_literals }
+    OutcomeConfig {
+        literal_table: fe.args.builtin_literals,
+        // Of the whole unit: the entry refuses a precompiled header.
+        ordered_pragmas: fe.parse_options.decl_extents,
+    }
 }
 
 /// The pragmas whose place among the declarations matters, in order. The
-/// front end records them with declaration extents on and not otherwise;
-/// what they did to the tree is in the walker's part of the unit's digest
-/// in both cases.
+/// front end records them with declaration extents on and not otherwise.
+/// What they did to the tree is in the walker's part of the unit's digest
+/// in both cases, and one that did nothing to it makes that part unknown
+/// when it is not here.
 fn ordered_pragmas(fe: &FrontEnd<'_, '_>) -> String {
     let mut s = String::new();
     for kiln_sema::OrderedPragmaEvent { loc: _, kind, targets } in fe.ordered_pragmas {
@@ -125,15 +133,17 @@ macro_rules! read {
     };
 }
 
-/// One digest of the command line and the target as far as code generation
-/// or the constant evaluator reads them, and of the kiln build. The
-/// structures below are taken apart field by field: a new option does not
-/// compile until it is classed. An option that only changes which
-/// declarations or trees sema builds is not read: the rows hold those.
+/// One digest of the command line, the target and the kiln build. All of the
+/// command line is in it but the options that [`command_line`] names as not
+/// read.
 fn config(fe: &FrontEnd<'_, '_>) -> u128 {
     let mut s = Settings::default();
     s.add("build", &crate::version::build_id());
-    s.add("ordered pragmas recorded", &fe.parse_options.decl_extents);
+    let OutcomeConfig { literal_table, ordered_pragmas } = walker_config(fe);
+    s.add("ordered pragmas recorded", &ordered_pragmas);
+    s.add("literal table", &literal_table);
+    command_line(&mut s, fe.args);
+    // What the settings above become with the toolchain and the machine.
     language(&mut s, fe.lang);
     target(&mut s, fe.target);
     parse(&mut s, fe.parse_options);
@@ -144,6 +154,108 @@ fn config(fe: &FrontEnd<'_, '_>) -> u128 {
     let options = crate::codegen_cmd::unit_codegen_options(fe.args, fe.lang, &tc, &feats, "-");
     code_generation(&mut s, &options);
     fnv1a_128(&s.0)
+}
+
+/// Takes a structure of options apart and adds those after `read` to a
+/// [`Settings`]. The pattern has every field: a new one does not compile
+/// until it is in a list. Those after `apart` are bound for the caller.
+macro_rules! options {
+    ($to:ident, $of:ident: $ty:ident;
+     read $($read:ident)+;
+     $(apart $($apart:ident)+;)?
+     $(not read $($not:ident)+;)+) => {
+        let $ty { $($read,)+ $($($apart,)+)? $($($not: _,)+)+ } = $of;
+        $($to.add(stringify!($read), $read);)+
+    };
+}
+
+/// Every option of the command line. The passes, their flags and the
+/// command lines of the LLVM tools are made from [`Args`] and the toolchain
+/// alone, so an option that is read here cannot reach them unnoticed.
+fn command_line(s: &mut Settings, args: &Args) {
+    options! {
+        s, args: Args;
+        read mode host_call_test_handler host_calls_visible permissive range_for_ext_temps
+            contract_semantic contract_checks outline_expansions std ansi macro_prefix_map
+            new_bound_check rtti_local_marker check_new elide_constructors llvm_dir stdlib
+            experimental_library target trigraphs dollars reproducible_time source_path_style
+            reflection_mangling backend hod codegen fp coverage link asm opt_flag
+            disable_llvm_passes sanitize_merge_written outline_atomics march mcpu fixed_x18
+            general_regs_only sve_vector_bits target_features x86_feature_flags
+            omit_frame_pointer omit_leaf_frame_pointer strict_aliasing lax_vector_conversions
+            auto_var_init auto_var_init_max_size visibility visibility_ms_compat
+            invalid_visibility visibility_inlines_hidden semantic_interposition
+            direct_access_external_data no_builtin_names;
+        apart predef constexpr sanitize;
+        // The words as given: every option in them is in a field of its own.
+        not read argv argv0 launcher program gcc_ignored_options gcc_ignored_words
+            clang_install_dir_option clang_no_canonical_prefixes clang_driver_mode_option
+            clang_config probe version help verbose print_resource_dir print_commands;
+        // Input files, and what the preprocessor makes of them: the text that
+        // comes of it is in the rows.
+        not read inputs macros dirs frameworks embed_dirs includes imacros iprefix prefixed_dirs
+            nostdinc nostdincxx nostdlibinc nobuiltininc sysroot isysroot resource_dir
+            gcc_toolchain gcc_install_dir pch module_files nameless_module_files
+            prebuilt_module_paths module_header header_unit_main;
+        // The output, its kind and its name, and dependency files.
+        not read output action compile phase_args precompile print deps module_output
+            modules_cache_path module_cache modules_prune_interval modules_prune_after scan_deps
+            bmi_kind bmi_image bmi_image_census bmi_image_census_all;
+        // The state of the process. What is read from the environment is
+        // below, resolved.
+        not read command_directory working_directory work_dir env input_files no_side_outputs;
+        // Diagnostics and reports.
+        not read errors diag_args quiet_unused_arguments no_unused verify time_trace
+            memory_report no_crash_diagnostics crash_diagnostics_dir crash_for_testing cfg_stats
+            cfg_max_elems;
+        // Limits whose excess is an error.
+        not read templ;
+        // Tables kept beside the tree, and dumps.
+        not read dump_ast dump_ast_filter dump_record_layouts dump_vtable_layouts dump_cfg
+            dump_used_but_undefined dump_written_refs dump_written_ref_census
+            dump_selection_coverage dump_written_ref_spellings dump_key_entities
+            dump_deduction_inputs written_refs written_ref_keys written_ref_marks discard_check
+            static_init_facts clause_extents fn_names dump_fn_names odr_uses drain_inst_chains
+            dump_odr_uses odr_uses_off dump_decl_extents dump_expr_extents dump_stmt_extents
+            dump_friend_forms dump_friend_bindings pp_record pp_record_scope
+            pp_record_resolve_skipped dump_pp_record dump_pp_record_source_order
+            dump_pp_record_fates pp_shadow_volatile pp_shadow_havoc pp_shadow_params
+            no_ns_layout;
+        // Read by themselves in `walker_config`.
+        not read builtin_literals decl_extents;
+        // Debug information, which an outcome says nothing about.
+        not read debug;
+        // Checks of kiln itself.
+        not read omit_completion_places verify_subst_failed;
+    }
+    options! {
+        s, predef: PredefArgs;
+        read opt ofast exceptions rtti char8_t char_signed pic freestanding no_builtin pthread
+            threadsafe_statics sized_deallocation aligned_allocation new_alignment short_enums
+            coro_aligned_allocation no_inline gnu89_inline reflection contracts contracts_flag
+            clang_compat;
+        // Which programs are accepted.
+        not read access_control;
+        // Where `clang_compat` comes from.
+        not read clang_compat_source;
+    }
+    options! {
+        s, constexpr: ConstexprOpts;
+        read steps depth memory;
+        // Reports.
+        not read backtrace_limit report stats profile profile_limit split;
+    }
+    s.add("sanitizers", &sanitize.settings());
+    // `-fkiln-backend=` or the environment's.
+    s.add("selected backend", &crate::hod::selected(args));
+}
+
+/// What [`config`] reads of `args` alone.
+#[cfg(test)]
+pub(crate) fn command_line_text(args: &Args) -> String {
+    let mut s = Settings::default();
+    command_line(&mut s, args);
+    s.0
 }
 
 fn language(s: &mut Settings, l: &LangStd) {

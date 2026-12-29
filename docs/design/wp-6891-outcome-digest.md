@@ -125,12 +125,17 @@ For one parsed unit and one name map, the *unit outcome*:
 - `scheme`: a string that names the stream format. Digests are comparable
   only between outcomes of the same kiln build with the same `scheme`. They
   are never stored across builds.
-- `config`: one digest of everything in the command line and target that
-  code generation and the constant evaluator read (language year, target
-  layout, the fold modes, `-fno-builtin` lists, exceptions and RTTI
-  switches). Two outcomes with different `config` are not comparable.
-- `unit`: one digest of the unit's items that have no entity: file-scope
-  `asm` strings and the ordered pragmas, in order.
+- `config`: one digest of the target and of every option of the command line
+  but those on a closed list of options that change no outcome (inputs and
+  outputs, search directories and macros, diagnostics, recorded tables, debug
+  information). A new option is read until it is put on the list. Two
+  outcomes with different `config` are not comparable.
+- `unit`: one digest of the unit's items that no row describes: file-scope
+  `asm` strings, the symbols that an `alias` or `ifunc` attribute makes of a
+  declaration without a definition (key, attribute, target, and the facts
+  that a defined entity's row holds before the body), and the ordered
+  pragmas, in order. When the run did not record the pragmas, one that
+  changed no declaration makes this digest unknown.
 - `rows`: a map from *row key* to *row*.
 - or, in place of all rows, one *unit-level unknown* with its reason.
 
@@ -263,12 +268,12 @@ Row level:
 | reason | when |
 |---|---|
 | `Unkeyable(r)` | the entity has no identity key; `r` is the encoder's own `UnkeyableReason` |
-| `RefersToUnkeyable(d, r)` | the stream names entity `d`, which has no key |
+| `RefersToUnkeyable(d, r)` | the stream, or an item of `unit`, names entity `d`, which has no key |
 | `DuplicateKey` | two entities of one unit have the same row key |
 | `Reflection` | the stream meets a reflection node, a reflection value or a string made by a reflection query (section 6.1) |
 | `ErrorNode` | the stream meets a recovery node or a dependent-only node kind outside a pattern |
-| `SymbolNameString` | the entity has an attribute whose string names a symbol (`alias`, `ifunc`, `weakref`) and the string does not resolve (section 4.5) |
-| `NotCovered(kind)` | the row's kind or a construct in it is not implemented yet; the first units use this for everything they leave out |
+| `SymbolNameString` | the entity, or an entity in `unit`, has an attribute whose string names a symbol (`alias`, `ifunc`, `weakref`) and the string does not resolve (section 4.5) |
+| `NotCovered(kind)` | the row's kind or a construct in it is not implemented yet; the first units use this for everything they leave out. For `unit`: a pragma that names a symbol changed no declaration and was not recorded, or an `alias` makes a symbol of a variable, whose facts no row writes yet |
 
 A new reason is a change of this table. No code path turns a failure into an
 equal digest: every place that cannot continue returns one of these.
@@ -294,13 +299,29 @@ spec/abi.md "Definition hash"), which is the model for the walker (section
 5.1 says why it is not reused).
 
 **Every node.** The node kind, the node's flag bits under the kind's
-`semantic` and `conditional_abi` masks of `kiln_ast::roles::EXPR_ROLES`, the
-node's type as a type key, then each header word by its role in the table:
-an expression or statement is walked, a declaration is an entity reference,
-a type is a type key, a symbol is its text, a constant is a value, an enum
-discriminant, boolean or count is written raw, a location is skipped. A
-word whose role is a side record or a cold-map value goes to the function
-written for that record (section 5.2).
+`semantic` mask of `kiln_ast::roles::EXPR_ROLES`, for each bit of its
+`conditional_abi` mask the answer of the ABI query that reads it at the place
+where the node stands (never the stored bit), the node's type, then each
+header word by its role in the table: an expression or statement is walked,
+a declaration is an entity reference, a type is a type key, a symbol is its
+text, a constant is a value, an enum discriminant, boolean or count is
+written raw, a location is skipped. The radix of an integer literal is
+skipped too: it is spelling. A word whose role is a side record or a
+cold-map value goes to the function written for that record (section 5.2).
+
+**Types.** A type is the key of its canonical type *and* the facts that code
+generation reads from the type as it is written and that the canonical type
+does not hold. The canonical type drops typedef-names, and these can carry
+`aligned`, `may_alias` and `align_value`; before C++17 it also drops the
+exception specification of a function type. An access through a pointer to
+such a typedef-name has another alignment or another alias class, so two
+bodies with the same canonical types can give different code. Each fact is
+asked of the function that code generation itself calls, for the type and
+for every type it is made of, and written only where it differs from the
+canonical type's: a typedef-name that carries nothing changes no row. The
+functions are named in spec/sema.md 8c. This holds at every place where the
+text below says "type key" of a type in the tree. The keys of entities are
+made of canonical types only.
 
 **Entity references.** A local variable or parameter is the index of its
 first appearance in the row (as `DefHasher::local` does). A block-scope
@@ -539,6 +560,13 @@ that accepts that ignores this component.
   symbol, and writes that entity's reference. A string that names no symbol
   of the unit makes the row `SymbolNameString`. Until that step is
   implemented, every row with such an attribute is `SymbolNameString`.
+  Without a definition the entity has no row, and `unit` holds its key, the
+  attribute (`alias` or `ifunc`), the string, and what the row of a defined
+  function writes before its body, by the same function: a property that is
+  added to the row is then in the item too. Under a map other than the
+  identity a string that is a mangled name (`_Z...`) makes `unit`
+  `SymbolNameString`; any other string is the symbol of an entity whose
+  symbol no namespace is in, so equal strings are equal targets.
 - The text of an `asm` statement and of file-scope `asm` is in `core` raw. A
   symbol named inside assembly text is not followed (section 10.4).
 
@@ -601,8 +629,8 @@ how it is hashed.
 **(2) The role tables.** `kiln_ast::roles` (spec/ast.md §20.1) describes
 every header word of every expression, statement, type and attribute kind,
 gives per expression kind the flag masks `semantic`, `spelling_only` and
-`conditional_abi`, and lists every cold side map in `COLD_MAPS`; its tests
-check that every kind has a row and that the listed maps are the maps that
+`conditional_abi` (section 2 says how the bits of each are written), and
+lists every cold side map in `COLD_MAPS`; its tests check that every kind has a row and that the listed maps are the maps that
 exist. The walker uses them as data:
 
 - header words and flags are handled by role (section 2), so there is no
@@ -860,10 +888,14 @@ leaving out the non-dependent part:
   encoder has a long list of refusals (spec/ast.md §18.12.10). Rows for
   patterns would be mostly unknown.
 
-What "is a pattern" means is one test, `kiln_abi::odr::is_templated`
+What "is a pattern" means is asked of the definition, not of the first
+declaration (a block-scope declaration in a template can name an entity of
+the namespace). The test is `kiln_abi::odr::is_templated`
 (`crates/kiln_abi/src/odr.rs`: the declaration or an enclosing one is a
-partial specialization or has a pattern link). The flag `DEPENDENT_CTX` is
-not that test.
+partial specialization or has a pattern link), or that the definition is or
+is in a function with the flag `DEPENDENT_CTX`: a friend that a class
+template defines has no pattern link. The flag on other declarations is not
+that test.
 
 An edit that makes a pattern ill-formed gives P' an error, and the unit is
 `UnitHasErrors`.
@@ -890,12 +922,12 @@ for this closed list of kinds:
 
 | kind | written |
 |---|---|
-| `UnaryExprOrTypeTraitExpr` (`sizeof`, `alignof`) | the trait and the operand's *type* as a key. The number is computed from the class's layout, which is the class row's. |
+| `UnaryExprOrTypeTraitExpr` (`sizeof`, `alignof`) | the trait and the operand's *type* (section 2: with the alignment that a typedef-name carries). The number is computed from the type and the class's layout, which is the class row's. |
 | `CXXNoexceptExpr` | the stored boolean (`noexcept_value`) |
 | `RequiresExpr`, `ConceptSpecializationExpr` | the stored satisfaction (`ExprArena::satisfied`). Not the concept's arguments, not the requirement bodies. |
 | `TypeTraitExpr`, `ArrayTypeTraitExpr` | the stored result |
-| `CXXTypeidExpr` with an unevaluated operand | the operand's type as a key |
-| `decltype` | nothing: types are canonical in keys |
+| `CXXTypeidExpr` with an unevaluated operand | the operand's type |
+| `decltype` | nothing: the type it names is written with its written facts (section 2), its operand is not |
 
 A reference inside such an operand is no reference for the live set.
 

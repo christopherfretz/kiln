@@ -493,6 +493,7 @@ impl<'a, W: io::Write> Dumper<'a, W> {
                 unnamed_locs: None,
                 dedup_nns_template_kw: opts.written_tags,
                 shared_part: None,
+                length_limit: usize::MAX,
             },
             opts,
             out,
