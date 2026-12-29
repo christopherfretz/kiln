@@ -34,6 +34,7 @@ pub(super) enum Place {
     Defined,
     /// After all of those, in the order of the first references.
     Used,
+    /// Not at all: no caller reads more than its declaration.
     Never,
     /// Not known here: an explicit instantiation stands where its
     /// directive does, for one.
@@ -64,15 +65,24 @@ impl Place {
                 | OnUse::Internal
                 | OnUse::ModuleImplementation,
             ) => Self::Used,
-            Emission::NoSymbol(NoSymbol::Immediate | NoSymbol::Deleted) => Self::Never,
+            // At -O0 the body of a function that is defined elsewhere is
+            // kept only for the always-inliner, emitted on use
+            // (`Cg::keeps_available_externally`). Of any other its callers
+            // read the declaration alone. An attribute that this does not
+            // honor (`noinline` beside it) makes the order stricter.
+            Emission::Elsewhere(Elsewhere::ExplicitInstDeclaration | Elsewhere::GnuInline)
+                if has_attr(ast, first, AttrKind::ALWAYS_INLINE) =>
+            {
+                Self::Used
+            }
+            Emission::Elsewhere(Elsewhere::ExplicitInstDeclaration | Elsewhere::GnuInline)
+            | Emission::NoSymbol(NoSymbol::Immediate | NoSymbol::Deleted) => Self::Never,
             Emission::Always(
                 Always::Strong | Always::Weak | Always::Retained | Always::WeakOdr,
             )
             | Emission::Elsewhere(
                 Elsewhere::NoDefinition
                 | Elsewhere::PureNoBody
-                | Elsewhere::ExplicitInstDeclaration
-                | Elsewhere::GnuInline
                 | Elsewhere::CInlineDefinition
                 | Elsewhere::ImportedModuleUnit
                 | Elsewhere::KeyFunctionElsewhere,
