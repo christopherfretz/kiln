@@ -239,7 +239,9 @@ impl Walker<'_, '_> {
         self.masked(Site::Asm, |w| {
             let places = ast.lists.get(srclocs);
             w.count(places.len());
-            places.iter().for_each(|&at| w.out.u32(at));
+            for &at in places {
+                w.out.u32(at);
+            }
             Ok(())
         })?;
         self.string(string);

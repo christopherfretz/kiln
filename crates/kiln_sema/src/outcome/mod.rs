@@ -62,7 +62,7 @@ pub struct OutcomeConfig {
     /// the preprocessor made is in [`Digest::spelled_text`].
     pub literal_table: bool,
     /// The command line makes code generation write the place of nodes that
-    /// have no record of it, as the UBSan checks that report, a coverage
+    /// have no record of it, as the `UBSan` checks that report, a coverage
     /// mapping and the link-time metadata do. The unit is then
     /// [`UnknownReason::NodePlaces`].
     pub node_places: bool,
