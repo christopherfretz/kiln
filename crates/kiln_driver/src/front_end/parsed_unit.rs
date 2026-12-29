@@ -408,6 +408,45 @@ mod tests {
         assert_eq!((two.faults.len(), two.masked.len()), (2, 0));
     }
 
+    /// A local entity is accounted for by the row it is written in, and
+    /// only when that is live.
+    #[test]
+    fn a_local_entity_whose_holder_is_not_live_is_a_fault() {
+        let src = "int f() { static int n; return n++; }\n";
+        let report = |lost: &'static [&'static str]| {
+            unit("holder", src, false, move |mut u| {
+                let out = outcome_without(&u, lost);
+                u.touched_set_against(&out).unwrap().unwrap().report
+            })
+        };
+        let known = report(&[]);
+        assert_eq!((known.held, &known.faults[..]), (1, &[][..]));
+        let lost = report(&["f"]);
+        assert_eq!((lost.held, lost.masked.len()), (0, 0));
+        let faults: Vec<_> = lost.faults.into_iter().map(|f| (f.name, f.gap)).collect();
+        let gaps = [("f()", Gap::NotReached(RowKind::Function)), ("f()::n", Gap::HolderNotReached)];
+        assert_eq!(faults, gaps.map(|(n, g)| (n.to_owned(), g)));
+    }
+
+    /// `f`, whose row is unknown, needs `get` first. The row of `get` is
+    /// known and live, for `g` refers to it: it does not say that it needs
+    /// `in`, and that `f` is unknown is no excuse for it.
+    #[test]
+    fn a_known_row_on_the_way_to_an_unknown_one_is_no_excuse() {
+        let src = "struct A { int v; int get() const { return in(); } int in() const { return v; } };\n\
+                   int f(A *a) {\n#pragma STDC FENV_ACCESS ON\n  return a->get(); }\n\
+                   int g(A *a) { return a->get(); }\n";
+        let report = unit("known-between", src, false, |mut u| {
+            let out = outcome_without(&u, &["A::in"]);
+            assert!(matches!(compare(&out, &out).unit, UnitVerdict::Unknown(_)));
+            u.touched_set_against(&out).unwrap().unwrap().report
+        });
+        assert_eq!(report.unknown_rows, 1);
+        assert_eq!(report.masked, std::collections::BTreeMap::new());
+        let faults: Vec<_> = report.faults.into_iter().map(|f| (f.name, f.reader)).collect();
+        assert_eq!(faults, [("A::in() const".to_owned(), Some("A::get() const".to_owned()))]);
+    }
+
     /// The row of `f` is unknown, and so is the unit: what `f` needs, and
     /// what that needs, is counted.
     #[test]
