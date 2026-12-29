@@ -109,8 +109,10 @@ pub struct UnitOutcome {
     /// data. Never compared by [`compare`].
     pub entities: BTreeMap<DeclId, EntityInfo>,
     /// The variables that need code at the start of the program, in the
-    /// order the unit starts them, by row key. In no row, and compared
-    /// apart from the unit's items.
+    /// order the unit starts them, by row key, and the functions with a
+    /// `constructor` or `destructor` attribute with their priorities, in
+    /// the order they are defined. In no row, and compared apart from the
+    /// unit's items.
     pub init_order: RowState,
 }
 
@@ -120,6 +122,21 @@ impl UnitOutcome {
     #[must_use]
     pub fn entity(&self, d: DeclId) -> Option<&EntityInfo> {
         self.entities.get(&d)
+    }
+
+    /// How many live rows have no digest, with a key or without. While
+    /// there is one the unit is never equal, and what that row would have
+    /// made live is missing from the live rows.
+    #[must_use]
+    pub fn live_unknown(&self) -> usize {
+        let unknown = |r: &&Row| {
+            r.live
+                && match r.state {
+                    RowState::Unknown(_) => true,
+                    RowState::Digest(_) | RowState::NotLive => false,
+                }
+        };
+        self.rows.values().chain(&self.unkeyed).filter(unknown).count()
     }
 }
 

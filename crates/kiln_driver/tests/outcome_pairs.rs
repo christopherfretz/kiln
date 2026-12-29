@@ -62,15 +62,17 @@ use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use kiln_abi::vtable::{VTableError, vtable_layout};
 use kiln_ast::decl::DeclKind;
 use kiln_ast::dump::AstNames;
 use kiln_ast::{Ast, DeclId};
 use kiln_driver::front_end::{FrontEnd, FrontEndOptions, run_front_end};
 use kiln_driver::outcome::{
-    Comparison, Components, EditSide, OutcomeMap, RowState, RowVerdict, UnitOutcome, UnitVerdict,
-    UnknownReason, compare, unit_outcome,
+    Comparison, Components, EditSide, OutcomeMap, RowKind, RowState, RowVerdict, UnitOutcome,
+    UnitVerdict, UnknownReason, compare, unit_outcome,
 };
 use kiln_driver::{DeclIdentityMove, DeclIdentityMoveError, NamespaceRename};
+use kiln_sema::target::target_of;
 
 /// The name map of an `expect` file.
 #[derive(Clone, Debug)]
@@ -740,6 +742,13 @@ fn pair(dir: &Path, e: &Expect) -> Result<String, Lacks> {
     let forward = compare(&before.outcome, &after.outcome);
     let found = rows(&forward, &before, &after, false);
     let mut wrong = check(e, &forward, &found, &foreign(&before));
+    // Shown with `--nocapture`, and beside what is wrong.
+    println!(
+        "{}: live and unknown: {} before, {} after",
+        dir.file_name().unwrap().display(),
+        before.outcome.live_unknown(),
+        after.outcome.live_unknown()
+    );
     let (first, second) = if let Some(inverse) = e.map.inverse(&before) {
         (side(&q, &inverse)?, side(&p, &Map::Identity)?)
     } else {
@@ -1234,13 +1243,11 @@ fn a_changed_fact_changes_the_class_row() {
         ("struct C { ~C(); };", "struct C { virtual ~C(); };"),
         ("struct C { ~C(); };", "struct C { ~C() = default; };"),
         ("struct C { C(const C &); };", "struct C { C(const C &) = delete; };"),
-        ("struct C { C(const C &); };", "struct C { C(const C &) noexcept; };"),
         ("struct C { C(); };", "struct C { template<class T> C(T); C(); };"),
         ("struct C : B { int v(); };", "struct C : B { int v() final; };"),
         ("struct C : B { int v(); };", "struct C : B { int v(int); };"),
         ("struct C { virtual int w(); };", "struct C { virtual int w() = 0; };"),
         ("struct C { virtual int w(); int z(); };", "struct C { virtual int w(), z(); };"),
-        ("struct C { virtual int w(); };", "struct C { virtual int w() noexcept; };"),
         ("struct C { int w(); };", "struct C { static int w(); };"),
         ("struct C { int x; };", "struct C final { int x; };"),
     ];
@@ -1380,6 +1387,48 @@ fn units_are(cases: &[(&str, &str)], wanted: UnitVerdict) {
     assert!(wrong.is_empty(), "\n{wrong}");
 }
 
+/// A function without a definition that only an initializer names has a
+/// live row: that it is weak is written at its declaration.
+#[test]
+fn a_function_that_only_an_initializer_names_is_live() {
+    let pair = |rest: &str| {
+        let unit = |weak: &str| {
+            format!(
+                "extern \"C\" void u();\n{weak}\nint r(void (*)()); using P = void (*)(); {rest}"
+            )
+        };
+        (unit(""), unit("#pragma weak u"))
+    };
+    let known = [
+        "int v = r(&u);",
+        "struct S { static int v; }; int S::v = r(&u);",
+        "struct S { static inline int v = r(&u); }; int f() { return S::v; }",
+        "struct S { P p; S() : p(&u) {} }; S s;",
+        "struct S { P p = &u; S() {} }; S s;",
+        "template<P p> void t() { p(); } void f() { t<&u>(); }",
+    ];
+    // The stored value of the variable is or holds a pointer, which has no
+    // rule yet: unknown, and equal is what it must not be.
+    let open = [
+        "P v = &u;",
+        "P v[] = {&u};",
+        "struct S { P p = &u; }; S s;",
+        "struct S { static P v; }; P S::v = &u;",
+        "constexpr P v = &u; void f() { v(); }",
+        "constexpr P w() { return &u; } P v = w();",
+        "void f() { static P v = &u; v(); }",
+    ];
+    for text in known.iter().chain(&open) {
+        let (one, two) = pair(text);
+        let equal = unit_verdicts(&[], &[(&one, &two)], UnitVerdict::Equal);
+        let told = |l: &&str| l.starts_with("Different") || l.starts_with("Unknown");
+        assert_eq!(equal.lines().filter(told).count(), 2, "{text}\n{equal}");
+    }
+    let known: Vec<_> = known.iter().map(|t| pair(t)).collect();
+    let known: Vec<_> = known.iter().map(|(b, a)| (b.as_str(), a.as_str())).collect();
+    units_are(&known, UnitVerdict::Different);
+}
+
 /// A candidate whose signature cannot be formed is no part of the unit's
 /// code.
 #[test]
@@ -1443,6 +1492,320 @@ fn a_member_function_needs_its_class() {
     ];
     let cases: Vec<_> = cases.iter().map(|(b, a)| (b.as_str(), a.as_str())).collect();
     units_are(&cases, UnitVerdict::Equal);
+}
+
+/// What of a unit's order of declarations is in no row.
+#[test]
+fn the_order_of_declarations_does_not_change_the_unit() {
+    let swap = |pre: &str, x: &str, y: &str, post: &str| {
+        (format!("{pre} {x} {y} {post}"), format!("{pre} {y} {x} {post}"))
+    };
+    let cases = [
+        swap(
+            "struct G1 { int i; };",
+            "struct D : G1 {};",
+            "struct E : G1 {};",
+            "int f(D d, E e) { return d.i + e.i; }",
+        ),
+        swap(
+            "struct G1 { int i; }; struct G2 { int j; };",
+            "struct D : G1, virtual G2 {};",
+            "struct E : virtual G1, G2 {};",
+            "int f(D &d, E &e) { return d.i + e.i + d.j + e.j; } G1 &g(E &e) { return e; }",
+        ),
+        swap("", "int a() { return 1; }", "int b() { return 2; }", ""),
+        swap("", "void g() { extern int v; v = 1; }", "int v;", ""),
+        swap("", "extern int v;", "int v = 1;", ""),
+        swap("", "void g() { int k(); k(); }", "int k() { return 1; }", ""),
+        swap(
+            "template<class T> int t(T);",
+            "int f() { return t(1); }",
+            "template<class T> int t(T x) { return x; }",
+            "",
+        ),
+        swap("", "enum F { x };", "struct D { int i; };", "int f(D d) { return d.i + x; }"),
+    ];
+    let cases: Vec<_> = cases.iter().map(|(b, a)| (b.as_str(), a.as_str())).collect();
+    units_are(&cases, UnitVerdict::Equal);
+    // Here the order decides the linkage.
+    let linkage =
+        swap("", "extern const int v;", "const int v = 1;", "const int *f() { return &v; }");
+    let wrong = unit_verdicts(&[], &[(&linkage.0, &linkage.1)], UnitVerdict::Equal);
+    assert!(!wrong.is_empty());
+    // Which base a cast goes to is in the row.
+    let to = |path: &str| {
+        format!(
+            "struct G1 {{ int i; }}; struct G3 : G1 {{}}; struct G4 : G1 {{}}; struct G5 : G3, G4 {{}};
+             int f(G5 &d) {{ return static_cast<{path} &>(d).i; }}"
+        )
+    };
+    all_of("f", &[(&to("G3"), &to("G4"))], RowVerdict::Different);
+}
+
+/// The functions that a `constructor` or `destructor` attribute runs are in
+/// `init_order`, in the order code generation lists them.
+#[test]
+fn constructor_functions_are_in_the_order_of_initialization() {
+    let kilnpp = Path::new(env!("CARGO_BIN_EXE_kiln")).with_file_name("kiln++");
+    let dir = scratch::scratch("outcome-constructors");
+    let line = ["-Wno-everything"];
+    let run = |name: &str, text: &str| {
+        let p = dir.join(name);
+        std::fs::write(&p, format!("{text}\n")).unwrap();
+        let ir = Command::new(&kilnpp)
+            .args(["-std=c++20", "-Wno-everything", "-S", "-emit-llvm", "-O0", "-o", "-"])
+            .arg(&p)
+            .output()
+            .unwrap();
+        assert!(ir.status.success(), "{text}");
+        let ir = String::from_utf8(ir.stdout).unwrap();
+        let lists: Vec<String> = ir
+            .lines()
+            .filter(|l| l.starts_with("@llvm.global_ctors") || l.starts_with("@llvm.global_dtors"))
+            .map(|l| l.replace(name, ""))
+            .collect();
+        (side(&alone(&p, &line), &Map::Identity).unwrap().outcome, lists)
+    };
+    let c = "__attribute__((constructor))";
+    let d = "__attribute__((destructor))";
+    let first = format!("{c} void a() {{}}");
+    let functions = [
+        format!("{c} void b() {{}}"),
+        format!("{c} inline void b() {{}}"),
+        format!("{c} static void b() {{}}"),
+        format!("struct S {{ {c} static void b() {{}} }};"),
+        format!("struct S {{ struct In {{ {c} static void b() {{}} }}; }};"),
+        "__attribute__((constructor(200))) void b() {}".to_owned(),
+        format!("{c} {d} void b() {{}}"),
+        format!("template<class T> void t(T) {{}} template<> {c} void t(int) {{}}"),
+        format!("extern \"C\" {{ {c} void b() {{}} }}"),
+    ];
+    for f in &functions {
+        let (one, in_one) = run("before.cpp", &format!("{first} {f}"));
+        let (two, in_two) = run("after.cpp", &format!("{f} {first}"));
+        assert_ne!(in_one, in_two, "{f}");
+        let c = compare(&one, &two);
+        assert_eq!(c.init_order, RowVerdict::Different, "{f}");
+        assert_eq!(c.unit, UnitVerdict::EqualInCore, "{f}\n{c:?}");
+        assert_eq!(compare(&one, &one).unit, UnitVerdict::Equal, "{f}");
+    }
+    // One of each list: their places are not compared by the unit's code.
+    // Another order is told all the same.
+    let (one, in_one) = run("before.cpp", &format!("{first} {d} void b() {{}}"));
+    let (two, in_two) = run("after.cpp", &format!("{d} void b() {{}} {first}"));
+    assert_eq!(in_one, in_two);
+    assert_eq!(compare(&one, &two).unit, UnitVerdict::EqualInCore);
+    // Another priority, and an unordered variable whose place is fixed.
+    let (one, in_one) = run("before.cpp", &first);
+    let (two, in_two) = run("after.cpp", "__attribute__((constructor(200))) void a() {}");
+    assert_ne!(in_one, in_two);
+    assert_eq!(compare(&one, &two).init_order, RowVerdict::Different);
+    let v = "int h(); inline int v = h();";
+    let (one, in_one) = run("before.cpp", &format!("{first} {v}"));
+    let (two, in_two) = run("after.cpp", &format!("{v} {first}"));
+    assert_eq!(in_one, in_two);
+    assert_eq!(compare(&one, &two).unit, UnitVerdict::Equal);
+    // An instantiation is listed where it is first used.
+    for text in [
+        format!("template<class T> {c} void t(T) {{}} void f() {{ t(1); }}"),
+        format!(
+            "template<class T> struct S {{ {c} static void m() {{}} }};
+             void f() {{ S<int>::m(); }}"
+        ),
+    ] {
+        let (one, _) = run("before.cpp", &text);
+        let c = compare(&one, &one);
+        assert!(matches!(c.init_order, RowVerdict::Unknown(_, _)), "{text}\n{c:?}");
+        assert!(matches!(c.unit, UnitVerdict::Unknown(_)), "{text}\n{c:?}");
+    }
+}
+
+/// Every function in the vtable of a live dynamic class is live.
+#[test]
+fn the_functions_of_a_live_vtable_are_live() {
+    let dir = scratch::scratch("outcome-vtables");
+    let p = dir.join("a.cpp");
+    let text = "
+        struct A { virtual int f(); virtual ~A(); virtual void g() {} int a; };
+        struct B { virtual B *c() { return this; } virtual void p() = 0; int b; };
+        struct V { virtual void v() {} virtual ~V() = default; int i; };
+        struct D : A, virtual B, virtual V { int f() override; D *c() override; void p() override {} };
+        struct E final : D { void v() override {} };
+        struct M { M(); virtual void m() = delete; virtual void n(); };
+        template<class T> struct Q : T { virtual void q() {} void g() override {} };
+        struct Unused { virtual void u() {} };
+        int D::f() { return 1; }
+        D *D::c() { return this; }
+        void use(D &d) { d.f(); }
+        void make() { Q<A> q; E e; M m; }";
+    std::fs::write(&p, text).unwrap();
+    for target in ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"] {
+        let line = [
+            "-fsyntax-only".to_owned(),
+            "-Wno-everything".to_owned(),
+            format!("--target={target}"),
+            p.to_str().unwrap().to_owned(),
+        ];
+        let report = run_front_end("kiln++", &line, FrontEndOptions::default(), |fe| {
+            use kiln_ast::class::VTableComponent as C;
+            let outcome = outcome_of(fe, &Map::Identity).unwrap();
+            let ast = fe.ast;
+            let rows = || outcome.rows.values().chain(&outcome.unkeyed);
+            let reached: Vec<DeclId> = rows().filter(|r| r.live).map(|r| r.decl).collect();
+            let mut met = Vec::new();
+            for r in rows().filter(|r| r.live && r.kind == RowKind::Class) {
+                let layout = match vtable_layout(ast, r.decl, &target_of(ast)) {
+                    Ok(l) => l,
+                    Err(VTableError::NotDynamic) => continue,
+                    Err(e) => panic!("{e:?}"),
+                };
+                for c in layout.components {
+                    let (C::Func(f) | C::CompleteDtor(f) | C::DeletingDtor(f) | C::UnusedFunc(f)) =
+                        c
+                    else {
+                        continue;
+                    };
+                    let name = ast.decls.get(f).name();
+                    assert!(reached.contains(&ast.first(f)), "{name:?} of {:?}", r.decl);
+                    met.push(ast.first(f));
+                }
+            }
+            met.sort_unstable();
+            met.dedup();
+            met.len()
+        })
+        .unwrap();
+        assert_eq!(report.errors, 0, "{:?}", report.first_error);
+        assert!(report.value.unwrap() >= 15, "{:?}", report.value);
+    }
+}
+
+/// An anonymous struct or union says itself how it is laid out.
+#[test]
+fn an_anonymous_class_writes_its_attributes() {
+    let unit =
+        |part: &str| format!("struct S {{ {part} }}; S h(); void g(S); void f() {{ g(h()); }}");
+    let pair = |b: &str, a: &str| (unit(b), unit(a));
+    let cases = [
+        pair("struct { char c; int i; };", "struct __attribute__((packed)) { char c; int i; };"),
+        pair("struct { char c; int i; };", "struct alignas(16) { char c; int i; };"),
+        pair(
+            "struct __attribute__((aligned(8))) { char c; int i; };",
+            "struct __attribute__((aligned(16))) { char c; int i; };",
+        ),
+        pair(
+            "char a; union { char c; int i; };",
+            "char a; union __attribute__((packed)) { char c; int i; };",
+        ),
+        // Nested twice, and a union in a struct.
+        pair(
+            "struct { char a; struct { char c; int i; }; };",
+            "struct { char a; struct __attribute__((packed)) { char c; int i; }; };",
+        ),
+        pair(
+            "struct { char a; union { char c; int i; }; };",
+            "struct { char a; union alignas(16) { char c; int i; }; };",
+        ),
+        // The attribute is of the one it is written on.
+        pair(
+            "struct alignas(16) { char c; }; struct { char d; };",
+            "struct { char c; }; struct alignas(16) { char d; };",
+        ),
+    ];
+    let cases: Vec<_> = cases.iter().map(|(b, a)| (b.as_str(), a.as_str())).collect();
+    units_are(&cases, UnitVerdict::Different);
+    let same = pair(
+        "[[no_unique_address]] struct M {} m; struct { char c; int i; };",
+        "[[no_unique_address]] struct M {} m; struct { char c; int i; };",
+    );
+    // A qualifier on an anonymous struct has no effect: the member has none.
+    let qualified = pair("volatile struct { int i; };", "struct { int i; };");
+    units_are(&[(&same.0, &same.1), (&qualified.0, &qualified.1)], UnitVerdict::Equal);
+}
+
+/// What a class row says of its members' exception specifications: nothing.
+/// The function's own row does.
+#[test]
+fn an_exception_specification_is_in_the_row_of_its_function() {
+    let class = "struct M { ~M(); }; struct S { virtual ~S(); M m; virtual int v(); int w(); };";
+    let used = "int f(S &s) { return s.v() + s.w(); } void d(S &s) { s.~S(); }";
+    let asked = "static_assert(noexcept(static_cast<S *>(nullptr)->~S()));";
+    let special = |x: &str| {
+        format!(
+            "struct S {{ S(); S(const S &){x}; S &operator=(const S &){x}; int i; }}; S &f(S &s) {{ return s; }}"
+        )
+    };
+    let virtual_ = |x: &str| {
+        format!("struct S {{ virtual int v(){x}; int i; }}; int f(S &s) {{ return s.v(); }}")
+    };
+    let cases = [
+        (format!("{class} {used}"), format!("{class} {asked} {used}")),
+        (special(""), special(" noexcept")),
+        (virtual_(""), virtual_(" noexcept")),
+    ];
+    let cases: Vec<_> = cases.iter().map(|(b, a)| (b.as_str(), a.as_str())).collect();
+    all_of("S", &cases, RowVerdict::Equal);
+    units_are(&[(&virtual_(""), &virtual_(" noexcept"))], UnitVerdict::Different);
+}
+
+/// Which of two bases is virtual is in the class row alone.
+#[test]
+fn a_class_row_says_which_base_is_virtual() {
+    let bases = |b: &str| {
+        format!(
+            "struct G1 {{ int a; }}; struct G2 {{ int b; }}; struct S : {b} {{}};
+             int f(S &s) {{ return s.a; }}"
+        )
+    };
+    let (one, two) = (bases("virtual G1, G2"), bases("G1, virtual G2"));
+    units_are(&[(&one, &two)], UnitVerdict::Different);
+    all_of("S", &[(&one, &two)], RowVerdict::Different);
+}
+
+/// The key function and whether it has a body here are in the class row. The
+/// vtable's emission says the same except in a module interface unit, which
+/// emits every vtable of its classes.
+#[test]
+fn a_class_row_writes_its_key_function() {
+    let class = "struct S { virtual int v(); virtual int w(); };";
+    let define = "int S::v() { return 1; }";
+    let used = "int f(S &s) { return s.v(); }";
+    let unit = |open: &str, define: &str| format!("{open}{class} {define} {used}");
+    let args = ["-x", "c++-module"];
+    for (args, open) in [(&[][..], ""), (&args[..], "export module m; ")] {
+        let (one, two) = (unit(open, ""), unit(open, define));
+        let told = unit_verdicts(args, &[(&one, &two)], UnitVerdict::Equal);
+        let row = |l: &str| l.trim() == "different S";
+        assert_eq!(told.lines().filter(|l| row(l)).count(), 2, "{told}");
+    }
+}
+
+/// Code generation knows the class of the C++ runtime that describes the
+/// fundamental types by its name.
+#[test]
+fn a_class_that_code_generation_knows_by_name() {
+    let unit = |ns: &str| {
+        format!(
+            "namespace {ns} {{ struct __fundamental_type_info {{ virtual ~__fundamental_type_info(); }};
+             __fundamental_type_info::~__fundamental_type_info() {{}} }}"
+        )
+    };
+    let dir = scratch::scratch("outcome-by-name");
+    let line = ["-Wno-everything"];
+    let verdict = |from: &str, to: &str| {
+        let (p, q) = (dir.join("before.cpp"), dir.join("after.cpp"));
+        std::fs::write(&p, unit(from)).unwrap();
+        std::fs::write(&q, unit(to)).unwrap();
+        let map = Map::Rename { from: from.to_owned(), to: to.to_owned() };
+        compare(
+            &side(&alone(&p, &line), &map).unwrap().outcome,
+            &side(&alone(&q, &line), &Map::Identity).unwrap().outcome,
+        )
+        .unit
+    };
+    assert_eq!(verdict("old", "app"), UnitVerdict::Equal);
+    assert_eq!(verdict("__cxxabiv1", "app"), UnitVerdict::Different);
+    assert_eq!(verdict("old", "__cxxabiv1"), UnitVerdict::Different);
 }
 
 /// What the row of `x` says when it is not in the unit's code.
@@ -2813,7 +3176,12 @@ fn a_forced_local_member_makes_the_row_around_it_live() {
             [(USED_MEMBER, "return 1;", "return 2;"), (started, "sink = 1;", "sink = 2;")]
         {
             let a = format!("int sink; {}", text.replace('@', member));
-            let expect = format!("identity\nunit different\ndifferent {row}");
+            let mut expect = format!("identity\nunit different\ndifferent {row}");
+            // The place of an instantiated constructor function is not known.
+            if member == started && text.starts_with("template") {
+                expect += "\ninit-order unknown \
+                           NotCovered(instantiated constructor or destructor function)";
+            }
             let wrong = inline_pair(&a, &a.replace(one, two), &expect);
             assert!(wrong.is_empty(), "{wrong}");
         }

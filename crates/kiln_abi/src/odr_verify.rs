@@ -174,7 +174,7 @@ fn implicit_unused(ast: &Ast, d: DeclId) -> bool {
 /// ([temp.expl.spec]); nor when the function's pattern has no body: a
 /// friend declared in a class template and defined outside it is
 /// written, and a defaulted function's body is synthesized.
-fn made_by_instantiation(ast: &Ast, f: DeclId) -> bool {
+pub(crate) fn made_by_instantiation(ast: &Ast, f: DeclId) -> bool {
     let mut cur = Some(f);
     for _ in 0..256 {
         let Some(decl) = cur else { break };

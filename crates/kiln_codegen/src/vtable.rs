@@ -573,7 +573,7 @@ impl Cg<'_> {
             // the vtable is defined (clang also from an
             // `available_externally` one at -O1, which would define the
             // runtime's objects in a user unit).
-            if self.is_abi_fundamental_type_info(first) {
+            if self.ast.is_cxxabi_fundamental_type_info(first) {
                 self.emit_fundamental_rtti(first)?;
             }
         }
@@ -2374,26 +2374,6 @@ impl Cg<'_> {
         self.set_vague_linkage(g, linkage);
         self.rtti_globals.insert(name.to_owned(), g);
         Ok(Value::global(g))
-    }
-
-    /// `rd` is `::__cxxabiv1::__fundamental_type_info`: the class is
-    /// named so, its context is a namespace `__cxxabiv1` and that
-    /// namespace's context is the translation unit itself (clang 22's
-    /// test: not through an inline namespace, a linkage specification or
-    /// an export declaration).
-    fn is_abi_fundamental_type_info(&self, rd: DeclId) -> bool {
-        let decls = &self.ast.decls;
-        if !self.decl_named(rd, "__fundamental_type_info") {
-            return false;
-        }
-        decls.get(rd).ctx().is_some_and(|ns| {
-            decls.get(ns).kind() == DeclKind::Namespace
-                && self.decl_named(ns, "__cxxabiv1")
-                && decls
-                    .get(ns)
-                    .ctx()
-                    .is_some_and(|tu| decls.get(tu).kind() == DeclKind::TranslationUnit)
-        })
     }
 
     /// Itanium C++ ABI §2.9.2 (clang `EmitFundamentalRTTIDescriptors`):
