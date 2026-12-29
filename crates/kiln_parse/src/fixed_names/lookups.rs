@@ -1,4 +1,4 @@
-//! Non-operator lookups and declaration-name tests. Keep sites relative to
+//! Fixed lookups and declaration-name tests. Keep sites relative to
 //! crates/ so callers can audit a row without a particular source checkout.
 
 use super::{Lookup, NameClass};
@@ -169,6 +169,102 @@ const GROUPS: &[(NameClass, &str, &str)] = &[
         "kiln_codegen/src/builtins.rs",
         "__sigsetjmp _setjmp getcontext savectx setjmp sigsetjmp vfork",
     ),
+    // Synthesized operators that have no selection row of their own.
+    // For expansion iterators the non-member lookup includes ADL.
+    (LookedUp(Unqualified), "kiln_sema/src/expansion.rs", "+ -"),
+    (LookedUp(Member), "kiln_sema/src/expansion.rs", "+ -"),
+    (LookedUp(Member), "kiln_sema/src/templ/builtins/traits.rs", "="),
+    (LookedUp(Member), "kiln_sema/src/templ/builtins/traits/special.rs", "="),
+    (LookedUp(Member), "kiln_sema/src/class/special/implicit.rs", "="),
+    (LookedUp(Member), "kiln_sema/src/class/special/eligible.rs", "="),
+    (LookedUp(Member), "kiln_sema/src/class/special/deletion.rs", "="),
+    (LookedUp(Member), "kiln_sema/src/class/special/define.rs", "="),
+    (Special, "kiln_codegen/src/class.rs", "="),
+    // The replacement handler and default invoker are tested by their
+    // mangled names. A rename of a signature component matters too.
+    (
+        Special,
+        "kiln_codegen/src/contracts.rs",
+        "handle_contract_violation std contracts contract_violation
+         invoke_default_contract_violation_handler terminate stdout stderr fprintf fflush",
+    ),
+    (
+        Special,
+        "kiln_codegen/src/vtable.rs",
+        "__cxxabiv1 __fundamental_type_info __enum_type_info __function_type_info
+         __array_type_info __pointer_to_member_type_info __pointer_type_info __class_type_info
+         __si_class_type_info __vmi_class_type_info __cxa_pure_virtual __cxa_deleted_virtual",
+    ),
+    // These named runtime entries can reuse a declaration already emitted
+    // in the unit. The spelling is the source name for C linkage.
+    (
+        Special,
+        "kiln_codegen/src/global_init.rs",
+        "__dso_handle __cxa_atexit __cxa_thread_atexit __cxa_guard_acquire __cxa_guard_release __cxa_guard_abort",
+    ),
+    (
+        Special,
+        "kiln_codegen/src/eh.rs",
+        "std terminate __gxx_personality_v0 __cxa_call_unexpected __cxa_begin_catch
+         __cxa_allocate_exception __cxa_throw __cxa_rethrow __clang_call_terminate",
+    ),
+    (
+        Special,
+        "kiln_codegen/src/try_catch.rs",
+        "__cxa_rethrow __cxa_begin_catch __cxa_get_exception_ptr",
+    ),
+    (Special, "kiln_codegen/src/cleanup.rs", "__cxa_free_exception __cxa_end_catch"),
+    (Special, "kiln_codegen/src/dyncast.rs", "__cxa_bad_cast __dynamic_cast __cxa_bad_typeid"),
+    (Special, "kiln_codegen/src/new_delete.rs", "__cxa_throw_bad_array_new_length"),
+    (
+        Special,
+        "kiln_codegen/src/multiversion.rs",
+        "__cpu_indicator_init __cpu_model __cpu_features2",
+    ),
+    (Special, "kiln_codegen/src/visibility.rs", "__cpu_indicator_init __cpu_model __cpu_features2"),
+    (Special, "kiln_codegen/src/arm.rs", "__arm_sme_state"),
+    (
+        Special,
+        "kiln_codegen/src/atomic.rs",
+        "__atomic_is_lock_free __atomic_store __atomic_load __atomic_compare_exchange __atomic_exchange",
+    ),
+    (
+        Special,
+        "kiln_codegen/src/complex.rs",
+        "__mulhc3 __mulsc3 __muldc3 __mulxc3 __multc3 __divhc3 __divsc3 __divdc3 __divxc3 __divtc3",
+    ),
+    (Special, "kiln_codegen/src/func.rs", "__floattibf __floatuntibf"),
+    (Special, "kiln_codegen/src/tbaa.rs", "byte"),
+    (
+        Special,
+        "kiln_codegen/src/builtins.rs",
+        "move move_if_noexcept forward forward_like as_const addressof __addressof",
+    ),
+    (
+        Special,
+        "kiln_oven/src/compile.rs",
+        "std move move_if_noexcept forward forward_like as_const addressof __addressof",
+    ),
+    (Special, "kiln_oven/src/compile/fast.rs", "is_constant_evaluated"),
+    (Special, "kiln_oven/src/compile/regs.rs", "addressof __addressof"),
+    (Special, "kiln_oven/src/compile/new_delete.rs", "std"),
+    (Special, "kiln_oven/src/notes.rs", "is_within_lifetime"),
+    (
+        Special,
+        "kiln_abi/src/mangle.rs",
+        "main std allocator char_traits basic_string basic_istream basic_ostream basic_iostream",
+    ),
+    (Special, "kiln_abi/src/unit_symbols/closures.rs", "std"),
+    (Special, "kiln_sema/src/bmi_image/scope.rs", "main std align_val_t"),
+    (Special, "kiln_sema/src/oven_bridge.rs", "is_constant_evaluated"),
+    (Special, "kiln_sema/src/unreachable_code.rs", "__builtin_unreachable"),
+    (Special, "kiln_sema/src/contracts.rs", "_"),
+    (Special, "kiln_sema/src/decl.rs", "std"),
+    (LookedUp(Std), "kiln_sema/src/struct_bind.rs", "tuple_size tuple_element"),
+    (LookedUp(Member), "kiln_sema/src/struct_bind.rs", "get"),
+    (LookedUp(Member), "kiln_sema/src/range_for.rs", "begin end"),
+    (LookedUp(Unqualified), "kiln_sema/src/range_for.rs", "begin end"),
+    (LookedUp(Unqualified), "kiln_sema/src/struct_bind.rs", "get"),
 ];
 /// Iterate fixed lookups and special declaration names outside the roles.
 pub fn lookups() -> impl Iterator<Item = FixedLookup> {
