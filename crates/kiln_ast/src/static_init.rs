@@ -104,6 +104,48 @@ pub enum StaticDestruction {
     Registered,
 }
 
+/// Why a variable lacks the plain grade ([`StaticPlain::No`]; spec/ast.md §25.8, WP-5787).
+/// When several causes meet, the first in the order of the initializer
+/// is named. The closed set of words is [`NotPlain::WORDS`].
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[repr(u8)]
+pub enum NotPlain {
+    /// Any cause without a word of its own: the answer in doubt.
+    Other = 0,
+    /// Integer arithmetic that is not a constant expression
+    /// ([expr.pre]/4, [expr.shift]/1): a signed result that does not fit
+    /// its type, or a bad shift. A conversion that changes the value, and
+    /// unsigned arithmetic that wraps, are [`NotPlain::Other`].
+    Overflow = 1,
+    /// A floating operation or conversion whose value, the variable's own,
+    /// is an infinity or a NaN.
+    NonFinite = 2,
+    /// Reserved: another compiler's evaluation budget. Never recorded.
+    LoopBudget = 3,
+    /// Reserved: the initializer asks whether it is constant-evaluated.
+    /// Never recorded.
+    AsksConstantEvaluated = 4,
+    /// The initializer reads a constant whose first declaration has no
+    /// initializer and whose definition comes after the variable or its
+    /// point of instantiation, or a constant first declared after that
+    /// point.
+    DependsOnLaterConstant = 5,
+    /// A call of a compiler builtin.
+    BuiltinCall = 6,
+}
+
+/// The plain grade of a variable
+/// (spec/ast.md §25.8, WP-5787).
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum StaticPlain {
+    /// An unmarked constant whose initializer uses only listed forms.
+    /// The guarantee assumes agreement on instantiation, layout and
+    /// symbol markings as specified in §25.8. Destruction is separate.
+    Yes,
+    /// No promise, for the reason given.
+    No(NotPlain),
+}
+
 /// A variable's recorded static-initialization fact.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct StaticInitFact {
@@ -121,6 +163,36 @@ pub struct StaticInitFact {
     /// How it is destroyed; `None` when that needs the initializer's value
     /// and its initialization was not decided.
     pub destruction: Option<StaticDestruction>,
+    /// The plain grade under the assumptions of §25.8.
+    pub plain: StaticPlain,
+}
+
+impl NotPlain {
+    /// Every reason with its word, in the order of its number.
+    pub const WORDS: [(NotPlain, &'static str); 7] = [
+        (NotPlain::Other, "other"),
+        (NotPlain::Overflow, "overflow"),
+        (NotPlain::NonFinite, "non_finite"),
+        (NotPlain::LoopBudget, "loop_budget"),
+        (NotPlain::AsksConstantEvaluated, "asks_constant_evaluated"),
+        (NotPlain::DependsOnLaterConstant, "depends_on_later_constant"),
+        (NotPlain::BuiltinCall, "builtin_call"),
+    ];
+
+    /// The dump's word.
+    pub const fn name(self) -> &'static str {
+        Self::WORDS[self as usize].1
+    }
+}
+
+impl StaticPlain {
+    /// The dump's word (`static-plain=<word>`).
+    pub const fn name(self) -> &'static str {
+        match self {
+            StaticPlain::Yes => "yes",
+            StaticPlain::No(why) => why.name(),
+        }
+    }
 }
 
 /// What sema recorded of one variable's static initialization, on the
@@ -164,6 +236,8 @@ impl StaticInitRecord {
 /// image: nothing sema records here changes a declaration.
 #[derive(Clone, Default, Debug)]
 pub(crate) struct StaticInitRecords {
+    /// Integer disagreements between the plain walk and recorded values.
+    pub(crate) plain_mismatches: usize,
     /// By the declaration that holds the initializer.
     vars: FxHashMap<DeclId, StaticInitRecord>,
     /// The values the evaluations gave the lifetime-extended temporaries
@@ -250,5 +324,38 @@ impl StaticDestruction {
             StaticDestruction::Constant => "constant",
             StaticDestruction::Registered => "registered",
         }
+    }
+}
+
+impl StaticInitFact {
+    /// Whether the unmarked constant has the plain grade (§25.8).
+    pub fn is_plain(self) -> bool {
+        self.init == StaticInit::Constant && !self.late && self.plain == StaticPlain::Yes
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Each reason has its own word. Only a constant can be plain.
+    #[test]
+    fn plain_words() {
+        for (i, (w, name)) in NotPlain::WORDS.into_iter().enumerate() {
+            assert_eq!(w as usize, i);
+            assert_eq!(w.name(), name);
+        }
+        let f = StaticInitFact {
+            init: StaticInit::Constant,
+            destruction: None,
+            late: false,
+            plain: StaticPlain::No(NotPlain::Other),
+        };
+        assert_eq!(f.plain, StaticPlain::No(NotPlain::Other));
+        assert!(!f.is_plain());
+        assert!(StaticInitFact { plain: StaticPlain::Yes, ..f }.is_plain());
+        assert!(!StaticInitFact { late: true, plain: StaticPlain::Yes, ..f }.is_plain());
+        let dynamic = StaticInitFact { init: StaticInit::Dynamic, plain: StaticPlain::Yes, ..f };
+        assert!(!dynamic.is_plain());
     }
 }

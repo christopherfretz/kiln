@@ -849,7 +849,7 @@ impl Sema<'_, '_> {
                 Some((ext, template_loc)) => {
                     let inst_loc = ext.unwrap_or(template_loc);
                     self.note_explicit_inst_type(m, inst_loc, ty);
-                    self.explicit_inst_attrs(m, &ds.attrs);
+                    self.explicit_inst_attrs(m, &ds.attrs, d);
                     self.explicit_inst_annotations(m, ds, d, name_loc);
                     self.note_explicit_inst_named(m, ext.is_some());
                     self.note_written_inst_target(name_loc, m);
@@ -882,7 +882,7 @@ impl Sema<'_, '_> {
             }
             // clang merges the decl-specifier's attributes only (one after
             // the declarator is dropped; WP-2541).
-            self.explicit_inst_attrs(m.spec, &ds.attrs);
+            self.explicit_inst_attrs(m.spec, &ds.attrs, d);
             self.explicit_inst_annotations(m.spec, ds, d, name_loc);
             let n = self.decl_name(m.template);
             self.check_explicit_inst_scope(m.template, n, d.qualifier.is_some(), name_loc);
@@ -979,7 +979,7 @@ impl Sema<'_, '_> {
             self.builder().push_explicit_inst_qualifier(m.spec, inst_loc, qual_nns);
             return;
         }
-        self.explicit_inst_attrs(m.spec, &ds.attrs);
+        self.explicit_inst_attrs(m.spec, &ds.attrs, d);
         self.explicit_inst_annotations(m.spec, ds, d, loc);
         let n = self.decl_name(m.template);
         self.check_explicit_inst_scope(m.template, n, true, loc);
@@ -2287,6 +2287,7 @@ impl Sema<'_, '_> {
         if !attrs.is_empty() {
             self.builder().prepend_attrs(f, &attrs);
         }
+        self.note_lost_attrs(f, ds, d);
         f
     }
 

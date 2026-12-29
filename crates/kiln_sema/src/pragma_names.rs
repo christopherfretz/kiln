@@ -18,7 +18,7 @@
 //! label `new` (the `__asm__("new")` machinery, [dcl.asm] GNU).
 
 use kiln_ast::DeclId;
-use kiln_ast::attr::{AttrKind, AttrNode, AttrSyntax};
+use kiln_ast::attr::{AttrKind, AttrNode, AttrSyntax, UnitEffects};
 use kiln_ast::builder::DeclHead;
 use kiln_ast::decl::{DeclFlags, DeclKind, FnSpec};
 use kiln_ast::ids::{AttrId, RawId as _};
@@ -75,6 +75,8 @@ impl Sema<'_, '_> {
     /// now; anything else waits for an `extern "C"` declaration of
     /// `target` ([`Sema::apply_pragma_weak`]).
     pub fn act_on_pragma_weak_alias(&mut self, alias: (Symbol, Loc), target: (Symbol, Loc)) {
+        // `alias` can be the symbol of a declaration with another name.
+        self.ast.attrs.add_unit_effects(UnitEffects::ADDRESSES);
         match self.tu_fn_or_var(target.0) {
             Ok(d) => {
                 if self.find_attr(d, AttrKind::ALIAS).is_none() {

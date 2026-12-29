@@ -289,6 +289,9 @@ const COLD_DEP_MEMBER_FOUND: u32 = 33_554_432;
 /// WP-4927): flag bit only (no payload words), only on `CallExpr`,
 /// `CXXOperatorCallExpr`, or `CXXMemberCallExpr`.
 const COLD_PATTERN_CONST_EVAL: u32 = 67_108_864;
+/// The written qualifier of a qualified pseudo-destructor naming the
+/// destroyed type, and its location (WP-6864).
+const COLD_DTOR_FIRST: u32 = 134_217_728;
 
 /// Expression kinds permitted to carry [`COLD_CONV_WRITTEN`].
 fn cold_conv_written_ok(k: ExprKind) -> bool {
@@ -892,6 +895,8 @@ fn layout(shape: [Slot; 2], cold: u32) -> Vec<F> {
         (COLD_USING_OWNER, F::D(Dc::Ctx)),
         (COLD_TEMPLATE_ID_REF, F::E),
         (COLD_DEP_MEMBER_FOUND, F::DL(Dc::Lookup)),
+        (COLD_DTOR_FIRST, F::Qt),
+        (COLD_DTOR_FIRST, F::Loc),
     ] {
         if cold & bit != 0 {
             v.push(f);
@@ -1795,6 +1800,8 @@ pub(super) fn validate_section(
                 && (!matches!(k, ExprKind::DeclRefExpr | ExprKind::MemberExpr)
                     || e.kind == super::ovlmember::OVL_MEMBER))
             || (e.cold & COLD_DEP_MEMBER_FOUND != 0 && k != ExprKind::CXXDependentScopeMemberExpr)
+            || (e.cold & COLD_DTOR_FIRST != 0
+                && (k != ExprKind::CXXPseudoDestructorExpr || e.aux & 2 == 0))
             || (e.cold & COLD_PATTERN_CONST_EVAL != 0
                 && !matches!(
                     k,
@@ -1853,6 +1860,7 @@ pub(super) fn validate_section(
                 + usize::from(e.cold & COLD_USING_OWNER != 0)
                 + usize::from(e.cold & COLD_TEMPLATE_ID_REF != 0)
                 + usize::from(e.cold & COLD_DEP_MEMBER_FOUND != 0)
+                + 2 * usize::from(e.cold & COLD_DTOR_FIRST != 0)
                 + if e.kind == super::ovlmember::OVL_MEMBER {
                     super::ovlmember::OVL_FIELDS.len()
                 } else {
@@ -2397,6 +2405,10 @@ impl Writer<'_, '_, '_> {
         if self.s.is_pattern_const_eval_call(e) {
             cold |= COLD_PATTERN_CONST_EVAL;
         }
+        if let Some(&(ty, at)) = t.pseudo_dtor_first.get(e) {
+            cold |= COLD_DTOR_FIRST;
+            v.extend([Fv::Qt(ty), Fv::Loc(at)]);
+        }
         cold
     }
 
@@ -2473,7 +2485,8 @@ impl Writer<'_, '_, '_> {
                     })
                     || t.size_of_pack_partial.contains(e)
                     || t.pseudo_dtor_name.contains(e)
-                    || t.pseudo_dtor_first.contains(e)
+                    // Other first type-names still require lookup on replay.
+                    || (t.pseudo_dtor_first.contains(e) && self.s.repeated_dtor_qualifier(e).is_none())
                 {
                     return Err("an expression annotation the image does not carry");
                 }
@@ -4004,6 +4017,11 @@ impl Sema<'_, '_> {
         if e.cold & COLD_PATTERN_CONST_EVAL != 0 {
             self.note_pattern_const_eval_call(id);
         }
+        if e.cold & COLD_DTOR_FIRST != 0
+            && let Some(ty) = QualType::from_raw(next())
+        {
+            let _ = self.ast.templates.pseudo_dtor_first.insert(id, (ty, Loc::from_raw(next())));
+        }
         if let Some(w) = rewrite
             && k == ExprKind::InitListExpr
         {
@@ -4893,6 +4911,38 @@ mod tests {
         with_dep_using.decls[dup_idx as usize].payload =
             Payload::DepUsing { typename: true, steps: Vec::new() };
         assert!(!super::dc_ok(&with_dep_using, 0, dup_idx, super::Dc::Lookup));
+    }
+
+    /// A first type-name belongs only to a qualified pseudo-destructor.
+    /// Exercise the offset of an earlier rejection flag too (WP-6864).
+    #[test]
+    fn cold_dtor_first_round_trip_and_validation() {
+        use super::{COLD_DTOR_FIRST, COLD_EVAL_REJECTED, EXPR_KINDS};
+        use kiln_ast::expr::ExprKind;
+
+        let mut img = sample();
+        let ty = img.bodies.exprs[0].ty;
+        let k = ExprKind::CXXPseudoDestructorExpr;
+        img.bodies.exprs.push(ExprRec {
+            kind: EXPR_KINDS.iter().position(|&x| x == k).unwrap() as u8,
+            bits: 0,
+            aux: 2,
+            cold: COLD_EVAL_REJECTED | COLD_DTOR_FIRST,
+            deps: 0,
+            ty,
+            loc: 122,
+            words: vec![0, ty.ty, 0, 1, ty.ty, 0, 118],
+        });
+        assert_eq!(decode(&encode(&img)).as_ref(), Ok(&img));
+        let mut offsets = Vec::new();
+        super::body_locs(&img, &mut offsets);
+        assert!(offsets.contains(&118));
+
+        let mut bad = img.clone();
+        bad.bodies.exprs.last_mut().unwrap().aux = 0;
+        assert!(decode(&encode(&bad)).is_err());
+        let _ = img.bodies.exprs.last_mut().unwrap().words.pop();
+        assert!(decode(&encode(&img)).is_err());
     }
 
     /// WP-4927: `COLD_PATTERN_CONST_EVAL` (bit 26, flag only) round-trips on

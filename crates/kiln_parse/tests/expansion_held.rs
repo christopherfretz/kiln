@@ -397,6 +397,7 @@ fn a_retired_variable_gets_no_static_initialization_fact() {
     let fact = StaticInitFact {
         init: StaticInit::Constant,
         late: false,
+        plain: kiln_ast::static_init::StaticPlain::No(kiln_ast::static_init::NotPlain::Other),
         destruction: Some(StaticDestruction::Trivial),
     };
     ast.set_static_init_record(begin, StaticInitRecord { fact, value: None, rejected: 0 });

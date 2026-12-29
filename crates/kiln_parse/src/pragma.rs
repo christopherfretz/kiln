@@ -11,6 +11,7 @@
 //! ignored with `-Wunknown-pragmas` ([cpp.pragma]/1: "Any pragma that is
 //! not recognized by the implementation is ignored").
 
+use kiln_ast::attr::UnitEffects;
 use kiln_diag::{Diag, DiagEngine, DiagId};
 use kiln_lex::{LexOptions, Punct, TokKind, Token};
 use kiln_source::symbol::{Interner, Symbol};
@@ -285,6 +286,13 @@ impl PragmaCx<'_, '_> {
     pub(crate) fn report_what(&self, id: DiagId, what: &str, loc: Loc) {
         Diag::new(id, Span::empty(loc)).arg(what).emit(self.diags);
     }
+}
+
+/// What the pragma with `tokens` can do to any declaration of the unit
+/// ([`kiln_sema::static_init_attrs::pragma_effect`]).
+pub(crate) fn effects(cx: &PragmaCx<'_, '_>, tokens: &[Token]) -> UnitEffects {
+    let word = |i| cx.word(tokens.get(i)).unwrap_or_default();
+    kiln_sema::static_init_attrs::pragma_effect(word(0), word(1))
 }
 
 /// Checks the pragma whose `pragma` / `_Pragma` token is at `span` (and

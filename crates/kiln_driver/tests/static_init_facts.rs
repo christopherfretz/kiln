@@ -16,7 +16,9 @@ use std::process::Command;
 use kiln_ast::Ast;
 use kiln_ast::consts::{ConstValue, PtrBase, Scalar};
 use kiln_ast::ids::DeclId;
-use kiln_ast::static_init::{NotEvaluatedWhy, StaticDestruction, StaticInit, StaticInitFact};
+use kiln_ast::static_init::{
+    NotEvaluatedWhy, NotPlain, StaticDestruction, StaticInit, StaticInitFact, StaticPlain,
+};
 use kiln_driver::front_end::{FrontEndOptions, run_front_end};
 
 /// A fresh temporary directory, removed when dropped.
@@ -50,6 +52,9 @@ fn ident(ast: &Ast, d: DeclId) -> &str {
 /// The recorded fact of every named variable that has one, by name (a
 /// name with several facts keeps the first; the tests use distinct
 /// names).
+///
+/// Whether the variable is plain is left out ([`UNSAID`]):
+/// `static_init_plain.rs` tests that answer.
 fn facts(src: &str, extra: &[&str]) -> (Scratch, BTreeMap<String, StaticInitFact>) {
     let s = Scratch::new("facts");
     let main = s.write("main.cpp", src);
@@ -63,6 +68,7 @@ fn facts(src: &str, extra: &[&str]) -> (Scratch, BTreeMap<String, StaticInitFact
         let mut m = BTreeMap::new();
         for d in fe.ast.decls.ids() {
             if let Some(f) = fe.ast.static_init_fact(d) {
+                let f = StaticInitFact { plain: UNSAID, ..f };
                 m.entry(ident(fe.ast, d).to_owned()).or_insert(f);
             }
         }
@@ -163,8 +169,10 @@ fn same_ir(src: &str, extra: &[&str]) -> (Scratch, String) {
     (s, off)
 }
 
+const UNSAID: StaticPlain = StaticPlain::No(NotPlain::Other);
+
 fn fact(init: StaticInit, destruction: StaticDestruction) -> StaticInitFact {
-    StaticInitFact { init, late: false, destruction: Some(destruction) }
+    StaticInitFact { init, late: false, plain: UNSAID, destruction: Some(destruction) }
 }
 
 use StaticDestruction::{Constant as DConst, Registered, Trivial};
@@ -460,8 +468,12 @@ fn started_by_a_nested_default_initializer() {
 /// why; code generation then decides on its own.
 #[test]
 fn failed_evaluation_is_not_evaluated() {
-    let not_evaluated =
-        |why| StaticInitFact { init: NotEvaluated(why), late: false, destruction: None };
+    let not_evaluated = |why| StaticInitFact {
+        init: NotEvaluated(why),
+        late: false,
+        plain: UNSAID,
+        destruction: None,
+    };
     let deep = "constexpr int g(int n) { return n ? g(n - 1) : 0; }\n\
                 int deep = g(100000);\n";
     check(deep, &[], &[("deep", not_evaluated(NotEvaluatedWhy::DepthLimit))]);
@@ -514,7 +526,7 @@ fn off_records_nothing_and_dump_shows_on() {
     let on = dump(true);
     assert!(
         on.lines().any(|l| l.contains("VarDecl dyn 'int'")
-            && l.ends_with("static-init=dynamic static-destroy=trivial")),
+            && l.ends_with("static-init=dynamic static-destroy=trivial static-plain=other")),
         "{on}"
     );
 }
@@ -789,6 +801,7 @@ fn variable_template_starts() {
                             continue;
                         }
                         if let Some(f) = fe.ast.static_init_fact(d) {
+                            let f = StaticInitFact { plain: UNSAID, ..f };
                             let started = f == fact(Dynamic, Trivial);
                             assert!(started || f == fact(Constant, Trivial), "{name}: {f:?}");
                             *n.entry((name.to_owned(), started)).or_default() += 1;

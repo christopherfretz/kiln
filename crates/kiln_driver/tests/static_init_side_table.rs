@@ -149,9 +149,11 @@ fn without_fact_words(dump: &str) -> String {
     let mut out = String::with_capacity(dump.len());
     for line in dump.lines() {
         if line.contains(" static-init=") {
-            let words = line
-                .split(' ')
-                .filter(|w| !w.starts_with("static-init=") && !w.starts_with("static-destroy="));
+            let words = line.split(' ').filter(|w| {
+                !w.starts_with("static-init=")
+                    && !w.starts_with("static-destroy=")
+                    && !w.starts_with("static-plain=")
+            });
             for (i, w) in words.enumerate() {
                 if i > 0 {
                     out.push(' ');

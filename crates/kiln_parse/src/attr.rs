@@ -1253,6 +1253,16 @@ impl Parser<'_, '_> {
         self.s.release_unknown_attrs(held);
     }
 
+    /// A dropped attribute still carries information for sema, but has
+    /// no written attribute or clause binding in the parser's tables.
+    fn written_attr(&mut self, a: AttrId) -> Option<AttrId> {
+        if self.s.is_dropped_attr(a) {
+            return None;
+        }
+        self.note_attr_end(a);
+        Some(a)
+    }
+
     /// Records a parsed attribute item outside `{visibility, format}`,
     /// including any item dropped or ignored during parsing/triage (WP-5379).
     fn note_parsed_attr(&mut self, kept: Option<AttrId>) {
@@ -1510,9 +1520,8 @@ impl Parser<'_, '_> {
                     if let Some(a) =
                         self.s.act_on_attribute(AttrSyntax::Cxx11, scope, name, &args, loc)
                     {
-                        self.note_attr_end(a);
                         out.push(a);
-                        Some(a)
+                        self.written_attr(a)
                     } else {
                         None
                     }
@@ -1659,9 +1668,8 @@ impl Parser<'_, '_> {
                 && let Some(args) = args
                 && let Some(a) = self.s.act_on_attribute(AttrSyntax::Gnu, None, name, &args, loc)
             {
-                self.note_attr_end(a);
                 out.push(a);
-                Some(a)
+                self.written_attr(a)
             } else {
                 None
             };

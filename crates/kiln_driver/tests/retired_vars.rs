@@ -519,10 +519,13 @@ int f() {
 #[test]
 fn a_retired_variable_has_no_static_initialization_fact() {
     use kiln_ast::decl::VarStorage;
-    use kiln_ast::static_init::{StaticDestruction, StaticInit, StaticInitFact};
+    use kiln_ast::static_init::{
+        NotPlain, StaticDestruction, StaticInit, StaticInitFact, StaticPlain,
+    };
     let zero = StaticInitFact {
         init: StaticInit::Constant,
         late: false,
+        plain: StaticPlain::No(NotPlain::Other),
         destruction: Some(StaticDestruction::Trivial),
     };
     let dir = scratch::scratch("retired-facts");
@@ -543,9 +546,10 @@ fn a_retired_variable_has_no_static_initialization_fact() {
         for d in gone {
             assert_eq!(ast.static_init_fact(d), None, "{}", var_name(ast, d));
         }
-        for name in ["sz", "sn", "stl"] {
+        let plain = StaticInitFact { plain: StaticPlain::Yes, ..zero };
+        for (name, expected) in [("sz", plain), ("sn", plain), ("stl", zero)] {
             let d = ast.decls.ids().find(|&d| var_name(ast, d) == name).expect(name);
-            assert_eq!(ast.static_init_fact(d), Some(zero), "{name}");
+            assert_eq!(ast.static_init_fact(d), Some(expected), "{name}");
         }
         // The objects of `static union { ... };`, which sema makes too.
         let unions = ast.decls.ids().filter(|&d| {

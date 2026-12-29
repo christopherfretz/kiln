@@ -564,11 +564,16 @@ fn a_unit_without_a_record_has_no_answer() {
 
 /// Query the loaded text even when the input contains a lexical error
 /// or preprocessing ended at the error limit.
-fn byte_unit(src: &[u8], limit: Option<u32>, check: impl FnOnce(&FrontEnd<'_, '_>) + Send) {
+fn byte_unit(
+    src: &[u8],
+    limit: Option<u32>,
+    compat: &str,
+    check: impl FnOnce(&FrontEnd<'_, '_>) + Send,
+) {
     let dir = scratch("name-gaps-bytes");
     let path = dir.join("test.cpp");
     std::fs::write(&path, src).unwrap();
-    let args = ["-std=c++17", "-fsyntax-only", path.to_str().unwrap()].map(str::to_owned);
+    let args = ["-std=c++17", "-fsyntax-only", compat, path.to_str().unwrap()].map(str::to_owned);
     let mut opts = FrontEndOptions::default();
     opts.pp_record = true;
     opts.call_on_cut_short = true;
@@ -594,7 +599,7 @@ fn skipped_bytes_are_not_white_space() {
                 let mut src = format!("{DECLS}{prefix}legacy::proj::{before}").into_bytes();
                 src.extend_from_slice(bytes);
                 src.extend_from_slice(format!("{after}Rec{suffix}").as_bytes());
-                byte_unit(&src, None, |fe| {
+                byte_unit(&src, None, "-fclang-compat=22", |fe| {
                     let file = fe.main_file.unwrap();
                     let text = fe.sm.text(file);
                     let name = &text[text.rfind("legacy").unwrap()..text.rfind("Rec").unwrap() + 3];
@@ -619,7 +624,7 @@ fn other_bytes_take_precedence_over_a_comment_or_splice() {
 #[test]
 fn a_stopped_record_cannot_rule_out_a_macro() {
     let src = "namespace a { struct R {}; }\na::R r;\nint x = nope1;\nint y = nope2;\nint z;\n";
-    byte_unit(src.as_bytes(), Some(1), |fe| {
+    byte_unit(src.as_bytes(), Some(1), "-fclang-compat=22", |fe| {
         assert!(fe.pp.record().unwrap().stopped_early());
         let gaps = ask(fe, fe.main_file.unwrap(), src, "a::R", &["a", "R"]);
         assert_eq!(gaps, Err(NameGapError::NoRecord));
@@ -640,18 +645,60 @@ fn an_extent_just_after_a_splice_in_macro_text() {
 }
 
 #[test]
+fn a_splice_before_leading_colons_is_outside_the_gap() {
+    for compat in ["-fclang-compat=22", "-fclang-compat=19"] {
+        for splice in ["", "\\\n"] {
+            for (prefix, name, suffix, first) in [
+                ("#define I(x) x\nI(", "::legacy::proj::Rec", ") r;", WhiteSpace),
+                ("int q;", "::/**/legacy::proj::Rec", " r;", Comment),
+                ("int q;", "::\u{a0}legacy::proj::Rec", " r;", Other),
+            ] {
+                let src = format!("{DECLS}{prefix}{splice}{name}{suffix}\n");
+                let gaps = gaps_with(&src, &[compat], name, &["legacy", "proj", "Rec"]);
+                assert_eq!(gaps, Ok(vec![first, WhiteSpace, WhiteSpace]), "{compat} {src:?}");
+            }
+        }
+    }
+}
+
+fn after_trigraph_splices(src: &str) {
+    for compat in ["-fclang-compat=22", "-fclang-compat=19"] {
+        let flags = [compat, "-trigraphs"];
+        let gaps = gaps_with(src, &flags, "legacy::proj::Rec", &["legacy", "proj", "Rec"]);
+        assert_eq!(gaps, Ok(vec![WhiteSpace, WhiteSpace]), "{compat} {src:?}");
+    }
+}
+
+#[test]
+fn trigraph_splice_before_a_name_in_a_replacement_list() {
+    after_trigraph_splices(&format!("{DECLS}#define N ??/\nlegacy::proj::Rec\nN r;\n"));
+}
+
+#[test]
+fn trigraph_splices_before_a_name_in_a_macro_argument() {
+    after_trigraph_splices(&format!(
+        "{DECLS}#define I(x) x\nI(??/\n??/ \r\nlegacy::proj::Rec) r;\n"
+    ));
+}
+
+#[test]
 fn offsets_are_in_the_loaded_text() {
-    let mut src = DECLS.as_bytes().to_vec();
-    src.extend_from_slice(b"// caf\xe9\nlegacy::proj::Rec r;\n");
-    assert_eq!(&src[69..71], b"::");
-    byte_unit(&src, None, |fe| {
-        let file = fe.main_file.unwrap();
-        let text = fe.sm.text(file);
-        assert!(text.contains("// caf\u{fffd}\n"));
-        let (extent, parts) = ranges(text, "legacy::proj::Rec", &["legacy", "proj", "Rec"]);
-        let gaps = checked(fe, file, extent, &parts, false).unwrap();
-        assert_eq!(gaps[0].colons, Some((71, 73)));
-    });
+    for (bytes, disk) in [(b"\xe9".as_slice(), 69), (b"\xe2\x82", 70), (b"\xf0\x9f\x98", 71)] {
+        let mut src = format!("{DECLS}// caf").into_bytes();
+        src.extend_from_slice(bytes);
+        src.extend_from_slice(b"\nlegacy::proj::Rec r;\n");
+        assert_eq!(&src[disk..disk + 2], b"::");
+        for compat in ["-fclang-compat=22", "-fclang-compat=19"] {
+            byte_unit(&src, None, compat, |fe| {
+                let file = fe.main_file.unwrap();
+                let text = fe.sm.text(file);
+                assert!(text.contains("// caf\u{fffd}\n"));
+                let (extent, parts) = ranges(text, "legacy::proj::Rec", &["legacy", "proj", "Rec"]);
+                let gaps = checked(fe, file, extent, &parts, false).unwrap();
+                assert_eq!(gaps[0].colons, Some((71, 73)));
+            });
+        }
+    }
 }
 
 #[test]

@@ -1843,7 +1843,9 @@ impl Sema<'_, '_> {
             self.mark_type_referenced(d);
         }
         let name_loc = if tilde.is_valid() { tilde } else { loc };
-        let first = t1.map(|t| t.0).filter(|&f| dependent && !self.same_unqual(f, destroyed));
+        let first = t1
+            .map(|t| t.0)
+            .filter(|&f| dependent && (qual.is_none() || !self.same_unqual(f, destroyed)));
         let r = self.finish_member_destructor(
             obj,
             destroyed,
@@ -1853,9 +1855,9 @@ impl Sema<'_, '_> {
             name_loc,
             op_loc,
         );
-        // `p->S::F::~Q()` on a dependent object with `F` other than `Q`:
-        // `F` is checked against the object at instantiation as with a
-        // dependent `S` (`rebuild_pseudo_destructor_first`; WP-1173).
+        // Keep the first type-name even in `p->T::~T()` (WP-6864).
+        // A distinct `F` in `p->S::F::~Q()` also needs a separate check
+        // against the object at instantiation (WP-1173).
         if let Some(f) = first
             && self.ast.exprs.get(r).kind() == ExprKind::CXXPseudoDestructorExpr
         {
@@ -1964,13 +1966,17 @@ impl Sema<'_, '_> {
             // An alias template has no injected-class-name: `p->A<T>::~A()`
             // goes on as `p->~A()` below (WP-1155).
             if self.is_dependent_ctx(q.ctx)
-                && let kiln_ast::types::Nns::Type { ty, .. } = self.ast.types.nns_view(q.nns)
+                && let kiln_ast::types::Nns::Type { prefix, ty, .. } =
+                    self.ast.types.nns_view(q.nns)
                 && self.nns_last_name(q.nns) == Some(name)
                 && !self.is_alias_specialization(ty)
             {
                 let e = self.builder().pseudo_destructor_q(obj.b, obj.arrow, true, ty, loc);
                 if op_loc != loc {
                     let _ = self.ast.templates.member_op_loc.insert(e, op_loc);
+                }
+                if prefix.is_none() {
+                    let _ = self.ast.templates.pseudo_dtor_first.insert(e, (ty, q.loc));
                 }
                 return e;
             }
@@ -2486,6 +2492,16 @@ impl Sema<'_, '_> {
         QualType::unqual(x.ty()) == QualType::unqual(y.ty())
     }
 
+    /// A single qualifier that names the destroyed type, for example
+    /// `T::~T`. A dependent prefix (recorded in `expr_begin`) still requires
+    /// its own lookup even when the types agree (WP-1155, WP-6864).
+    pub(crate) fn repeated_dtor_qualifier(&self, e: ExprId) -> Option<Loc> {
+        let &(first, at) = self.ast.templates.pseudo_dtor_first.get(e)?;
+        let (_, _, destroyed) = self.ast.exprs.pseudo_destructor(e);
+        (!self.ast.templates.expr_begin.contains(e) && self.same_unqual(first, destroyed))
+            .then_some(at)
+    }
+
     /// A pseudo-destructor `base.~T` / `base->~T` formed again at
     /// instantiation with the substituted object and destroyed type: a
     /// class type now names its destructor (clang's
@@ -2726,6 +2742,15 @@ impl Sema<'_, '_> {
             // The `.`/`->`, where an instantiation diagnoses the access.
             if op_loc != loc {
                 let _ = self.ast.templates.member_op_loc.insert(e, op_loc);
+            }
+            // `this->X<T>::~X()`: the qualifier is the written template-id,
+            // while the destroyed type can be an injected-class-name.
+            if let DtorQual::Written(q) = qual
+                && let kiln_ast::types::Nns::Type { prefix: None, ty, .. } =
+                    self.ast.types.nns_view(q.nns)
+                && self.same_unqual(ty, destroyed)
+            {
+                let _ = self.ast.templates.pseudo_dtor_first.insert(e, (ty, q.loc));
             }
             // `p->S::TT<int>::~TT<int>()` (`F` not an identifier).
             if let DtorQual::Written(q) = qual
@@ -3815,6 +3840,14 @@ impl Sema<'_, '_> {
         // or qualification object conversions (WP-4715).
         if let Some(ty) = self.ast.exprs.dtor_written_type(x) {
             self.builder().set_dtor_written_type(r, ty);
+        }
+        // A base-class destructor call can have a new callee after the
+        // object conversion. Keep the resolved qualifier with its begin
+        // location, which keep_template_id_end copies below (WP-6864).
+        if self.kind_of(m) == DeclKind::CXXDestructor
+            && let Some(&nns) = self.ast.templates.expr_nns.get(x)
+        {
+            let _ = self.ast.templates.expr_nns.insert(r, nns);
         }
         // The name's written extent (`a.operator==`, `B::f`).
         self.keep_template_id_end(x, r);
