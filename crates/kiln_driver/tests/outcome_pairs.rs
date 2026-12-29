@@ -1,5 +1,6 @@
 //! WP-6892: the outcome digest over pairs of programs (spec/sema.md
-//! "Outcome digest"). Each directory of `tests/outcome/` holds a unit
+//! "Outcome digest"). Each directory of `tests/outcome/`, at the root of
+//! the repository, holds a unit
 //! before and after an edit: the files `before.cpp` and `after.cpp`, or
 //! the directories `before/` and `after/` with the same layout, where the
 //! file `main` beside them names the main file in each (`src/a.cpp`) and an
@@ -14,9 +15,12 @@
 //! # a comment
 //! rename old -> app            the map: this (or `rename old app`), or
 //! move old -> app: Pt, f(int)  these declarations of a namespace, or
+//! move old -> app              all of them, or
 //! identity                     no name changes
-//! stay Pt<int>                 a specialization of a moved template that
-//!                              does not move with it
+//! stay Pt, detail::Q, Box<int> with a move: what does not move. It can be
+//!                              any declaration of the namespace or of one
+//!                              inside it, and a specialization whose
+//!                              template moves
 //! args -std=c++23              more command line
 //! unit unknown                 the unit verdict: equal, equal-in-core,
 //!                              unknown, different
@@ -27,6 +31,10 @@
 //! equal-in-core old::g position name_text
 //! not-live app::Box<int>
 //! ```
+//!
+//! A pair is also compared from its end to its start, under the inverse of
+//! the map, unless the map has none that this file can state: a move of
+//! all, and one that leaves a specialization behind.
 //!
 //! A row that no line names must be equal. In a pair of directories a row
 //! of an entity written outside them, in a system header, may be unknown. A name is the one before the
@@ -53,23 +61,32 @@ use kiln_driver::{DeclIdentityMove, NamespaceRename};
 #[derive(Clone, Debug)]
 enum Map {
     Identity,
-    Rename { from: String, to: String },
-    Move { from: String, to: String, names: Vec<String>, stay: Vec<String> },
+    Rename {
+        from: String,
+        to: String,
+    },
+    /// `names` is `None` for all of the namespace.
+    Move {
+        from: String,
+        to: String,
+        names: Option<Vec<String>>,
+        stay: Vec<String>,
+    },
 }
 
 impl Map {
-    /// The map from the names after the edit to those before it; none when
-    /// a specialization was left behind by its template.
+    /// The map from the names after the edit to those before it. A plain
+    /// declaration that stayed is not in the namespace that moves back.
     fn inverse(&self) -> Option<Self> {
         Some(match self {
             Self::Identity => Self::Identity,
             Self::Rename { from, to } => Self::Rename { from: to.clone(), to: from.clone() },
             Self::Move { from, to, names, stay } => {
-                if !stay.is_empty() {
+                if stay.iter().any(|s| s.contains('<')) {
                     return None;
                 }
                 let (from, to) = (to.clone(), from.clone());
-                Self::Move { from, to, names: names.clone(), stay: Vec::new() }
+                Self::Move { from, to, names: Some(names.clone()?), stay: Vec::new() }
             }
         })
     }
@@ -169,13 +186,11 @@ fn parse_expect(text: &str) -> Expect {
             }
             "move" => {
                 let (from, rest) = arrow(rest);
-                let (to, list) = rest.split_once(": ").expect("the moved declarations");
-                e.map = Map::Move {
-                    from,
-                    to: to.trim().to_owned(),
-                    names: names(list),
-                    stay: Vec::new(),
+                let (to, list) = match rest.split_once(": ") {
+                    Some((to, list)) => (to.trim().to_owned(), Some(names(list))),
+                    None => (rest, None),
                 };
+                e.map = Map::Move { from, to, names: list, stay: Vec::new() };
             }
             "stay" => staying.extend(names(rest)),
             "args" => e.args.extend(rest.split_whitespace().map(str::to_owned)),
@@ -229,32 +244,125 @@ fn is_named(full: &str, text: &str) -> bool {
     full == text || full.strip_prefix(text).is_some_and(|rest| rest.starts_with('('))
 }
 
-/// The declarations of namespace `from` that `text` names: no
-/// specialization, or only specializations.
-fn members(fe: &FrontEnd<'_, '_>, from: &str, text: &str, specializations: bool) -> Vec<DeclId> {
-    let (ast, names) = (fe.ast, AstNames::for_keys(fe.ast, fe.sm));
-    let in_from = |d: DeclId| {
-        let n = ast.decls.get(d);
-        n.ctx().is_some_and(|c| {
-            ast.decls.get(c).kind() == DeclKind::Namespace && names.decl_key(c) == from
-        }) && ast.spec_info(d).is_some() == specializations
-    };
-    let found: Vec<DeclId> = ast
-        .decls
-        .ids()
-        .filter(|&d| ast.first(d) == d && in_from(d))
-        .filter(|&d| {
-            let full = name_of(&names, ast, d);
-            let own = full.strip_prefix(from).and_then(|s| s.strip_prefix("::"));
-            own.is_some_and(|own| {
-                is_named(own, text)
-                    || !specializations
-                        && own.strip_prefix(text).is_some_and(|r| r.starts_with('<'))
+/// The declarations of a namespace that a move names, by the path of the
+/// namespace.
+struct Members<'a> {
+    ast: &'a Ast,
+    names: AstNames<'a>,
+}
+
+impl Members<'_> {
+    fn is_namespace(&self, d: DeclId) -> bool {
+        self.ast.decls.get(d).kind() == DeclKind::Namespace
+    }
+
+    fn has_namespace(&self, path: &str) -> bool {
+        self.firsts().any(|d| self.is_namespace(d) && self.names.decl_key(d) == path)
+    }
+
+    /// The path of the namespace that `d` is declared in.
+    fn scope(&self, d: DeclId) -> Option<String> {
+        let mut c = self.ast.decls.get(d).ctx()?;
+        while [DeclKind::LinkageSpec, DeclKind::Export].contains(&self.ast.decls.get(c).kind()) {
+            c = self.ast.decls.get(c).ctx()?;
+        }
+        self.is_namespace(c).then(|| self.names.decl_key(c))
+    }
+
+    /// What the namespace `scope` declares, specializations aside.
+    fn of(&self, scope: &str) -> Vec<DeclId> {
+        self.firsts()
+            .filter(|&d| {
+                let n = self.ast.decls.get(d);
+                let entity = match n.kind() {
+                    DeclKind::Namespace
+                    | DeclKind::CXXRecord
+                    | DeclKind::Enum
+                    | DeclKind::Function
+                    | DeclKind::Var
+                    | DeclKind::Typedef
+                    | DeclKind::TypeAlias
+                    | DeclKind::ClassTemplate
+                    | DeclKind::FunctionTemplate
+                    | DeclKind::VarTemplate
+                    | DeclKind::TypeAliasTemplate
+                    | DeclKind::Concept => true,
+                    _ => false,
+                };
+                entity
+                    && self.ast.spec_info(d).is_none()
+                    && self.scope(d).is_some_and(|s| s == scope)
             })
-        })
-        .collect();
-    assert!(!found.is_empty(), "{text} in {from}");
-    found
+            .collect()
+    }
+
+    fn firsts(&self) -> impl Iterator<Item = DeclId> {
+        self.ast.decls.ids().filter(|&d| self.ast.first(d) == d)
+    }
+
+    /// The declarations that `text` names from inside the namespace
+    /// `from`: also specializations when it has arguments.
+    fn named(&self, from: &str, text: &str) -> Vec<DeclId> {
+        let found: Vec<DeclId> = self
+            .firsts()
+            .filter(|&d| {
+                let in_from = self.scope(d).is_some_and(|s| {
+                    s.strip_prefix(from).is_some_and(|r| r.is_empty() || r.starts_with("::"))
+                });
+                let full = name_of(&self.names, self.ast, d);
+                let own = full.strip_prefix(from).and_then(|s| s.strip_prefix("::"));
+                in_from
+                    && own.is_some_and(|own| {
+                        is_named(own, text)
+                            || self.ast.spec_info(d).is_none()
+                                && own.strip_prefix(text).is_some_and(|r| r.starts_with('<'))
+                    })
+            })
+            .collect();
+        assert!(!found.is_empty(), "{text} in {from}");
+        found
+    }
+
+    /// The selection of a move: `names` of the namespace `from`, or all of
+    /// it, without `stay`; and the specializations that stay. A namespace is
+    /// taken apart when a declaration in it stays, or when `to` has one of
+    /// that name already: a move does not merge two namespaces by itself.
+    fn moved(
+        &self,
+        from: &str,
+        to: &str,
+        names: Option<&[String]>,
+        stay: &[String],
+    ) -> (Vec<DeclId>, Vec<DeclId>) {
+        let stay = stay.iter().flat_map(|n| self.named(from, n));
+        let (retained, plain): (Vec<_>, Vec<_>) =
+            stay.partition(|&d| self.ast.spec_info(d).is_some());
+        let mut open = names.map_or_else(
+            || self.of(from),
+            |names| names.iter().flat_map(|n| self.named(from, n)).collect(),
+        );
+        let mut picked = Vec::new();
+        while let Some(d) = open.pop() {
+            if plain.contains(&d) {
+                continue;
+            }
+            let path = self.names.decl_key(d);
+            let inside = |&s: &DeclId| {
+                self.scope(s).is_some_and(|s| {
+                    s.strip_prefix(&path).is_some_and(|r| r.is_empty() || r.starts_with("::"))
+                })
+            };
+            let there = || format!("{to}{}", path.strip_prefix(from).unwrap());
+            if self.is_namespace(d) && (plain.iter().any(inside) || self.has_namespace(&there())) {
+                open.extend(self.of(&path));
+            } else {
+                picked.push(d);
+            }
+        }
+        picked.sort_unstable();
+        picked.dedup();
+        (picked, retained)
+    }
 }
 
 fn outcome_of(fe: &FrontEnd<'_, '_>, map: &Map) -> UnitOutcome {
@@ -269,10 +377,8 @@ fn outcome_of(fe: &FrontEnd<'_, '_>, map: &Map) -> UnitOutcome {
             unit_outcome(fe, OutcomeMap::Namespace(rename))
         }
         Map::Move { from, to, names, stay } => {
-            let pick = |list: &[String], specializations| -> Vec<DeclId> {
-                list.iter().flat_map(|n| members(fe, from, n, specializations)).collect()
-            };
-            let (picked, retained) = (pick(names, false), pick(stay, true));
+            let members = Members { ast: fe.ast, names: AstNames::for_keys(fe.ast, fe.sm) };
+            let (picked, retained) = members.moved(from, to, names.as_deref(), stay);
             let (from, to) = (path(leak(from)), path(leak(to)));
             let rename = NamespaceRename { from: &from, to: &to };
             let m = DeclIdentityMove::new(fe.ast, fe.sm, rename, &picked, &retained)
@@ -603,4 +709,34 @@ fn a_move_can_leave_a_specialization_behind() {
                   removed old::size<int>\nadded app::size<int>\n";
     write_pair(&s, &[("expect", expect)]);
     assert_eq!(pair(&s).unwrap(), "");
+}
+
+/// Plain declarations can stay while the rest of their namespace moves,
+/// also one inside a nested namespace.
+#[test]
+fn a_move_can_leave_plain_declarations_behind() {
+    let s = scratch::scratch("outcome-pair-stay-plain");
+    let text = "namespace old {\nstruct Stays { int a; };\nstruct Moves { int b; };\n\
+                int f(Stays s) { return s.a; }\nint f(Moves m) { return m.b; }\n\
+                namespace detail { int g() { return 1; } int h() { return 2; } }\n}\n\
+                int use(old::Stays s, old::Moves m) \
+                { return old::f(s) + old::f(m) + old::detail::g() + old::detail::h(); }\n";
+    let after = "namespace old {\nstruct Stays { int a; };\n\
+                 namespace detail { int g() { return 1; } }\n}\n\
+                 namespace app {\nstruct Moves { int b; };\n\
+                 int f(old::Stays s) { return s.a; }\nint f(Moves m) { return m.b; }\n\
+                 namespace detail { int h() { return 2; } }\n}\n\
+                 int use(old::Stays s, app::Moves m) \
+                 { return app::f(s) + app::f(m) + old::detail::g() + app::detail::h(); }\n";
+    write_pair(&s, &[("main", "a.cpp"), ("before/a.cpp", text), ("after/a.cpp", after)]);
+    let rows = "unit unknown\nunknown NotCovered(class) old::Stays\n\
+                unknown NotCovered(class) old::Moves\n";
+    for (map, rows) in [
+        ("move old -> app\nstay Stays, detail::g", rows),
+        ("move old -> app: Moves, f, detail::h\nstay Stays", rows),
+        ("move old -> app: Moves, f, detail\nstay detail::g()", rows),
+    ] {
+        write_pair(&s, &[("expect", &format!("{map}\n{rows}"))]);
+        assert_eq!(pair(&s).unwrap(), "", "{map}");
+    }
 }

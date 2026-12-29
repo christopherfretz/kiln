@@ -3472,6 +3472,15 @@ renamed namespace, `OutcomeMap::Move` for some declarations of one), the
 unit after it `OutcomeMap::Identity`. The module re-exports the types of
 `kiln_sema::outcome`.
 
+`OutcomeMap::Namespace` is for a destination that the unit before the edit
+does not have. When an entity of a row, or one that a row refers to, is
+already in the destination namespace or below it, the key encoder cannot
+keep it apart from what the rename brings there, and the unit is unknown
+with `MapRejected(RenameCollision)`. A populated destination needs the
+`move` form: `OutcomeMap::Move` with a `DeclIdentityMove` that names the
+moved declarations. It checks the destination for competing entities and
+accepts it when there are none.
+
 **What is read.** The entry is called inside the closure of
 `run_front_end`. It reads `ast`, `sm`, `target`, `lang`, `parse_options`,
 `ordered_pragmas`, `unit_end`, the errors of the run and its parsed command

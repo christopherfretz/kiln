@@ -10,14 +10,16 @@ use std::path::Path;
 use std::process::Command;
 use std::sync::Arc;
 
+use kiln_ast::decl::DeclKind;
+use kiln_ast::dump::AstNames;
 use kiln_ast::expr::ExprKind;
-use kiln_driver::NamespaceRename;
 use kiln_driver::front_end::{FrontEnd, FrontEndOptions, UnitEnd, run_front_end};
 use kiln_driver::outcome::{
     EntityInfo, NoRowStream, NodeInfo, NodeKind, OutcomeBytesError, OutcomeMap, RowState,
     RowStream, RowVerdict, StreamNode, UnitOutcome, UnitVerdict, UnknownReason, compare,
     first_difference, row_stream, unit_outcome,
 };
+use kiln_driver::{DeclIdentityMove, NamespaceRename, UnkeyableReason};
 use kiln_source::Overlay;
 
 const _: () = {
@@ -145,6 +147,29 @@ fn a_map_into_std_is_refused() {
         });
         is_unknown(&o, UnknownReason::ReservedNamespace);
     }
+}
+
+/// A rename cannot tell what it brings to a namespace from what is there.
+/// A move names its declarations and can.
+#[test]
+fn a_populated_destination_needs_the_move_form() {
+    let s = Scratch::new("outcome-populated");
+    let text = "namespace app { int g() { return 2; } }\n\
+                namespace old { int f() { return app::g(); } }\n";
+    let main = s.write("a.cpp", text);
+    let rename = NamespaceRename { from: &["old"], to: &["app"] };
+    let (renamed, moved) = on(&["-std=c++20", &main], FrontEndOptions::default(), |fe| {
+        let names = AstNames::for_keys(fe.ast, fe.sm);
+        let f = fe.ast.decls.ids().find(|&d| {
+            fe.ast.decls.get(d).kind() == DeclKind::Function
+                && names.decl_key(d).starts_with("old::f")
+        });
+        let m = DeclIdentityMove::new(fe.ast, fe.sm, rename, &[f.unwrap()], &[]).unwrap();
+        (unit_outcome(fe, OutcomeMap::Namespace(rename)), unit_outcome(fe, OutcomeMap::Move(&m)))
+    });
+    is_unknown(&renamed, UnknownReason::MapRejected(UnkeyableReason::RenameCollision));
+    assert_eq!(moved.unknown, None);
+    assert_eq!(moved.rows.len(), 2);
 }
 
 /// Outcomes are compared only between command lines that agree on what

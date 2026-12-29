@@ -1013,8 +1013,9 @@ Relative paths are those of the side's directory. A pair whose system
 headers the host lacks is skipped with a printed line.
 
 `expect` holds the map (`rename old -> app`, or `move old -> app: Name,
-Name`, or `identity`; with a move, `stay Name<int>` for a specialization
-that its template leaves behind), the command-line additions, the expected
+Name`, or `move old -> app` for all of the namespace, or `identity`; with a
+move, `stay Name, detail::Name, Name<int>` for the declarations and
+specializations that do not move), the command-line additions, the expected
 unit verdict and, per named entity, the expected row verdict (`different
 old::emit<int>`, `equal-in-core old::half position name_text`, `added ...`,
 `not-live ...`).
@@ -1321,7 +1322,9 @@ member's key and its override list). The row of `call` is equal.
 ### 9.3 What else the harness checks
 
 - For every pair, both orders: (P, P') and (P', P) with the inverse map give
-  the mirrored verdict.
+  the mirrored verdict. A move of all of a namespace and one that leaves a
+  specialization behind have no inverse that `expect` can state, and are
+  compared in one order.
 - For every `before.cpp`, the pair (P, P) with the identity map is equal, and
   the outcome of two runs is the same bytes. This is the test for anything
   that depends on allocation order or ids.
