@@ -1316,7 +1316,7 @@ fn a_block_scope_entity_without_an_ordinal_is_unknown() {
         ),
         (
             "int f() { struct C { union { int a; int b; }; }; C c; c.a = 1; return c.a; }",
-            "unknown Unkeyable(UnnamedClass)",
+            "unknown Unkeyable(Unsupported)",
         ),
         ("bool f() { return requires { [] { return 1; }(); }; }", "equal"),
         (
@@ -1423,4 +1423,13 @@ fn a_capture_field_reference_writes_its_closure() {
         row_verdicts("f", &args, &[(&a, &a), (&a, &b), (&b, &a)]),
         [RowVerdict::Equal, RowVerdict::Different, RowVerdict::Different]
     );
+}
+
+/// The key identifies the union by its place in Box. A change in the
+/// definition belongs to the class row, not to a use of the first field.
+#[test]
+fn a_function_can_name_an_unnamed_member_type() {
+    let a = "struct Box { union { int a; long b; } u; }; int f(Box& x) { return x.u.a; }";
+    let b = a.replace("long b", "int b");
+    all_are(&[(a, a), (a, &b), (&b, a)], RowVerdict::Equal);
 }

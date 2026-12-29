@@ -2,7 +2,7 @@
 //! body: locals, parameters and labels by the index of their first
 //! appearance.
 
-use std::cell::RefCell;
+use std::cell::{OnceCell, RefCell};
 
 use kiln_ast::attr::{AttrKind, AttrNode};
 use kiln_ast::decl::{
@@ -780,12 +780,48 @@ pub(super) fn in_function(ast: &Ast, d: DeclId) -> bool {
 /// type. The two key caches share this index for the duration of one run.
 #[derive(Default, Debug)]
 pub(crate) struct Ordinals {
+    members: OnceCell<FxHashMap<DeclId, u32>>,
     owners: RefCell<FxHashMap<DeclId, FxHashMap<DeclId, u32>>>,
 }
 
 type LocalId = (DeclId, u32, u32);
 
+/// Match the class case of the ABI's unnamed-tag discriminator. An
+/// unnamed enum consumes a position too, even with a first enumerator.
+fn unnamed_member_owner(ast: &Ast, d: DeclId) -> Option<DeclId> {
+    let n = ast.decls.get(d);
+    if !matches!(n.kind(), K::CXXRecord | K::Enum)
+        || !n.name().is_empty()
+        || ast.first(d) != d
+        || ast.closure_lambda(d).is_some()
+        || ast.decls.typedef_for_anon(d).is_some()
+    {
+        return None;
+    }
+    n.ctx().filter(|&c| ast.decls.record(c).is_some())
+}
+
 impl Ordinals {
+    /// A class member belongs to its class definition, outside the
+    /// function's lexical count. Index all classes once in declaration
+    /// order so a wide class costs no scan per member.
+    pub(crate) fn unnamed_member(&self, ast: &Ast, d: DeclId) -> Option<(DeclId, u32)> {
+        let owner = unnamed_member_owner(ast, d)?;
+        let table = self.members.get_or_init(|| {
+            let mut counts = FxHashMap::default();
+            let mut table = FxHashMap::default();
+            for tag in ast.decls.ids() {
+                if let Some(class) = unnamed_member_owner(ast, tag) {
+                    let next = counts.entry(class).or_insert(0);
+                    table.insert(tag, *next);
+                    *next += 1;
+                }
+            }
+            table
+        });
+        Some((owner, *table.get(&d)?))
+    }
+
     /// The encoder expands the owner on its own work stack. In particular
     /// a lambda in a local method names that method through its local class.
     pub(crate) fn get(&self, ast: &Ast, d: DeclId) -> Option<Result<LocalId, UnkeyableReason>> {

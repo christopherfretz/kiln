@@ -168,6 +168,29 @@ mod tests {
         assert_ne!(keys[0], keys[2]);
     }
 
+    #[test]
+    fn unnamed_member_types_have_ordinals_only_in_unit_keys() {
+        let mut ast = arena();
+        let h = head(&ast, ast.tu, "A");
+        let class = ast.builder().record(h, TagKind::Struct, None);
+        let h = head(&ast, class, "");
+        let union = ast.builder().record(h, TagKind::Union, None);
+        let ty = ast.decls.get(union).ty().unwrap();
+        let h = head(&ast, class, "u");
+        ast.builder().field(h, ty, None, 0);
+        let h = head(&ast, union, "a");
+        let field = ast.builder().field(h, QualType::INT, None, 0);
+        let sm = SourceManager::new();
+        for d in [union, field] {
+            assert_eq!(
+                decl_identity_key_or_reason(&ast, &sm, d, None),
+                Err(UnkeyableReason::UnnamedClass)
+            );
+            assert!(key(&ast, Map::Identity, Subject::Decl(d)).is_ok());
+        }
+        assert!(key(&ast, Map::Identity, Subject::Type(ty)).is_ok());
+    }
+
     fn sample(name: &str) -> (Ast, DeclId, QualType, DeclId) {
         let mut ast = arena();
         let tu = ast.tu;

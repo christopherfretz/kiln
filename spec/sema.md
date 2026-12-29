@@ -16572,7 +16572,7 @@ Measured examples (`f` compared with itself):
 | `if (struct T *q = 0) return 1; return 0;` | `RefersToUnkeyable(Local)` |
 | a class with a member function in the body of a `template for`, and a call of it | `RefersToUnkeyable(Local)` |
 | a local class with the member `friend struct D;` | `Unkeyable(Local)` |
-| a local class with an anonymous union member | `Unkeyable(UnnamedClass)` |
+| a local class with an anonymous union member (the injected `IndirectField`) | `Unkeyable(Unsupported)` |
 | `return sizeof([] { return 1; });` | `NotCovered(unwritten block-scope definition)` |
 | `return requires { [] { return 1; }(); };` | equal |
 | a lambda-expression or an enumeration in the body of a `template for` | equal |
