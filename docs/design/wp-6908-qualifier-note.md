@@ -378,3 +378,21 @@ validated plan or removing `RenameCollision`; any change of the using-declaratio
    of the stay part and that of a selected arrive part are one namespace in the planned unit.
 3. An empty set at the end of the unit is reachable (a dependent member expression with a namespace qualifier), so rows E1
    and E2 have programs, and the empty-plan test covers them.
+
+## 12. Two more regained rows (measured after the walker was built)
+
+Both follow from section 2 (a using-declaration's shadow counts as itself; what it names is no element of the set), and
+both were refused before. Measured at level 22: in each program the key of `f` under the move equals its key in the
+edited unit, and the set the name reaches is the one shadow before and after.
+
+- **S4 through a listed shadow.** `legacy { in { k } u { using in::k; } f: u::k }`, with `k`, the using-declaration and
+  `f` listed and `u` not selected: the stay part `legacy::u` no longer has `k`, the arrive part `acme::u` has the
+  shadow: mapped, `acme::u`.
+- **C3, the mirror of C2: the shadow stays and its target moves.** `namespace u { using legacy::in::k; }` with `legacy`
+  selected whole or renamed: kept, `u`. `legacy::u { using in::k; }` staying, with `in::k` and `f` listed: kept,
+  `legacy::u`.
+
+Their edges stay refused and are tested beside them: a shadow that names an overload set of which only a part moves
+(the split set, class L1), and a listed shadow that arrives beside a `k` its arrive namespace already has (not equal to
+`before`). The grid has a cell for each row.
+
