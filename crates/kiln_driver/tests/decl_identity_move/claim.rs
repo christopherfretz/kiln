@@ -289,6 +289,12 @@ fn functions_without_keys_meet_by_their_parameter_types() {
                 ),
                 "accepted",
             ),
+            (
+                &format!(
+                    "{unnamed} namespace acme {{ template<class T> void f(U); }} namespace legacy {{ void f(U); }}"
+                ),
+                "accepted",
+            ),
         ],
     );
 }
