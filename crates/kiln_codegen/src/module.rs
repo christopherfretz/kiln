@@ -3,7 +3,7 @@
 //! string literals and the module trailer.
 
 use kiln_abi::call::{ArgKind, CallInfo, classify_call};
-use kiln_abi::emission::{EmissionOpts, Emit};
+use kiln_abi::emission::{EmissionOpts, Emit, anonymous_class, early_local_class};
 use kiln_abi::irtype::{IrType, IrTypes, record_kind_prefix};
 use kiln_abi::mangle;
 use kiln_abi::{Arch, Target};
@@ -5039,23 +5039,13 @@ fn strip_size_attrs(a: &mut Vec<Attr>) {
 /// is its own top-level declaration. A member class of a local class is
 /// not listed (its class's [`Cg::emit_module_class_defs`] reaches it).
 fn local_classes_by_owner(ast: &Ast) -> FxHashMap<DeclId, Vec<DeclId>> {
-    use kiln_ast::decl::PayloadClass;
     let mut out: FxHashMap<DeclId, Vec<DeclId>> = FxHashMap::default();
     // Only a named module unit has a purview of its own.
     if !ast.modules.units.first().is_some_and(|u| u.kind.is_named()) {
         return out;
     }
     for x in ast.decls.ids() {
-        let n = ast.decls.get(x);
-        if n.kind() != DeclKind::CXXRecord
-            || n.has(DeclFlags::INVALID)
-            || n.has(DeclFlags::DEPENDENT_CTX)
-            || !n.ctx().is_some_and(|c| ast.decls.get(c).kind().payload() == PayloadClass::Function)
-            || ast.definition(x) != Some(x)
-            || ast.closure_lambda(x).is_some()
-            || ast.modules.is_imported_named_unit_decl(x)
-            || ast.module_attachment(x).is_none()
-        {
+        if !early_local_class(ast, x).module_members {
             continue;
         }
         let mut owner = x;
@@ -5083,97 +5073,6 @@ fn local_classes_by_owner(ast: &Ast) -> FxHashMap<DeclId, Vec<DeclId>> {
     out
 }
 
-/// Whether a record has no identifier or typedef name for linkage.
-fn anonymous_class(ast: &Ast, d: DeclId) -> bool {
-    ast.decls.get(d).name().is_empty()
-        && ast.decls.typedef_for_anon(d).is_none()
-        && ast.closure_lambda(d).is_none()
-}
-
-/// Whether `d` or any enclosing semantic context is a template pattern or
-/// partial specialization (same rule as [`Cg::is_templated`]).
-fn is_templated_ast(ast: &Ast, d: DeclId) -> bool {
-    let mut c = Some(d);
-    for _ in 0..256 {
-        let Some(x) = c else { break };
-        let n = ast.decls.get(x);
-        if n.has(DeclFlags::DEPENDENT_CTX) || kiln_ast::templates::is_template_kind(n.kind()) {
-            return true;
-        }
-        if matches!(
-            ast.templ_link(x).get(),
-            Some((TemplLinkKind::Pattern | TemplLinkKind::PartialSpecialization, _))
-        ) {
-            return true;
-        }
-        if n.kind() == DeclKind::TranslationUnit {
-            return false;
-        }
-        c = n.ctx();
-    }
-    false
-}
-
-/// Whether declaration `d` (or any of its redeclarations) carries a
-/// forced-emission attribute: GNU `used`, or (when `ctor_dtor`) a
-/// non-dependent GNU `constructor` / `destructor`.
-fn has_decl_forced_attr(ast: &Ast, d: DeclId, ctor_dtor: bool) -> bool {
-    use kiln_ast::attr::{AttrKind, AttrNode};
-    ast.redecls_of(d).any(|r| {
-        ast.lists.iter::<kiln_ast::AttrId>(ast.attrs.of_decl(r)).any(|id| {
-            let a = ast.attrs.get(id);
-            a.kind == AttrKind::USED
-                || (ctor_dtor
-                    && matches!(a.kind, AttrKind::CONSTRUCTOR | AttrKind::DESTRUCTOR)
-                    && a.flags & AttrNode::PRIORITY_DEPENDENT == 0)
-        })
-    })
-}
-
-/// Whether local class `d` or a nested class has an inline definition
-/// that codegen must emit or name before its first reference.
-fn local_class_has_early_inline_member(ast: &Ast, d: DeclId, depth: usize) -> bool {
-    let n = ast.decls.get(d);
-    if depth > 256
-        || n.has(DeclFlags::INVALID)
-        || n.has(DeclFlags::DEPENDENT_CTX)
-        || ast.definition(d) != Some(d)
-    {
-        return false;
-    }
-    for m in ast.decls.members(d) {
-        let mn = ast.decls.get(m);
-        if mn.has(DeclFlags::INVALID) || mn.has(DeclFlags::DEPENDENT_CTX) {
-            continue;
-        }
-        match mn.kind() {
-            DeclKind::CXXMethod | DeclKind::CXXConversion => {
-                let has_body = ast.decls.function(m).is_some_and(|f| {
-                    f.body.is_some() && !matches!(f.templ.get(), Some((TemplLinkKind::Pattern, _)))
-                });
-                if has_body && (anonymous_class(ast, d) || has_decl_forced_attr(ast, m, true)) {
-                    return true;
-                }
-            }
-            DeclKind::CXXConstructor | DeclKind::CXXDestructor => {
-                let has_body = ast.decls.function(m).is_some_and(|f| {
-                    f.body.is_some() && !matches!(f.templ.get(), Some((TemplLinkKind::Pattern, _)))
-                });
-                if has_body && has_decl_forced_attr(ast, m, false) {
-                    return true;
-                }
-            }
-            DeclKind::CXXRecord | DeclKind::ClassTemplateSpecialization => {
-                if local_class_has_early_inline_member(ast, m, depth + 1) {
-                    return true;
-                }
-            }
-            _ => {}
-        }
-    }
-    false
-}
-
 /// The non-dependent, non-templated local class definitions ([class.local],
 /// excluding closure types and imported named-module declarations) in this
 /// TU that need early emission or mangling, grouped by the
@@ -5181,26 +5080,9 @@ fn local_class_has_early_inline_member(ast: &Ast, d: DeclId, depth: usize) -> bo
 /// Nested member classes of a local class are reached recursively by
 /// [`Cg::emit_local_inline_defs`].
 fn local_inline_classes_by_owner(ast: &Ast) -> FxHashMap<DeclId, Vec<DeclId>> {
-    use kiln_ast::decl::PayloadClass;
     let mut out: FxHashMap<DeclId, Vec<DeclId>> = FxHashMap::default();
     for x in ast.decls.ids() {
-        let n = ast.decls.get(x);
-        if n.kind() != DeclKind::CXXRecord
-            || n.has(DeclFlags::INVALID)
-            || n.has(DeclFlags::DEPENDENT_CTX)
-            || !n.ctx().is_some_and(|c| ast.decls.get(c).kind().payload() == PayloadClass::Function)
-            || ast.definition(x) != Some(x)
-            || ast.closure_lambda(x).is_some()
-            // An imported named-module unit's own object already emits its
-            // local classes' forced definitions and `global_ctors` entries;
-            // emitting them again in an importer would duplicate them. A
-            // template instantiated in the importer creates a local class
-            // owned by this unit (`!is_imported_named_unit_decl`), so it
-            // stays eligible.
-            || ast.modules.is_imported_named_unit_decl(x)
-            || is_templated_ast(ast, x)
-            || !local_class_has_early_inline_member(ast, x, 0)
-        {
+        if !early_local_class(ast, x).inline_members {
             continue;
         }
         if ast.instantiated_from(x).is_some() {
