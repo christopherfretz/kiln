@@ -6,7 +6,9 @@
 //!    decides what it means for the digest. Forbidden there: a match arm
 //!    that takes the rest (`_ =>`, or a new name for it, `other =>`), `..`
 //!    in a pattern, and a `matches!` whose pattern has a wildcard. A line
-//!    with the marker `// outcome: open ok: <reason>` may have them.
+//!    with the marker `// outcome: open ok: <reason>` may have them. Every
+//!    token of every file is read, but for the inside of a `#[cfg(test)] mod`
+//!    whose braces match.
 //! 2. `xtask/outcome-derived-choices.txt` pins the places of code generation
 //!    and of the evaluator that look a name up or read a declaration's name:
 //!    what they choose by it is on no node, so the walker cannot see it.
@@ -75,20 +77,28 @@ fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// The sources below `dir` that are not tests: path from the root, text.
-fn sources(dir: &str) -> Vec<(String, String)> {
+/// The sources below `dir`: path from the root, text.
+fn all_sources(dir: &str) -> Vec<(String, String)> {
     let root = crate::util::repo_root();
     let mut files = Vec::new();
     rust_files(&root.join(dir), &mut files);
     assert!(!files.is_empty(), "no Rust source under {dir}");
     files
         .iter()
-        .map(|f| (f.strip_prefix(&root).unwrap_or(f).display().to_string(), f))
-        .filter(|(rel, _)| {
-            !rel.contains("/tests/") && !rel.ends_with("/tests.rs") && !rel.ends_with("_tests.rs")
+        .map(|f| {
+            let rel = f.strip_prefix(&root).unwrap_or(f).display().to_string();
+            (rel, std::fs::read_to_string(f).expect("a readable source"))
         })
-        .map(|(rel, f)| (rel, std::fs::read_to_string(f).expect("a readable source")))
         .collect()
+}
+
+/// [`all_sources`] without the files that are tests by their name.
+fn sources(dir: &str) -> Vec<(String, String)> {
+    let mut files = all_sources(dir);
+    files.retain(|(rel, _)| {
+        !rel.contains("/tests/") && !rel.ends_with("/tests.rs") && !rel.ends_with("_tests.rs")
+    });
+    files
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -114,9 +124,47 @@ impl Tok<'_> {
     }
 }
 
-/// The tokens of `src` up to its `#[cfg(test)]` module, without comments.
+/// The tokens of `src` without comments and without its test modules.
 fn tokens(src: &str) -> Vec<Tok<'_>> {
-    let src = src.split("\n#[cfg(test)]\nmod ").next().unwrap_or(src);
+    let mut toks = all_tokens(src);
+    let mut i = 0;
+    while i < toks.len() {
+        if let Some(end) = test_module(&toks, i) {
+            toks.drain(i..end);
+        } else {
+            i += 1;
+        }
+    }
+    toks
+}
+
+/// The index after the module that starts at `at` with exactly
+/// `#[cfg(test)] mod <name> {`. None for `mod <name>;`, for a module with
+/// something else before it, and when its brackets do not match: what is
+/// after them would be left out too.
+fn test_module(toks: &[Tok<'_>], at: usize) -> Option<usize> {
+    let head = toks.get(at..at + 10)?;
+    let text: Vec<&str> = head.iter().map(|t| t.text).collect();
+    let starts = text[..8] == ["#", "[", "cfg", "(", "test", ")", "]", "mod"]
+        && head[8].kind == Kind::Word
+        && head[9].is("{");
+    let mut open = Vec::new();
+    for (i, t) in toks.iter().enumerate().skip(at + 9).take_while(|_| starts) {
+        if let Some(n) = ["(", "[", "{"].iter().position(|p| t.is(p)) {
+            open.push(n);
+        } else if let Some(n) = [")", "]", "}"].iter().position(|p| t.is(p)) {
+            if open.pop() != Some(n) {
+                return None;
+            }
+            if open.is_empty() {
+                return Some(i + 1);
+            }
+        }
+    }
+    None
+}
+
+fn all_tokens(src: &str) -> Vec<Tok<'_>> {
     let b = src.as_bytes();
     let word = |c: u8| c.is_ascii_alphanumeric() || c == b'_';
     let mut out: Vec<Tok<'_>> = Vec::new();
@@ -276,6 +324,10 @@ fn open_patterns(src: &str) -> Vec<(usize, String)> {
                 out.push((w.line, "a wildcard in `matches!`".to_owned()));
             }
         }
+        // Also where no `match` is written: the arguments of a macro.
+        if t.text == "_" && toks.get(i + 1).is_some_and(|n| n.is("=>")) {
+            out.push((t.line, "the arm `_ =>`".to_owned()));
+        }
         if t.is("..") && is_rest(&toks, i) {
             out.push((t.line, "`..` in a pattern".to_owned()));
         }
@@ -393,20 +445,35 @@ fn derived_choices(src: &str) -> Vec<String> {
             continue;
         }
         let call = next(1, "(");
-        // `name().as_ident()`, not the kind of a module unit.
-        let read = ["as_ident", "as_operator"].contains(&t.text)
-            && before(1) == "."
-            && before(2) == ")"
-            && before(4) == "name";
+        let read = ["as_ident", "as_operator"].contains(&t.text) && before(1) == ".";
+        // Not the kind of a module unit, `is_named()`.
         let test = NAME_TESTS.contains(&t.text) && !next(2, ")");
+        // `match names.view(n) { DeclNameView::Identifier(s) => .. }`.
+        if before(1) == "::" && before(2) == "DeclNameView" {
+            let function = around.last().map_or("-", |f| f.0);
+            out.push(format!("{function} DeclNameView::{}", t.text));
+        }
         if !call || !(read || test || LOOKUPS.contains(&t.text)) {
             continue;
         }
         let args = &toks[i + 2..after_group(&toks, i + 1) - 1];
         let mut what = vec![around.last().map_or("-", |f| f.0).to_owned(), t.text.to_owned()];
         what.extend(args.iter().filter(|t| t.kind == Kind::Text).map(|t| format!("{:?}", t.text)));
-        // The literal it is compared with.
-        let after = after_group(&toks, i + 1);
+        // The literals it is compared with: in the calls on its result,
+        // `.starts_with("x")` and `.is_some_and(|s| s == "x")`, or after it.
+        let mut after = after_group(&toks, i + 1);
+        while let [dot, method, open, ..] = &toks[after..]
+            && dot.is(".")
+            && open.is("(")
+        {
+            let end = after_group(&toks, after + 2);
+            let texts =
+                toks[after + 3..end].iter().filter(|t| t.kind == Kind::Text && !t.text.is_empty());
+            if !["expect", "unwrap_or"].contains(&method.text) {
+                what.extend(texts.map(|t| format!("{:?}", t.text)));
+            }
+            after = end;
+        }
         if let [e, eq, lit, ..] = &toks[after..]
             && (e.is("=") || e.is("!"))
             && eq.is("=")
@@ -436,7 +503,7 @@ fn pinned(text: &str) -> BTreeMap<String, String> {
 #[test]
 fn the_walker_has_no_open_pattern() {
     let found: Vec<String> =
-        sources(WALKER_DIR).iter().flat_map(|(rel, src)| scan_walker(rel, src)).collect();
+        all_sources(WALKER_DIR).iter().flat_map(|(rel, src)| scan_walker(rel, src)).collect();
     assert!(
         found.is_empty(),
         "The outcome digest names every variant and field ({PAGE}, 5.2). Name what is meant, \
@@ -524,10 +591,56 @@ mod tests { fn f() { match x { _ => 1 } } }
     assert_eq!(found, expected);
 }
 
+/// A test module is left out, and nothing else is: not what follows it, not
+/// what follows a `#[cfg(test)]` on something else.
+#[test]
+fn only_the_inside_of_a_test_module_is_left_out() {
+    const OPEN: &str = "fn f(x: K) { match x { _ => 1 } }";
+    const TESTS: &str = "#[cfg(test)]\nmod tests { fn t() { match x { _ => 1 } } }";
+    let none = [
+        TESTS.to_owned(),
+        format!("{TESTS}\n#[cfg(test)] mod more {{ {OPEN} }}"),
+        format!("mod inner {{ {TESTS} }}"),
+        // A bracket in a literal or a comment is none.
+        format!(
+            "#[cfg(test)]\nmod t {{ const A: (&str, char) = (\"}}\", '}}'); /* }} */ {OPEN} }}"
+        ),
+    ];
+    for src in none {
+        assert_eq!(scan_walker("w.rs", &src), [""; 0], "{src}");
+    }
+    let one = [
+        format!("{TESTS}\n{OPEN}"),
+        format!("mod inner {{ {TESTS}\n{OPEN} }}"),
+        format!("mod inner {{ {OPEN} }}"),
+        format!("#[cfg(test)]\nmod x;\n{OPEN}"),
+        format!("#[cfg(test)]\n#[path = \"x.rs\"]\nmod x;\n{OPEN}"),
+        format!("#[cfg(test)]\nuse a::b;\n{OPEN}\n{TESTS}"),
+        format!("impl A {{\n#[cfg(test)]\npub fn len(&self) -> usize {{ 1 }}\n{OPEN} }}"),
+        format!("#[cfg(feature = \"x\")]\nmod x {{ {OPEN} }}"),
+        format!("macro_rules! m {{ ($x:expr) => {{ match $x {{ _ => 1 }} }} }}"),
+        "arms! { x, _ => 1 }".to_owned(),
+        // Not delimited exactly, so it is read.
+        format!("#[cfg(test)]\n#[allow(dead_code)]\nmod x {{ {OPEN} }}"),
+        format!("#[cfg(test)]\nmod x {{ ( }}\n{OPEN}"),
+    ];
+    for src in one {
+        assert_eq!(scan_walker("w.rs", &src).len(), 1, "{src}");
+    }
+    let named = "fn f(d: D) { is_named(d, \"main\"); }";
+    let found = derived_choices(&format!("#[cfg(test)]\nmod x;\n{TESTS}\n{named}"));
+    assert_eq!(found, ["f is_named \"main\""]);
+}
+
 #[test]
 fn a_planted_choice_by_name_is_found() {
     let fixture = r#"
 fn named(d: D) -> bool { d.name().as_ident().is_some_and(|s| s == n) }
+fn local(d: D) { let n = d.name(); n.as_ident().map(|s| text(s)).expect("a name") == "x" }
+fn viewed(n: N) -> bool {
+    match view(n) { DeclNameView::Identifier(s) if as_str(s) == "x" => true, _ => false }
+}
+fn prefix(d: D) -> bool { decl_name(ast, d).starts_with("p_") || d.as_ident().is_some_and(|s| s == "q") }
 fn outer(d: D) {
     // is_named(d, "comment")
     fn inner(d: D) { is_named(ast, d, "main"); u.kind.is_named(); }
@@ -537,9 +650,13 @@ fn outer(d: D) {
 "#;
     let expected = [
         "inner is_named \"main\"",
+        "local as_ident \"x\"",
         "named as_ident",
         "outer decl_name \"vfork\"",
         "outer lookup_local",
+        "prefix as_ident \"q\"",
+        "prefix decl_name \"p_\"",
+        "viewed DeclNameView::Identifier",
     ];
     assert_eq!(derived_choices(fixture), expected);
 }
