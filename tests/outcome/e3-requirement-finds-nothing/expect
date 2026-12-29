@@ -1,0 +1,6 @@
+# The namespaces a requirement searches differ; it finds nothing in both.
+rename model -> geo
+unit unknown
+unknown NotCovered(class) hashing::Builder
+unknown NotCovered(member-initializer) hashing::Builder::h
+unknown NotCovered(class) model::Point

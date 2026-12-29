@@ -22,15 +22,17 @@
 //!                              unknown, different
 //! different old::emit<int>     a row's verdict, by the entity's name, with
 //! added app::put(int)          its parameters where the name is not enough
+//! equal old::f
 //! removed old::f
 //! unknown NotCovered(class) A  an unknown row with its reason
 //! equal-in-core old::g position name_text
 //! not-live app::Box<int>
 //! ```
 //!
-//! A row that no line names must be equal. In a pair of directories a row
-//! of an entity written outside them, in a system header, may be unknown. A name is the one before the
-//! edit; an added row has only the one after it.
+//! A row that no line names must be equal; an `equal` line says that there
+//! is such a row. In a pair of directories a row of an entity written
+//! outside them, in a system header, may be unknown. A name is the one
+//! before the edit; an added row has only the one after it.
 #![forbid(unsafe_code)]
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -47,27 +49,47 @@ use kiln_driver::outcome::{
 };
 use kiln_driver::{DeclIdentityMove, NamespaceRename};
 
+mod scratch;
+
 /// The name map of an `expect` file.
 #[derive(Clone, Debug)]
 enum Map {
     Identity,
-    Rename { from: String, to: String },
-    Move { from: String, to: String, names: Vec<String>, stay: Vec<String> },
+    Rename {
+        from: String,
+        to: String,
+    },
+    /// `stay`: the specializations that do not move with their template.
+    /// `held`: what `to` held before the edit, for the way back.
+    Move {
+        from: String,
+        to: String,
+        names: Vec<String>,
+        stay: Vec<String>,
+        held: Vec<String>,
+    },
 }
 
 impl Map {
     /// The map from the names after the edit to those before it; none when
-    /// a specialization was left behind by its template.
-    fn inverse(&self) -> Option<Self> {
+    /// a specialization was left behind by its template. `before` is the
+    /// side of the edit's own.
+    fn inverse(&self, before: &Side) -> Option<Self> {
         Some(match self {
             Self::Identity => Self::Identity,
             Self::Rename { from, to } => Self::Rename { from: to.clone(), to: from.clone() },
-            Self::Move { from, to, names, stay } => {
+            Self::Move { from, to, names, stay, held: _ } => {
                 if !stay.is_empty() {
                     return None;
                 }
                 let (from, to) = (to.clone(), from.clone());
-                Self::Move { from, to, names: names.clone(), stay: Vec::new() }
+                Self::Move {
+                    from,
+                    to,
+                    names: names.clone(),
+                    stay: Vec::new(),
+                    held: before.target.clone(),
+                }
             }
         })
     }
@@ -133,7 +155,7 @@ fn reason_len(text: &str) -> usize {
 fn row_line(word: &str, rest: &str) -> Line {
     let line = |verdict: String, name: &str| Line { verdict, name: name.trim().to_owned() };
     match word {
-        "different" | "added" | "removed" | "not-live" => line(word.to_owned(), rest),
+        "equal" | "different" | "added" | "removed" | "not-live" => line(word.to_owned(), rest),
         "unknown" => {
             let (reason, name) = rest.split_at(reason_len(rest));
             line(format!("unknown {reason}"), name)
@@ -173,6 +195,7 @@ fn parse_expect(text: &str) -> Expect {
                     to: to.trim().to_owned(),
                     names: names(list),
                     stay: Vec::new(),
+                    held: Vec::new(),
                 };
             }
             "stay" => staying.extend(names(rest)),
@@ -181,7 +204,7 @@ fn parse_expect(text: &str) -> Expect {
             _ => e.lines.push(row_line(word, rest)),
         }
     }
-    if let Map::Move { stay, .. } = &mut e.map {
+    if let Map::Move { from: _, to: _, names: _, stay, held: _ } = &mut e.map {
         *stay = staying;
     } else {
         assert!(staying.is_empty(), "`stay` without a move");
@@ -194,6 +217,8 @@ fn parse_expect(text: &str) -> Expect {
 struct Side {
     outcome: UnitOutcome,
     names: BTreeMap<u32, String>,
+    /// The members of the namespace a move goes to.
+    target: Vec<String>,
     directory: Option<PathBuf>,
 }
 
@@ -222,34 +247,61 @@ fn name_of(names: &AstNames<'_>, ast: &Ast, d: DeclId) -> String {
     }
 }
 
-/// Whether `text` names the entity whose full name is `full`.
+/// Whether `text` names the entity whose full name is `full`: all of it, or
+/// all before the parameters.
 fn is_named(full: &str, text: &str) -> bool {
-    full == text || full.strip_prefix(text).is_some_and(|rest| rest.starts_with('('))
+    let Some(rest) = full.strip_prefix(text) else { return false };
+    let mut depth = 0;
+    for (i, c) in rest.char_indices() {
+        match c {
+            '(' => depth += 1,
+            ')' => depth -= 1,
+            _ => {}
+        }
+        if depth == 0 {
+            return c == ')' && !rest[i + 1..].starts_with("::");
+        }
+    }
+    rest.is_empty()
 }
 
-/// The declarations of namespace `from` that `text` names: no
+/// The first declarations of the entities of namespace `ns`, named: no
 /// specialization, or only specializations.
-fn members(fe: &FrontEnd<'_, '_>, from: &str, text: &str, specializations: bool) -> Vec<DeclId> {
+fn members(fe: &FrontEnd<'_, '_>, ns: &str, specializations: bool) -> Vec<(DeclId, String)> {
     let (ast, names) = (fe.ast, AstNames::for_keys(fe.ast, fe.sm));
-    let in_from = |d: DeclId| {
-        let n = ast.decls.get(d);
-        n.ctx().is_some_and(|c| {
-            ast.decls.get(c).kind() == DeclKind::Namespace && names.decl_key(c) == from
+    let in_ns = |d: DeclId| {
+        ast.decls.get(d).ctx().is_some_and(|c| {
+            ast.decls.get(c).kind() == DeclKind::Namespace && names.decl_key(c) == ns
         }) && ast.spec_info(d).is_some() == specializations
     };
-    let found: Vec<DeclId> = ast
-        .decls
+    ast.decls
         .ids()
-        .filter(|&d| ast.first(d) == d && in_from(d))
-        .filter(|&d| {
-            let full = name_of(&names, ast, d);
+        .filter(|&d| ast.first(d) == d && in_ns(d))
+        .map(|d| (d, name_of(&names, ast, d)))
+        .collect()
+}
+
+/// The declarations of namespace `from` that `text` names, without those
+/// of `held`.
+fn moved(
+    fe: &FrontEnd<'_, '_>,
+    from: &str,
+    text: &str,
+    specializations: bool,
+    held: &[String],
+) -> Vec<DeclId> {
+    let found: Vec<DeclId> = members(fe, from, specializations)
+        .into_iter()
+        .filter(|(_, full)| {
             let own = full.strip_prefix(from).and_then(|s| s.strip_prefix("::"));
-            own.is_some_and(|own| {
-                is_named(own, text)
-                    || !specializations
-                        && own.strip_prefix(text).is_some_and(|r| r.starts_with('<'))
-            })
+            !held.contains(full)
+                && own.is_some_and(|own| {
+                    is_named(own, text)
+                        || !specializations
+                            && own.strip_prefix(text).is_some_and(|r| r.starts_with('<'))
+                })
         })
+        .map(|(d, _)| d)
         .collect();
     assert!(!found.is_empty(), "{text} in {from}");
     found
@@ -266,9 +318,9 @@ fn outcome_of(fe: &FrontEnd<'_, '_>, map: &Map) -> UnitOutcome {
             let rename = NamespaceRename { from: &from, to: &to };
             unit_outcome(fe, OutcomeMap::Namespace(rename))
         }
-        Map::Move { from, to, names, stay } => {
+        Map::Move { from, to, names, stay, held } => {
             let pick = |list: &[String], specializations| -> Vec<DeclId> {
-                list.iter().flat_map(|n| members(fe, from, n, specializations)).collect()
+                list.iter().flat_map(|n| moved(fe, from, n, specializations, held)).collect()
             };
             let (picked, retained) = (pick(names, false), pick(stay, true));
             let (from, to) = (path(leak(from)), path(leak(to)));
@@ -286,6 +338,14 @@ fn outcome_of(fe: &FrontEnd<'_, '_>, map: &Map) -> UnitOutcome {
 struct Input {
     line: Vec<String>,
     directory: Option<PathBuf>,
+}
+
+/// The input whose one file is `path`.
+fn file(path: &Path, args: &[&str]) -> Input {
+    let mut line = vec!["-fsyntax-only".to_owned(), "-std=c++20".to_owned()];
+    line.extend(args.iter().map(|&a| a.to_owned()));
+    line.push(path.to_str().unwrap().to_owned());
+    Input { line, directory: None }
 }
 
 /// The two inputs of the pair `dir`, whose `expect` file is `e`.
@@ -341,6 +401,9 @@ fn system_header(message: &str, dir: &Path) -> Option<String> {
 fn side(input: &Input, map: &Map) -> Result<Side, Lacks> {
     let mut options = FrontEndOptions::default();
     options.working_directory.clone_from(&input.directory);
+    // A closure's name holds its file's path.
+    let main = Path::new(input.line.last().unwrap()).parent().unwrap();
+    let dir = format!("{}/", input.directory.as_deref().unwrap_or(main).display());
     let report = run_front_end("kiln++", &input.line, options, |fe| {
         let outcome = outcome_of(fe, map);
         let names = AstNames::for_keys(fe.ast, fe.sm);
@@ -348,9 +411,15 @@ fn side(input: &Input, map: &Map) -> Result<Side, Lacks> {
             .rows
             .values()
             .chain(&outcome.unkeyed)
-            .map(|r| (r.decl.index(), name_of(&names, fe.ast, r.decl)))
+            .map(|r| (r.decl.index(), name_of(&names, fe.ast, r.decl).replace(&dir, "")))
             .collect();
-        Side { outcome, names, directory: input.directory.clone() }
+        let target = match map {
+            Map::Move { from: _, to, names: _, stay: _, held: _ } => {
+                members(fe, to, false).into_iter().map(|(_, name)| name).collect()
+            }
+            Map::Identity | Map::Rename { from: _, to: _ } => Vec::new(),
+        };
+        Side { outcome, names, target, directory: input.directory.clone() }
     })
     .unwrap();
     if let (Some(e), Some(dir)) = (&report.first_error, &input.directory)
@@ -464,14 +533,13 @@ fn check(
 /// (P, P') as the file says, and (P', P) under the inverse map mirrored.
 /// The reason of an unknown pair is the earlier side's, so the mirrored
 /// one can carry another.
-fn pair(dir: &Path) -> Result<String, Lacks> {
-    let e = parse_expect(&std::fs::read_to_string(dir.join("expect")).unwrap());
-    let (p, q) = inputs(dir, &e);
+fn pair(dir: &Path, e: &Expect) -> Result<String, Lacks> {
+    let (p, q) = inputs(dir, e);
     let (before, after) = (side(&p, &e.map)?, side(&q, &Map::Identity)?);
     let forward = compare(&before.outcome, &after.outcome);
     let found = rows(&forward, &before, &after, false);
-    let mut wrong = check(&e, forward.unit, &found, &foreign(&before));
-    let Some(inverse) = e.map.inverse() else { return Ok(wrong) };
+    let mut wrong = check(e, forward.unit, &found, &foreign(&before));
+    let Some(inverse) = e.map.inverse(&before) else { return Ok(wrong) };
     let (first, second) = (side(&q, &inverse)?, side(&p, &Map::Identity)?);
     let backward = compare(&first.outcome, &second.outcome);
     let plain = |rows: Vec<(String, String, bool)>| -> Vec<(String, String, bool)> {
@@ -493,9 +561,8 @@ fn pair(dir: &Path) -> Result<String, Lacks> {
 }
 
 /// (P, P) is equal wherever it is known, and two runs give the same bytes.
-fn itself(dir: &Path) -> Result<String, Lacks> {
-    let e = parse_expect(&std::fs::read_to_string(dir.join("expect")).unwrap());
-    let (p, _) = inputs(dir, &e);
+fn itself(dir: &Path, e: &Expect) -> Result<String, Lacks> {
+    let (p, _) = inputs(dir, e);
     let (one, two) = (side(&p, &Map::Identity)?, side(&p, &Map::Identity)?);
     let mut wrong = String::new();
     if one.outcome.to_bytes() != two.outcome.to_bytes() {
@@ -525,20 +592,29 @@ fn pairs() -> Vec<PathBuf> {
     dirs
 }
 
-fn each(run: impl Fn(&Path) -> Result<String, Lacks>) {
+/// Runs every pair for both targets: what the compiler predeclares is not
+/// the same, and no `expect` file says for which it is.
+fn each(run: impl Fn(&Path, &Expect) -> Result<String, Lacks>) {
     let (mut wrong, mut ran) = (String::new(), 0);
     for dir in pairs() {
         let name = dir.file_name().unwrap().display();
-        match run(&dir) {
-            Ok(w) => {
-                ran += 1;
-                if !w.is_empty() {
-                    let _ = writeln!(wrong, "== {name}\n{w}");
+        for target in ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"] {
+            let mut e = parse_expect(&std::fs::read_to_string(dir.join("expect")).unwrap());
+            e.args.push(format!("--target={target}"));
+            match run(&dir, &e) {
+                Ok(w) => {
+                    ran += 1;
+                    if !w.is_empty() {
+                        let _ = writeln!(wrong, "== {name} {target}\n{w}");
+                    }
                 }
-            }
-            // Past the capture of a passing test's output.
-            Err(Lacks(header)) => {
-                let _ = writeln!(std::io::stderr(), "SKIPPED {name}: the host lacks <{header}>");
+                // Past the capture of a passing test's output.
+                Err(Lacks(header)) => {
+                    let _ = writeln!(
+                        std::io::stderr(),
+                        "SKIPPED {name} {target}: the host lacks <{header}>"
+                    );
+                }
             }
         }
     }
@@ -554,4 +630,223 @@ fn every_pair_has_its_verdicts_in_both_orders() {
 #[test]
 fn every_unit_equals_itself_and_two_runs_agree() {
     each(itself);
+}
+
+const COMMON: &str = "
+struct A { int x; int y; A(int); ~A(); int m(); static int s; };
+struct B { virtual int v(); };
+struct D : B { int v() override; };
+struct R { int *begin(); int *end(); };
+enum E { e0, e1 = 4 };
+void g(int); void g(long); int h(int); extern int n; extern long l; void *p();
+template<int N> int t() { return N; }
+";
+
+/// The verdict on the row of `f` in two units that share [`COMMON`].
+fn verdicts(cases: &[(&str, &str)]) -> Vec<RowVerdict> {
+    let dir = scratch::scratch("outcome-pairs");
+    let write = |name: &str, text: &str| {
+        let p = dir.join(name);
+        std::fs::write(&p, format!("{COMMON}{text}\n")).unwrap();
+        side(&file(&p, &["-Wno-everything"]), &Map::Identity).unwrap()
+    };
+    cases
+        .iter()
+        .map(|(before, after)| {
+            let (b, a) = (write("before.cpp", before), write("after.cpp", after));
+            let c = compare(&b.outcome, &a.outcome);
+            let is_f = |d: DeclId| b.names[&d.index()].starts_with("f(");
+            c.rows.iter().find(|r| r.before.is_some_and(is_f)).expect("a row of f").verdict
+        })
+        .collect()
+}
+
+fn all_are(cases: &[(&str, &str)], wanted: RowVerdict) {
+    let mut wrong = String::new();
+    for ((b, a), v) in cases.iter().zip(verdicts(cases)) {
+        if v != wanted {
+            let _ = writeln!(wrong, "{v:?}\n    {b}\n    {a}");
+        }
+    }
+    assert!(wrong.is_empty(), "\n{wrong}");
+}
+
+/// One fact of a function changes and its row is different.
+#[test]
+fn a_changed_fact_changes_the_row() {
+    all_are(
+        &[
+            ("void f() { g(1); }", "void f() { g(2); }"),
+            ("void f() { g(1); }", "void f() { g(1L); }"),
+            ("void f() { g(n); }", "void f() { g(l); }"),
+            ("void f() { ; }", "void f() { ; ; }"),
+            ("void f() { { g(1); } g(2); }", "void f() { { g(1); g(2); } }"),
+            ("int f(int a, int b) { return a; }", "int f(int a, int b) { return b; }"),
+            ("int f(int a, int b) { return a - b; }", "int f(int a, int b) { return b - a; }"),
+            ("int f(int a) { return a + 1; }", "int f(int a) { return a - 1; }"),
+            ("int f(int a) { return ++a; }", "int f(int a) { return a++; }"),
+            ("int f(int a) { return -a; }", "int f(int a) { return ~a; }"),
+            ("bool f() { return true; }", "bool f() { return false; }"),
+            ("int f(int a) { if (a) g(1); }", "int f(int a) { if (a) g(1); else g(1); }"),
+            ("void f(int a) { if (a) g(1); g(2); }", "void f(int a) { if (a) { g(1); g(2); } }"),
+            ("void f() { if constexpr (true) g(1); }", "void f() { if (true) g(1); }"),
+            ("void f(int a) { while (a) g(1); }", "void f(int a) { do g(1); while (a); }"),
+            ("void f(int a) { for (; a;) g(1); }", "void f(int a) { for (; a; --a) g(1); }"),
+            ("void f(int a) { for (; a;) break; }", "void f(int a) { for (; a;) continue; }"),
+            (
+                "void f(int a) { switch (a) { case 1: g(1); } }",
+                "void f(int a) { switch (a) { case 2: g(1); } }",
+            ),
+            (
+                "void f(int a) { switch (a) { case 1: g(1); } }",
+                "void f(int a) { switch (a) { default: g(1); } }",
+            ),
+            (
+                "void f(int a) { switch (a) { case 1 ... 3: g(1); } }",
+                "void f(int a) { switch (a) { case 1 ... 4: g(1); } }",
+            ),
+            ("void f() { a: g(1); b: g(2); goto a; }", "void f() { a: g(1); b: g(2); goto b; }"),
+            ("void f(R &r) { for (int i : r) g(i); }", "void f(R &r) { for (long i : r) g(i); }"),
+            (
+                "void f() { try { g(1); } catch (int) {} }",
+                "void f() { try { g(1); } catch (long) {} }",
+            ),
+            (
+                "void f() { try { g(1); } catch (int) {} }",
+                "void f() { try { g(1); } catch (...) {} }",
+            ),
+            ("void f() { throw 1; }", "void f() { throw; }"),
+            ("void f() { asm(\"nop\"); }", "void f() { asm(\"hlt\"); }"),
+            ("void f() { asm(\"nop\"); }", "void f() { asm volatile(\"nop\" : ); }"),
+            (
+                "void f(int a) { asm(\"\" : \"=r\"(a)); }",
+                "void f(int a) { asm(\"\" : \"=m\"(a)); }",
+            ),
+            ("void f() { asm(\"\" : : : \"memory\"); }", "void f() { asm(\"\" : : : \"cc\"); }"),
+            ("void f() { int a = 1; }", "void f() { long a = 1; }"),
+            ("void f() { int a; }", "void f() { int a = 1; }"),
+            ("void f() { int a = 1; }", "void f() { static int a = 1; }"),
+            ("void f() { int a = 1; }", "void f() { const int a = 1; }"),
+            ("void f() { int a = 1; }", "void f() { alignas(16) int a = 1; }"),
+            ("void f() { alignas(8) int a = 1; }", "void f() { alignas(16) int a = 1; }"),
+            ("void f() { A a(1); }", "void f() { A(1); }"),
+            ("void f(A &a) { g(a.x); }", "void f(A &a) { g(a.y); }"),
+            ("void f(A *a) { a->m(); }", "void f(A *a) { a->x; }"),
+            ("int f(D &d) { return d.v(); }", "int f(D &d) { return d.D::v(); }"),
+            ("int f(D &d) { return d.v(); }", "int f(D &d) { return d.B::v(); }"),
+            ("int f() { return e0; }", "int f() { return e1; }"),
+            ("int f() { return t<1>(); }", "int f() { return t<2>(); }"),
+            ("void f(A *a) { delete a; }", "void f(A *a) { ::delete a; }"),
+            ("void f(A *a) { delete a; }", "void f(A *a) { delete[] a; }"),
+            (
+                "unsigned long f() { return sizeof(int); }",
+                "unsigned long f() { return sizeof(long); }",
+            ),
+            (
+                "unsigned long f() { return sizeof(int); }",
+                "unsigned long f() { return alignof(int); }",
+            ),
+            ("unsigned long f() { return sizeof n; }", "unsigned long f() { return sizeof l; }"),
+            ("bool f() { return noexcept(h(1)); }", "bool f() { return noexcept(1); }"),
+            (
+                "bool f() { return __is_same(int, int); }",
+                "bool f() { return __is_same(int, long); }",
+            ),
+            ("bool f() { return requires { h(1); }; }", "bool f() { return !requires { h(1); }; }"),
+            ("int f(long a) { return (int)a; }", "int f(long a) { return (short)a; }"),
+            ("void *f(int *a) { return a; }", "void *f(int *a) { return a + 1; }"),
+            ("int f(int *a) { return a[1]; }", "int f(int *a) { return a[2]; }"),
+            ("int f(int a) { return a; }", "int f(int a) noexcept { return a; }"),
+            ("int f(int a) { return a; }", "inline int f(int a) { return a; }"),
+            ("int f(int a) { return a; }", "constexpr int f(int a) { return a; }"),
+            ("int f(int a) { return a; }", "[[noreturn]] int f(int a) { return a; }"),
+            ("int f(int a) { return a; }", "__attribute__((noinline)) int f(int a) { return a; }"),
+            (
+                "__attribute__((aligned(16))) void f() {}",
+                "__attribute__((aligned(32))) void f() {}",
+            ),
+            ("__attribute__((visibility(\"hidden\"))) void f() {}", "void f() {}"),
+            (
+                "__attribute__((annotate(\"a\"))) void f() {}",
+                "__attribute__((annotate(\"b\"))) void f() {}",
+            ),
+            ("void f() {}", "void f() asm(\"other\"); void f() {}"),
+            ("void f() { [[likely]] g(1); }", "void f() { [[unlikely]] g(1); }"),
+            ("int f(int a) { return a ?: 1; }", "int f(int a) { return a ?: 2; }"),
+        ],
+        RowVerdict::Different,
+    );
+}
+
+/// What does not change the typed tree does not change the row.
+#[test]
+fn spelling_does_not_change_the_row() {
+    all_are(
+        &[
+            ("void f() { g(1); }", "\n\nvoid f()\n{\n  g(1);\n}"),
+            ("void f() { g(1); }", "void f() { ::g((1)); }"),
+            ("int f(int a) { return a; }", "int f(int); int f(int other) { return other; }"),
+            ("int f(A &a) { return a.x; }", "int f(A &a) { return a.A::x; }"),
+            ("int f(A &a) { return a.m(); }", "int f(A &a) { return a.A::m(); }"),
+            ("bool f() { return noexcept(h(1)); }", "bool f() { return noexcept(h(2)); }"),
+            (
+                "__attribute__((noinline)) void f() {}",
+                "__attribute__((noinline)) void f(); void f() {}",
+            ),
+        ],
+        RowVerdict::Equal,
+    );
+}
+
+/// What the walk cannot see is unknown.
+#[test]
+fn what_is_not_covered_is_unknown() {
+    let same = |s: &'static str| (s, s);
+    let cases = [
+        same("void f(int a) { typedef int T[a]; }"),
+        same("void f(int a) { int b[a]; }"),
+        same("unsigned long f(int a) { return sizeof(int[a]); }"),
+        same("unsigned long f(int a) { alignas(16) int b; return __alignof__(b); }"),
+        same("void *f() { return __builtin_operator_new(4); }"),
+    ];
+    for ((text, _), v) in cases.iter().zip(verdicts(&cases)) {
+        assert!(
+            match v {
+                RowVerdict::Unknown(_) => true,
+                RowVerdict::Equal
+                | RowVerdict::EqualInCore(_)
+                | RowVerdict::Different
+                | RowVerdict::Added
+                | RowVerdict::Removed => false,
+            },
+            "{v:?} {text}"
+        );
+    }
+}
+
+/// A unit or a map that the comparison says nothing about, and why.
+#[test]
+fn unit_level_unknowns_have_their_reason() {
+    let dir = scratch::scratch("outcome-unit");
+    let text = "namespace old { void put(double); inline void f() { put(1); } }\n\
+                namespace app { inline void put(double) {} }\n";
+    let cpp = dir.join("a.cpp");
+    std::fs::write(&cpp, text).unwrap();
+    let rename = |from: &str, to: &str| Map::Rename { from: from.into(), to: to.into() };
+    let reason = |p: &Path, args: &[&str], map: &Map| {
+        let s = side(&file(p, args), map).unwrap();
+        let c = compare(&s.outcome, &s.outcome);
+        match (s.outcome.unknown, c.unit) {
+            (Some(r), UnitVerdict::Unknown(Some(q))) if r == q && c.rows.is_empty() => {
+                r.to_string()
+            }
+            other => panic!("{map:?} {other:?}"),
+        }
+    };
+    assert_eq!(reason(&cpp, &[], &rename("old", "app")), "MapRejected(RenameCollision)");
+    assert_eq!(reason(&cpp, &[], &rename("old", "std")), "ReservedNamespace");
+    assert_eq!(reason(&cpp, &[], &rename("std::x", "app")), "ReservedNamespace");
+    let c = dir.join("a.c");
+    std::fs::write(&c, "int f(void) { return 1; }\n").unwrap();
+    assert_eq!(reason(&c, &["-x", "c", "-std=c17"], &Map::Identity), "CMode");
 }

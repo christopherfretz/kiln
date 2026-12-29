@@ -5,3 +5,7 @@ unknown NotCovered(enumeration) ext::Mode
 unknown NotCovered(class) app::Key
 unknown NotCovered(class) core::Bucket<app::Key, int>
 unknown NotCovered(class) core::Table<app::Key, int>
+equal core::Table<app::Key, int>::keyAt
+equal ext::operator&
+equal use
+equal both

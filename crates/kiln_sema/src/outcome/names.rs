@@ -6,6 +6,7 @@ use kiln_ast::types::TypeView;
 use kiln_ast::{Ast, DeclId, QualType};
 use kiln_source::fx::FxHashMap;
 
+use super::expr::Defaults;
 use super::stream::digest;
 use super::{Ordinals, OutcomeMap};
 use crate::UnkeyableReason;
@@ -21,6 +22,8 @@ pub(super) struct Names<'a> {
     ordinals: Ordinals,
     decls: FxHashMap<DeclId, Key>,
     types: FxHashMap<QualType, Key>,
+    /// The default arguments and default member initializers written.
+    pub(super) defaults: Defaults,
     /// The encoder refused the map itself.
     pub(super) rejected: Option<UnkeyableReason>,
 }
@@ -33,6 +36,7 @@ impl<'a> Names<'a> {
             ordinals: Ordinals::default(),
             decls: FxHashMap::default(),
             types: FxHashMap::default(),
+            defaults: Defaults::default(),
             rejected: None,
         }
     }

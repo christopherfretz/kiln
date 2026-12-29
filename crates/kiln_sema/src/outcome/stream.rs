@@ -3,12 +3,13 @@
 //! `kiln_ast::roles`.
 
 use kiln_ast::expr::ExprKind;
-use kiln_ast::ids::{ListId, StringLitId};
+use kiln_ast::ids::{ListId, RawId, StringLitId};
 use kiln_ast::roles::{Role, Words};
 use kiln_ast::stmt::StmtKind;
-use kiln_ast::{Ast, AttrId, ConstValueId, DeclId, ExprId, QualType, StmtId};
+use kiln_ast::{Ast, DeclId, ExprId, QualType, StmtId};
 use kiln_source::symbol::Symbol;
 
+use super::expr::Uses;
 use super::local::Locals;
 use super::names::Names;
 use super::trace::StreamNode;
@@ -40,6 +41,17 @@ pub(super) mod tag {
     pub(in crate::outcome) const OPAQUE_AGAIN: u8 = 20;
     pub(in crate::outcome) const WORD: u8 = 21;
     pub(in crate::outcome) const EVALUATION: u8 = 22;
+    // Stored values.
+    pub(in crate::outcome) const FLOAT: u8 = 32;
+    pub(in crate::outcome) const NULL: u8 = 33;
+    pub(in crate::outcome) const POINTER: u8 = 34;
+    pub(in crate::outcome) const MEMBER_POINTER: u8 = 35;
+    pub(in crate::outcome) const AGGREGATE: u8 = 36;
+    pub(in crate::outcome) const OBJECT: u8 = 37;
+    pub(in crate::outcome) const OBJECT_AGAIN: u8 = 38;
+    // Default arguments and default member initializers.
+    pub(in crate::outcome) const SHARED: u8 = 39;
+    pub(in crate::outcome) const AT_USE: u8 = 40;
     // Items of the unit, never in a row's stream.
     pub(in crate::outcome) const UNIT_ASM: u8 = 128;
     pub(in crate::outcome) const UNIT_ALIAS: u8 = 129;
@@ -57,6 +69,12 @@ pub(super) const fn not_covered(what: Uncovered) -> UnknownReason {
 /// The reason for a named fact the walker does not cover.
 pub(super) const fn fact(what: &'static str) -> UnknownReason {
     UnknownReason::NotCovered(Uncovered::Fact(what))
+}
+
+/// The id a word that must hold one names. An id is never 0, and making
+/// one of 0 would panic.
+pub(super) fn id<T: RawId>(word: u32) -> Result<T, UnknownReason> {
+    T::from_raw(word).ok_or(UnknownReason::ErrorNode)
 }
 
 /// 128-bit FNV-1a over the stream's bytes.
@@ -167,6 +185,11 @@ pub(super) enum Work {
     OptLocal(Option<DeclId>),
     /// A reference to a declaration.
     Ref(DeclId),
+    /// The end of a default argument or default member initializer written
+    /// at its use, and the use with source-location values around it.
+    EndUse(Option<ExprId>),
+    /// The end of one that is a stream of its own.
+    EndShared,
 }
 
 impl Work {
@@ -179,6 +202,8 @@ impl Work {
             Self::OptStmt(s) => s.map(StreamNode::Stmt),
             Self::Local(d) | Self::Ref(d) => Some(StreamNode::Decl(d)),
             Self::OptLocal(d) => d.map(StreamNode::Decl),
+            // The end of a tree writes for the use around it.
+            Self::EndUse(_) | Self::EndShared => None,
         }
     }
 }
@@ -194,6 +219,7 @@ pub(super) struct Walker<'a, 'n> {
     pub(super) owner: DeclId,
     /// Functions and variables the stream names.
     pub(super) refs: Vec<DeclId>,
+    pub(super) uses: Uses,
     stack: Vec<Work>,
 }
 
@@ -206,6 +232,7 @@ impl<'a, 'n> Walker<'a, 'n> {
             locals: Locals::default(),
             owner,
             refs: Vec::new(),
+            uses: Uses::default(),
             stack: Vec::new(),
         }
     }
@@ -241,6 +268,8 @@ impl<'a, 'n> Walker<'a, 'n> {
                 Work::Stmt(s) | Work::OptStmt(Some(s)) => self.stmt(s)?,
                 Work::Local(d) | Work::OptLocal(Some(d)) => self.local_decl(d)?,
                 Work::Ref(d) => self.decl_ref(d)?,
+                Work::EndUse(located) => self.end_use(located),
+                Work::EndShared => self.end_shared(),
                 Work::OptExpr(None) | Work::OptStmt(None) | Work::OptLocal(None) => self.none(),
             }
         }
@@ -323,10 +352,10 @@ impl<'a, 'n> Walker<'a, 'n> {
         match *role.resolve(n) {
             // Nothing is stored, or a location.
             Role::Zero | Role::Loc => {}
-            Role::Expr => kids.push(Work::Expr(ExprId::new(w))),
-            Role::Stmt => kids.push(Work::Stmt(StmtId::new(w))),
-            Role::Decl => self.decl_ref(DeclId::new(w))?,
-            Role::Attr => self.attr(AttrId::new(w))?,
+            Role::Expr => kids.push(Work::Expr(id(w)?)),
+            Role::Stmt => kids.push(Work::Stmt(id(w)?)),
+            Role::Decl => self.decl_ref(id(w)?)?,
+            Role::Attr => self.attr(id(w)?)?,
             Role::Type => match QualType::from_raw(w) {
                 Some(q) => self.ty(q)?,
                 None => return Err(UnknownReason::ErrorNode),
@@ -338,8 +367,8 @@ impl<'a, 'n> Walker<'a, 'n> {
             Role::TemplateName => return Err(fact("TemplateName word")),
             Role::Symbol => self.symbol(Symbol::from_index(w)),
             Role::DeclName => return Err(fact("DeclName word")),
-            Role::StringLit => self.string(StringLitId::new(w)),
-            Role::ConstValue => self.value(ConstValueId::new(w))?,
+            Role::StringLit => self.string(id(w)?),
+            Role::ConstValue => self.value(id(w)?)?,
             Role::Reflection => return Err(UnknownReason::Reflection),
             Role::Lambda => return Err(fact("Lambda word")),
             Role::Annotation => return Err(fact("Annotation word")),
@@ -357,7 +386,7 @@ impl<'a, 'n> Walker<'a, 'n> {
             }
             Role::List(inner) => {
                 let ast = self.ast;
-                let list = ast.lists.get(ListId::new(w));
+                let list = ast.lists.get(id(w)?);
                 self.count(list.len());
                 for &x in list {
                     self.word(inner, n, x, kids)?;
