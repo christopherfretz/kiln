@@ -1460,6 +1460,24 @@ fn unnamed_member_types_follow_the_enclosing_class() {
     all_are(&[(one, two), (two, one)], RowVerdict::Different);
 }
 
+// Inserting either declaration changes Box. The union keeps the same
+// ordinal in the key that f uses to read u.b in both directions.
+fn same_union_position_after(member: &str) {
+    let a = "struct Box { union { int b; } u; }; int f(Box& x) { return x.u.b; }";
+    let b = a.replace("union", &format!("{member} union"));
+    all_are(&[(a, &b), (&b, a)], RowVerdict::Equal);
+}
+
+#[test]
+fn a_typedef_named_record_does_not_shift_an_unnamed_union() {
+    same_union_position_after("typedef struct { int a; } X;");
+}
+
+#[test]
+fn a_closure_does_not_shift_an_unnamed_union() {
+    same_union_position_after("static inline int m = []{ return 1; }();");
+}
+
 #[test]
 fn an_unnamed_member_type_moves_with_its_class() {
     let before = "namespace old { struct A { union { int a; long b; } u; }; }
