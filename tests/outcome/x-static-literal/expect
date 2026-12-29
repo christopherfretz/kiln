@@ -1,0 +1,18 @@
+# The elements of a static compound literal in a default argument or default member initializer.
+identity
+args -Wno-everything
+unit different
+different argument
+different strings
+different instantiated
+different located
+different list
+different own
+equal same
+different Pointer::Pointer()
+# The variables of the literals.
+unknown Unkeyable(UnnamedClass)
+unknown NotCovered(class) Pointer
+unknown NotCovered(member-initializer) Pointer::p
+unknown NotCovered(declared) sink(const char *const *)
+unknown NotCovered(declared) sink(const int *)

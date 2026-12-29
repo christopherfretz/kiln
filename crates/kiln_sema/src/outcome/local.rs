@@ -288,9 +288,9 @@ impl Walker<'_, '_> {
         self.attrs(d)
     }
 
-    /// A variable of the function's body: its facts, then its initializer,
-    /// then what its structured bindings hold.
-    fn variable(&mut self, d: DeclId) -> Written {
+    /// A variable of the function's body, or that of a compound literal: its
+    /// facts, then its initializer, then what its structured bindings hold.
+    pub(super) fn variable(&mut self, d: DeclId) -> Written {
         let ast = self.ast;
         let Some(v) = ast.decls.var(d) else { return Err(UnknownReason::ErrorNode) };
         // Identity: the redeclaration and template links, the index among
@@ -383,6 +383,47 @@ impl Walker<'_, '_> {
         self.count(list.len());
         for a in list {
             self.attr(a)?;
+        }
+        Ok(())
+    }
+
+    /// Declaration `d` under an `alignof`: which it is, and the alignment
+    /// attributes it has, its own and those of the declarations before it. A
+    /// later one's do not count, so the entity alone does not say them.
+    pub(super) fn declared_alignment(&mut self, d: DeclId) -> Written {
+        let ast = self.ast;
+        if let Some(t) = ast.decls.get(d).ty() {
+            self.no_typedef_alignment(t)?;
+        }
+        self.decl_ref(d)?;
+        let (mut attrs, mut operands) = (Vec::new(), Vec::new());
+        for r in ast.attr_self_and_prev(d) {
+            operands.extend(ast.decls.cold.alignment.get(r).map(|&e| Work::Expr(e)));
+            attrs.extend(
+                ast.lists
+                    .iter::<AttrId>(ast.attrs.of_decl(r))
+                    .filter(|&a| ast.attrs.get(a).kind == AttrKind::ALIGNED),
+            );
+        }
+        self.count(attrs.len());
+        self.count(operands.len());
+        for a in attrs {
+            // `b` is the type of an `alignas(T)`.
+            if let Some(t) = QualType::from_raw(ast.attrs.get(a).b) {
+                self.no_typedef_alignment(t)?;
+            }
+            self.attr(a)?;
+        }
+        self.defer(&operands);
+        Ok(())
+    }
+
+    /// Fails when the alignment of `q` is that of a typedef with attributes:
+    /// the key of a type is its canonical type's.
+    pub(super) fn no_typedef_alignment(&self, q: QualType) -> Written {
+        let q = self.ast.layout_ref_pointee(q).unwrap_or(q);
+        if self.ast.layout_attributed_typedef(q) {
+            return Err(fact("alignment of a typedef"));
         }
         Ok(())
     }

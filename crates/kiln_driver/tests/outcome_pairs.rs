@@ -593,6 +593,10 @@ fn a_changed_fact_changes_the_row() {
                 "unsigned long f() { return alignof(int); }",
             ),
             ("unsigned long f() { return sizeof n; }", "unsigned long f() { return sizeof l; }"),
+            (
+                "unsigned long f() { return __alignof__(n); }",
+                "unsigned long f() { return __alignof__(l); }",
+            ),
             ("bool f() { return noexcept(h(1)); }", "bool f() { return noexcept(1); }"),
             (
                 "bool f() { return __is_same(int, int); }",
@@ -652,7 +656,6 @@ fn what_is_not_covered_is_unknown() {
         same("void f(int a) { typedef int T[a]; }"),
         same("void f(int a) { int b[a]; }"),
         same("unsigned long f(int a) { return sizeof(int[a]); }"),
-        same("unsigned long f(int a) { alignas(16) int b; return __alignof__(b); }"),
         same("void *f() { return __builtin_operator_new(4); }"),
         same("void f() { struct L {}; }"),
         same("void f() { enum L { l }; }"),

@@ -1,0 +1,21 @@
+# `alignof` of a declaration has the `alignas` of that declaration.
+identity
+args -Wno-everything
+unit different
+different variable
+different member
+different same_name
+different seen
+different extension
+different selected
+different parameter
+different local
+different used
+different standard
+equal same
+unknown NotCovered(class) Wide
+unknown NotCovered(declared) a
+added b
+unknown NotCovered(declared) c
+unknown NotCovered(declared) d
+unknown NotCovered(declared) e

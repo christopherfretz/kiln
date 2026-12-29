@@ -196,26 +196,31 @@ impl Walker<'_, '_> {
     }
 
     /// `sizeof`, `alignof` and the like: the trait, the operand's type and
-    /// the alignment an `alignof` of a declaration keeps.
+    /// the alignment an `alignof` of a declaration keeps. The operand of an
+    /// `alignof` without one is also written as the declaration it names,
+    /// whose alignment its type does not have.
     fn unary_trait(&mut self, e: ExprId, n: &ExprNode) -> Written {
         let x = &self.ast.exprs;
         let fixed = x.fixed_alignof(e);
-        let operand = if let Some(t) = x.trait_type_arg(e) {
-            t
-        } else {
-            // An `alignas` of the variable or field the operand names
-            // counts, and its type does not have it.
-            let kind = x.trait_kind(e);
-            if fixed.is_none()
-                && (kind == TraitKind::AlignOf || kind == TraitKind::PreferredAlignOf)
-            {
-                return Err(fact("alignment of an expression"));
-            }
+        let operand = match x.trait_type_arg(e) {
+            Some(t) => t,
             // `operand()` does not take this kind.
-            x.get(id(n.a())?).ty()
+            None => x.get(id(n.a())?).ty(),
         };
         self.result(n, fixed.unwrap_or(0))?;
-        self.ty(operand)
+        self.ty(operand)?;
+        let kind = x.trait_kind(e);
+        if fixed.is_some() || (kind != TraitKind::AlignOf && kind != TraitKind::PreferredAlignOf) {
+            return Ok(());
+        }
+        self.no_typedef_alignment(operand)?;
+        match kiln_oven::alignof_operand_decl(self.ast, e) {
+            Some(d) => self.declared_alignment(d),
+            None => {
+                self.none();
+                Ok(())
+            }
+        }
     }
 
     /// `typeid`: the operand when it is evaluated, else its type.
@@ -518,16 +523,18 @@ impl Walker<'_, '_> {
         self.names.defaults.0.insert(tree, Shared { digest, refs: named.into() });
     }
 
-    /// `(T){...}`: the initializer, or the static variable without a name
-    /// that an array literal at namespace scope is.
+    /// `(T){...}`: the initializer. An array literal of a default argument
+    /// or default member initializer is a static variable without a name.
+    /// No row could be paired for it: its facts and its initializer are
+    /// written here.
     fn compound_literal(&mut self, e: ExprId, n: &ExprNode) -> Written {
         self.header(n)?;
         self.out.byte(n.aux());
         let x = &self.ast.exprs;
-        self.defer(&[match x.compound_literal_var(e) {
-            Some(d) => Work::Local(d),
-            None => Work::Expr(x.compound_literal_init(e)),
-        }]);
+        if let Some(d) = x.compound_literal_var(e) {
+            return self.variable(d);
+        }
+        self.through(x.compound_literal_init(e));
         Ok(())
     }
 
