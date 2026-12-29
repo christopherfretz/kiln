@@ -1,0 +1,11 @@
+# `Derived::id` overrides `Base::id`, then hides it.
+rename old -> app
+unit different
+non-live-unequal 1
+different old::Derived
+removed old::Derived::id(long)
+added app::Derived::id(int)
+not-live app::Derived::id(int)
+equal old::Base
+equal old::call
+equal old::run

@@ -1,0 +1,8 @@
+# The bases change, and with them where the members of `C` are.
+identity
+unit different
+different A
+different B
+equal C
+equal last
+different tag

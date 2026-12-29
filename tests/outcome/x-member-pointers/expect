@@ -7,9 +7,9 @@ different derived
 different of
 different cast
 different qualified
-unknown NotCovered(class) A
-unknown NotCovered(declared) A::f()
-unknown NotCovered(declared) A::g()
-unknown NotCovered(class) B
+equal A
+equal A::f()
+equal A::g()
+equal B
 added B::h()
-unknown NotCovered(class) std::type_info
+equal std::type_info

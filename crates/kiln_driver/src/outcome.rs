@@ -44,6 +44,7 @@ pub fn unit_outcome(fe: &FrontEnd<'_, '_>, map: OutcomeMap<'_>) -> UnitOutcome {
             rows: std::collections::BTreeMap::new(),
             unkeyed: Vec::new(),
             entities: std::collections::BTreeMap::new(),
+            init_order: RowState::Unknown(reason),
         };
     }
     let mut out = walk(fe.ast, fe.sm, &walker_config(fe), map);

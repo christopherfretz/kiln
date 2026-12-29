@@ -197,6 +197,29 @@ pub struct Ast {
     inst: InstantiationMeter,
 }
 
+/// Lists the fields of [`Ast`]; one that is missing does not compile.
+macro_rules! ast_fields {
+    ($($field:ident)*) => {
+        /// The names of the fields of [`Ast`], for a table that must say
+        /// something of each.
+        #[doc(hidden)]
+        pub static AST_FIELDS: &[&str] = &[$(stringify!($field)),*];
+        const _: fn(&Ast) = |ast| {
+            let Ast { $($field: _),* } = ast;
+        };
+    };
+}
+
+ast_fields! {
+    types decls exprs stmts attrs annots lists strings names lookup redecls templates consts
+    lexical_lists reflections layouts virtuals vtables cmp_categories tu modules
+    contract_semantic lang_c availability_target freestanding contract_sites written_refs
+    decl_extents placement_lex_options non_gluing_rparens placement_index textual_observer
+    clause_extents fn_names split_greaters builtin_literals static_init_facts
+    static_init_records odr_uses eval_rejected dependent_libraries instance_id
+    eval_rejected_gen restored_decls definitions symbols inst
+}
+
 const TYPE_EVAL_REJ_DEPTH_LIMIT: u32 = 64;
 const TYPE_EVAL_REJ_HOP_LIMIT: u32 = 256;
 

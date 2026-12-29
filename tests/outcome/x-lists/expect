@@ -5,8 +5,8 @@ different active
 different filled
 different paren
 different designated
-unknown NotCovered(class) Item
-unknown NotCovered(declared) Item::Item(int)
-unknown NotCovered(class) Other
-unknown NotCovered(class) Pair
-unknown NotCovered(class) Word
+equal Item
+equal Item::Item(int)
+not-live Other
+equal Pair
+equal Word

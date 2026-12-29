@@ -8,8 +8,8 @@ use kiln_ast::expr::{
 use kiln_ast::fp::FpOverride;
 use kiln_ast::ids::ListId;
 use kiln_ast::roles::{Words, expr_roles};
-use kiln_ast::{DeclId, ExprId};
-use kiln_source::fx::FxHashMap;
+use kiln_ast::{DeclId, ExprId, QualType};
+use kiln_source::fx::{FxHashMap, FxHashSet};
 
 use super::UnknownReason;
 use super::local::{Locals, closure};
@@ -53,6 +53,10 @@ struct Outer {
     locals: Locals,
     /// How many references the walk had.
     refs: usize,
+    /// What the walk had discarded and reached. The references of a shared
+    /// tree are all of its own, whichever use is met first.
+    discarded: u32,
+    reached_types: FxHashSet<(QualType, bool)>,
 }
 
 impl Walker<'_, '_> {
@@ -75,7 +79,7 @@ impl Walker<'_, '_> {
             kinds![
                 IntegerLiteral CharacterLiteral CXXBoolLiteralExpr
                 CXXNullPtrLiteralExpr ImaginaryLiteral GNUNullExpr CXXThisExpr
-                UnaryOperator BinaryOperator ArraySubscriptExpr CallExpr
+                UnaryOperator BinaryOperator ArraySubscriptExpr
                 CXXMemberCallExpr CXXOperatorCallExpr ImplicitCastExpr
                 CStyleCastExpr CXXFunctionalCastExpr CXXStaticCastExpr
                 CXXConstCastExpr CXXReinterpretCastExpr CXXDynamicCastExpr
@@ -88,6 +92,7 @@ impl Walker<'_, '_> {
                 AtomicExpr ShuffleVectorExpr ConvertVectorExpr
                 ExtVectorElementExpr FloatingLiteral StmtExpr AddrLabelExpr
             ] => self.node(&n),
+            K::CallExpr => self.call(e, &n),
             K::DeclRefExpr => self.decl_ref_expr(e, &n),
             K::MemberExpr => self.member_expr(e, &n),
             kinds![
@@ -162,13 +167,13 @@ impl Walker<'_, '_> {
     }
 
     /// The node's kind, its flags that are not spelling, its type.
-    fn header(&mut self, n: &ExprNode) -> Written {
+    pub(super) fn header(&mut self, n: &ExprNode) -> Written {
         let roles = expr_roles(n.kind()).flag_roles;
         self.expr_header(n.kind(), n.raw_bits() & (roles.semantic | roles.conditional_abi), n.ty())
     }
 
     /// The header, then every header word by its role.
-    fn node(&mut self, n: &ExprNode) -> Written {
+    pub(super) fn node(&mut self, n: &ExprNode) -> Written {
         self.header(n)?;
         let roles = expr_roles(n.kind());
         let words = Words { flags: n.raw_bits(), aux: u16::from(n.aux()), a: n.a(), b: n.b() };
@@ -472,7 +477,9 @@ impl Walker<'_, '_> {
             && located.is_none()
             && let Some(Shared { digest, refs }) = self.names.defaults.0.get(&tree)
         {
-            self.refs.extend(refs);
+            if !self.is_discarded() {
+                self.refs.extend(refs);
+            }
             self.out.byte(tag::SHARED);
             self.out.u128(*digest);
             return Ok(());
@@ -488,7 +495,10 @@ impl Walker<'_, '_> {
         } else {
             let out = std::mem::replace(&mut self.out, Stream::new());
             let locals = std::mem::take(&mut self.locals);
-            self.uses.outer.push(Outer { out, locals, refs: self.refs.len() });
+            let discarded = std::mem::take(&mut self.discarded);
+            let reached_types = std::mem::take(&mut self.reached_types);
+            let refs = self.refs.len();
+            self.uses.outer.push(Outer { out, locals, refs, discarded, reached_types });
             self.defer(&[Work::Expr(tree), Work::EndShared]);
         }
         Ok(())
@@ -506,13 +516,17 @@ impl Walker<'_, '_> {
         let (Some(tree), Some(o)) = (self.uses.active.pop(), self.uses.outer.pop()) else {
             unreachable!("invariant: `default_use` pushes both before it defers the end")
         };
-        let Outer { out, locals, refs } = o;
+        let Outer { out, locals, refs, discarded, reached_types } = o;
         let digest = std::mem::replace(&mut self.out, out).finish();
         self.locals = locals;
+        self.discarded = discarded;
+        self.reached_types = reached_types;
         let mut named = self.refs.split_off(refs);
         named.sort_unstable_by_key(|d| d.index());
         named.dedup();
-        self.refs.extend(&named);
+        if !self.is_discarded() {
+            self.refs.extend(&named);
+        }
         self.out.byte(tag::SHARED);
         self.out.u128(digest);
         self.names.defaults.0.insert(tree, Shared { digest, refs: named.into() });

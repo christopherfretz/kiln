@@ -17,6 +17,7 @@ use kiln_ast::types::{ExcSpec, TypeKind};
 use kiln_ast::{Ast, AttrId, DeclId, ExprId, QualType, StmtId};
 use kiln_source::fx::{FxHashMap, FxHashSet};
 
+use super::rows::row_kind;
 use super::stream::{Walker, Work, Written, fact, id, tag};
 use super::value::Objects;
 use super::{Uncovered, UnknownReason};
@@ -167,42 +168,42 @@ impl Walker<'_, '_> {
     }
 
     fn entity(&mut self, d: DeclId) -> Written {
-        // Code generation looks these two up in the global scope by name.
+        // A call of one names the function it stands for (`Self::call`).
         if let Some(builtin::OPERATOR_NEW | builtin::OPERATOR_DELETE) = self.ast.decls.builtin_id(d)
         {
             return Err(fact("builtin allocation call"));
         }
+        self.reach(d);
+        self.name_entity(d)
+    }
+
+    /// An entity, by its key alone.
+    pub(super) fn name_entity(&mut self, d: DeclId) -> Written {
         let k = self.key(d)?;
-        if !embedded(self.ast, d) {
-            self.refs.push(self.ast.first(d));
-        }
         self.out.byte(tag::ENTITY);
         self.out.u128(k);
         Ok(())
     }
 
-    /// A field: its key holds its class and its name. An unnamed one has
-    /// no name to tell it from the next.
+    /// A field: its key holds its class and its name. An unnamed one and a
+    /// member of an anonymous class are written by where they are.
     fn field(&mut self, d: DeclId) -> Written {
-        if self.ast.decls.get(d).name().as_ident().is_none() {
-            if let Some(owner) = self.ast.semantic_parent(d)
-                && let Some(lambda) = self.ast.closure_lambda(owner)
-                && let Some(pos) = self
-                    .ast
-                    .exprs
-                    .lambdas
-                    .get(lambda)
-                    .captures
-                    .iter()
-                    .position(|c| c.field == Some(d))
-            {
-                let key = self.key(owner)?;
-                self.out.byte(CAPTURE_FIELD);
-                self.out.u128(key);
-                self.out.u32(pos as u32);
-                return Ok(());
-            }
-            return Err(UnknownReason::RefersToUnkeyable(d, UnkeyableReason::Unsupported));
+        self.reach_field(d);
+        if self.ast.decls.get(d).name().as_ident().is_none()
+            && let Some(owner) = self.ast.semantic_parent(d)
+            && let Some(lambda) = self.ast.closure_lambda(owner)
+            && let Some(pos) =
+                self.ast.exprs.lambdas.get(lambda).captures.iter().position(|c| c.field == Some(d))
+        {
+            let key = self.key(owner)?;
+            self.out.byte(CAPTURE_FIELD);
+            self.out.u128(key);
+            self.out.u32(pos as u32);
+            return Ok(());
+        }
+        if let Some((class, path)) = self.field_path(d)? {
+            self.out.byte(tag::FIELD);
+            return self.path(class, &path);
         }
         let k = self.key(d)?;
         self.out.byte(tag::FIELD);
@@ -213,6 +214,9 @@ impl Walker<'_, '_> {
     /// An enumerator: its key holds its enumeration and its name; then its
     /// value.
     fn enumerator(&mut self, d: DeclId) -> Written {
+        if let Some(e) = self.ast.decls.get(d).ctx() {
+            self.reach(e);
+        }
         let k = self.key(d)?;
         self.out.byte(tag::ENUMERATOR);
         self.out.u128(k);
@@ -369,7 +373,7 @@ impl Walker<'_, '_> {
     }
 
     /// The stored state and value of a variable's constant evaluation.
-    fn evaluation(&mut self, state: VarEvalState) -> Written {
+    pub(super) fn evaluation(&mut self, state: VarEvalState) -> Written {
         self.out.byte(tag::EVALUATION);
         match state {
             VarEvalState::NotEvaluated => {
@@ -434,6 +438,19 @@ impl Walker<'_, '_> {
         self.out.byte(flags & own);
         self.words(Words { flags, aux: 0, a, b }, &[(&roles.a, a), (&roles.b, b)])
     }
+}
+
+/// The entity whose row holds what is written in `d`'s place: `d` itself
+/// unless it is [`embedded`], then what it is written in.
+pub(super) fn holder(ast: &Ast, d: DeclId) -> Option<DeclId> {
+    let first = ast.first(d);
+    let mut d = first;
+    while embedded(ast, d) {
+        let lexical = ast.closure_lambda(d).and_then(|_| ast.closure_owner(d));
+        d = ast.first(lexical.or_else(|| ast.semantic_parent(d))?);
+    }
+    // A pattern has no row.
+    (d == first || row_kind(ast, d).is_some()).then_some(d)
 }
 
 /// A local type and the members reached through it live in one stream.
@@ -848,7 +865,9 @@ fn type_declarations(ast: &Ast, owner: DeclId) -> FxHashMap<DeclId, u32> {
             | Work::OptExpr(None)
             | Work::Ref(_)
             | Work::EndUse(_)
-            | Work::EndShared => {}
+            | Work::EndShared
+            | Work::Discarded
+            | Work::Emitted => {}
         }
         todo[mark..].reverse();
     }

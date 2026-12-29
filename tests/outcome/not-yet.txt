@@ -1,65 +1,10 @@
-real17-c1 # unknown NotCovered(class) legacy::W
-real17-c2 # unknown NotCovered(class) acme::vend::Rep<legacy::W, int>
-real17-c3 # unknown NotCovered(class) legacy::W
-real17-c3c # unknown NotCovered(class) legacy::W
-real17-c3d # unknown NotCovered(class) legacy::W
-real17-c4 # unknown NotCovered(class) legacy::W
-real17-c5 # unknown NotCovered(class) legacy::W
-real17-ctl # unknown NotCovered(class) legacy::W
-real17-p10 # unknown NotCovered(class) legacy::Micro
-real17-p11 # unknown NotCovered(class) legacy::Micro
-real17-p12b # unknown NotCovered(class) legacy::Micro
-real17-p13 # unknown NotCovered(class) legacy::proj::Ext
-real17-p13c # unknown NotCovered(class) legacy::proj::Ext
-real17-p14 # map not expressible
-real17-p14b # map not expressible
-real17-p14d # map not expressible
-real17-p14e # map not expressible
-real17-p15 # unknown NotCovered(class) acme::vend::Rep<legacy::W, int>
-real17-p15c # unknown NotCovered(class) acme::vend::Rep<legacy::W, int>
-real17-p16 # unknown NotCovered(class) acme::Alloc
-real17-p16c # unknown NotCovered(class) acme::Alloc
-real17-p16d # unknown NotCovered(class) acme::Alloc
-real17-p17c # unknown NotCovered(class) legacy::cfg::Base
-real17-p2 # unknown NotCovered(class) legacy::proj::It
-real17-p3 # unknown NotCovered(class) legacy::proj::It
-real17-p4 # unknown NotCovered(class) legacy::vend::Key
-real17-p5 # unknown NotCovered(class) legacy::instr::shared::Stamp
-real17-p7 # unknown NotCovered(class) acme::Alloc
-real17-p8 # unknown NotCovered(class) legacy::proj::instr::shared::Stamp
-real17-p9 # unknown NotCovered(class) legacy::proj::instr::shared::Stamp
-real17-s2 # unknown NotCovered(class) legacy::F
+real17-p14 # added acme::proj::(anonymous namespace)::f()
+real17-p14b # added acme::proj::(anonymous namespace)::f()
+real17-p14d # added acme::proj::sub::f()
+real17-p14e # added acme::proj::(anonymous namespace)::f()
 real17-s3 # different legacy::proj::run()
-real23-c1 # unknown NotCovered(class) legacy::W
-real23-c2 # unknown NotCovered(class) acme::vend::Rep<legacy::W, int>
-real23-c3 # unknown NotCovered(class) legacy::W
-real23-c3c # unknown NotCovered(class) legacy::W
-real23-c3d # unknown NotCovered(class) legacy::W
-real23-c4 # unknown NotCovered(class) legacy::W
-real23-c5 # unknown NotCovered(class) legacy::W
-real23-ctl # unknown NotCovered(class) legacy::W
-real23-p10 # unknown NotCovered(class) legacy::Micro
-real23-p11 # unknown NotCovered(class) legacy::Micro
-real23-p12b # unknown NotCovered(class) legacy::Micro
-real23-p13 # unknown NotCovered(class) legacy::proj::Ext
-real23-p13c # unknown NotCovered(class) legacy::proj::Ext
-real23-p14 # map not expressible
-real23-p14b # map not expressible
-real23-p14d # map not expressible
-real23-p14e # map not expressible
-real23-p15 # unknown NotCovered(class) acme::vend::Rep<legacy::W, int>
-real23-p15c # unknown NotCovered(class) acme::vend::Rep<legacy::W, int>
-real23-p16 # unknown NotCovered(class) acme::Alloc
-real23-p16c # unknown NotCovered(class) acme::Alloc
-real23-p16d # unknown NotCovered(class) acme::Alloc
-real23-p17c # unknown NotCovered(class) legacy::cfg::Base
-real23-p18 # unknown NotCovered(class) legacy::Micro
-real23-p2 # unknown NotCovered(class) legacy::proj::It
-real23-p3 # unknown NotCovered(class) legacy::proj::It
-real23-p4 # unknown NotCovered(class) legacy::vend::Key
-real23-p5 # unknown NotCovered(class) legacy::instr::shared::Stamp
-real23-p7 # unknown NotCovered(class) acme::Alloc
-real23-p8 # unknown NotCovered(class) legacy::proj::instr::shared::Stamp
-real23-p9 # unknown NotCovered(class) legacy::proj::instr::shared::Stamp
-real23-s2 # unknown NotCovered(class) legacy::F
+real23-p14 # added acme::proj::(anonymous namespace)::f()
+real23-p14b # added acme::proj::(anonymous namespace)::f()
+real23-p14d # added acme::proj::sub::f()
+real23-p14e # added acme::proj::(anonymous namespace)::f()
 real23-s3 # different legacy::proj::run()

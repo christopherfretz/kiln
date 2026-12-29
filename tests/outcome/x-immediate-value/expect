@@ -4,5 +4,5 @@ unit different
 different direct
 different use
 different located
-unknown NotCovered(declared) at(int)
-unknown NotCovered(declared) put(int)
+equal at(int)
+equal put(int)

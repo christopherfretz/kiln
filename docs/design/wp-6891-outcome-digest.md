@@ -34,7 +34,7 @@ using Word = int;
 namespace app { using Word = long; }
 namespace old {
 struct Frame { Word w; };                         // moves into app
-inline int size() { return sizeof(Frame); }       // moves into app
+int size() { return sizeof(Frame); }              // moves into app
 }
 ```
 
@@ -93,6 +93,7 @@ int norm(Box<num::Val> b, long);
 }
 namespace num {
 inline int twice(Val v) { return norm(v, 0) * 2; }
+int use(Val v) { return twice(v); }
 }
 ```
 
@@ -180,7 +181,11 @@ identity map:
      component differs (the pair lists which),
    - **different** when `core` differs or the kinds differ,
    - **unknown** when either side is an unknown (the pair carries the
-     reason).
+     reason),
+   - **live on one side** when only one side is live: the other has no
+     digest, and nothing is known of the entity itself. For the unit
+     verdict the live keys are then not the same set,
+   - **not compared** when neither side is live.
    A row with no partner is **removed** (only in P) or **added** (only in
    P').
 3. The unit verdict looks only at live rows and at `unit`:
@@ -191,7 +196,10 @@ identity map:
      least one is unknown;
    - **different** otherwise.
 
-Rows that are not live are reported and do not enter the unit verdict.
+Rows that are not live are reported and do not enter the unit verdict; the
+comparison gives the number of those that are added, removed or of another
+kind. The component `init_order` (section 10.2) is compared apart: when it
+alone differs, the unit is equal in core.
 
 Only "equal" and "equal in core" claim anything. "Different" means "not shown
 equal": the digest over-approximates (it hashes facts that code generation
@@ -221,7 +229,7 @@ about those.
 
 Not claimed by any verdict (section 10 argues each): which written token
 caused a difference and what an edit *would* do before it is applied; the
-order of dynamic initialization of moved definitions; instantiation order
+order of dynamic initialization between units; instantiation order
 under stateful metaprogramming; the symbol names of the moved entities
 themselves; what other translation units see; warnings; debug information.
 
@@ -601,17 +609,19 @@ exist. The walker uses them as data:
 - header words and flags are handled by role (section 2), so there is no
   hand-written list of words per kind to keep complete;
 - a table `OUTCOME_COLD` gives every entry of `COLD_MAPS` one policy:
-  `Hashed` (with the function that writes it), `Location`, `Spelling`,
-  `LookupProvenance`, or `ReadAtUse` (hashed where a node leads to it). A
-  test asserts that `OUTCOME_COLD` and `COLD_MAPS` have the same keys. A new
+  `Hashed` (with the function that writes it), `Unknown` (with the function
+  that returns the reason), `Location`, `Spelling`, `LookupProvenance`,
+  `ReadAtUse` (hashed where a node leads to it), `Pattern` (only a pattern or
+  a dependent node has an entry), `SymbolName` (read for symbol names alone,
+  section 10.4), `FrontEnd` (diagnostics and queries), `Derived` or `Setting`
+  (the caller's command line). A test asserts that `OUTCOME_COLD` and `COLD_MAPS` have the same keys. A new
   cold map fails `roles`' own test until it is listed there, and then fails
   this one until it has a policy.
-- the same for the fields of the `Ast` that are tables keyed by a
-  declaration, expression or statement and are not in `COLD_MAPS` (the
-  attribute and annotation arenas, `virtuals`, `vtables`, `layouts`,
-  `static_init_facts` and the rest): a table `OUTCOME_TABLES` with a policy
-  each, and a test that destructures `Ast` exhaustively so that a new field
-  fails to compile there. `layouts`, `virtuals` and `vtables` have the policy
+- the same for the fields of the `Ast` (the attribute and annotation arenas,
+  `virtuals`, `vtables`, `layouts`, `static_init_facts` and the rest): a table
+  `OUTCOME_TABLES` with a policy each, compared by a test with
+  `kiln_ast::AST_FIELDS`, whose definition destructures `Ast` exhaustively so
+  that a new field fails to compile there. `layouts`, `virtuals` and `vtables` have the policy
   `Derived`: they are computed from what the class row holds.
 
 **(3) A source lint.** `xtask/src/outcome_lint.rs`, a test-side textual lint
@@ -685,8 +695,9 @@ a rule.
 | place | what it does | rule |
 |---|---|---|
 | `crates/kiln_codegen/src/builtins.rs`, `is_std_builtin` | treats a call of `std::move`, `forward`, `addressof` and four more as a builtin when the callee is that function in `std` | a map that moves anything into or out of `std` is `ReservedNamespace`. The evaluator's hooks on `std` names (`std_allocator_elem`, `global_alloc_form`, `construct_at`) fall under the same rule. |
-| same file, the `__builtin_operator_new` and `__builtin_operator_delete` arm | `ast.lookup_local(ast.tu, ..)` for the global allocation function whose type equals the callee's; the only direct name lookup in code generation | the selection moves to a function in `kiln_ast` that both code generation and the walker call; the walker writes the selected entity at such a call |
-| the library-function and returns-twice recognition | by builtin identity stored on the declaration (`ColdDeclData::builtin_id`, `lib_builtin`, `gnu_lib_twin`); the returns-twice test by name (its scope **not read**) | the stored identities are declaration facts and are in the declared row; the returns-twice test is read in the unit that implements declared rows and is either shown to follow from those facts or added to this table |
+| same file, the `__builtin_operator_new` and `__builtin_operator_delete` arm | the global allocation function whose type equals the callee's; the only direct name lookup in code generation | the selection is `Ast::builtin_allocation_function` (`crates/kiln_ast/src/alloc_fn.rs`), which both code generation and the walker call; the walker writes the selected entity at such a call |
+| the library-function recognition | by builtin identity stored on the declaration (`ColdDeclData::builtin_id`, `lib_builtin`, `gnu_lib_twin`) | the stored identities are declaration facts and are in the function and declared rows |
+| same file, `returns_twice` | the `returns_twice` attribute, or for an `extern "C"` function its name (`setjmp`, `vfork` and five more) | the attribute is in the row; language linkage and name are in the identity key, and a namespace map changes neither |
 
 Mangling of dependent expressions also looks names up
 (`crates/kiln_abi/src/mangle/dep.rs`); that affects symbol names only
@@ -900,13 +911,14 @@ error.
 
 The branch of an `if constexpr` that is not taken is not instantiated in an
 instantiated body, and in a non-template body it is a tree that produces no
-code. How kiln stores the discarded branch of a non-template `if constexpr`
-was **not read**. The rule: the condition's stored value is written; the
-taken branch is walked; a discarded branch that is present in the tree is
-walked too (it is cheap and never wrong to include), and references inside
-it count for the live set only if code generation's own walk emits them,
-which the unit that implements statements reads in
-`crates/kiln_codegen/src/stmt.rs` first.
+code: `emit_if` in `crates/kiln_codegen/src/stmt.rs` emits only the branch
+that the folded condition takes, also when the other one holds a label. The
+rule: the condition's stored value is written; the taken branch is walked; a
+discarded branch that is present in the tree is walked too (it is cheap and
+never wrong to include), and references inside it do not count for the live
+set. Both branches of a plain `if` and of an `if consteval` count: the dead
+branch of the first is emitted when it holds a label, and the evaluator can
+run the branch of the second that code generation leaves out.
 
 ## 8. Cost
 
@@ -1012,9 +1024,9 @@ are added as further directories with no change to the harness.
 In every program below, "before" is as written, and "after" is the text with
 the stated declarations moved and the qualified names in the rest of the
 file rewritten to match. All were reduced from real code by reading. E1, E2,
-E3, E5, D1 to D7 and program 0.2 are pairs of the harness and behave as
-described, as far as their rows are covered (each `expect` file says which
-are not). E4, E6, D8 and D9 were not run: a program that does not behave as
+E3, E4, E5, D1 to D9 and programs 0.1 and 0.2 are pairs of the harness and
+behave as described, as far as their rows are covered (each `expect` file
+says which are not). E6 was not run: a program that does not behave as
 described is corrected here before its pair is trusted.
 
 Where the text below says "rename `old` to `app`" and `app` exists already,
@@ -1286,10 +1298,12 @@ constexpr int bytes() { return sizeof(Word); }
 inline constexpr int kBytes = bytes() * 2;
 struct Frame { char pad[kBytes]; };
 int size() { return sizeof(Frame); }
+const int* limit() { return &kBytes; }
 }
 ```
 
-Rename `old` to `app`. The row of `bytes` is different (the operand type).
+Rename `old` to `app`. `limit` makes `kBytes` and `bytes` live: an array bound
+is a number in the field's type and refers to nothing. The row of `bytes` is different (the operand type).
 The row of `kBytes` has the same initializer tree and is different by its
 stored value alone: this pair is why stored values are in the stream. The
 class row of `Frame` is different (the field's type). The row of `size` is
@@ -1304,12 +1318,13 @@ namespace old {
 struct Base { virtual int id(long) { return 0; } };
 struct Derived : Base { int id(Arg) { return 1; } };
 int call(Base& b) { return b.id(0L); }
+int run() { Derived d; return call(d); }
 }
 ```
 
 Rename `old` to `app`. Before, `Derived::id(long)` overrides; after,
 `Derived::id(int)` hides. The class row of `Derived` is different (the
-member's key and its override list). The row of `call` is equal.
+member's key and its override list). The rows of `call` and `run` are equal.
 
 ### 9.3 What else the harness checks
 
@@ -1328,15 +1343,12 @@ edit caused it, and it says nothing about an edit that was not applied: it
 needs P'. The written-reference records answer the first question for the
 places they cover; they stay.
 
-**10.2 The order of dynamic initialization.** Rows are a set. Moving a
-namespace-scope variable with a dynamic initializer to another place in the
-file changes when it is initialized, relative to the others, and no row
-shows it. Covering it is cheap once variable rows exist (a unit-level
-component that hashes the keys of the dynamically initialized variables in
-definition order) but needs to know which initializations are dynamic, which
-sema computes only on request (`ParsedUnit::static_init_facts`). It is left
-out of the first units and named here so that a client moving such variables
-knows.
+**10.2 The order of dynamic initialization between units.** Rows are a set,
+and no row shows that a variable moved past another. Within the unit the
+component `init_order` does: the keys of the variables that need code at the
+start of the program, in the order the unit starts them. Which ones those are
+is read from the tree and errs on the side of code. The order in which the
+variables of several units start is the linker's and is not claimed.
 
 **10.3 Stateful metaprogramming.** A program whose meaning depends on the
 order of instantiations (friend injection that later lookups observe, a
@@ -1366,11 +1378,8 @@ outcomes can warn differently.
 ## 11. Not read, and open measurements
 
 Not read, each named where it matters: the `PtrBase` and record of a
-source-location object in a stored constant (4.1); the scope of code
-generation's returns-twice name test (5.4); whether the evaluator's memo
-state can affect a result (5.3); how a discarded branch of a non-template
-`if constexpr` is stored and whether code generation references into it
-(7.4); the covariant-return details of `kiln_abi`'s vtable builder; the
+source-location object in a stored constant (4.1); whether the evaluator's
+memo state can affect a result (5.3); the covariant-return details of `kiln_abi`'s vtable builder; the
 bodies of most of `kiln_abi::odr_def` beyond its dispatch, naming and
 variable paths; `kiln_abi::unit_symbols` beyond its existence; the driver's
 linkage-name code; `exact_map_equiv.rs`; how the ordered pragmas reach

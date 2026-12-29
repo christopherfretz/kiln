@@ -11,7 +11,6 @@ use kiln_abi::Arch;
 use kiln_ast::decl::builtin as id;
 use kiln_ast::decl::{DeclKind, builtin::attr};
 use kiln_ast::expr::{BinaryOp, CastKind, ExprKind, UnaryOp};
-use kiln_ast::names::{DeclName, OverloadedOperator};
 use kiln_ast::{Ast, DeclId, ExprId, QualType};
 use kiln_llvm::{
     Attr, AttrKind, AttrList, BinOp, CallOpts, CastOp, Flags, FloatPredicate, FuncId, IntPredicate,
@@ -2268,17 +2267,7 @@ impl Cg<'_> {
         let callee = ast.exprs.callee(e);
         let fty = ast.exprs.get(callee).ty();
         let fty = ast.types.pointee(fty).unwrap_or(fty);
-        let op = if b == id::OPERATOR_DELETE {
-            OverloadedOperator::Delete
-        } else {
-            OverloadedOperator::New
-        };
-        let canon = ast.types.canonical(fty);
-        let found = ast.lookup_local(ast.tu, DeclName::operator(op)).iter().find(|&f| {
-            ast.decls.get(f).kind() == DeclKind::Function
-                && ast.decls.get(f).ty().is_some_and(|t| ast.types.canonical(t) == canon)
-        });
-        let Some(f) = found else {
+        let Some(f) = ast.builtin_allocation_function(e) else {
             return err(self.loc_of(e), "no global allocation function for the builtin");
         };
         let params: Vec<QualType> =

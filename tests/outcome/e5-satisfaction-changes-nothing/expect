@@ -1,6 +1,6 @@
 # A satisfaction result changes and the selected function does not.
 move model -> geo: Point
-unit unknown
-unknown NotCovered(class) hashing::Builder
-unknown NotCovered(member-initializer) hashing::Builder::h
-unknown NotCovered(class) model::Point
+unit equal
+not-live hashing::Builder
+not-live hashing::Builder::h
+equal model::Point

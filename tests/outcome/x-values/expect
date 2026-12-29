@@ -7,10 +7,10 @@ different floating
 different active
 different text
 different past
-unknown NotCovered(class) H
-unknown NotCovered(class) P
-unknown NotCovered(class) U
-unknown NotCovered(declared) g
-unknown NotCovered(declared) h
-unknown NotCovered(declared) one()
-unknown NotCovered(declared) two()
+equal H
+equal P
+equal U
+equal g
+equal h
+equal one()
+equal two()

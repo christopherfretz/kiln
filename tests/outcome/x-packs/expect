@@ -4,4 +4,4 @@ args -std=c++26
 unit different
 different use
 different second<int, int>
-unknown NotCovered(declared) sum(int, int)
+equal sum(int, int)
