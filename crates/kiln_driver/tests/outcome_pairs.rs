@@ -580,8 +580,7 @@ fn itself(dir: &Path, e: &Expect) -> Result<String, Lacks> {
     Ok(wrong)
 }
 
-fn pairs() -> Vec<PathBuf> {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/outcome");
+fn pairs(root: &Path) -> Vec<PathBuf> {
     let mut dirs: Vec<PathBuf> = std::fs::read_dir(root)
         .unwrap()
         .map(|e| e.unwrap().path())
@@ -592,23 +591,58 @@ fn pairs() -> Vec<PathBuf> {
     dirs
 }
 
+/// The exceptions apply only to the before/after verdicts. Self-comparison
+/// and repeatability remain mandatory even for a listed pair.
+fn not_yet(root: &Path) -> BTreeSet<String> {
+    let mut names = BTreeSet::new();
+    for line in std::fs::read_to_string(root.join("not-yet.txt")).unwrap().lines() {
+        let (name, reason) = line.split_once(" # ").expect("pair # reason");
+        assert!(!reason.trim().is_empty(), "missing reason for {name}");
+        assert!(names.insert(name.to_owned()), "duplicate {name} in not-yet.txt");
+    }
+    names
+}
+
 /// Runs every pair for both targets: what the compiler predeclares is not
 /// the same, and no `expect` file says for which it is.
-fn each(run: impl Fn(&Path, &Expect) -> Result<String, Lacks>) {
-    let (mut wrong, mut ran) = (String::new(), 0);
-    for dir in pairs() {
-        let name = dir.file_name().unwrap().display();
-        for target in ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"] {
+fn each(run: fn(&Path, &Expect) -> Result<String, Lacks>, check_expect: bool) {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/outcome");
+    let dirs = pairs(&root);
+    let listed = if check_expect { not_yet(&root) } else { BTreeSet::new() };
+    let mut wrong = String::new();
+    for name in &listed {
+        if !dirs.iter().any(|d| d.file_name().unwrap() == name.as_str()) {
+            let _ = writeln!(wrong, "no pair directory for {name} in not-yet.txt");
+        }
+    }
+    for target in ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"] {
+        let mut ran = 0;
+        let mut results = Vec::new();
+        for dir in &dirs {
+            let name = dir.file_name().unwrap().to_str().unwrap();
             let mut e = parse_expect(&std::fs::read_to_string(dir.join("expect")).unwrap());
             e.args.push(format!("--target={target}"));
-            match run(&dir, &e) {
+            let result = std::panic::catch_unwind(|| run(dir, &e)).unwrap_or_else(|p| {
+                let message = p
+                    .downcast_ref::<String>()
+                    .map(String::as_str)
+                    .or_else(|| p.downcast_ref::<&str>().copied())
+                    .unwrap_or("non-string payload");
+                Ok(format!("panic: {message}"))
+            });
+            let pending = listed.contains(name);
+            results.push((name, result.as_ref().is_ok_and(String::is_empty), pending));
+            match result {
                 Ok(w) => {
                     ran += 1;
-                    if !w.is_empty() {
+                    if w.is_empty() && pending {
+                        let _ = writeln!(wrong, "{target}: remove {name} from not-yet.txt");
+                    } else if !w.is_empty() && !pending {
                         let _ = writeln!(wrong, "== {name} {target}\n{w}");
+                    } else if pending {
+                        eprintln!("== {name} {target} (not yet)\n{w}");
                     }
                 }
-                // Past the capture of a passing test's output.
                 Err(Lacks(header)) => {
                     let _ = writeln!(
                         std::io::stderr(),
@@ -617,19 +651,31 @@ fn each(run: impl Fn(&Path, &Expect) -> Result<String, Lacks>) {
                 }
             }
         }
+        if check_expect {
+            for (label, prefix) in [("real", "real"), ("all", "")] {
+                let group = results.iter().filter(|(name, _, _)| name.starts_with(prefix));
+                let total = group.clone().count();
+                let passed = group.clone().filter(|(_, ok, _)| *ok).count();
+                let pending = group.filter(|(_, _, listed)| *listed).count();
+                let _ = writeln!(
+                    std::io::stderr(),
+                    "{target} {label} pairs: {passed} of {total} give their expected verdict ({pending} listed as not yet)"
+                );
+            }
+        }
+        assert!(ran > 0);
     }
     assert!(wrong.is_empty(), "\n{wrong}");
-    assert!(ran > 0);
 }
 
 #[test]
 fn every_pair_has_its_verdicts_in_both_orders() {
-    each(pair);
+    each(pair, true);
 }
 
 #[test]
 fn every_unit_equals_itself_and_two_runs_agree() {
-    each(itself);
+    each(itself, false);
 }
 
 const COMMON: &str = "
