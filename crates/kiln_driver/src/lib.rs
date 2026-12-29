@@ -30,8 +30,9 @@ pub use definition_candidates::{
     definition_candidate_row, definition_candidates, definition_candidates_after_move,
 };
 pub use kiln_sema::{
-    DeclIdentityMove, DeclIdentityMoveError, IdentityTarget, NamespaceRename, NoIdentityTarget,
-    UnkeyableReason, decl_identity_key, decl_identity_key_or_reason, decl_identity_target,
+    DeclIdentityMove, DeclIdentityMoveError, DestinationCollisionKind, IdentityTarget,
+    NamespaceRename, NoIdentityTarget, UnkeyableReason, decl_identity_key,
+    decl_identity_key_or_reason, decl_identity_target,
 };
 pub mod entry;
 pub mod env;
@@ -91,6 +92,7 @@ pub use placement::{
 mod using_decl;
 pub use using_decl::{UsingDeclPlacement, UsingDeclReason, using_decl_admissible};
 mod designator;
+pub mod outcome;
 mod output_input;
 pub mod pp_cmd;
 pub use designator::{

@@ -1,0 +1,7 @@
+# A rename into a populated namespace makes a call in an instantiation pick
+# another overload.
+rename old -> app
+unit different
+different old::emit<int>
+removed old::put(double)
+added app::put(int)

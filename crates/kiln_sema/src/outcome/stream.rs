@@ -1,0 +1,379 @@
+//! The tagged, self-delimiting byte stream of a row and the walk that
+//! writes it: an explicit work stack, header words by their role in
+//! `kiln_ast::roles`.
+
+use kiln_ast::expr::ExprKind;
+use kiln_ast::ids::{ListId, RawId, StringLitId};
+use kiln_ast::roles::{Role, Words};
+use kiln_ast::stmt::StmtKind;
+use kiln_ast::{Ast, DeclId, ExprId, QualType, StmtId};
+use kiln_source::symbol::Symbol;
+
+use super::local::Locals;
+use super::names::Names;
+use super::trace::StreamNode;
+use super::{Uncovered, UnknownReason};
+
+/// Item tags: the first byte of every item (spec/sema.md "Outcome digest",
+/// the tag table).
+pub(super) mod tag {
+    pub(in crate::outcome) const NONE: u8 = 0;
+    pub(in crate::outcome) const EXPR: u8 = 1;
+    pub(in crate::outcome) const STMT: u8 = 2;
+    pub(in crate::outcome) const TYPE: u8 = 3;
+    pub(in crate::outcome) const ENTITY: u8 = 4;
+    pub(in crate::outcome) const LOCAL: u8 = 5;
+    pub(in crate::outcome) const LABEL: u8 = 6;
+    pub(in crate::outcome) const FIELD: u8 = 7;
+    pub(in crate::outcome) const ENUMERATOR: u8 = 8;
+    pub(in crate::outcome) const LIST: u8 = 9;
+    pub(in crate::outcome) const TEXT: u8 = 10;
+    pub(in crate::outcome) const INT: u8 = 11;
+    pub(in crate::outcome) const BOOL: u8 = 12;
+    pub(in crate::outcome) const ATTR: u8 = 13;
+    pub(in crate::outcome) const VARIABLE: u8 = 14;
+    pub(in crate::outcome) const PARAMETER: u8 = 15;
+    pub(in crate::outcome) const FUNCTION: u8 = 16;
+    pub(in crate::outcome) const CTOR_INIT: u8 = 17;
+    pub(in crate::outcome) const RESULT: u8 = 18;
+    pub(in crate::outcome) const OPAQUE: u8 = 19;
+    pub(in crate::outcome) const OPAQUE_AGAIN: u8 = 20;
+    pub(in crate::outcome) const WORD: u8 = 21;
+    pub(in crate::outcome) const EVALUATION: u8 = 22;
+    // Items of the unit, never in a row's stream.
+    pub(in crate::outcome) const UNIT_ASM: u8 = 128;
+    pub(in crate::outcome) const UNIT_ALIAS: u8 = 129;
+    pub(in crate::outcome) const UNIT_LIBRARY: u8 = 130;
+}
+
+/// Either the item was written whole, or the row is unknown.
+pub(super) type Written = Result<(), UnknownReason>;
+
+/// The reason for a construct the walker does not cover.
+pub(super) const fn not_covered(what: Uncovered) -> UnknownReason {
+    UnknownReason::NotCovered(what)
+}
+
+/// The reason for a named fact the walker does not cover.
+pub(super) const fn fact(what: &'static str) -> UnknownReason {
+    UnknownReason::NotCovered(Uncovered::Fact(what))
+}
+
+/// The id a word that must hold one names. An id is never 0, and making
+/// one of 0 would panic.
+pub(super) fn id<T: RawId>(word: u32) -> Result<T, UnknownReason> {
+    T::from_raw(word).ok_or(UnknownReason::ErrorNode)
+}
+
+/// 128-bit FNV-1a over the stream's bytes.
+#[derive(Clone, Debug)]
+pub(super) struct Stream {
+    hash: u128,
+    /// The bytes themselves and the nodes that wrote them, for the first
+    /// difference of two rows. Off for a digest; no byte depends on it.
+    side: Option<Box<SideIndex>>,
+}
+
+/// What an indexed [`Stream`] keeps.
+#[derive(Clone, Debug, Default)]
+pub(super) struct SideIndex {
+    pub(super) bytes: Vec<u8>,
+    /// The nodes in the order of their first byte.
+    pub(super) nodes: Vec<IndexedNode>,
+}
+
+/// A node whose first byte is at `offset`.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct IndexedNode {
+    pub(super) offset: usize,
+    /// The items deferred when the node was taken up. Every item written
+    /// for the node sees at least as many, the next one after it fewer.
+    pub(super) depth: usize,
+    pub(super) node: StreamNode,
+}
+
+impl Stream {
+    const OFFSET: u128 = 0x6c62_272e_07bb_0142_62b8_2175_6295_c58d;
+    const PRIME: u128 = 0x0000_0000_0100_0000_0000_0000_0000_013b;
+
+    pub(super) const fn new() -> Self {
+        Self { hash: Self::OFFSET, side: None }
+    }
+
+    /// A stream that keeps its bytes and its nodes.
+    pub(super) fn indexed() -> Self {
+        Self { hash: Self::OFFSET, side: Some(Box::default()) }
+    }
+
+    /// `node` writes the next byte.
+    fn at(&mut self, node: StreamNode, depth: usize) {
+        if let Some(side) = &mut self.side {
+            side.nodes.push(IndexedNode { offset: side.bytes.len(), depth, node });
+        }
+    }
+
+    /// The side index of an [`Stream::indexed`] stream.
+    pub(super) fn into_side(self) -> SideIndex {
+        self.side.map_or_else(SideIndex::default, |s| *s)
+    }
+
+    pub(super) fn bytes(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            self.hash = (self.hash ^ u128::from(b)).wrapping_mul(Self::PRIME);
+        }
+        if let Some(side) = &mut self.side {
+            side.bytes.extend_from_slice(bytes);
+        }
+    }
+
+    pub(super) fn byte(&mut self, b: u8) {
+        self.bytes(&[b]);
+    }
+
+    pub(super) fn u32(&mut self, v: u32) {
+        self.bytes(&v.to_le_bytes());
+    }
+
+    pub(super) fn u64(&mut self, v: u64) {
+        self.bytes(&v.to_le_bytes());
+    }
+
+    pub(super) fn u128(&mut self, v: u128) {
+        self.bytes(&v.to_le_bytes());
+    }
+
+    /// A length, then as many bytes.
+    pub(super) fn text(&mut self, bytes: &[u8]) {
+        self.byte(tag::TEXT);
+        self.u64(bytes.len() as u64);
+        self.bytes(bytes);
+    }
+
+    pub(super) const fn finish(&self) -> u128 {
+        self.hash
+    }
+}
+
+/// The digest of one byte string.
+pub(super) fn digest(bytes: &[u8]) -> u128 {
+    let mut s = Stream::new();
+    s.bytes(bytes);
+    s.finish()
+}
+
+/// One deferred item of the walk.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum Work {
+    Expr(ExprId),
+    OptExpr(Option<ExprId>),
+    Stmt(StmtId),
+    OptStmt(Option<StmtId>),
+    /// A declaration met in a statement.
+    Local(DeclId),
+    OptLocal(Option<DeclId>),
+    /// A reference to a declaration.
+    Ref(DeclId),
+}
+
+impl Work {
+    /// The node the item writes.
+    fn node(self) -> Option<StreamNode> {
+        match self {
+            Self::Expr(e) => Some(StreamNode::Expr(e)),
+            Self::OptExpr(e) => e.map(StreamNode::Expr),
+            Self::Stmt(s) => Some(StreamNode::Stmt(s)),
+            Self::OptStmt(s) => s.map(StreamNode::Stmt),
+            Self::Local(d) | Self::Ref(d) => Some(StreamNode::Decl(d)),
+            Self::OptLocal(d) => d.map(StreamNode::Decl),
+        }
+    }
+}
+
+/// The walk over one row's definition.
+#[derive(Debug)]
+pub(super) struct Walker<'a, 'n> {
+    pub(super) ast: &'a Ast,
+    pub(super) names: &'n mut Names<'a>,
+    pub(super) out: Stream,
+    pub(super) locals: Locals,
+    /// The row's own entity.
+    pub(super) owner: DeclId,
+    /// Functions and variables the stream names.
+    pub(super) refs: Vec<DeclId>,
+    stack: Vec<Work>,
+}
+
+impl<'a, 'n> Walker<'a, 'n> {
+    pub(super) fn new(ast: &'a Ast, names: &'n mut Names<'a>, owner: DeclId) -> Self {
+        Self {
+            ast,
+            names,
+            out: Stream::new(),
+            locals: Locals::default(),
+            owner,
+            refs: Vec::new(),
+            stack: Vec::new(),
+        }
+    }
+
+    /// The walker over the same row that keeps the side index.
+    pub(super) fn indexed(mut self) -> Self {
+        self.out = Stream::indexed();
+        self.out.at(StreamNode::Decl(self.owner), 0);
+        self
+    }
+
+    /// Defers `items`, the first to be written first, before everything
+    /// deferred earlier.
+    pub(super) fn defer(&mut self, items: &[Work]) {
+        self.stack.extend(items.iter().rev());
+    }
+
+    /// Defers the statements of `list`, after its length.
+    pub(super) fn stmts(&mut self, list: ListId) {
+        self.count(self.ast.lists.len(list));
+        self.stack
+            .extend(self.ast.lists.get(list).iter().rev().map(|&w| Work::Stmt(StmtId::new(w))));
+    }
+
+    /// Writes everything deferred.
+    pub(super) fn run(&mut self) -> Written {
+        while let Some(w) = self.stack.pop() {
+            if let Some(node) = w.node() {
+                self.out.at(node, self.stack.len());
+            }
+            match w {
+                Work::Expr(e) | Work::OptExpr(Some(e)) => self.expr(e)?,
+                Work::Stmt(s) | Work::OptStmt(Some(s)) => self.stmt(s)?,
+                Work::Local(d) | Work::OptLocal(Some(d)) => self.local_decl(d)?,
+                Work::Ref(d) => self.decl_ref(d)?,
+                Work::OptExpr(None) | Work::OptStmt(None) | Work::OptLocal(None) => self.none(),
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn none(&mut self) {
+        self.out.byte(tag::NONE);
+    }
+
+    /// The length of a list whose items follow.
+    pub(super) fn count(&mut self, n: usize) {
+        self.out.byte(tag::LIST);
+        self.out.u64(n as u64);
+    }
+
+    /// The header of an expression: kind, the flags that mean something,
+    /// type.
+    pub(super) fn expr_header(&mut self, kind: ExprKind, flags: u8, ty: QualType) -> Written {
+        self.out.bytes(&[tag::EXPR, kind as u8, flags]);
+        self.ty(ty)
+    }
+
+    /// The header of a statement.
+    pub(super) fn stmt_header(&mut self, kind: StmtKind) {
+        self.out.bytes(&[tag::STMT, kind as u8]);
+    }
+
+    /// A type, by its key.
+    pub(super) fn ty(&mut self, q: QualType) -> Written {
+        match self.names.type_key(q) {
+            Ok(k) => {
+                self.out.byte(tag::TYPE);
+                self.out.u128(k);
+                Ok(())
+            }
+            Err(r) => {
+                let d = self.names.named_tag(q).unwrap_or(self.owner);
+                Err(UnknownReason::RefersToUnkeyable(d, r))
+            }
+        }
+    }
+
+    pub(super) fn opt_ty(&mut self, q: Option<QualType>) -> Written {
+        if let Some(q) = q {
+            self.ty(q)
+        } else {
+            self.none();
+            Ok(())
+        }
+    }
+
+    pub(super) fn string(&mut self, s: StringLitId) {
+        let (encoding, bytes) = self.ast.strings.get(s);
+        self.out.byte(encoding as u8);
+        self.out.text(bytes);
+    }
+
+    pub(super) fn symbol(&mut self, s: Symbol) {
+        self.out.text(self.ast.symbols().as_str(s).as_bytes());
+    }
+
+    /// The header words `items` of one node, each by its role. Expressions
+    /// and statements in them are deferred, in the order of the words.
+    pub(super) fn words(&mut self, n: Words, items: &[(&'static Role, u32)]) -> Written {
+        let mut kids = Vec::new();
+        for &(role, w) in items {
+            self.word(role, n, w, &mut kids)?;
+        }
+        self.stack.extend(kids.into_iter().rev());
+        Ok(())
+    }
+
+    fn raw(&mut self, w: u32) {
+        self.out.byte(tag::WORD);
+        self.out.u32(w);
+    }
+
+    fn word(&mut self, role: &Role, n: Words, w: u32, kids: &mut Vec<Work>) -> Written {
+        match *role.resolve(n) {
+            // Nothing is stored, or a location.
+            Role::Zero | Role::Loc => {}
+            Role::Expr => kids.push(Work::Expr(id(w)?)),
+            Role::Stmt => kids.push(Work::Stmt(id(w)?)),
+            Role::Decl => self.decl_ref(id(w)?)?,
+            Role::Attr => self.attr(id(w)?)?,
+            Role::Type => match QualType::from_raw(w) {
+                Some(q) => self.ty(q)?,
+                None => return Err(UnknownReason::ErrorNode),
+            },
+            Role::TypeId => return Err(fact("TypeId word")),
+            Role::Profile => return Err(UnknownReason::ErrorNode),
+            Role::Nns => return Err(fact("Nns word")),
+            Role::ArgList => return Err(fact("ArgList word")),
+            Role::TemplateName => return Err(fact("TemplateName word")),
+            Role::Symbol => self.symbol(Symbol::from_index(w)),
+            Role::DeclName => return Err(fact("DeclName word")),
+            Role::StringLit => self.string(id(w)?),
+            Role::ConstValue => self.value(id(w)?)?,
+            Role::Reflection => return Err(UnknownReason::Reflection),
+            Role::Lambda => return Err(fact("Lambda word")),
+            Role::Annotation => return Err(fact("Annotation word")),
+            Role::Builtin | Role::Enum { ty: _, max: _ } | Role::Bool | Role::Value(_) => {
+                self.raw(w);
+            }
+            // The fields are flags, small codes and counts.
+            Role::Bits(_) => self.raw(w),
+            Role::Opt(inner) => {
+                if w == 0 {
+                    self.none();
+                } else {
+                    self.word(inner, n, w, kids)?;
+                }
+            }
+            Role::List(inner) => {
+                let ast = self.ast;
+                let list = ast.lists.get(id(w)?);
+                self.count(list.len());
+                for &x in list {
+                    self.word(inner, n, x, kids)?;
+                }
+            }
+            Role::Side(name) | Role::Record(name) => return Err(fact(name)),
+            Role::Cond { when: _, then: _, otherwise: _ } => {
+                return Err(fact("unresolved role"));
+            }
+        }
+        Ok(())
+    }
+}

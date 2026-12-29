@@ -3,8 +3,8 @@
 //! without making it visible to namespace lookup.
 
 use super::{
-    Ast, DeclId, DeclIdentityMove, DeclIdentityMoveError, DeclName, LookupKind, NsLookupResult,
-    RENAME, decl_identity_key, lookup, parse, plain, scratch,
+    Ast, Clash, DeclId, DeclIdentityMove, DeclIdentityMoveError, DeclName, LookupKind,
+    NsLookupResult, RENAME, decl_identity_key, lookup, parse, plain, scratch,
 };
 
 fn named(ast: &Ast, name: &str) -> Vec<DeclId> {
@@ -94,6 +94,7 @@ fn block_only_overloads_occupy_identities_without_lookup_bindings() {
                         DeclIdentityMoveError::DestinationCollision {
                             incoming: source,
                             existing: dest,
+                            kind: Clash,
                         }
                     );
                 } else {
