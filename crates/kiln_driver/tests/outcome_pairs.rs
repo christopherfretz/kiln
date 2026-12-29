@@ -83,6 +83,7 @@ use kiln_driver::outcome::{
 use kiln_driver::{
     DeclIdentityMove, DeclIdentityMoveError, DestinationCollisionKind, NamespaceRename,
 };
+use kiln_sema::outcome::{OutcomeConfig, RowReferences, row_references};
 use kiln_sema::target::target_of;
 
 /// The name map of an `expect` file.
@@ -2944,10 +2945,6 @@ fn a_block_scope_entity_without_an_ordinal_is_unknown() {
             "int f() { struct C { friend struct D; int a; }; C c; c.a = 1; return c.a; }",
             "unknown Unkeyable(Local)",
         ),
-        (
-            "int f() { struct C { union { int a; int b; }; }; C c; c.a = 1; return c.a; }",
-            "unknown Unkeyable(Unsupported)",
-        ),
         ("bool f() { return requires { [] { return 1; }(); }; }", "equal"),
         (
             "unsigned long f() { return sizeof([] { return 1; }); }",
@@ -3058,6 +3055,196 @@ fn an_unwritten_local_definition_prevents_equality_in_every_stream() {
     }
 }
 
+/// A member with `used` inside a closure or function is emitted without a
+/// use. A row that holds its definition through the digest of a shared
+/// default argument counts, also when an earlier row wrote that stream.
+#[test]
+fn a_shared_stream_holds_its_definitions_for_every_row() {
+    const HELD: &str = "int g(int a = [] { struct L { __attribute__((used)) static int k() \
+                        { return 1; } }; return 1; }()) { return a; }";
+    let unknown = "bool u() { g(); return static_cast<struct Tag *>(nullptr) == nullptr; }";
+    let mut wrong = String::new();
+    // `u` has no digest, so that `f` alone holds the member, from the cache.
+    for (rows, unit) in [
+        ("int f() { return g(); }", "equal"),
+        ("int f() { return g(); } int h() { return g(); }", "equal"),
+        ("int f() { if constexpr (false) return g(); else return 1; }", "equal"),
+    ] {
+        let text = format!("{HELD}\n{rows}\n");
+        wrong += &inline_pair(&text, &text, &format!("unit {unit}\nequal f\n"));
+        let text = format!("{HELD}\n{unknown}\n{rows}\n");
+        let expect = "unit unknown\nequal f\nunknown RefersToUnkeyable(Local) u\n";
+        wrong += &inline_pair(&text, &text, expect);
+    }
+    assert!(wrong.is_empty(), "\n{wrong}");
+}
+
+/// The live rows of a program and the rows each refers to, by name.
+fn references(text: &str) -> Vec<(String, Vec<String>)> {
+    let dir = scratch::scratch("outcome-references");
+    let p = dir.join("unit.cpp");
+    std::fs::write(&p, text).unwrap();
+    let input = alone(&p, &["-std=c++23", "-Wno-everything"]);
+    let report = run_front_end("kiln++", &input.line, FrontEndOptions::default(), |fe| {
+        let names = AstNames::for_keys(fe.ast, fe.sm);
+        let name = |d: DeclId| name_of(&names, fe.ast, d);
+        let all = row_references(fe.ast, fe.sm, &OutcomeConfig::default(), OutcomeMap::Identity);
+        let entry = |RowReferences { decl, references }: &RowReferences| {
+            (name(*decl), references.iter().map(|&d| name(d)).collect())
+        };
+        all.iter().map(entry).collect()
+    })
+    .unwrap();
+    assert_eq!(report.errors, 0, "{:?} in {text}", report.first_error);
+    report.value.unwrap()
+}
+
+/// Every live row whose name starts with `row` refers to each of `wanted`,
+/// and there is one.
+fn refer_to(text: &str, row: &str, wanted: &[&str]) {
+    let all = references(text);
+    let mut rows = all.iter().filter(|(n, _)| n.starts_with(row)).peekable();
+    assert!(rows.peek().is_some(), "no live row {row} in {text}\n{all:?}");
+    for (name, refs) in rows {
+        for w in wanted {
+            assert!(refs.iter().any(|r| is_named(r, w)), "{name} not to {w} in {text}\n{refs:?}");
+        }
+    }
+}
+
+/// A row that names a closure or local class it does not define refers to
+/// the rows that hold the definition. For one in a default argument these
+/// are the rows of the callers.
+#[test]
+fn a_row_that_names_a_local_type_refers_to_the_rows_that_define_it() {
+    let pair = |name: &str| {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/outcome").join(name);
+        std::fs::read_to_string(dir).unwrap()
+    };
+    refer_to(&pair("block-named-default/before.cpp"), "h<", &["f"]);
+    refer_to(&pair("block-named-block-declaration/before.cpp"), "h<", &["f"]);
+    refer_to(&pair("block-named-class/before.cpp"), "mk<", &["f"]);
+    refer_to(&pair("block-named-class/before.cpp"), "V<", &["f"]);
+    refer_to(&pair("block-named-member-function/before.cpp"), "h<", &["f"]);
+    refer_to(&pair("block-sort-closure/before/a.cpp"), "std::sort<", &["f"]);
+    refer_to(&pair("block-returned-closure/before.cpp"), "f", &["mk"]);
+    refer_to(&pair("block-returned-closure-size/before.cpp"), "f", &["mk"]);
+    refer_to(&pair("block-generic-two-templates/before.cpp"), "one<", &["f"]);
+    refer_to(&pair("block-generic-two-templates/before.cpp"), "two<", &["f"]);
+}
+
+const DEFAULT_H: &str = "template<class T> auto h(T t) { return sizeof(t); }
+    void g(int x = h([a = 1] { return a; })) {}";
+
+/// All rows that use a default argument define what is in it, whichever
+/// wrote its stream.
+#[test]
+fn every_user_of_a_default_argument_defines_its_closures() {
+    refer_to(
+        &format!("{DEFAULT_H} void f1() {{ g(); }} void f2() {{ g(); g(); }}"),
+        "h<",
+        &["f1", "f2"],
+    );
+    // The type is in the key of `k` alone, and that key is made for `h`
+    // before `k` has its row.
+    let key_only = "template<class T> int k() { return 0; }
+        template<class T> int h(T) { return k<T>(); }
+        void g(int x = h([a = 1] { return a; })) {} void f() { g(); }";
+    refer_to(key_only, "k<", &["f"]);
+    refer_to(key_only, "h<", &["f"]);
+    // In a discarded statement `mk` is no reference, but the key of its
+    // closure is in the stream both rows share.
+    let discarded = "inline auto mk() { return [n = 1] { return n; }; }
+        void g(int x = [] { if constexpr (false) return (int)sizeof(mk()); else return 1; }()) {}
+        void f1() { g(); } void f2() { g(); }";
+    refer_to(discarded, "f1", &["mk"]);
+    refer_to(discarded, "f2", &["mk"]);
+    // A shared stream inside another names what the inner one names.
+    let nested = "template<class T> int h(T) { return 1; }
+        int i(int x = h([a = 1] { return a; })) { return x; }
+        void g(int x = i()) {} void f1() { g(); } void f2() { i(); g(); }";
+    refer_to(nested, "h<", &["f1", "f2"]);
+}
+
+/// The definition of a type that a row names is owed by a row that is
+/// itself unknown, or by none for a type without one. The pair
+/// `block-named-unheld` has one that no row holds.
+#[test]
+fn a_named_type_does_not_make_every_row_unknown() {
+    let mut wrong = String::new();
+    // `mk` is unknown and `f` refers to it.
+    let text = "inline auto mk() { (void)static_cast<struct Tag *>(nullptr); return [n = 1] { return n; }; }
+        int f() { return sizeof(mk()); }";
+    wrong +=
+        &inline_pair(text, text, "unit unknown\nequal f\nunknown RefersToUnkeyable(Local) mk()\n");
+    refer_to(text, "f", &["mk"]);
+    // No definition is owed for an incomplete type.
+    let text = "template<class T> struct S {}; void f() { struct L; S<L *> s; }";
+    wrong += &inline_pair(text, text, "unit equal\nequal f\n");
+    assert!(wrong.is_empty(), "\n{wrong}");
+}
+
+/// The row around a member that the unit emits without a use holds its body
+/// and is different. The member has no row of its own: one that said only
+/// that the member is declared would be equal.
+#[test]
+fn a_forced_local_member_is_in_the_row_around_it_alone() {
+    let dir = scratch::scratch("forced-members");
+    let read = |file: &str, text: &str| {
+        let p = dir.join(file);
+        std::fs::write(&p, text).unwrap();
+        side(&alone(&p, &["-std=c++23", "-Wno-everything"]), &Map::Identity).unwrap()
+    };
+    let used = "struct L { __attribute__((used)) static void k() { sink = 1; } };";
+    for (text, row) in [
+        ("inline void f() { @ }", "f"),
+        ("inline void f() { @ L::k(); }", "f"),
+        ("inline void f() { auto l = [] { @ return 0; }; }", "f"),
+        ("struct S { void f() { @ } };", "S::f"),
+        (
+            "template<class T> struct S { void f() { @ } }; inline void u() { S<long> s; s.f(); }",
+            "S<long>::f",
+        ),
+        ("inline int v = [] { @ return 0; }();", "v"),
+    ] {
+        for member in [used.to_owned(), used.replace("used", "constructor")] {
+            let a = format!("int sink; {}", text.replace('@', &member));
+            let (one, two) = (read("before.cpp", &a), read("after.cpp", &a.replace("= 1", "= 2")));
+            for (left, right) in [(&one, &two), (&two, &one)] {
+                let c = compare(&left.outcome, &right.outcome);
+                let found = rows(&c, left, right, false);
+                assert_eq!(c.unit, UnitVerdict::Different, "{a}\n{found:?}");
+                let around = |(n, v, live): &(String, String, bool)| {
+                    *live && v == "different" && is_named(n, row)
+                };
+                assert!(found.iter().any(around), "{a}\n{found:?}");
+                assert!(found.iter().all(|(n, _, _)| !n.contains("L::k")), "{a}\n{found:?}");
+            }
+        }
+    }
+}
+
+/// What a template has not been instantiated with is not emitted, so no row
+/// has to hold it.
+#[test]
+fn a_member_no_code_is_emitted_for_needs_no_row() {
+    const L: &str = "struct L { __attribute__((used)) static int k() { return 1; } };";
+    let same = [
+        format!("template<class T> void t() {{ {L} }} int f() {{ return 1; }}"),
+        format!("template<class T> struct S {{ void m() {{ {L} }} }}; S<int> *p; S<int> s;"),
+        format!(
+            "template<class T> void t(int = [] {{ {L} return 1; }}()); int f() {{ return 1; }}"
+        ),
+        format!("int f() {{ auto g = [](auto) {{ {L} }}; return 1; }}"),
+        format!(
+            "template<class T> int t() {{ if constexpr (sizeof(T) == 9) {{ {L} }} return 1; }} int f() {{ return t<int>(); }}"
+        ),
+        "int f() { struct L { int k(); }; return 1; }".to_owned(),
+    ];
+    let cases: Vec<(&str, &str)> = same.iter().map(|s| (&**s, &**s)).collect();
+    units_are(&cases, UnitVerdict::Equal);
+}
+
 /// Kiln accepts a non-static member without an object in an evaluated
 /// typeid operand today. If that becomes an error, this pair needs a
 /// different form. The walked glvalue has type P, and neither an object
@@ -3127,6 +3314,79 @@ fn same_union_position_after(member: &str) {
     let a = "struct Box { union { int b; } u; }; int f(Box& x) { return x.u.b; }";
     let b = a.replace("union", &format!("{member} union"));
     all_are(&[(a, &b), (&b, a)], RowVerdict::Equal);
+}
+
+#[test]
+fn non_tags_do_not_take_an_unnamed_member_position() {
+    let bit_fields = ["int : 3;", "int : 0;"].map(|p| (p, RowVerdict::Different));
+    let no_fields = ["static_assert(true);", "friend void q();", "friend struct Q;"]
+        .map(|p| (p, RowVerdict::Equal));
+    for (prefix, wanted) in bit_fields.into_iter().chain(no_fields) {
+        same_union_position_after(prefix);
+        // The place of a member without a name counts every field.
+        let a = "struct Box { union { int b; }; }; int f(Box& x) { return x.b; }";
+        let b = a.replace("union", &format!("{prefix} union"));
+        all_are(&[(a, &b), (&b, a)], wanted);
+    }
+}
+
+#[test]
+fn anonymous_unions_in_other_scopes_keep_their_owners() {
+    let ns = "static union { int u; long q; }; int f() { return u; }";
+    let why = "unknown NotCovered(anonymous union outside a class)";
+    assert_eq!(verdict_text(verdicts(&[(ns, ns)])[0]), why);
+    let block = "int f() { union { int p; long q; }; p = 2; return p; }";
+    assert_eq!(verdict_text(verdicts(&[(block, block)])[0]), why);
+    let local = "int f() { struct C { union { int a; int b; }; }; C c; c.a = 1; return c.a; }";
+    all_are(&[(local, local)], RowVerdict::Equal);
+    let changed = local.replace("int b;", "long b;");
+    all_are(&[(local, &changed), (&changed, local)], RowVerdict::Different);
+}
+
+/// The constructor of `Held` is live: `f` runs it. Its initializer names the
+/// injected member of the anonymous class.
+#[test]
+fn a_live_constructor_initializes_a_member_of_an_anonymous_class() {
+    let a = "struct Held { union { int x : 3; int y; }; Held() : x() {} int get() const { return x; } };
+             int f() { Held e; return e.get(); }";
+    let nested = "struct Held { union { struct { int x; int y; }; int z; }; Held() : x() {}
+                  int get() const { return x; } }; int f() { Held e; return e.get(); }";
+    let same = [(a, a), (nested, nested)];
+    rows_are("Held::Held", &[], &same, RowVerdict::Equal);
+    units_are(&same, UnitVerdict::Equal);
+    let (other, order) =
+        (a.replace("x()", "y()"), a.replace("int x : 3; int y;", "int y; int x : 3;"));
+    let inner = nested.replace("int x; int y;", "int y; int x;");
+    let changed = [(a, &*other), (a, &*order), (nested, &*inner)];
+    rows_are("Held::Held", &[], &changed, RowVerdict::Different);
+    units_are(&changed, UnitVerdict::Different);
+    // The width is in the class row, which both functions refer to.
+    let width = a.replace("x : 3", "x : 4");
+    rows_are("Held::Held", &[], &[(a, &width)], RowVerdict::Equal);
+    rows_are("Held", &[], &[(a, &width)], RowVerdict::Different);
+    units_are(&[(a, &width)], UnitVerdict::Different);
+}
+
+/// A reader names the member by its place in the class: the class row says
+/// what the anonymous record is.
+#[test]
+fn the_class_row_holds_the_anonymous_records_direct_fields() {
+    let a = "struct Box { union { int x; int y; }; }; int f(Box& v) { return v.x + v.x; }";
+    for b in [
+        a.replace("union", "struct"),
+        a.replace("int y", "long y"),
+        a.replace("int y", "mutable int y"),
+        a.replace("int y", "int z"),
+        a.replace("int y", "int y = 1"),
+        a.replace("union", "union __attribute__((packed))"),
+    ] {
+        rows_are("Box", &[], &[(a, &b), (&b, a)], RowVerdict::Different);
+        all_are(&[(a, &b), (&b, a)], RowVerdict::Equal);
+        units_are(&[(a, &b), (&b, a)], UnitVerdict::Different);
+    }
+    // The place itself is another one.
+    let b = a.replace("union", "union { int z; } u; union");
+    all_are(&[(a, &b), (&b, a)], RowVerdict::Different);
 }
 
 #[test]
@@ -3228,10 +3488,10 @@ fn retained_arguments_preclude_an_inverse_even_without_a_removed_row() {
 /// Compare the two spellings in both orders. A default can have no
 /// caller, so an unknown in a particular row matters as well as the unit.
 fn unknown_pair(a: &str, b: &str, name: &str, reason: &str) {
-    unknown_row(a, b, name, reason, UnitVerdict::Unknown(None));
+    row_and_unit(a, b, name, reason, UnitVerdict::Unknown(None));
 }
 
-fn unknown_row(a: &str, b: &str, name: &str, reason: &str, unit: UnitVerdict) {
+fn row_and_unit(a: &str, b: &str, name: &str, reason: &str, unit: UnitVerdict) {
     let dir = scratch::scratch("default-sites");
     let read = |file: &str, text: &str| {
         let p = dir.join(file);
@@ -3250,14 +3510,17 @@ fn unknown_row(a: &str, b: &str, name: &str, reason: &str, unit: UnitVerdict) {
     }
 }
 
-/// The caller writes the default, so the unit is different. The row of the
-/// specialization alone does not say so.
+/// A specialization names the closure by its place, so its row alone is
+/// equal. The caller writes the default and is different, and the
+/// specialization refers to it.
 #[test]
 fn a_default_argument_does_not_define_its_closure_in_a_specialization() {
-    let unknown_pair =
-        |a: &str, b: &str, name, why| unknown_row(a, b, name, why, UnitVerdict::Different);
+    let unknown_pair = |a: &str, b: &str, name, why| {
+        row_and_unit(a, b, name, why, UnitVerdict::Different);
+        row_and_unit(a, b, "f(", "different", UnitVerdict::Different);
+    };
     let h = "template<class T> auto h(T t) { return sizeof(t); } ";
-    let why = "unknown NotCovered(unwritten default-argument type)";
+    let why = "equal";
     for code in [
         "void g(int x = h([a=1]{return a;})) {} void f() { g(); }",
         "struct S { void m(int x = h([a=1]{return a;})); }; void S::m(int) {} void f(S& s){ s.m(); }",
@@ -3296,30 +3559,33 @@ fn a_use_of_a_default_argument_holds_its_closure() {
     }
 }
 
+/// The unit emits something that no live row has written.
+const NO_ROW: &str = "unknown NotCovered(emitted block-scope definition held by no row)";
+
 const USED_MEMBER: &str = "struct L { __attribute__((used)) static int k() { return 1; } };";
 
 #[test]
 fn unused_defaults_can_still_emit_a_definition() {
-    let why = "unknown NotCovered(unwritten default-argument definition)";
+    let why = NO_ROW;
     for (text, row) in [
         ("void g(int x = @) {}", "g(int)"),
-        ("void g(int x = @);", "g(int)"),
         ("void g(int x = @); void g(int) {}", "g(int)"),
         ("struct S { void m(int x = @); }; void S::m(int) {}", "S::m(int)"),
-        ("int f() { int k(int x = @); return 0; }", "f()::k(int)"),
-        ("void g() { auto a = [](int x = @) {}; }", "::operator()(int)"),
+        // Without a body the function has no row: the member is reported.
+        ("void g(int x = @);", "L::k()"),
+        ("int f() { int k(int x = @); return 0; }", "L::k()"),
+        ("void g() { auto a = [](int x = @) {}; }", "g()"),
         ("void g(int x = [] { return @; }()) {}", "g(int)"),
         ("void g(int x = [](int y = @) { return y; }()) {}", "g(int)"),
     ] {
         let a = text.replace('@', &format!("[] {{ {USED_MEMBER} return L::k(); }}()"));
         unknown_pair(&a, &a.replace("return 1;", "return 2;"), row, why);
     }
-    for text in [
-        "void g(int x = [] { enum E { n = 1 }; return n; }()) {}",
-        "void g(int x = []() __attribute__((used)) { return 1; }()) {}",
-    ] {
-        unknown_pair(text, &text.replace('1', "2"), "g(int)", why);
-    }
+    let text = "void g(int x = []() __attribute__((used)) { return 1; }()) {}";
+    unknown_pair(text, &text.replace('1', "2"), "g(int)", why);
+    // Nothing is emitted for an enumeration.
+    let text = "void g(int x = [] { enum E { n = 1 }; return n; }()) {}";
+    units_are(&[(text, &text.replace('1', "2"))], UnitVerdict::Equal);
 }
 
 #[test]
@@ -3342,22 +3608,27 @@ fn a_plain_default_closure_is_in_the_rows_of_its_callers() {
 
 #[test]
 fn a_forced_local_member_outside_a_numbered_body_is_not_equal() {
+    // The default of a template parameter is a pattern: nothing is emitted.
+    let text =
+        "template<class T = decltype([] { @ return 0; })> struct S {};".replace('@', USED_MEMBER);
+    units_are(&[(&text, &text.replace("return 1;", "return 2;"))], UnitVerdict::Equal);
     for text in [
-        "template<class T = decltype([] { @ return 0; })> struct S {};",
-        "auto f() -> decltype([] { @ return 0; }) { return {}; }",
         "void f() noexcept([] { @ return true; }()) {}",
         "struct S { int b : [] { @ return 3; }(); };",
         "enum E { a = [] { @ return 1; }() };",
         "using T = decltype([] { @ return 0; });",
+    ] {
+        let a = text.replace('@', USED_MEMBER);
+        unknown_pair(&a, &a.replacen("return 1;", "return 2;", 1), "L::k()", NO_ROW);
+    }
+    // The row around it is unknown itself.
+    for text in [
+        "auto f() -> decltype([] { @ return 0; }) { return {}; }",
         "template<auto> struct S {}; void f() { S<[] { @ }> s; }",
     ] {
         let a = text.replace('@', USED_MEMBER);
-        unknown_pair(
-            &a,
-            &a.replacen("return 1;", "return 2;", 1),
-            "L::k()",
-            "unknown NotCovered(emitted member outside a numbered scope)",
-        );
+        let b = a.replace("return 1;", "return 2;");
+        unknown_pair(&a, &b, "f()", "unknown RefersToUnkeyable(Local)");
     }
 }
 
@@ -3385,10 +3656,7 @@ fn unwritten_default_type_changes_the_keyed_specialization_row() {
         });
         let row = paired.next().expect("paired specialization of h");
         assert!(row.live && paired.next().is_none());
-        assert_eq!(
-            verdict_text(row.verdict),
-            "unknown NotCovered(unwritten default-argument type)"
-        );
+        assert_eq!(verdict_text(row.verdict), "equal");
     }
 }
 
@@ -3405,12 +3673,7 @@ fn forced_in_alias(attr: &str) {
         return 0;
     }});"
     );
-    unknown_pair(
-        &a,
-        &a.replace("gv=1", "gv=2"),
-        "L::k()",
-        "unknown NotCovered(emitted member outside a numbered scope)",
-    );
+    unknown_pair(&a, &a.replace("gv=1", "gv=2"), "L::k()", NO_ROW);
 }
 
 #[test]
@@ -3426,12 +3689,7 @@ fn a_destructor_in_an_alias_forces_emission() {
 #[test]
 fn a_numbered_inner_closure_can_have_an_unnumbered_owner() {
     let a = format!("using T = decltype([] {{ return [] {{ {USED_MEMBER} return 0; }}; }});");
-    unknown_pair(
-        &a,
-        &a.replace("return 1;", "return 2;"),
-        "L::k()",
-        "unknown NotCovered(emitted member outside a numbered scope)",
-    );
+    unknown_pair(&a, &a.replace("return 1;", "return 2;"), "L::k()", NO_ROW);
 }
 
 #[test]
@@ -3443,8 +3701,7 @@ fn a_numbered_closure_in_a_body_needs_no_extra_diagnostic() {
 }
 
 /// A `used` member of a local class has code when nothing uses the function
-/// or variable around it. The rule is interim: WP-6918's forced scan
-/// replaces it.
+/// or variable around it.
 #[test]
 fn a_forced_local_member_makes_the_row_around_it_live() {
     let started = "struct L { __attribute__((constructor)) static void k() { sink = 1; } };";
@@ -3571,4 +3828,13 @@ fn an_error_beside_an_init_capture_has_no_digest() {
             assert!(matches!(state, RowState::Unknown(_)), "{name}: {state:?}: {body}");
         }
     }
+}
+
+#[test]
+fn an_instantiated_anonymous_member_uses_its_specialization() {
+    let a = "template<class T> struct Box { union { T x; int y; }; };
+             int f(Box<int>& x) { return x.x; }";
+    let b = a.replace("T x; int y;", "int y; T x;");
+    all_are(&[(a, a)], RowVerdict::Equal);
+    all_are(&[(a, &b), (&b, a)], RowVerdict::Different);
 }

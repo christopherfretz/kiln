@@ -1,0 +1,5 @@
+# The template argument alone names the closure: no stream holds its body.
+identity
+unit unknown
+unknown NotCovered(block-scope definition held by no row) f()
+unknown NotCovered(block-scope definition held by no row) t<&(lambda at before.cpp:1:31)::__invoke()>()

@@ -15,6 +15,7 @@
 mod bytes;
 mod class;
 mod compare;
+mod cover;
 mod decl;
 mod expr;
 mod live;
@@ -367,9 +368,37 @@ pub fn unit_outcome(
     cfg: &OutcomeConfig,
     map: OutcomeMap<'_>,
 ) -> UnitOutcome {
-    let mut out = rows::unit(ast, sm, *cfg, map);
+    let (mut out, _) = rows::unit(ast, sm, *cfg, map);
     out.entities = place::entities(ast, sm, &out);
     out
+}
+
+/// The rows that one live row of a unit refers to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RowReferences {
+    /// The entity of the row, as in [`Row::decl`].
+    pub decl: DeclId,
+    /// The entities of the rows it refers to, each once, in the order of
+    /// their declarations. They are live. For a closure, local class or local
+    /// enumeration that the row names and does not define, they include the
+    /// rows whose streams hold the definition.
+    pub references: Box<[DeclId]>,
+}
+
+/// The references of every live row of the unit `ast`, in the order of the
+/// declarations. A row that is equal on two sides can still depend on one
+/// that is not: this says on which. Empty when the whole unit is unknown.
+///
+/// An aid for tests and diagnosis, not the stored form: [`UnitOutcome`] does
+/// not hold the references, and this walks the whole unit again.
+#[must_use]
+pub fn row_references(
+    ast: &Ast,
+    sm: &SourceManager,
+    cfg: &OutcomeConfig,
+    map: OutcomeMap<'_>,
+) -> Vec<RowReferences> {
+    rows::unit(ast, sm, *cfg, map).1.references()
 }
 
 /// The stream of the row `key` of the unit `ast` under `cfg` and `map`,

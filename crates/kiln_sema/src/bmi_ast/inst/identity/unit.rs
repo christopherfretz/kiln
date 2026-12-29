@@ -218,6 +218,100 @@ mod tests {
         assert_eq!(keys.len(), 4);
     }
 
+    #[test]
+    fn anonymous_objects_share_their_tags_position_only_in_unit_keys() {
+        use kiln_ast::decl::DefinitionBits;
+        let mut ast = arena();
+        let h = head(&ast, ast.tu, "Box");
+        let class = ast.builder().record(h, TagKind::Struct, None);
+        let sm = SourceManager::new();
+
+        let mut keys = std::collections::BTreeSet::new();
+        for (position, name) in [(0, "x"), (1, "y")] {
+            let h = head(&ast, class, "");
+            let tag = ast.builder().record(h, TagKind::Union, None);
+            ast.decls.begin_definition(tag);
+            ast.decls.set_definition_bits(tag, DefinitionBits::ANONYMOUS);
+            let h = head(&ast, tag, name);
+            let leaf = ast.builder().field(h, QualType::INT, None, 0);
+            ast.decls.complete_definition(tag);
+            let ty = ast.decls.get(tag).ty().unwrap();
+            let h = head(&ast, class, "");
+            let object = ast.builder().field(h, ty, None, 0);
+            let h = head(&ast, class, name);
+            let path = ast.builder().indirect_field(h, QualType::INT, &[object, leaf]);
+            for d in [tag, object] {
+                assert_eq!(Ordinals::default().unnamed_member(&ast, d), Some((class, position)));
+            }
+            for d in [tag, object, leaf] {
+                assert_eq!(
+                    decl_identity_key_or_reason(&ast, &sm, d, None),
+                    Err(UnkeyableReason::UnnamedClass)
+                );
+                assert!(keys.insert(key(&ast, Map::Identity, Subject::Decl(d)).unwrap()));
+            }
+            assert_eq!(
+                key(&ast, Map::Identity, Subject::Decl(path)),
+                Err(UnkeyableReason::Unsupported)
+            );
+            assert_eq!(
+                decl_identity_key_or_reason(&ast, &sm, path, None),
+                Err(UnkeyableReason::Unsupported)
+            );
+        }
+    }
+
+    // Vary one property at a time in the arena. The parser normally
+    // creates the tag and object together and supplies all four.
+    fn object_candidate(anonymous: bool) -> (Ast, DeclId, QualType) {
+        let mut ast = arena();
+        let h = head(&ast, ast.tu, "Box");
+        let class = ast.builder().record(h, TagKind::Struct, None);
+        let h = head(&ast, class, "");
+        let tag = ast.builder().record(h, TagKind::Union, None);
+        ast.decls.begin_definition(tag);
+        if anonymous {
+            ast.decls.set_definition_bits(tag, kiln_ast::decl::DefinitionBits::ANONYMOUS);
+        }
+        ast.decls.complete_definition(tag);
+        let ty = ast.decls.get(tag).ty().unwrap();
+        (ast, class, ty)
+    }
+
+    #[test]
+    fn a_named_field_does_not_borrow_the_anonymous_tags_position() {
+        let (mut ast, class, ty) = object_candidate(true);
+        let h = head(&ast, class, "u");
+        let named = ast.builder().field(h, ty, None, 0);
+        assert_eq!(Ordinals::default().unnamed_member(&ast, named), None);
+    }
+
+    #[test]
+    fn a_foreign_field_does_not_borrow_the_anonymous_tags_position() {
+        let (mut ast, _, ty) = object_candidate(true);
+        let h = head(&ast, ast.tu, "Other");
+        let other = ast.builder().record(h, TagKind::Struct, None);
+        let h = head(&ast, other, "");
+        let foreign = ast.builder().field(h, ty, None, 0);
+        assert_eq!(Ordinals::default().unnamed_member(&ast, foreign), None);
+    }
+
+    #[test]
+    fn a_variable_does_not_borrow_the_anonymous_tags_position() {
+        let (mut ast, class, ty) = object_candidate(true);
+        let h = head(&ast, class, "");
+        let variable = ast.builder().var(h, ty, kiln_ast::decl::VarSpec::new(), None);
+        assert_eq!(Ordinals::default().unnamed_member(&ast, variable), None);
+    }
+
+    #[test]
+    fn an_ordinary_unnamed_tag_does_not_lend_its_position() {
+        let (mut ast, class, ty) = object_candidate(false);
+        let h = head(&ast, class, "");
+        let unnamed = ast.builder().field(h, ty, None, 0);
+        assert_eq!(Ordinals::default().unnamed_member(&ast, unnamed), None);
+    }
+
     fn sample(name: &str) -> (Ast, DeclId, QualType, DeclId) {
         let mut ast = arena();
         let tu = ast.tu;

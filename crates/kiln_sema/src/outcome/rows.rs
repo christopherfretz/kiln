@@ -18,10 +18,11 @@ use kiln_ast::{Ast, AttrId, DeclId, QualType};
 use kiln_source::SourceManager;
 
 use super::class::named_class;
+use super::cover::{Cover, Written as Recorded};
 use super::live::{Live, init_order};
-use super::local::{check_defaults, in_function, unwritten_defaults};
+use super::local::{holder, in_function};
 use super::masks::Sites;
-use super::names::Names;
+use super::names::{Names, sorted};
 use super::stream::{SideIndex, Stream, Walker, Work, Written, fact, id, tag};
 use super::{
     Digest, NoRowStream, OutcomeConfig, OutcomeMap, Row, RowKind, RowState, SCHEME, UnitOutcome,
@@ -30,13 +31,13 @@ use super::{
 use crate::UnkeyableReason;
 use crate::target::target_of;
 
-/// The outcome of one unit.
+/// The outcome of one unit, and what its live rows recorded.
 pub(super) fn unit(
     ast: &Ast,
     sm: &SourceManager,
     cfg: OutcomeConfig,
     map: OutcomeMap<'_>,
-) -> UnitOutcome {
+) -> (UnitOutcome, Cover) {
     let unknown = unit_unknown(ast, cfg, map);
     let mut out = UnitOutcome {
         scheme: SCHEME,
@@ -49,12 +50,15 @@ pub(super) fn unit(
         entities: BTreeMap::new(),
         init_order: RowState::Digest(core_only(&Stream::new())),
     };
+    let mut cover = Cover::default();
     if out.unknown.is_some() {
-        return out;
+        return (out, cover);
     }
     let target = target_of(ast);
     let mut names = Names::new(ast, &target, map, Sites::new(ast, sm, cfg));
     out.unit = unit_items(ast, &mut names, cfg, map);
+    // What the keys of the items name is no row's.
+    names.take_named();
     let visibility = VisibilityQuery::new(ast, VisibilityOptions::default());
     // A row is written when a root or a live row first leads to it: what
     // the unit's code cannot depend on is only listed.
@@ -62,26 +66,42 @@ pub(super) fn unit(
     while let Some((d, kind)) = live.next() {
         let mut w = Walker::new(ast, &mut names, d);
         let written = write(&mut w, kind, d, &visibility);
-        live.reach(&w.refs);
+        let refs = std::mem::take(&mut w.refs);
+        let defined = sorted(std::mem::take(&mut w.defined));
         let state = match written {
             Ok(()) => RowState::Digest(w.digest()),
             Err(r) => RowState::Unknown(r),
         };
         add(&mut out, &mut names, Row { kind, decl: d, live: true, state });
+        live.reach(&refs);
+        // The key of the row names local types as its stream does. The row
+        // depends on what holds their definitions, seen or discarded. An
+        // instantiated member names its pattern, too: that has no code, and
+        // no row holds it.
+        let is_owed = |e: &DeclId| {
+            defined.binary_search_by_key(&e.index(), |d| d.index()).is_err() && !is_pattern(ast, *e)
+        };
+        let owed: Box<[DeclId]> = names.take_named().into_iter().filter(is_owed).collect();
+        for &e in &owed {
+            live.reach(holder(ast, e).as_slice());
+        }
+        cover.add(Recorded { decl: d, refs, defined, named: owed });
     }
+    let forced = std::mem::take(&mut live.forced);
     for (d, kind) in live.rest() {
         let state = RowState::NotLive;
         add(&mut out, &mut names, Row { kind, decl: d, live: false, state });
     }
+    cover.reconcile(ast, &forced, &mut out);
     out.init_order = init_order(ast, &mut names);
-    check_defaults(ast, &names, &mut out);
     if let Some(r) = names.rejected {
         out.unknown = Some(UnknownReason::MapRejected(r));
         out.unit = RowState::Unknown(UnknownReason::MapRejected(r));
         out.rows.clear();
         out.unkeyed.clear();
+        cover = Cover::default();
     }
-    out
+    (out, cover)
 }
 
 fn add(out: &mut UnitOutcome, names: &mut Names<'_>, mut row: Row) {
@@ -125,7 +145,6 @@ pub(super) const fn core_only(s: &Stream) -> Digest {
 
 /// Writes the row of `d`.
 fn write(w: &mut Walker<'_, '_>, kind: RowKind, d: DeclId, vis: &VisibilityQuery<'_>) -> Written {
-    w.names.begin_row(d);
     let written = match kind {
         RowKind::Function => w.function(d, vis),
         RowKind::Variable => w.variable_row(d, vis),
@@ -176,9 +195,11 @@ pub(super) fn stream(
     let mut w = Walker::new(ast, &mut names, d).indexed();
     write(&mut w, kind, d, &visibility).map_err(NoRowStream::Unknown)?;
     let side = w.out.into_side();
-    match unwritten_defaults(ast, &names).remove(&d) {
-        Some(r) => Err(NoRowStream::Unknown(r)),
-        None => Ok(side),
+    // Whether another row holds what this one names is known only after all
+    // of them.
+    match unit(ast, sm, cfg, map).0.rows.get(&key).map(|r| r.state) {
+        Some(RowState::Unknown(r)) => Err(NoRowStream::Unknown(r)),
+        Some(RowState::Digest(_) | RowState::NotLive) | None => Ok(side),
     }
 }
 

@@ -24,7 +24,7 @@ use kiln_source::symbol::Symbol;
 use super::rows::row_kind;
 use super::stream::{Walker, Work, Written, fact, id, tag};
 use super::value::Objects;
-use super::{Row, RowKind, RowState, Uncovered, UnitOutcome, UnknownReason};
+use super::{Uncovered, UnknownReason};
 use crate::UnkeyableReason;
 
 /// The indices given to the declarations of one row.
@@ -123,6 +123,7 @@ impl Walker<'_, '_> {
             | K::CXXConversion
             | K::VarTemplateSpecialization => self.entity(d),
             K::Field => self.field(d),
+            K::IndirectField => self.indirect_field(d),
             K::EnumConstant => self.enumerator(d),
             K::ParmVar | K::ImplicitParam | K::Binding | K::ContractResultName => {
                 Err(fact("variable of an enclosing function"))
@@ -152,7 +153,6 @@ impl Walker<'_, '_> {
             | K::CXXRecord
             | K::ClassTemplateSpecialization
             | K::ClassTemplatePartialSpecialization
-            | K::IndirectField
             | K::AccessSpec
             | K::Friend
             | K::FriendTemplate
@@ -258,6 +258,21 @@ impl Walker<'_, '_> {
         Ok(())
     }
 
+    // A constructor initializer names the injected declaration. An
+    // ordinary member access already visits each field as a MemberExpr.
+    // Both write each link by its place in the enclosing class, whose
+    // definition holds what the anonymous class is.
+    fn indirect_field(&mut self, d: DeclId) -> Written {
+        let ast = self.ast;
+        let chain = ast.indirect_field_chain(d);
+        self.out.byte(INDIRECT_FIELD);
+        self.count(ast.lists.len(chain));
+        for field in ast.lists.iter::<DeclId>(chain) {
+            self.field(field)?;
+        }
+        Ok(())
+    }
+
     /// An enumerator: its key holds its enumeration and its name; then its
     /// value.
     fn enumerator(&mut self, d: DeclId) -> Written {
@@ -297,6 +312,7 @@ impl Walker<'_, '_> {
                 Ok(())
             }
             K::Field => self.local_field(d),
+            K::IndirectField => self.indirect_field(d),
             K::CXXMethod | K::CXXConstructor | K::CXXDestructor | K::CXXConversion => {
                 self.local_method(d)
             }
@@ -325,7 +341,6 @@ impl Walker<'_, '_> {
             | K::EnumConstant
             | K::ClassTemplateSpecialization
             | K::ClassTemplatePartialSpecialization
-            | K::IndirectField
             | K::Friend
             | K::FriendTemplate
             | K::CXXDeductionGuide
@@ -384,6 +399,9 @@ impl Walker<'_, '_> {
         let VarData { redecl: _, init, spec, eval, templ: _, local_index: _ } = *v;
         if ast.init_fp(d) != FpOverride::NONE {
             return Err(fact("floating-point pragma"));
+        }
+        if ast.is_static_local(d) {
+            self.defined.push(ast.first(d));
         }
         self.out.byte(tag::VARIABLE);
         let i = self.locals.declare(d);
@@ -557,8 +575,10 @@ impl Walker<'_, '_> {
     }
 }
 
-/// The entity whose row holds what is written in `d`'s place: `d` itself
-/// unless it is [`embedded`], then what it is written in.
+/// The entity whose row is expected to hold what is written in `d`'s place:
+/// `d` itself unless it is [`embedded`], then what it is written in. The row
+/// becomes live for it; what it holds, its stream records
+/// ([`super::cover`]): a function's does not hold its default arguments.
 pub(super) fn holder(ast: &Ast, d: DeclId) -> Option<DeclId> {
     let first = ast.first(d);
     let mut d = first;
@@ -568,111 +588,6 @@ pub(super) fn holder(ast: &Ast, d: DeclId) -> Option<DeclId> {
     }
     // A pattern has no row.
     (d == first || row_kind(ast, d).is_some()).then_some(d)
-}
-
-/// The functions with something in a default argument that no stream is sure
-/// to write, with the reason: only a use of the default writes it. A class or
-/// enumeration in one can emit code even when no call uses the default. A
-/// plain closure alone has no such obligation. Follow lexical closure owners,
-/// since the semantic parent of the outermost closure can be the translation
-/// unit.
-pub(super) fn unwritten_defaults(
-    ast: &Ast,
-    names: &super::names::Names<'_>,
-) -> FxHashMap<DeclId, UnknownReason> {
-    let mut missing = FxHashMap::default();
-    for &d in &names.unheld {
-        missing.insert(d, fact("unwritten default-argument type"));
-    }
-    for d in ast.decls.ids() {
-        let kind = ast.decls.get(d).kind();
-        if matches!(kind, K::CXXRecord | K::Enum) {
-            if let Some(l) = ast.closure_lambda(d) {
-                let op = ast.exprs.lambdas.get(l).call_op;
-                if op.is_none_or(|f| ast.lists.is_empty(ast.attrs.of_decl(f))) {
-                    continue;
-                }
-            }
-            default_functions(ast, d, |f| {
-                missing.insert(f, fact("unwritten default-argument definition"));
-            });
-        } else if kind.is_function()
-            && forced(ast, d)
-            && unnumbered_closure(ast, &names.ordinals, d)
-        {
-            // A signature, alias or template parameter can contain a
-            // lambda outside every numbered body or initializer.
-            missing.insert(ast.first(d), fact("emitted member outside a numbered scope"));
-        }
-    }
-    missing
-}
-
-/// Puts the reports of [`unwritten_defaults`] in their rows.
-pub(super) fn check_defaults(ast: &Ast, names: &super::names::Names<'_>, out: &mut UnitOutcome) {
-    let mut missing = unwritten_defaults(ast, names);
-    if missing.is_empty() {
-        return;
-    }
-    for row in out.rows.values_mut().chain(&mut out.unkeyed) {
-        if let Some(reason) = missing.remove(&row.decl) {
-            row.state = RowState::Unknown(reason);
-            // What the default emits does not wait for a use of the row.
-            row.live = true;
-        }
-    }
-    // No row for an unused declaration, a block declaration or a lambda's
-    // own call operator. Report the function itself in declaration order.
-    for d in ast.decls.ids() {
-        if let Some(reason) = missing.remove(&d) {
-            out.unkeyed.push(Row {
-                kind: RowKind::Function,
-                decl: d,
-                live: true,
-                state: RowState::Unknown(reason),
-            });
-        }
-    }
-}
-
-/// A lambda's own default can itself be inside a default argument.
-/// Both functions then enclose the definition.
-fn default_functions(ast: &Ast, mut d: DeclId, mut visit: impl FnMut(DeclId)) {
-    while let Some(owner) = ast.closure_owner(d).or_else(|| ast.semantic_parent(d)) {
-        if ast.decls.param(owner).is_some_and(|p| p.default_arg.is_some())
-            && let Some(f) = ast.decls.get(owner).ctx()
-            && ast.decls.function(f).is_some()
-        {
-            visit(ast.first(f));
-        }
-        d = owner;
-    }
-}
-
-fn forced(ast: &Ast, d: DeclId) -> bool {
-    ast.lists.iter::<AttrId>(ast.attrs.of_decl(d)).any(|a| {
-        let kind = ast.attrs.get(a).kind;
-        matches!(kind, AttrKind::USED | AttrKind::CONSTRUCTOR | AttrKind::DESTRUCTOR)
-    })
-}
-
-fn unnumbered_closure(ast: &Ast, ordinals: &Ordinals, mut d: DeclId) -> bool {
-    while let Some(parent) = ast.semantic_parent(d) {
-        if let Some(owner) = ast.closure_owner(parent) {
-            if ast.decls.param(owner).is_some_and(|p| p.default_arg.is_some()) {
-                return false;
-            }
-            let mut cache = ordinals.owners.borrow_mut();
-            let index = cache.entry(owner).or_insert_with(|| type_declarations(ast, owner));
-            if !index.contains_key(&ast.first(parent)) {
-                return true;
-            }
-            d = owner;
-        } else {
-            d = parent;
-        }
-    }
-    false
 }
 
 /// A local type and the members reached through it live in one stream.
@@ -711,6 +626,7 @@ const ENUM: u8 = 114;
 const MEMBER: u8 = 115;
 const SEEN: u8 = 116;
 const CAPTURE_FIELD: u8 = 117;
+const INDIRECT_FIELD: u8 = 118;
 
 /// Writes the closure of a lambda expression.
 pub(super) fn closure(w: &mut Walker<'_, '_>, e: ExprId) -> Written {
@@ -793,18 +709,7 @@ impl Walker<'_, '_> {
     /// Only commit a digest after all deferred bodies have been written.
     pub(super) fn check_definitions(&mut self) -> Written {
         self.number_scope(self.owner);
-        if !self.undefined_defaults().is_empty() {
-            // Keep collecting references as before. Changing this row's
-            // verdict must not drop a declared row reached only here.
-            self.names.unheld.insert(self.owner);
-        }
         self.check_numbered()
-    }
-
-    /// The types of default arguments that the stream names and does not
-    /// define.
-    pub(super) fn undefined_defaults(&self) -> Box<[DeclId]> {
-        self.names.named_defaults.difference(&self.locals.defined).copied().collect()
     }
 
     /// Whether the stream holds the definition of every type numbered so
@@ -818,7 +723,11 @@ impl Walker<'_, '_> {
     }
 
     fn first_definition(&mut self, d: DeclId, tag: u8, key: u128) -> bool {
-        let fresh = self.locals.defined.insert(self.ast.first(d));
+        let d = self.ast.first(d);
+        let fresh = self.locals.defined.insert(d);
+        if fresh {
+            self.defined.push(d);
+        }
         self.out.byte(if fresh { tag } else { SEEN });
         self.out.u128(key);
         fresh
@@ -1031,11 +940,25 @@ pub(super) fn in_function(ast: &Ast, d: DeclId) -> bool {
 #[derive(Default, Debug)]
 pub(crate) struct Ordinals {
     members: OnceCell<FxHashMap<DeclId, u32>>,
-    defaults: RefCell<Vec<DeclId>>,
     owners: RefCell<FxHashMap<DeclId, FxHashMap<DeclId, u32>>>,
+    /// The local types [`Self::get`] was asked for, by first declaration.
+    asked: RefCell<Vec<DeclId>>,
 }
 
 type LocalId = (DeclId, u32, u32);
+
+/// The implicit object of an anonymous union or struct is the only
+/// unnamed field of its type in the declaring class. In particular a
+/// captured object can have the same type in a different context.
+fn anonymous_object(ast: &Ast, d: DeclId) -> Option<DeclId> {
+    let field = ast.decls.get(d);
+    if field.kind() != K::Field || !field.name().is_empty() {
+        return None;
+    }
+    let record = ast.types.as_record(field.ty()?)?;
+    (ast.is_anonymous_record(record) && ast.decls.get(record).ctx() == field.ctx())
+        .then_some(record)
+}
 
 /// Match the class case of the ABI's unnamed-tag discriminator. An
 /// unnamed enum consumes a position too, even with a first enumerator.
@@ -1057,6 +980,9 @@ impl Ordinals {
     /// function's lexical count. Index all classes once in declaration
     /// order so a wide class costs no scan per member.
     pub(crate) fn unnamed_member(&self, ast: &Ast, d: DeclId) -> Option<(DeclId, u32)> {
+        // The unit key also includes the declaration kind. Reuse the
+        // tag's position for its implicit Field without counting it twice.
+        let d = anonymous_object(ast, d).unwrap_or(d);
         let owner = unnamed_member_owner(ast, d)?;
         let table = self.members.get_or_init(|| {
             let mut counts = FxHashMap::default();
@@ -1073,11 +999,6 @@ impl Ordinals {
         Some((owner, *table.get(&d)?))
     }
 
-    /// Parameter-owned types reached during the last key encoding.
-    pub(super) fn take_defaults(&mut self) -> Box<[DeclId]> {
-        std::mem::take(self.defaults.get_mut()).into_boxed_slice()
-    }
-
     /// The encoder expands the owner on its own work stack. In particular
     /// a lambda in a local method names that method through its local class.
     pub(crate) fn get(&self, ast: &Ast, d: DeclId) -> Option<Result<LocalId, UnkeyableReason>> {
@@ -1090,6 +1011,7 @@ impl Ordinals {
         } else {
             ast.semantic_parent(d).filter(|&c| ast.decls.get(c).kind().is_function())?
         };
+        self.asked.borrow_mut().push(ast.first(d));
         let mut cache = self.owners.borrow_mut();
         let index = cache.entry(owner).or_insert_with(|| type_declarations(ast, owner));
         let Some(&ordinal) = index.get(&ast.first(d)) else {
@@ -1108,10 +1030,15 @@ impl Ordinals {
             else {
                 return Some(Err(UnkeyableReason::Local));
             };
-            self.defaults.borrow_mut().push(ast.first(d));
             return Some(Ok((f, slot as u32 + 1, ordinal)));
         }
         Some(Ok((owner, 0, ordinal)))
+    }
+
+    /// The local types [`Self::get`] was asked for since the last call, with
+    /// an ordinal or not.
+    pub(super) fn take_asked(&self) -> Vec<DeclId> {
+        self.asked.take()
     }
 }
 
@@ -1336,8 +1263,46 @@ mod tests {
     use super::*;
     use crate::outcome::masks::Sites;
     use crate::outcome::names::Names;
-    use crate::outcome::{Digest, OutcomeConfig, OutcomeMap};
+    use crate::outcome::{OutcomeConfig, OutcomeMap};
     use crate::target::target_of;
+
+    #[test]
+    fn an_indirect_field_writes_each_field_of_its_path() {
+        use kiln_ast::decl::{DefinitionBits, TagKind};
+        let mut ast = Ast::new(Arc::new(Interner::new()), TypeContext::default());
+        let name = DeclName::ident(ast.symbols().intern("Box"));
+        let h = DeclHead::new(ast.tu, name, Loc::INVALID);
+        let class = ast.builder().record(h, TagKind::Struct, None);
+        let h = DeclHead::new(class, DeclName::EMPTY, Loc::INVALID);
+        let union = ast.builder().record(h, TagKind::Union, None);
+        ast.decls.begin_definition(union);
+        ast.decls.set_definition_bits(union, DefinitionBits::ANONYMOUS);
+        let name = DeclName::ident(ast.symbols().intern("x"));
+        let h = DeclHead::new(union, name, Loc::INVALID);
+        let leaf = ast.builder().field(h, QualType::INT, None, 0);
+        ast.decls.complete_definition(union);
+        let ty = ast.decls.get(union).ty().unwrap();
+        let h = DeclHead::new(class, DeclName::EMPTY, Loc::INVALID);
+        let object = ast.builder().field(h, ty, None, 0);
+        let h = DeclHead::new(class, name, Loc::INVALID);
+        let path = ast.builder().indirect_field(h, QualType::INT, &[object, leaf]);
+        let target = target_of(&ast);
+        let sm = SourceManager::new();
+        let sites = Sites::new(&ast, &sm, OutcomeConfig::default());
+        let mut names = Names::new(&ast, &target, OutcomeMap::Identity, sites);
+        let mut w = Walker::new(&ast, &mut names, class);
+        w.decl_ref(path).unwrap();
+        w.run().unwrap();
+        let first = w.out.finish();
+
+        let mut explicit = Walker::new(&ast, &mut names, class);
+        explicit.out.byte(INDIRECT_FIELD);
+        explicit.count(2);
+        explicit.decl_ref(object).unwrap();
+        explicit.decl_ref(leaf).unwrap();
+        explicit.run().unwrap();
+        assert_eq!(first, explicit.out.finish());
+    }
 
     #[test]
     fn own_parameters_have_their_body_indices_before_attributes_run() {
@@ -1411,27 +1376,15 @@ mod tests {
         let sm = SourceManager::new();
         let sites = Sites::new(&ast, &sm, OutcomeConfig::default());
         let mut names = Names::new(&ast, &target, OutcomeMap::Identity, sites);
+        // The first time from the encoder, the second from the cache. The
+        // next row starts with no name.
         for _ in 0..2 {
-            names.begin_row(f);
-            assert!(names.named_defaults.is_empty());
             names.type_key(ty).unwrap();
-            assert!(names.named_defaults.contains(&c));
-            names.begin_row(f);
-            assert!(names.named_defaults.is_empty());
+            assert_eq!(*names.take_named(), [c]);
             names.decl_key(c).unwrap();
-            assert!(names.named_defaults.contains(&c));
+            assert_eq!(*names.take_named(), [c]);
+            names.decl_key(f).unwrap();
+            assert!(names.take_named().is_empty());
         }
-
-        // The next row names no default type and the default has no local
-        // class or attributed call operator. No diagnostic is owed.
-        names.begin_row(f);
-        let mut out =
-            crate::outcome::rows::unit(&ast, &sm, OutcomeConfig::default(), OutcomeMap::Identity);
-        let state =
-            RowState::Digest(Digest { core: 1, position: 2, name_text: 3, spelled_text: 4 });
-        out.rows.insert(1, Row { kind: RowKind::Function, decl: f, live: true, state });
-        let before = out.clone();
-        check_defaults(&ast, &names, &mut out);
-        assert_eq!(out, before);
     }
 }

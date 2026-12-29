@@ -1,0 +1,10 @@
+identity
+unit unknown
+unknown NotCovered(emitted block-scope definition held by no row) (lambda at after.cpp:1:29)::operator()() const::L
+unknown NotCovered(emitted block-scope definition held by no row) (lambda at after.cpp:1:29)::operator()() const::L::k()
+unknown NotCovered(emitted block-scope definition held by no row) (lambda at before.cpp:1:29)::operator()() const::L
+unknown NotCovered(emitted block-scope definition held by no row) (lambda at before.cpp:1:29)::operator()() const::L::k()
+unknown Unkeyable(Local) D<(lambda at after.cpp:1:29)>
+unknown Unkeyable(Local) D<(lambda at after.cpp:1:29)>::D()
+unknown Unkeyable(Local) D<(lambda at before.cpp:1:29)>
+unknown Unkeyable(Local) D<(lambda at before.cpp:1:29)>::D()
