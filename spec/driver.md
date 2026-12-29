@@ -3450,6 +3450,108 @@ lookup on the edited program `P'`:
   `crates/kiln_driver/tests/exact_path_wrap_diff.rs`,
   `crates/kiln_driver/tests/exact_path_matrix.rs`.
 
+### Outcome entry (WP-6895)
+
+`kiln_driver::outcome` (`crates/kiln_driver/src/outcome.rs`) gives the
+outcome digest of a front-end run: per entity of the unit, a digest of what
+the front end decided about it, under a name map. A client that moves a
+declaration or renames a namespace compares the unit before the edit with
+the unit after it.
+
+```rust
+pub fn unit_outcome(fe: &FrontEnd<'_, '_>, map: OutcomeMap<'_>) -> UnitOutcome;
+pub fn compare(before: &UnitOutcome, after: &UnitOutcome) -> Comparison;
+pub fn row_stream(fe: &FrontEnd<'_, '_>, map: OutcomeMap<'_>, key: u128)
+    -> Result<RowStream, NoRowStream>;
+pub fn first_difference(before: &RowStream, after: &RowStream)
+    -> Option<StreamDifference>;
+```
+
+The unit before the edit takes the edit's map (`OutcomeMap::Namespace` for a
+renamed namespace, `OutcomeMap::Move` for some declarations of one), the
+unit after it `OutcomeMap::Identity`. The module re-exports the types of
+`kiln_sema::outcome`.
+
+**What is read.** The entry is called inside the closure of
+`run_front_end`. It reads `ast`, `sm`, `target`, `lang`, `parse_options`,
+`ordered_pragmas`, `unit_end`, the errors of the run and its parsed command
+line. It writes nothing and instantiates nothing. No option of
+`FrontEndOptions` has to be set: the default options are enough.
+
+**`config`.** Two outcomes are comparable only when their `config` is the
+same; otherwise the unit verdict is unknown. It is one digest of
+
+- the kiln build (`version::build_id`) and the walker's scheme;
+- the language and its year, the GNU dialect, and the target description;
+- the options that sema's trees or the constant evaluator depend on by
+  value: exceptions, RTTI, `-fno-builtin` and its list of functions, the
+  floating-point semantics, the target features, `-fclang-compat=`, the
+  allocation functions' options, `-fshort-enums`, `-fchar8_t`, contracts,
+  the evaluator's budget;
+- the options of code generation, as the compiler driver sets them for the
+  same command line (one function, `unit_codegen_options`, serves both);
+- whether the run recorded the literal table (`builtin_literals`) and the
+  ordered pragmas (`decl_extents`), since each changes what a digest holds.
+
+Not in it: warnings, recorded tables, debug information, limits whose
+excess is an error, the names of the input and of the output, search
+directories and macros. What those change in the program is in the rows. The
+structures are taken apart field by field, so a new option does not compile
+until it is classed.
+
+**`unit`.** One digest of the items that have no entity, each kind in the
+order of the unit: the strings of file-scope `asm` declarations, the aliases
+that `#pragma weak alias = target` declares, the libraries of `#pragma
+comment(lib, ...)`, and, when the run recorded them, the ordered pragmas
+with their kinds and names. No position is in it.
+
+**Unknown units.** The outcome has no row, and `unknown` holds the reason:
+
+| reason | when |
+|---|---|
+| `UnitHasErrors` | the run reported an error |
+| `UnitCutShort` | `unit_end` is not `Complete`, seen only with `call_on_cut_short` |
+| `UnitImportsModule` | the unit imports a module or a header unit |
+| `CMode` | the unit is C |
+| `ReservedNamespace` | the map's source or target is `std` or inside it |
+| `MapRejected` | the key encoder refuses the map |
+
+The first that holds, in this order, is the reason: a fatal error that cuts
+a unit short gives `UnitHasErrors`. The tree of a unit with an error, or of
+one cut short, is not walked.
+
+**Plain data.** `UnitOutcome` owns its data and leaves the closure as the
+run's value. The ids in it (`Row::decl`) mean something only in their own
+parse. `UnitOutcome::entity` gives for each the printed qualified name with
+template arguments and parameters (the key printer, spec/ast.md §20.5, in
+the names of its own parse) and the file and byte offset of the name of the
+first declaration; for an instantiation, of the name in its pattern; in a
+macro expansion, of the invocation. A `RowPair` holds the row key.
+
+**Bytes.** `UnitOutcome::to_bytes` and `UnitOutcome::from_bytes` carry an
+outcome between two processes of one kiln build, so the two sides of a
+comparison can be parsed in different jobs. Equal outcomes have equal bytes,
+and two runs on unchanged source write the same bytes. Bytes that are cut
+off or changed (a 128-bit digest ends them), that another scheme wrote, or
+whose types another build laid out differently are an `OutcomeBytesError`,
+never an outcome. An outcome of another build whose types are the same is
+read, and its `config` makes it not comparable.
+
+**First difference.** `row_stream` walks one row again, by its key, and
+keeps the bytes that its digest is the hash of with the node that wrote each
+part. `first_difference` returns the first offset at which two such streams
+differ and, on each side, the nodes that hold the byte there, from the
+innermost outward to the row's own entity: each with its kind, its place and
+its id. A `RowStream` is owned data too. Kinds and places can be read after
+both parses are gone. The ids can be followed only while their parses are
+alive: a client that needs the nodes of both sides starts the second run
+inside the closure of the first, and takes the first side's stream before
+it, because a `FrontEnd` cannot be shared with another run's closure.
+
+Tests: `crates/kiln_driver/tests/outcome_entry.rs`, and the pairs of
+`tests/outcome/`, which `crates/kiln_driver/tests/outcome_pairs.rs` runs
+through the entry.
+
 ### Declaration identities for partial namespace moves (WP-5220)
 
 The driver reexports `DeclIdentityMove` and `DeclIdentityMoveError` for

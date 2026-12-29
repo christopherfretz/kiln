@@ -33,6 +33,8 @@
 //! edit; an added row has only the one after it.
 #![forbid(unsafe_code)]
 
+mod scratch;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::io::Write as _;
@@ -554,4 +556,51 @@ fn every_pair_has_its_verdicts_in_both_orders() {
 #[test]
 fn every_unit_equals_itself_and_two_runs_agree() {
     each(itself);
+}
+
+/// Writes the files of a pair of directories.
+fn write_pair(dir: &Path, files: &[(&str, &str)]) {
+    for (name, text) in files {
+        let p = dir.join(name);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, text).unwrap();
+    }
+}
+
+/// A pair is skipped for a system header that the host lacks, and for no
+/// other header.
+#[test]
+fn a_pair_without_its_system_header_is_skipped() {
+    let s = scratch::scratch("outcome-pair-lacks");
+    let text = "#include <no-host-has-this.h>\nint f() { return 1; }\n";
+    let expect = "identity\nunit equal\n";
+    let pair_of = |text| {
+        [("main", "a.cpp"), ("expect", expect), ("before/a.cpp", text), ("after/a.cpp", text)]
+    };
+    write_pair(&s, &pair_of(text));
+    assert_eq!(pair(&s).unwrap_err().0, "no-host-has-this.h");
+    // The pair's own mistake: a header it has, in a place not searched.
+    write_pair(&s, &[("before/ro/no-host-has-this.h", "")]);
+    assert!(std::panic::catch_unwind(|| pair(&s)).is_err());
+    let own = "#include \"no-host-has-this-either.h\"\nint f() { return 1; }\n";
+    write_pair(&s, &pair_of(own));
+    assert!(std::panic::catch_unwind(|| pair(&s)).is_err());
+}
+
+/// A specialization that stays keeps its name under the map, so it has no
+/// partner where the template moved with it.
+#[test]
+fn a_move_can_leave_a_specialization_behind() {
+    let s = scratch::scratch("outcome-pair-stay");
+    let text = "namespace old { template<class T> int size(T v) { return v; } }\n\
+                int one() { return old::size(1); }\nint two() { return old::size('c'); }\n";
+    let after = text.replace("old", "app");
+    let files = [("main", "a.cpp"), ("before/a.cpp", text), ("after/a.cpp", &after)];
+    write_pair(&s, &files);
+    write_pair(&s, &[("expect", "move old -> app: size\nunit equal\n")]);
+    assert_eq!(pair(&s).unwrap(), "");
+    let expect = "move old -> app: size\nstay size<int>\nunit different\ndifferent one\n\
+                  removed old::size<int>\nadded app::size<int>\n";
+    write_pair(&s, &[("expect", expect)]);
+    assert_eq!(pair(&s).unwrap(), "");
 }

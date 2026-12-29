@@ -376,6 +376,10 @@ fn code_generation(s: &mut Settings, o: &CodegenOptions) {
     read!(s: large_data_threshold, reflection_mangling, outline_expansions);
     read!(s: contract_default_handler, cxx_modules, hardening, sanitize, ignorelist);
     read!(s: coverage_lists, lto, lto_module_flags);
+    coverage_instrumentation(s, coverage);
+}
+
+fn coverage_instrumentation(s: &mut Settings, o: &CoverageOptions) {
     let CoverageOptions {
         gcov,
         instr,
@@ -386,7 +390,7 @@ fn code_generation(s: &mut Settings, o: &CodegenOptions) {
         expanded: _,
         comp_dir: _,
         prefix_map: _,
-    } = coverage;
+    } = o;
     // Not the files gcov names: they follow the input's name.
     s.add("gcov", &gcov.is_some());
     read!(s: instr, instr_path, mapping);

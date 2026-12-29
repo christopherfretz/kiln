@@ -96,7 +96,6 @@ pub(super) mod constant {
     /// The texts decoded so far. The program has a fixed number of them.
     static DECODED: Mutex<BTreeSet<&'static str>> = Mutex::new(BTreeSet::new());
 
-    #[allow(clippy::trivially_copy_pass_by_ref, reason = "the `with` signature")]
     pub(in crate::outcome) fn put(v: &&'static str, w: &mut Writer) {
         w.str(v);
     }

@@ -367,7 +367,9 @@ pub enum OutcomeMap<'a> {
 pub fn unit_outcome(ast: &Ast, sm: &SourceManager, cfg: &OutcomeConfig,
                     map: OutcomeMap<'_>) -> UnitOutcome;
 pub fn compare(before: &UnitOutcome, after: &UnitOutcome) -> Comparison;
-pub fn first_difference(/* both sides: ast, sm, cfg, map, row key */)
+pub fn row_stream(ast: &Ast, sm: &SourceManager, map: OutcomeMap<'_>, key: u128)
+    -> Result<RowStream, NoRowStream>;
+pub fn first_difference(before: &RowStream, after: &RowStream)
     -> Option<StreamDifference>;
 ```
 
@@ -378,6 +380,8 @@ query that reads the final `Ast` of a front-end run):
 ```rust
 // kiln_driver::outcome
 pub fn unit_outcome(fe: &FrontEnd<'_, '_>, map: OutcomeMap<'_>) -> UnitOutcome;
+pub fn row_stream(fe: &FrontEnd<'_, '_>, map: OutcomeMap<'_>, key: u128)
+    -> Result<RowStream, NoRowStream>;
 ```
 
 It is called inside the closure of `kiln_driver::front_end::run_front_end`.
@@ -386,7 +390,10 @@ It reads `fe.ast`, `fe.sm`, `fe.target`, `fe.lang`, `fe.args`,
 and the unit-level unknowns of section 1.5, and calls the walker.
 `UnitOutcome` owns its data and borrows nothing, so it leaves the closure as
 the run's value. The two parses need not be alive at the same time unless
-the client asks for a first difference.
+the client asks for a first difference and follows its node ids: a
+`FrontEnd` cannot be shared with the closure of another run (the evaluator's
+state is not `Sync`), so a first difference is taken from two owned row
+streams, and only the ids in it need the parses.
 
 ### 3.2 The name map
 
@@ -992,10 +999,25 @@ tests/outcome/<name>/after.cpp
 tests/outcome/<name>/expect
 ```
 
+or, for a program of several files, two directories with the same layout:
+
+```
+tests/outcome/<name>/before/...
+tests/outcome/<name>/after/...
+tests/outcome/<name>/main       the main file in each, `src/a.cpp`
+tests/outcome/<name>/args       optional: the command line, `-std=c++23 -I ro`
+tests/outcome/<name>/expect
+```
+
+Relative paths are those of the side's directory. A pair whose system
+headers the host lacks is skipped with a printed line.
+
 `expect` holds the map (`rename old -> app`, or `move old -> app: Name,
-Name`, or `identity`), the command-line additions, the expected unit verdict
-and, per named entity, the expected row verdict (`different old::emit<int>`,
-`equal-in-core old::half position name_text`, `added ...`, `not-live ...`).
+Name`, or `identity`; with a move, `stay Name<int>` for a specialization
+that its template leaves behind), the command-line additions, the expected
+unit verdict and, per named entity, the expected row verdict (`different
+old::emit<int>`, `equal-in-core old::half position name_text`, `added ...`,
+`not-live ...`).
 The harness parses both files through `run_front_end`, computes both
 outcomes, compares, and checks every line of `expect`; an entity that is not
 listed must be equal. For every pair whose expected verdict is equal it also
@@ -1170,7 +1192,8 @@ void use() { old::emit(1); }
 Rename `old` to `app`. In `emit<int>` the call finds `put(double)` before and
 both functions after, and `put(int)` is the better match. The row of
 `emit<int>` (the same key under the map) is different: the callee's key, and
-the conversion node on the argument.
+the conversion node on the argument. The declared rows of the two callees
+have no partner: `old::put(double)` is removed and `app::put(int)` added.
 
 **D2. A move changes argument-dependent lookup in an instantiation.**
 
