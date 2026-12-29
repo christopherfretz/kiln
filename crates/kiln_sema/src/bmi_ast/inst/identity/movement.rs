@@ -59,7 +59,7 @@ pub enum DeclIdentityMoveError {
 /// and its members keep their original placement. Independently named
 /// entities in signatures and template arguments use their own placement.
 pub struct DeclIdentityMove<'a> {
-    pub(super) ast: &'a Ast,
+    ast: &'a Ast,
     pub(super) rename: NamespaceRename<'a>,
     moved: FxHashSet<DeclId>,
     retained: FxHashSet<DeclId>,

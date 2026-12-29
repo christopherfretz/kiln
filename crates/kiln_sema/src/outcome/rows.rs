@@ -157,6 +157,9 @@ fn is_builtin_tag(ast: &Ast, d: DeclId) -> bool {
 /// declaration without a definition, a pattern, and what is written inside
 /// another row.
 fn row_kind(ast: &Ast, d: DeclId) -> Option<RowKind> {
+    if super::local::embedded(ast, d) {
+        return None;
+    }
     let kind = match ast.decls.get(d).kind() {
         K::Function | K::CXXMethod | K::CXXConstructor | K::CXXDestructor | K::CXXConversion => {
             let def = ast.definition(d)?;
@@ -272,7 +275,7 @@ impl Walker<'_, '_> {
 
     /// The function's type, and whether it can throw: the canonical type
     /// of a language year before C++17 does not say.
-    fn function_type(&mut self, ty: Option<QualType>) -> Written {
+    pub(super) fn function_type(&mut self, ty: Option<QualType>) -> Written {
         let ast = self.ast;
         self.opt_ty(ty)?;
         let Some(proto) = ty.and_then(|t| ast.types.proto(t)) else {
@@ -339,7 +342,7 @@ impl Walker<'_, '_> {
 
 /// `spec` without the bits that record how the declaration was spelled or
 /// when sema computed a fact that the function's type holds.
-fn meaning(spec: FnSpec) -> FnSpec {
+pub(super) fn meaning(spec: FnSpec) -> FnSpec {
     spec.with_virtual_written(false)
         .with_storage_inherited(false)
         .with_written_attrs(false)

@@ -32,8 +32,7 @@ mod cycle_tests;
 mod expressions;
 mod movement;
 mod target;
-#[cfg_attr(not(test), expect(dead_code, reason = "the outcome walker is built separately"))]
-pub(crate) mod unit;
+mod unit;
 mod written;
 pub use movement::{DeclIdentityMove, DeclIdentityMoveError};
 pub use target::{IdentityTarget, NoIdentityTarget, decl_identity_target};
@@ -205,7 +204,7 @@ pub(super) enum Work {
 pub(super) struct IdentityCx<'a> {
     pub(super) ast: &'a Ast,
     /// Accept identities whose uniqueness only holds within one translation unit.
-    unit_scope: bool,
+    unit_scope: Option<&'a crate::outcome::Ordinals>,
     rename: Option<NamespaceRename<'a>>,
     movement: Option<&'a DeclIdentityMove<'a>>,
     /// The entity whose placement prevents a signature comparison.
@@ -271,7 +270,7 @@ pub fn decl_identity_key_or_reason(
     d: DeclId,
     rename: Option<NamespaceRename<'_>>,
 ) -> Result<Box<[u8]>, UnkeyableReason> {
-    encode_decl_mapped(ast, d, rename, None)
+    encode(ast, d, checked_rename(rename)?, None)
 }
 
 fn valid_rename(r: NamespaceRename<'_>) -> bool {
@@ -297,33 +296,7 @@ fn encode<'a>(
     Ok(cx.out.into_boxed_slice())
 }
 
-/// The identity of `d` under one name map, of either form: the bytes of
-/// [`decl_identity_key_or_reason`] or of [`DeclIdentityMove`]'s keys.
-pub(crate) fn encode_decl_mapped<'a>(
-    ast: &'a Ast,
-    d: DeclId,
-    rename: Option<NamespaceRename<'a>>,
-    movement: Option<&'a DeclIdentityMove<'a>>,
-) -> Result<Box<[u8]>, UnkeyableReason> {
-    let rename = checked_rename(rename)?;
-    encode(ast, d, rename, movement)
-}
-
-/// The bytes a declaration identity holds for a parameter of type `q`,
-/// under the same maps as [`encode_decl_mapped`].
-pub(crate) fn encode_type_mapped<'a>(
-    ast: &'a Ast,
-    q: QualType,
-    rename: Option<NamespaceRename<'a>>,
-    movement: Option<&'a DeclIdentityMove<'a>>,
-) -> Result<Box<[u8]>, UnkeyableReason> {
-    let mut cx = IdentityCx::new(ast, checked_rename(rename)?, movement);
-    cx.work.push(Work::Ty(q));
-    if cx.run().is_none() {
-        return Err(cx.why.unwrap_or(UnkeyableReason::Unsupported));
-    }
-    Ok(cx.out.into_boxed_slice())
-}
+pub(crate) use unit::{encode_args_mapped, encode_decl_mapped, encode_type_mapped};
 
 /// `rename` when it changes something, or the refusal of an invalid one.
 fn checked_rename(
@@ -374,7 +347,7 @@ impl<'a> IdentityCx<'a> {
     ) -> Self {
         Self {
             ast,
-            unit_scope: false,
+            unit_scope: None,
             rename,
             movement,
             unknown_placement: None,
@@ -555,7 +528,20 @@ impl<'a> IdentityCx<'a> {
         let start_steps = self.steps;
         let start_unmemo = self.unmemoizable_hits;
         let mark = self.work.len();
-        if is_shadow {
+        if let Some(ordinals) = self.unit_scope
+            && let Some(local) = ordinals.get(ast, canonical)
+        {
+            // The owner remains work on this stack: a member's body can
+            // itself contain a local class or a closure.
+            let (owner, slot, ordinal) = match local {
+                Ok(id) => id,
+                Err(why) => return self.fail(why),
+            };
+            self.out.extend_from_slice(&[b'B', ast.decls.get(canonical).kind() as u8]);
+            self.work.push(Work::Ent { d: owner, moved: None });
+            self.work.push(Work::U32(slot));
+            self.work.push(Work::U32(ordinal));
+        } else if is_shadow {
             self.push_identity_decl(canonical, moved)?;
         } else if let Some(lambda) = ast.closure_lambda(canonical) {
             self.push_identity_closure(canonical, lambda)?;
@@ -609,7 +595,7 @@ impl<'a> IdentityCx<'a> {
         let pattern = template.and_then(|t| t.pattern).unwrap_or(signature_decl);
         let function = ast.decls.get(pattern).kind().is_function();
         let Some((linkage, linkage_tag)) =
-            identity_decl_linkage(ast, kind, d, pattern, self.unit_scope)
+            identity_decl_linkage(ast, kind, d, pattern, self.unit_scope.is_some())
         else {
             return self.fail(if ast.in_anonymous_namespace(ast.first(d)) {
                 UnkeyableReason::UnnamedNamespace
@@ -1083,7 +1069,7 @@ impl<'a> IdentityCx<'a> {
 
     fn write_identity_namespace(&mut self, ns: DeclId, moved: Option<bool>) -> Option<()> {
         let ast = self.ast;
-        let Some(path) = namespace_path_in(ast, ns, self.unit_scope) else {
+        let Some(path) = namespace_path_in(ast, ns, self.unit_scope.is_some()) else {
             return self.fail(
                 if ast.is_anonymous_namespace(ns) || ast.in_anonymous_namespace(ns) {
                     UnkeyableReason::UnnamedNamespace
@@ -1107,7 +1093,7 @@ impl<'a> IdentityCx<'a> {
         put_u32(&mut self.out, u32::try_from(prefix.len() + suffix.len()).ok()?);
         for component in prefix.iter().chain(suffix) {
             // No identifier or validated rename component has length zero.
-            if self.unit_scope && component.is_empty() {
+            if self.unit_scope.is_some() && component.is_empty() {
                 put_bytes(&mut self.out, b"");
             } else {
                 self.identity_symbol_text(component)?;

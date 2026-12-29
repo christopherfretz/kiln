@@ -2,34 +2,63 @@
 //! All cross-unit entry points start with an entity tag. Reserve zero for
 //! this separate domain, then distinguish declaration and type roots.
 
+use kiln_ast::ids::ArgListId;
 use kiln_ast::{Ast, DeclId, QualType};
 
-use super::{DeclIdentityMove, IdentityCx, NamespaceRename, UnkeyableReason, Work, valid_rename};
+use super::{IdentityCx, UnkeyableReason, Work, checked_rename};
+use crate::outcome::{Ordinals, OutcomeMap as Map};
 
-#[derive(Clone, Copy)]
-pub(crate) enum Map<'a> {
-    Identity,
-    Namespace(NamespaceRename<'a>),
-    Move(&'a DeclIdentityMove<'a>),
+/// Unit identity of a declaration under either kind of map.
+pub(crate) fn encode_decl_mapped(
+    ast: &Ast,
+    d: DeclId,
+    map: Map<'_>,
+    ordinals: &Ordinals,
+) -> Result<Box<[u8]>, UnkeyableReason> {
+    key(ast, map, Subject::Decl(d), ordinals)
+}
+
+/// Unit identity of a canonical type, including any enclosing local owners.
+pub(crate) fn encode_type_mapped(
+    ast: &Ast,
+    q: QualType,
+    map: Map<'_>,
+    ordinals: &Ordinals,
+) -> Result<Box<[u8]>, UnkeyableReason> {
+    key(ast, map, Subject::Type(q), ordinals)
+}
+
+/// Sort key for the instantiated call operators of one closure.
+pub(crate) fn encode_args_mapped(
+    ast: &Ast,
+    args: ArgListId,
+    map: Map<'_>,
+    ordinals: &Ordinals,
+) -> Result<Box<[u8]>, UnkeyableReason> {
+    key(ast, map, Subject::Args(ast.types.canonical_args(args)), ordinals)
 }
 
 #[derive(Clone, Copy)]
-pub(crate) enum Subject {
+enum Subject {
     Decl(DeclId),
     Type(QualType),
+    Args(ArgListId),
 }
 
-pub(crate) fn key(ast: &Ast, map: Map<'_>, subject: Subject) -> Result<Box<[u8]>, UnkeyableReason> {
+fn key(
+    ast: &Ast,
+    map: Map<'_>,
+    subject: Subject,
+    ordinals: &Ordinals,
+) -> Result<Box<[u8]>, UnkeyableReason> {
     let (rename, movement) = match map {
         Map::Identity => (None, None),
-        Map::Namespace(r) if r.from == r.to => (None, None),
-        Map::Namespace(r) if valid_rename(r) => (Some(r), None),
-        Map::Namespace(_) => return Err(UnkeyableReason::InvalidRename),
-        Map::Move(m) if std::ptr::eq(ast, m.ast) => (None, Some(m)),
+        Map::Namespace(r) => (checked_rename(Some(r))?, None),
+        Map::Move(m) if std::ptr::eq(ast, m.ast()) => (None, Some(m)),
         Map::Move(_) => return Err(UnkeyableReason::InvalidRename),
     };
     let mut cx = IdentityCx::new(ast, rename, movement);
-    cx.unit_scope = true;
+    cx.unit_scope = Some(ordinals);
     let (tag, root) = match subject {
         Subject::Decl(d) => {
             if d.index() as usize > ast.decls.len() {
@@ -38,6 +67,7 @@ pub(crate) fn key(ast: &Ast, map: Map<'_>, subject: Subject) -> Result<Box<[u8]>
             (b'D', Work::Ent { d, moved: None })
         }
         Subject::Type(q) => (b'T', Work::Ty(q)),
+        Subject::Args(args) => (b'A', Work::Args(args)),
     };
     cx.out.extend_from_slice(&[0, tag]);
     cx.work.push(root);
@@ -58,6 +88,11 @@ mod tests {
 
     use super::super::decl_identity_key_or_reason;
     use super::*;
+    use crate::{DeclIdentityMove, NamespaceRename};
+
+    fn key(ast: &Ast, map: Map<'_>, subject: Subject) -> Result<Box<[u8]>, UnkeyableReason> {
+        super::key(ast, map, subject, &Ordinals::default())
+    }
 
     fn arena() -> Ast {
         Ast::new(Arc::new(Interner::new()), TypeContext::default())
@@ -165,5 +200,84 @@ mod tests {
             );
             assert_eq!(key(&after, Map::Move(&plan), b), Err(UnkeyableReason::InvalidRename));
         }
+    }
+
+    fn lambda(ast: &mut Ast, owner: DeclId) -> (DeclId, kiln_ast::ExprId) {
+        let h = head(ast, owner, "");
+        let r = ast.builder().record(h, TagKind::Class, None);
+        let id = ast.exprs.lambdas.push(kiln_ast::lambda::LambdaData::new(r, Loc::INVALID));
+        ast.decls.set_closure(r, id);
+        ast.set_closure_owner(r, owner);
+        let ty = ast.decls.get(r).ty().unwrap();
+        (r, ast.builder().lambda_expr(id, ty, false, Loc::INVALID, Loc::INVALID))
+    }
+
+    #[test]
+    fn initializer_owners_and_parameter_slots_distinguish_first_closures() {
+        let mut ast = arena();
+        let tu = ast.tu;
+        let h = head(&ast, tu, "f");
+        let ty = ast.types.function(
+            QualType::VOID,
+            &[QualType::INT; 2],
+            FuncInfo::default(),
+            ExcSpec::None,
+        );
+        let f = ast.builder().function(h, DeclKind::Function, ty, FnSpec::new(), None);
+        let params = [0, 1]
+            .map(|i| ast.builder().param(f, DeclName::EMPTY, Loc::INVALID, QualType::INT, i, 0));
+        ast.builder().set_params(f, &params).unwrap();
+        let defaults = params.map(|p| {
+            let (r, e) = lambda(&mut ast, p);
+            ast.decls.set_default_arg(p, e).unwrap();
+            r
+        });
+        let (body, e) = lambda(&mut ast, f);
+        let s = ast.builder().expr_stmt(e);
+        ast.builder().set_body(f, s).unwrap();
+        let h = head(&ast, tu, "C");
+        let class = ast.builder().record(h, TagKind::Struct, None);
+        let h = head(&ast, class, "x");
+        let field = ast.builder().field(h, QualType::INT, None, 0);
+        let (dmi, init) = lambda(&mut ast, field);
+        ast.decls.set_field_init(field, init).unwrap();
+        let h = head(&ast, tu, "x");
+        let var = ast.builder().var(h, QualType::INT, kiln_ast::decl::VarSpec::default(), None);
+        let (global, init) = lambda(&mut ast, var);
+        ast.builder().set_var_init(var, init).unwrap();
+        let (unowned, _) = lambda(&mut ast, tu);
+        let index = Ordinals::default();
+        let mut keys = std::collections::BTreeSet::new();
+        for r in [defaults[1], body, defaults[0], dmi, global] {
+            assert!(keys.insert(encode_decl_mapped(&ast, r, Map::Identity, &index).unwrap()));
+        }
+        assert_eq!(
+            encode_decl_mapped(&ast, unowned, Map::Identity, &index),
+            Err(UnkeyableReason::Local)
+        );
+    }
+
+    #[test]
+    fn type_ordinals_ignore_other_declarations_and_the_order_of_queries() {
+        let mut ast = arena();
+        let tu = ast.tu;
+        let f = function(&mut ast, tu, QualType::INT, FnSpec::new());
+        let (second, e) = lambda(&mut ast, f);
+        let h = head(&ast, f, "x");
+        let v = ast.builder().var(h, QualType::INT, kiln_ast::decl::VarSpec::default(), None);
+        let h = head(&ast, f, "Local");
+        let first = ast.builder().record(h, TagKind::Struct, None);
+        let (third, other) = lambda(&mut ast, f);
+        let decls = ast.builder().decl_stmt(&[v, first], Loc::INVALID);
+        let a = ast.builder().expr_stmt(e);
+        let b = ast.builder().expr_stmt(other);
+        let body = ast.builder().compound(&[decls, a, b], Loc::INVALID, Loc::INVALID);
+        ast.builder().set_body(f, body).unwrap();
+        let index = Ordinals::default();
+        for (d, n) in [(third, 2), (first, 0), (second, 1)] {
+            assert_eq!(index.get(&ast, d), Some(Ok((f, 0, n))));
+        }
+        let k = |r| encode_decl_mapped(&ast, r, Map::Identity, &index).unwrap();
+        assert_ne!(k(second), k(third));
     }
 }

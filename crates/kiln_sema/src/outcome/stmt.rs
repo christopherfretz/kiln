@@ -89,10 +89,8 @@ impl Walker<'_, '_> {
     }
 
     fn decl_stmt(&mut self, s: StmtId) {
-        let ast = self.ast;
-        let list = ast.stmts.decl_stmt_decls(s);
-        self.count(ast.lists.len(list));
-        let decls: Vec<Work> = ast.lists.iter::<DeclId>(list).map(Work::Local).collect();
+        let decls = super::local::declarations(self.ast, s);
+        self.count(decls.len());
         self.defer(&decls);
     }
 
