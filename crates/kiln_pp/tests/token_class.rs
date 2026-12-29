@@ -9,7 +9,7 @@ mod common;
 use common::PREDEFINES;
 use kiln_diag::{DiagEngine, DiagOptions, MemorySink};
 use kiln_lex::{Interner, Std, TokKind};
-use kiln_pp::{CoordinateBuiltinKind, PpOptions, Preprocessor, Shape, TokenClass};
+use kiln_pp::{BuiltinToken, CoordinateBuiltinKind, PpOptions, Preprocessor, Shape, TokenClass};
 use kiln_source::SourceManager;
 
 /// The tokens of `text` with their classes, and how many errors it has.
@@ -34,7 +34,7 @@ fn classes(text: &str) -> (Vec<(String, Option<TokenClass>)>, usize) {
         if t.kind == TokKind::Eof {
             break;
         }
-        let class = pp.builtin_token_of(t.span.lo).map(|b| b.class());
+        let class = pp.builtin_token_of(t.span.lo).map(BuiltinToken::class);
         out.push((kiln_lex::spelling(&sm, &t, pp.lex_options()).into_owned(), class));
     }
     drop(pp);

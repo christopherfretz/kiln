@@ -16567,7 +16567,9 @@ core*, and the comparison names the components.
   one `#`, or either with an encoding prefix pasted on. Every byte of it is
   then a function of that one place, and the core holds which builtin and
   which of these forms. `#line` sets the place. A number is a place only as
-  the result of `__LINE__` or `__INCLUDE_LEVEL__` itself.
+  the result of `__LINE__` or `__INCLUDE_LEVEL__` itself: the length that a
+  string literal operator gets with `__FILE__ ""_s` is in the core
+  (`x-table-suffix`).
 - With the table a token that `#` made otherwise is `spelled_text`, also with
   an encoding prefix pasted on, unless it holds a result of a builtin that
   stays in the core (`__COUNTER__`, `__DATE__`, `__TIME__`, `__TIMESTAMP__`,
