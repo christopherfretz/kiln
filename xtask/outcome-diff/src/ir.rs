@@ -115,8 +115,10 @@ pub fn renamed(ir: &str, from: &str, to: &str) -> String {
     let mut done = 0;
     for (at, _) in ir.match_indices(from) {
         let end = at + from.len();
-        let mangled = ir[..at].ends_with(&length)
-            && !at.checked_sub(length.len() + 1).is_some_and(|p| bytes[p].is_ascii_digit());
+        let mangled = ir[..at].ends_with(&length) && {
+            let start = at - length.len();
+            !ir[..start].ends_with(|c: char| c.is_ascii_digit()) || ends_identifier(&ir[..start])
+        };
         let qualified =
             ir[end..].starts_with("::") && !at.checked_sub(1).is_some_and(|p| word(bytes[p]));
         if at >= done && (mangled || qualified) {
@@ -127,6 +129,15 @@ pub fn renamed(ir: &str, from: &str, to: &str) -> String {
     }
     out.push_str(&ir[done..]);
     out
+}
+
+/// Whether an identifier of a mangled name, its length and itself, ends
+/// the text: `2v1` in `_ZN2v11wE` before the `1w`.
+fn ends_identifier(s: &str) -> bool {
+    (1..s.len()).any(|n| {
+        let Some((before, id)) = s.split_at_checked(s.len() - n) else { return false };
+        !id.starts_with(|c: char| c.is_ascii_digit()) && before.ends_with(&n.to_string())
+    })
 }
 
 /// The function attributes that differ, when nothing else does: the same
@@ -370,9 +381,16 @@ fn tokens(text: &str) -> Vec<Token<'_>> {
     out
 }
 
-/// The name without the numbers the compiler counted: `x.12` as `x`, and
-/// the closure `$_1` in a mangled name as `$_`. And whether it had one.
+/// The name without the numbers the compiler counted: `x.12` as `x`, the
+/// closure `$_1` in a mangled name as `$_`, and the global `@12` as `@`.
+/// And whether it had one.
 fn base(name: &str) -> (String, bool) {
+    if let Some(n) = name.strip_prefix('@')
+        && !n.is_empty()
+        && n.bytes().all(|c| c.is_ascii_digit())
+    {
+        return ("@".to_owned(), true);
+    }
     let (stem, mut numbered) = match name.rsplit_once('.') {
         Some((b, n)) if !b.is_empty() && !n.is_empty() && n.bytes().all(|c| c.is_ascii_digit()) => {
             (b, true)
@@ -422,7 +440,9 @@ fn sorted_elements(text: &str) -> String {
 struct Module<'a> {
     names: &'a Names,
     by_name: HashMap<&'a str, &'a Raw>,
-    /// The names, without number, that also occur with one.
+    /// The names, without number, that also occur with one. Of the types:
+    /// that several have. A type alone in the text can have a number too,
+    /// when the one that has the name without it is not printed.
     repeated: BTreeSet<String>,
     hashes: RefCell<HashMap<&'a str, u64>>,
     open: RefCell<Vec<&'a str>>,
@@ -431,13 +451,21 @@ struct Module<'a> {
 impl<'a> Module<'a> {
     fn new(raw: &'a [Raw], names: &'a Names) -> Self {
         let by_name = raw.iter().filter(|r| r.sigil != ' ').map(|r| (r.name.as_str(), r)).collect();
+        let mut types = BTreeSet::new();
+        let shared: Vec<String> = raw
+            .iter()
+            .filter(|r| r.sigil == '%')
+            .map(|r| base(&r.name).0)
+            .filter(|b| !types.insert(b.clone()))
+            .collect();
         let repeated = raw
             .iter()
-            .filter(|r| r.local || r.sigil == '%')
+            .filter(|r| r.local)
             .filter_map(|r| {
                 let (b, numbered) = base(&r.name);
                 numbered.then_some(b)
             })
+            .chain(shared)
             .collect();
         Self {
             names,
@@ -476,7 +504,7 @@ impl<'a> Module<'a> {
     fn name_of(&self, r: &Raw) -> String {
         if self.is_unnamed(r) && matches!(r.sigil, '#' | '!') {
             r.sigil.to_string()
-        } else if self.is_unnamed(r) {
+        } else if r.sigil == '%' || self.is_unnamed(r) {
             self.plain(&base(&r.name).0)
         } else {
             self.plain(&r.name)
@@ -785,12 +813,38 @@ attributes #1 = { nounwind }
     }
 
     #[test]
+    fn a_global_without_a_name_is_its_content() {
+        let one = "@0 = private unnamed_addr constant i32 7\n@x = global ptr @0\n";
+        let two = "@0 = private unnamed_addr constant i32 8\n\
+                   @1 = private unnamed_addr constant i32 7\n@x = global ptr @1\n";
+        let found = differ(one, two, &Names::Same).unwrap();
+        assert!(found.starts_with("@0 only after"), "{found}");
+        assert!(
+            differ(one, &two.replace("ptr @1", "ptr @0"), &Names::Same).unwrap().contains("@x")
+        );
+    }
+
+    #[test]
+    fn a_type_alone_has_its_name_without_a_number() {
+        let alone = "%struct.S = type { i8 }\n@x = global %struct.S zeroinitializer\n";
+        let numbered = alone.replace("%struct.S", "%struct.S.0");
+        assert_eq!(differ(alone, &numbered, &Names::Same), None);
+        let two = "%struct.S = type { i8 }\n%struct.S.0 = type { i32 }\n\
+                   @x = global %struct.S zeroinitializer\n\
+                   @y = global %struct.S.0 zeroinitializer\n";
+        let other = two.replace("@x = global %struct.S ", "@x = global %struct.S.0 ");
+        assert!(differ(two, &other, &Names::Same).unwrap().starts_with("@x: "));
+    }
+
+    #[test]
     fn a_rename_is_a_substitution_of_whole_identifiers() {
         let ir = "@_ZN3old3oldE = global %\"struct.old::S\" ; bold::x 13old 3older";
         assert_eq!(
             renamed(ir, "old", "qqq"),
             "@_ZN3qqq3qqqE = global %\"struct.qqq::S\" ; bold::x 13old 3qqqer"
         );
+        // The digit before the length ends the name before it.
+        assert_eq!(renamed("@_Z1PIN1n2v11w1eEEvv", "w", "q"), "@_Z1PIN1n2v11q1eEEvv");
     }
 
     #[test]

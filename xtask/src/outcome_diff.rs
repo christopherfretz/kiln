@@ -41,6 +41,9 @@ const GENERATORS: [&str; 5] = ["shift", "rename", "swap", "literal", "wrap"];
 const DEFAULT_INPUT: &str = "tests/conformance";
 const KNOWN: &str = "xtask/outcome-diff-known.txt";
 const MISSES: &str = "xtask/outcome-diff-misses.txt";
+/// In place of a row in the known list: the worker does not end well on the
+/// file, which leaves out the pairs after the one that stopped it.
+const WORKER: &str = "(worker)";
 /// The time for all pairs of one file.
 const FILE_TIMEOUT: Duration = Duration::from_secs(300);
 
@@ -462,7 +465,12 @@ fn judge(
         }
         if let Some(why) = &f.ended {
             t.ended += 1;
-            bad.push(format!("worker: {file} {generator}: {why}"));
+            met.insert(key(WORKER));
+            if let Some(cause) = known.get(&key(WORKER)) {
+                notes.push(format!("known {file} {generator} {WORKER} # {cause}"));
+            } else {
+                bad.push(format!("worker: {file} {generator} {WORKER} # {why}"));
+            }
         } else {
             ran.insert((file, generator));
         }
@@ -687,6 +695,16 @@ unequal\tM\tunknown NoKey function f
         let ended = Findings { ended: Some("signal 11".to_owned()), ..Findings::default() };
         let r = judge(&[("a.cpp", "rename", ended)], &list(known), &BTreeMap::new(), false);
         assert!(r.failed && !r.text.contains("no longer"), "{}", r.text);
+        assert!(r.text.contains("worker: a.cpp rename (worker) # signal 11"), "{}", r.text);
+    }
+
+    #[test]
+    fn a_worker_that_does_not_end_well_can_be_listed() {
+        let known = "a.cpp rename (worker) # a crash\n";
+        let ended = Findings { ended: Some("signal 11".to_owned()), ..Findings::default() };
+        let r = judge(&[("a.cpp", "rename", ended)], &list(known), &BTreeMap::new(), false);
+        assert!(!r.failed && r.text.contains("known a.cpp rename (worker)"), "{}", r.text);
+        assert!(judged("", known, "").text.contains("no longer: a.cpp rename (worker)"));
     }
 
     #[test]
