@@ -1,0 +1,6 @@
+# Too strict: `constexpr` makes the member inline and so defined in the class;
+# the declaration outside adds nothing and the IR is the same.
+identity
+unit different
+different S::v<int>
+equal p

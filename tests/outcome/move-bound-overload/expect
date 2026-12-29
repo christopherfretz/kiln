@@ -1,0 +1,4 @@
+move legacy -> acme: g
+unit equal
+equal legacy::g(int)
+equal use

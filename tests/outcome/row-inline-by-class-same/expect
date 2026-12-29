@@ -1,0 +1,4 @@
+# The neighbour of `row-inline-by-class`: inline by the word on both sides.
+identity
+unit equal
+equal S::f

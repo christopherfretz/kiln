@@ -1,0 +1,7 @@
+# The list names the free operator. The hidden friend belongs to W.
+move legacy -> acme: S, operator==
+unit equal
+equal legacy::S
+equal legacy::S::S(const legacy::S &)
+equal legacy::operator==(legacy::S, legacy::S)
+equal use

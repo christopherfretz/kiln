@@ -16578,7 +16578,9 @@ have a digest:
   defined, whether the one named is defined first. Nothing is written when its
   type says that it does not throw;
 - for each set of functions emitted on use that name each other, the order of
-  its members and of the functions that name one of them;
+  its members and of the functions that name one of them. An implicit
+  member has no place in it: it is declared when a lookup first asks for it,
+  also for a candidate that is not chosen, and emitted for its first use;
 - the order of the `used` or `retain` functions, for two or more.
 
 It is unknown when a live function has a place that is not known here (an
@@ -16813,8 +16815,11 @@ list with its length:
   and an `extern` declaration changes only the linkage) and those of all of
   them, how it is instantiated and
   linked and with which group it starts (`kiln_abi::emission`), the
-  attributes and `asm` label, the stored evaluation, and the initializer. A
-  `static` variable of a function is in the function's row.
+  attributes and `asm` label, the stored evaluation, and the initializer.
+  Kiln also writes whether any declaration of the variable in this unit
+  is a definition and, for a specialization, whether any declaration of
+  its template appears outside a class. A `static` variable of a function
+  is in the function's row.
 - A **member-initializer row** writes the field's type and the initializer.
 - A **declared row** writes the kind and visibility; of a function the type,
   the exception specification as stored, the `FnSpec` bits that are not

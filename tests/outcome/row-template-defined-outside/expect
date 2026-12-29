@@ -1,0 +1,6 @@
+# The specialization has one declaration on both sides. That its template has
+# one outside the class makes the unit define it.
+identity
+unit different
+different S::v<int>
+equal p
