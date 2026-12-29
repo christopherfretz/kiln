@@ -13,7 +13,7 @@ use kiln_source::fx::{FxHashMap, FxHashSet};
 use super::super::MAX_DEPTH;
 use super::{
     IdentityTarget, NamespaceRename, decl_identity_target, encode, encode_overload_signature,
-    encode_type_mapped, identity_parent, namespace_path, valid_rename,
+    identity_parent, namespace_path, valid_rename,
 };
 
 /// A block declaration can occupy an identity without introducing a
@@ -716,10 +716,9 @@ impl<'a> DeclIdentityMove<'a> {
         let kind = |d| ast.decls.get(d).kind();
         let typedef = |d| matches!(kind(d), DeclKind::Typedef | DeclKind::TypeAlias);
         if typedef(a) && typedef(b) {
-            let ty = |d| {
-                let ty = ast.decls.get(d).ty()?;
-                encode_type_mapped(ast, ty, None, Some(self)).ok()
-            };
+            // The map makes no two types of a parse one: their
+            // declarations would collide.
+            let ty = |d| ast.decls.get(d).ty().map(|t| ast.types.canonical(t));
             return Ok(ty(a).is_some_and(|a| ty(b) == Some(a)));
         }
         Ok(match (kind(a), kind(b)) {
