@@ -23,8 +23,8 @@ fn checked<'a>(
     // declaration's own. Later components can belong to signature types
     // on the other side. Local and unnamed entities can lack a key.
     let side = |d| {
-        let plain = decl_identity_key(ast, fe.sm, d, None)?;
-        let pos = plain.windows(b"legacy".len()).position(|s| s == b"legacy")?;
+        let original = decl_identity_key(ast, fe.sm, d, None)?;
+        let pos = original.windows(b"legacy".len()).position(|s| s == b"legacy")?;
         let key = plan.declaration_key(d).unwrap();
         if key[pos..].starts_with(b"legacy") {
             Some(false)
