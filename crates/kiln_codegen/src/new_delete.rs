@@ -76,13 +76,7 @@ impl Cg<'_> {
         d: DeclId,
         kind: kiln_ast::attr::AttrKind,
     ) -> Option<kiln_ast::attr::AttrNode> {
-        let ast = self.ast;
-        ast.attr_redecls(d).find_map(|r| {
-            ast.lists
-                .iter::<kiln_ast::AttrId>(ast.attrs.of_decl(r))
-                .map(|a| *ast.attrs.get(a))
-                .find(|n| n.kind == kind)
-        })
+        self.ast.entity_attr(d, kind)
     }
 
     /// Function `d` carries GNU `malloc` (clang `RestrictAttr`) and

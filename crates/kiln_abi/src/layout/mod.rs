@@ -226,6 +226,37 @@ impl<'a> Layouter<'a> {
         TypeLayout { size: i.width / 8, align: (i.align / 8).max(1) }
     }
 
+    /// The alignment in bytes of the first typedef in the sugar of `q`
+    /// (clang `getAs<TypedefType>`) when that typedef carries an `aligned`
+    /// attribute (`getMaxAlignment` is nonzero).
+    pub fn typedef_align_attr(&mut self, q: QualType) -> Option<u64> {
+        let ast = self.ast;
+        let mut q = q;
+        loop {
+            match ast.types.view(q.ty()) {
+                TypeView::Attributed { kind: kiln_ast::types::TypeAttrKind::Aligned, .. } => {
+                    return ast.types.attributed_alignment(q.ty()).map(u64::from);
+                }
+                TypeView::Typedef { decl, .. } => {
+                    // The named declaration and those before it (WP-2830).
+                    let aligned = ast.self_and_prev(decl).any(|r| {
+                        ast.decls.cold.alignment.get(r).is_some()
+                            || props::has_attr(ast, r, kiln_ast::attr::AttrKind::ALIGNED)
+                    });
+                    return aligned.then(|| self.type_layout(q).align);
+                }
+                _ => {}
+            }
+            // A function or variable template's substituted argument is
+            // canonical (`Ast::layout_desugar_once`, as clang instantiates).
+            let d = ast.layout_desugar_once(q);
+            if d.ty() == q.ty() {
+                return None;
+            }
+            q = d;
+        }
+    }
+
     /// The unadjusted (natural) alignment of `q` in bytes (clang
     /// `ASTContext::getTypeUnadjustedAlign`; spec/abi.md §5): for a class
     /// type (through any sugar, so an `aligned` typedef of it is ignored)

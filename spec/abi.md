@@ -179,7 +179,7 @@ asked by this table's walk (`type_info`), by the Oven's `alignof`
 (`typedef_attributed`: only when it holds does the Oven ask the ABI
 instead of its canonical type table), by Sema's over-aligned array
 element check and by codegen's known pointee alignment
-(`typedef_align_attr`). The walk follows every sugar node and goes
+(`Layouter::typedef_align_attr`). The walk follows every sugar node and goes
 through a cv-qualified array to its base and through an array to its
 element (`alignof(const T)`, `alignof(T[2])` for an aligned array
 typedef `T`). A type substituted for a template type parameter of a
@@ -217,8 +217,8 @@ first declaration (clang 19 `TagType::getDecl`); a typedef's sugar the
 typedef declaration it names (a field declared with an 8-aligned `R`
 stays 8-aligned after `typedef int R __attribute__((aligned(16)));`,
 and a plain `typedef int R;` after the 8-aligned one names an 8-aligned
-`R`; `Ast::layout_attributed_typedef` and codegen's
-`typedef_align_attr` walk the same declarations); a variable's
+`R`; `Ast::layout_attributed_typedef` and
+`Layouter::typedef_align_attr` walk the same declarations); a variable's
 `alignof` the declaration its name finds, and its global the definition
 (else the latest declaration; codegen `entity_var_align`). Sema folds a
 class or enumeration redeclaration after the complete definition into

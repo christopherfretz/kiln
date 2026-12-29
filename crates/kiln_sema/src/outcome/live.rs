@@ -11,7 +11,7 @@ use kiln_source::fx::{FxHashMap, FxHashSet};
 
 use super::class::named_class;
 use super::names::Names;
-use super::rows::{core_only, is_predeclared_tag, row_key, row_kind};
+use super::rows::{core_only, is_pattern, is_predeclared_tag, row_key, row_kind};
 use super::stream::{Stream, Walker, tag};
 use super::{RowKind, RowState, UnknownReason};
 
@@ -110,7 +110,7 @@ fn is_declared_root(ast: &Ast, d: DeclId) -> bool {
         && ast.decls.function(d).is_some()
         && row_kind(ast, d).is_none()
         && ast.weakref_target(d).is_none()
-        && !kiln_abi::odr::is_templated(ast, d)
+        && ast.redecls_of(d).any(|r| !is_pattern(ast, r))
         && match ast.fn_emission(d, EmissionOpts::default()) {
             // `Invalid`: a specialization whose signature could not be formed.
             // Overload resolution dropped it, and nothing is emitted for it.

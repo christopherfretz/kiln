@@ -114,8 +114,8 @@ impl Walker<'_, '_> {
     /// names: it is written in place of the callee.
     pub(super) fn call(&mut self, e: ExprId, n: &ExprNode) -> Written {
         let ast = self.ast;
-        let Some(f) = ast.builtin_allocation_function(e) else { return self.node(n) };
-        self.header(n)?;
+        let Some(f) = ast.builtin_allocation_function(e) else { return self.node(e, n) };
+        self.header(e, n)?;
         self.out.bytes(&[tag::ALLOCATION, n.aux()]);
         self.decl_ref(f)?;
         let args: Vec<ExprId> = ast.lists.iter(ast.exprs.call_args(e)).collect();
