@@ -1,0 +1,4 @@
+# The same with a GNU inline function: m is nounwind when f is used first.
+identity
+unit different
+equal m

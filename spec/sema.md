@@ -16480,8 +16480,11 @@ names. It does not say whether the functions it calls are emitted before it;
 calls is known not to throw, and for a callee whose type does not say so its
 body does, once it has been emitted. A strong, `weak`, `used`, `constructor` or
 `destructor` function is emitted where it is defined; one that is emitted on
-use comes after all of these, in the order of the first references. So `unit`
-holds, over the functions that have a digest:
+use comes after all of these, in the order of the first references. One under
+an explicit instantiation declaration, or a GNU inline one, is only declared
+at -O0, and its callers read nothing but the declaration. With `always_inline`
+its body is emitted on use, for the inliner. So `unit` holds, over the
+functions that have a digest:
 
 - for each call or other reference between two functions emitted where they are
   defined, whether the one named is defined first. Nothing is written when its

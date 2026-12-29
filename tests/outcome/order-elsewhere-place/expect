@@ -1,0 +1,4 @@
+# No body of A<0>::f is emitted, so its callers do not depend on the place
+# of the explicit instantiation declaration.
+identity
+unit equal

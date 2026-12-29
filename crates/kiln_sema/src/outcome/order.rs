@@ -4,9 +4,9 @@
 //! been emitted; and `llvm.used` is ordered. Start-up lists are in `init_order`.
 
 use kiln_abi::emission::{Always, Elsewhere, Emission, Emit, NoSymbol, OnUse, Unknown};
+use kiln_ast::DeclId;
 use kiln_ast::attr::AttrKind;
 use kiln_ast::templates::SpecKind;
-use kiln_ast::{Ast, DeclId};
 use kiln_source::fx::FxHashMap;
 
 use super::UnknownReason;
@@ -34,6 +34,7 @@ pub(super) enum Place {
     Defined,
     /// After all of those, in the order of the first references.
     Used,
+    /// Not at all: no caller reads more than its declaration.
     Never,
     /// Not known here: an explicit instantiation stands where its
     /// directive does, for one.
@@ -42,10 +43,11 @@ pub(super) enum Place {
 
 impl Place {
     pub(super) fn of(emit: Emit<'_>, first: DeclId) -> Self {
-        Self::from(emit.ast(), first, emit.function(first))
+        Self::from(emit, first, emit.function(first))
     }
 
-    fn from(ast: &Ast, first: DeclId, emission: Emission) -> Self {
+    fn from(emit: Emit<'_>, first: DeclId, emission: Emission) -> Self {
+        let ast = emit.ast();
         let kind = ast
             .spec_info(first)
             .map(|(_, s)| s.kind)
@@ -63,15 +65,24 @@ impl Place {
                 | OnUse::Internal
                 | OnUse::ModuleImplementation,
             ) => Self::Used,
-            Emission::NoSymbol(NoSymbol::Immediate | NoSymbol::Deleted) => Self::Never,
+            // At -O0 the body of a function that is defined elsewhere is
+            // kept only for the always-inliner, emitted on use
+            // (`Cg::keeps_available_externally`). Of any other its callers
+            // read the declaration alone. An attribute that this does not
+            // honor (`noinline` beside it) makes the order stricter.
+            Emission::Elsewhere(Elsewhere::ExplicitInstDeclaration | Elsewhere::GnuInline)
+                if has_attr(emit, first, AttrKind::ALWAYS_INLINE) =>
+            {
+                Self::Used
+            }
+            Emission::Elsewhere(Elsewhere::ExplicitInstDeclaration | Elsewhere::GnuInline)
+            | Emission::NoSymbol(NoSymbol::Immediate | NoSymbol::Deleted) => Self::Never,
             Emission::Always(
                 Always::Strong | Always::Weak | Always::Retained | Always::WeakOdr,
             )
             | Emission::Elsewhere(
                 Elsewhere::NoDefinition
                 | Elsewhere::PureNoBody
-                | Elsewhere::ExplicitInstDeclaration
-                | Elsewhere::GnuInline
                 | Elsewhere::CInlineDefinition
                 | Elsewhere::ImportedModuleUnit
                 | Elsewhere::KeyFunctionElsewhere,
