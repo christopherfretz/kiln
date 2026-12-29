@@ -9,9 +9,11 @@ use kiln_ast::templates::SpecKind;
 use kiln_ast::{Ast, DeclId};
 use kiln_source::fx::FxHashMap;
 
-use super::UnknownReason;
-use super::rows::has_attr;
-use super::stream::{Stream, fact};
+use super::cover::Written;
+use super::rows::{has_attr, is_alias};
+use super::sequence::{Positions, unplaced};
+use super::stream::Stream;
+use super::{RowKind, UnknownReason};
 
 /// A function with a digest.
 #[derive(Debug)]
@@ -106,10 +108,50 @@ impl Place {
     }
 }
 
-/// Writes the order of the functions whose code can depend on it. Nothing
+/// Whether the order below follows every way from what the unit emits to a
+/// function whose place counts. It follows the references of functions, and
+/// nothing else: code generation also comes to a function from a variable, a
+/// class (its vtable, its destructor), an initializer of a member and what is
+/// written inside another definition.
+fn is_followed(ast: &Ast, all: &[Emitted], rows: &[Written]) -> bool {
+    let places: FxHashMap<DeclId, Place> = all.iter().map(|f| (f.first, f.place)).collect();
+    let counts = |d: &DeclId| places.get(d).is_some_and(|&p| p != Place::Never);
+    all.iter().all(|f| f.place != Place::Unsure)
+        && rows.iter().all(|r| {
+            r.defined.is_empty()
+                && match r.kind {
+                    // One without a body is an alias or a resolver.
+                    RowKind::Function => places.contains_key(&r.decl),
+                    RowKind::Variable | RowKind::Declared => {
+                        !r.refs.iter().any(counts)
+                            && !is_alias(ast, r.decl)
+                            && !has_attr(ast, r.decl, AttrKind::USED)
+                            && !has_attr(ast, r.decl, AttrKind::RETAIN)
+                            && !has_attr(ast, r.decl, AttrKind::CPU_DISPATCH)
+                    }
+                    RowKind::MemberInit | RowKind::Class | RowKind::Enumeration => {
+                        !r.refs.iter().any(counts)
+                    }
+                }
+        })
+}
+
+/// What the order of the functions changes in the code of a unit. Nothing
 /// is written for functions that have no such relation.
-pub(super) fn order(ast: &Ast, all: &[Emitted], out: &mut Stream) -> Result<(), UnknownReason> {
-    let unsure = || Err(fact("place where a function is emitted"));
+pub(super) fn order(
+    ast: &Ast,
+    all: &[Emitted],
+    rows: &[Written],
+    positions: &Positions,
+) -> Result<Stream, UnknownReason> {
+    let unsure = || Err(unplaced());
+    let Positions { at_end, incomplete, names } = positions;
+    if *names || !is_followed(ast, all, rows) {
+        return unsure();
+    }
+    let mut out = Stream::new();
+    out.u128(at_end.finish());
+    out.u128(incomplete.finish());
     // Instantiations made at the end of the unit follow everything else.
     let late: FxHashMap<DeclId, usize> = ast
         .templates
@@ -202,7 +244,7 @@ pub(super) fn order(ast: &Ast, all: &[Emitted], out: &mut Stream) -> Result<(), 
         out.byte(3);
         out.u128(sequence(list));
     }
-    Ok(())
+    Ok(out)
 }
 
 /// Sets that are joined, each with the index of one member as its name.

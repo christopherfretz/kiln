@@ -1,5 +1,6 @@
+# How an alias is emitted is not followed when the order changes.
 identity
-unit equal
+unit unknown
 equal alias_fn
 equal target
 equal call

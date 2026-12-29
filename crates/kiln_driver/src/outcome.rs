@@ -12,7 +12,7 @@ use kiln_oven::Budget;
 use kiln_parse::{ConstexprLimits, ParseOptions};
 
 pub use kiln_sema::outcome::{
-    Comparison, Components, Digest, EditSide, EntityInfo, NoRowStream, NodeInfo, NodeKind,
+    Comparison, Components, Digest, EditSide, EntityInfo, NoRowStream, NodeInfo, NodeKind, Order,
     OutcomeBytesError, OutcomeMap, Place, Row, RowKind, RowPair, RowState, RowStream, RowVerdict,
     SCHEME, StreamDifference, StreamNode, Uncovered, UnitOutcome, UnitVerdict, UnknownReason,
     compare, first_difference,
@@ -52,6 +52,10 @@ pub fn unit_outcome(fe: &FrontEnd<'_, '_>, map: OutcomeMap<'_>) -> UnitOutcome {
             unkeyed: Vec::new(),
             entities: std::collections::BTreeMap::new(),
             init_order: RowState::Unknown(reason),
+            order: Order {
+                sequence: RowState::Unknown(reason),
+                effects: RowState::Unknown(reason),
+            },
         };
     }
     let mut out = walk(fe.ast, fe.sm, &walker_config(fe, &options), map);

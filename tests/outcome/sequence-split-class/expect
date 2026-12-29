@@ -1,0 +1,4 @@
+# A block is emitted when it ends. C is complete there only without the
+# split, and the declaration of d is written with its type or without.
+identity
+unit different

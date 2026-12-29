@@ -26,10 +26,11 @@ use super::local::{holder, in_function};
 use super::masks::Sites;
 use super::names::{Names, sorted};
 use super::order::{Emitted, Place, order};
+use super::sequence::sequence;
 use super::stream::{SideIndex, Stream, Walker, Work, Written, fact, id, tag};
 use super::{
-    Digest, NoRowStream, OutcomeConfig, OutcomeMap, Row, RowKind, RowState, SCHEME, UnitOutcome,
-    UnknownReason,
+    Digest, NoRowStream, Order, OutcomeConfig, OutcomeMap, Row, RowKind, RowState, SCHEME,
+    UnitOutcome, UnknownReason,
 };
 use crate::UnkeyableReason;
 use crate::target::target_of;
@@ -52,6 +53,10 @@ pub(super) fn unit(
         unkeyed: Vec::new(),
         entities: BTreeMap::new(),
         init_order: RowState::Digest(core_only(&Stream::new())),
+        order: Order {
+            sequence: RowState::Digest(core_only(&Stream::new())),
+            effects: RowState::Digest(core_only(&Stream::new())),
+        },
     };
     let mut cover = Cover::default();
     if out.unknown.is_some() {
@@ -103,25 +108,23 @@ pub(super) fn unit(
         for &e in &owed {
             live.reach(holder(ast, e).as_slice());
         }
-        cover.add(Recorded { decl: d, refs, defined, named: owed });
+        cover.add(Recorded { decl: d, kind, key, refs, defined, named: owed });
     }
     let forced = std::mem::take(&mut live.forced);
     for (d, kind) in live.rest() {
         let state = RowState::NotLive;
         add(&mut out, &mut names, Row { kind, decl: d, live: false, state });
     }
+    let (sequence, positions) = sequence(ast, &mut names, cover.rows(), &emitted);
+    let effects = positions.and_then(|p| order(ast, &emitted, cover.rows(), &p));
+    out.order = Order { sequence, effects: state(effects) };
     cover.reconcile(ast, &forced, &mut out);
-    out.unit = match items.and_then(|mut s| {
-        order(ast, &emitted, &mut s)?;
-        Ok(s)
-    }) {
-        Ok(s) => RowState::Digest(core_only(&s)),
-        Err(r) => RowState::Unknown(r),
-    };
+    out.unit = state(items);
     out.init_order = init_order(ast, &mut names);
     if let Some(r) = names.rejected {
         out.unknown = Some(UnknownReason::MapRejected(r));
         out.unit = RowState::Unknown(UnknownReason::MapRejected(r));
+        out.order = Order { sequence: out.unit, effects: out.unit };
         out.rows.clear();
         out.unkeyed.clear();
         cover = Cover::default();
@@ -129,6 +132,13 @@ pub(super) fn unit(
     let steps = names.type_steps()
         + options.visibility.iter().map(VisibilityQuery::type_steps).sum::<u64>();
     (out, cover, steps)
+}
+
+fn state(written: Result<Stream, UnknownReason>) -> RowState {
+    match written {
+        Ok(s) => RowState::Digest(core_only(&s)),
+        Err(r) => RowState::Unknown(r),
+    }
 }
 
 /// The queries whose answer depends on the command line, once for each
@@ -418,7 +428,7 @@ pub(super) fn is_pattern(ast: &Ast, at: DeclId) -> bool {
 
 /// An alias has a function row even without a body. A bodyless
 /// `cpu_dispatch` resolver is a declared root.
-fn emitted_function(ast: &Ast, d: DeclId) -> Option<DeclId> {
+pub(super) fn emitted_function(ast: &Ast, d: DeclId) -> Option<DeclId> {
     Emit::new(ast, EmissionOpts::default()).fn_body(d).or_else(|| {
         ast.alias_definition(d)?;
         Some(ast.definition(d).unwrap_or(d))
@@ -430,7 +440,7 @@ pub(super) fn has_attr(ast: &Ast, d: DeclId, kind: AttrKind) -> bool {
     ast.attrs.has_kind(kind) && Emit::new(ast, EmissionOpts::default()).has_fn_attr(d, kind)
 }
 
-fn is_alias(ast: &Ast, d: DeclId) -> bool {
+pub(super) fn is_alias(ast: &Ast, d: DeclId) -> bool {
     [AttrKind::ALIAS, AttrKind::IFUNC].into_iter().any(|k| has_attr(ast, d, k))
 }
 
@@ -439,7 +449,7 @@ fn is_alias(ast: &Ast, d: DeclId) -> bool {
 /// instantiation of a variable template (`instantiated_var_def`,
 /// `emit_explicit_inst_var`), or the initializer in the class of a constant
 /// member that is defined elsewhere, which a use can fold.
-fn emitted_variable(ast: &Ast, d: DeclId) -> Option<DeclId> {
+pub(super) fn emitted_variable(ast: &Ast, d: DeclId) -> Option<DeclId> {
     ast.redecls_of(d).find(|&r| {
         let instantiated = ast.spec_info(r).is_some_and(|(_, s)| {
             s.kind == SpecKind::ImplicitInstantiation

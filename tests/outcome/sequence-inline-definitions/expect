@@ -1,0 +1,4 @@
+# The IR is the same: a function emitted on use has the place of its first use.
+# The model writes the order of the definitions too, and says too much.
+identity
+unit different

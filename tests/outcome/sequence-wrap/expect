@@ -1,0 +1,4 @@
+# One namespace becomes three, around a declaration that stays.
+move old -> app: a, b
+stay stay
+unit equal

@@ -25,6 +25,8 @@ pub(super) struct Cover {
 #[derive(Debug)]
 pub(super) struct Written {
     pub(super) decl: DeclId,
+    pub(super) kind: RowKind,
+    pub(super) key: Option<u128>,
     /// The rows it refers to.
     pub(super) refs: Vec<DeclId>,
     /// The block-scope definitions in its stream.
@@ -35,6 +37,10 @@ pub(super) struct Written {
 }
 
 impl Cover {
+    pub(super) fn rows(&self) -> &[Written] {
+        &self.rows
+    }
+
     pub(super) fn add(&mut self, row: Written) {
         self.rows.push(row);
     }
@@ -149,10 +155,9 @@ impl Cover {
     /// The references of every row, in the order of the declarations.
     pub(super) fn references(self) -> Vec<RowReferences> {
         let rows = self.rows.into_iter();
-        let mut all: Vec<_> = rows
-            .map(|Written { decl, refs, defined: _, named: _ }| RowReferences {
-                decl,
-                references: sorted(refs),
+        let mut all: Vec<_> =
+            rows.map(|Written { decl, kind: _, key: _, refs, defined: _, named: _ }| {
+                RowReferences { decl, references: sorted(refs) }
             })
             .collect();
         all.sort_unstable_by_key(|r| r.decl.index());
