@@ -199,6 +199,9 @@ fn a_repeated_using_declaration_moves_or_stays_alone() {
     }
 }
 
+/// The two keys of each candidate, for each reference with a closed set.
+type Sets = Vec<Vec<(Box<[u8]>, Box<[u8]>)>>;
+
 /// What a name found through the moved using-declaration, with both keys,
 /// is what the edited name finds through the repeated one.
 #[test]
@@ -210,7 +213,6 @@ namespace acme { using o::h; template <class T> auto r(T t) -> decltype(acme::h(
 ";
     let dir = scratch("move-repeated-candidates");
     let path = dir.join("test.cpp");
-    type Sets = Vec<Vec<(Box<[u8]>, Box<[u8]>)>>;
     let sets = |fe: &FrontEnd<'_, '_>, of: &dyn Fn(WrittenRefId) -> DefinitionCandidates| -> Sets {
         let rows = fe.ast.written_refs.iter().filter_map(|(id, _)| match of(id) {
             DefinitionCandidates::Closed(set) => {
