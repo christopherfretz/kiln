@@ -5,6 +5,7 @@
 use std::cell::{OnceCell, RefCell};
 
 use kiln_ast::attr::{AttrKind, AttrNode};
+use kiln_ast::availability::{Availability, Version};
 use kiln_ast::decl::{
     BaseSpec, CtorInit, CtorInitKind, DeclFlags, DeclKind as K, EnumData, EnumeratorData,
     FieldData, FunctionData, ParamData, RecordData, VarData, VarEvalState, VarSpec, builtin,
@@ -18,6 +19,7 @@ use kiln_ast::roles::{Words, attr_roles, expr_roles};
 use kiln_ast::types::{ExcSpec, TypeKind};
 use kiln_ast::{Ast, AttrId, DeclId, ExprId, QualType, StmtId};
 use kiln_source::fx::{FxHashMap, FxHashSet};
+use kiln_source::symbol::Symbol;
 
 use super::rows::row_kind;
 use super::stream::{Walker, Work, Written, fact, id, tag};
@@ -570,7 +572,41 @@ impl Walker<'_, '_> {
         self.out.byte(tag::ATTR);
         self.out.u32(u32::from(kind.0));
         self.out.byte(flags & own);
+        if kind == AttrKind::AVAILABILITY {
+            return self.availability(Symbol::from_index(a), b);
+        }
         self.words(Words { flags, aux: 0, a, b }, &[(&roles.a, a), (&roles.b, b)])
+    }
+
+    /// The arguments of an `availability` attribute, whose list `b` holds
+    /// two strings by their number in the interner.
+    fn availability(&mut self, platform: Symbol, b: u32) -> Written {
+        let args = Availability::of_list(&self.ast.lists, b).ok_or(UnknownReason::ErrorNode)?;
+        let Availability {
+            introduced,
+            deprecated,
+            obsoleted,
+            unavailable,
+            strict,
+            message,
+            replacement,
+        } = args;
+        self.symbol(platform);
+        for Version { major, minor, subminor } in [introduced, deprecated, obsoleted] {
+            self.out.u32(major);
+            for part in [minor, subminor] {
+                self.out.byte(u8::from(part.is_some()));
+                self.out.u32(part.unwrap_or(0));
+            }
+        }
+        self.out.bytes(&[u8::from(unavailable), u8::from(strict)]);
+        for text in [message, replacement] {
+            match text {
+                Some(text) => self.symbol(text),
+                None => self.none(),
+            }
+        }
+        Ok(())
     }
 }
 

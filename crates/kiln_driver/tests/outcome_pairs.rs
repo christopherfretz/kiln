@@ -3169,6 +3169,214 @@ fn a_fact_beside_the_body_changes_the_row() {
     rows_are("V::f", &["-std=c++23"], &[(object, none), (none, object)], RowVerdict::Removed);
 }
 
+/// What `expect` says of two units for both targets.
+fn cast_pair(before: &str, after: &str, expect: &str) -> String {
+    ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"]
+        .map(|target| inline_pair(before, after, &format!("args --target={target}\n{expect}\n")))
+        .concat()
+}
+
+/// One line of `expect` for each of `rows`, under the name `name` gives it.
+fn equal_rows(rows: &[&str], name: impl Fn(&str) -> String) -> String {
+    rows.iter().fold(String::new(), |lines, r| lines + "\nequal " + &name(r))
+}
+
+/// Classes with bases, which come first in the unit or last: the place of
+/// every other base among the bases of the unit changes, and nothing else.
+const OTHER_BASES: [&str; 2] = [
+    "struct X {}; struct Y : X {};",
+    "struct X {}; template<class T> struct Y : X {}; static_assert(sizeof(Y<int>) == 1);",
+];
+
+/// A cast's path is written as its bases, not as their numbers in the unit
+/// (reduced from real code: a member function of a class template that calls
+/// a member of its base).
+#[test]
+fn a_base_path_does_not_hold_the_place_of_its_bases() {
+    let mut wrong = String::new();
+    let a = "struct A { int i; int a() const { return 1; } };";
+    for (text, rows) in [
+        (
+            "struct B : A { int f() const { return this->a(); } };
+             int use(const B &b) { return b.f(); }",
+            &["B::f", "use"][..],
+        ),
+        (
+            "template<class T> struct B : A { int f() const { return this->a(); } };
+             int use(const B<int> &b) { return b.f(); }",
+            &["B<int>::f", "use"],
+        ),
+        (
+            "struct M : A {}; struct B : M { int f() const { return this->a(); } };
+             int use(const B &b) { return b.f(); }",
+            &["B::f", "use"],
+        ),
+        (
+            "struct B : virtual A { int f() { return i; } }; int use(B &b) { return b.f(); }",
+            &["B::f", "use"],
+        ),
+        (
+            "struct M : virtual A {}; struct B : M { int f() { return i; } };
+             int use(B &b) { return b.f(); }",
+            &["B::f", "use"],
+        ),
+        (
+            "struct M : A {}; struct B : M {};
+             B *p(A *a) { return static_cast<B *>(a); }
+             B &r(A &a) { return static_cast<B &>(a); }",
+            &["p", "r"],
+        ),
+        (
+            "struct M : A {}; struct B : M {}; using F = int (A::*)() const; using G = int (B::*)() const;
+             G up(F f) { return f; } F down(G g) { return static_cast<F>(g); }",
+            &["up", "down"],
+        ),
+    ] {
+        for others in OTHER_BASES {
+            let (last, first) =
+                (format!("{a}\n{text}\n{others}"), format!("{others}\n{a}\n{text}"));
+            let equal = equal_rows(rows, str::to_owned);
+            wrong += &cast_pair(&last, &first, &format!("unit equal{equal}"));
+            // The same edit, and the namespace has another name or its
+            // declarations move to another one.
+            let moved = |ns: &str, text: &str| format!("namespace {ns} {{\n{a}\n{text}\n}}");
+            let (before, after) = (
+                format!("{}\n{others}", moved("legacy", text)),
+                format!("{others}\n{}", moved("acme", text)),
+            );
+            let equal = equal_rows(rows, |r| format!("legacy::{r}"));
+            for map in ["rename legacy -> acme", "move legacy -> acme"] {
+                let expect = format!("{map}\nunit equal{equal}");
+                wrong += &cast_pair(&before, &after, &expect);
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "\n{wrong}");
+}
+
+/// Another base on the path, or a step that becomes virtual or stops being
+/// it: the type of the cast and what is called stay the same.
+#[test]
+fn a_changed_base_path_changes_the_row() {
+    let mut wrong = String::new();
+    // The base of `N1` and that of `B`.
+    let unit = |ns: &str, [n1, b]: [&str; 2], text: &str| {
+        format!(
+            "namespace {ns} {{ struct A {{ int i; int a() const {{ return 1; }} }};
+             struct M {{ int m; }}; struct N1 : {n1} {{}}; struct N2 : M, A {{}};
+             {} }}",
+            text.replace("BASE", b)
+        )
+    };
+    let mut changed = |row: &str, text: &str, one: [&str; 2], two: [&str; 2]| {
+        // The classes whose bases change, and those that only one side uses.
+        let classes = match (one, two) {
+            ([_, "N1"], [_, "N2"]) => {
+                "different old::B\nlive-on-one-side old::M\n\
+                 live-on-one-side old::N1\nlive-on-one-side old::N2"
+            }
+            ([n1, _], [n2, _]) if n1 != n2 => "different old::B\ndifferent old::N1",
+            _ => "different old::B",
+        };
+        for map in ["identity", "rename old -> app"] {
+            let to = if map == "identity" { "old" } else { "app" };
+            let expect = format!("{map}\nunit different\ndifferent old::{row}\n{classes}");
+            for (b, a) in [(one, two), (two, one)] {
+                wrong += &cast_pair(&unit("old", b, text), &unit(to, a, text), &expect);
+            }
+        }
+    };
+    for (row, text) in [
+        (
+            "B::f",
+            "struct B : BASE { int f() const { return this->a(); } };
+             int use(const B &b) { return b.f(); }",
+        ),
+        ("f", "struct B : BASE {}; A *f(B *b) { return b; }"),
+        ("f", "struct B : BASE {}; A &f(B &b) { return static_cast<A &>(b); }"),
+    ] {
+        changed(row, text, ["A", "N1"], ["A", "N2"]);
+        changed(row, text, ["A", "A"], ["A", "virtual A"]);
+        // One virtual step of two, the first and the second, and which.
+        changed(row, text, ["A", "N1"], ["A", "virtual N1"]);
+        changed(row, text, ["A", "N1"], ["virtual A", "N1"]);
+        changed(row, text, ["virtual A", "N1"], ["A", "virtual N1"]);
+    }
+    // A cast to a derived class or of a member pointer has no virtual step
+    // ([expr.static.cast], [conv.mem]).
+    for text in [
+        "struct B : BASE {}; B *f(A *a) { return static_cast<B *>(a); }",
+        "struct B : BASE {}; B &f(A &a) { return static_cast<B &>(a); }",
+        "struct B : BASE {}; using F = int (A::*)() const; using G = int (B::*)() const;
+         G f(F f) { return f; }",
+        "struct B : BASE {}; using F = int (A::*)() const; using G = int (B::*)() const;
+         F f(G g) { return static_cast<F>(g); }",
+    ] {
+        changed("f", text, ["A", "N1"], ["A", "N2"]);
+    }
+    // The base and what is called change together.
+    let of = |base: &str| {
+        format!(
+            "struct A {{ int a() const {{ return 1; }} }}; struct A2 {{ int a() const {{ return 1; }} }};
+             struct B : {base} {{ int f() const {{ return this->a(); }} }};
+             int use(const B &b) {{ return b.f(); }}"
+        )
+    };
+    let expect = "unit different\ndifferent B::f\ndifferent B
+        live-on-one-side A\nlive-on-one-side A2
+        live-on-one-side A::a\nlive-on-one-side A2::a";
+    wrong += &cast_pair(&of("A"), &of("A2"), expect);
+    assert!(wrong.is_empty(), "\n{wrong}");
+}
+
+/// The strings of an `availability` attribute are written as their text, not
+/// as their numbers in the unit's table of names.
+#[test]
+fn an_availability_attribute_is_written_by_its_text() {
+    let f =
+        |args: &str| format!("__attribute__((availability({args}))) int f(int a) {{ return a; }}");
+    let all = "macos, strict, introduced=10.4, deprecated=10.6, obsoleted=10.7.1, \
+               replacement=\"g\", message=\"use g\"";
+    let mut wrong = String::new();
+    for args in [all, "macos, unavailable, message=\"use g\"", "macos, introduced=10.4"] {
+        // Other names come first in one of the units.
+        let before = format!("{}\nextern int other, names, of, the_unit;", f(args));
+        let after = format!("extern int other, names, of, the_unit;\n{}", f(args));
+        wrong += &cast_pair(&before, &after, "unit equal\nequal f");
+    }
+    for (from, to) in [
+        ("macos", "ios"),
+        ("strict, ", ""),
+        ("introduced=10.4", "introduced=10.5"),
+        ("introduced=10.4", "introduced=10"),
+        ("deprecated=10.6", "deprecated=11.6"),
+        ("obsoleted=10.7.1", "obsoleted=10.7.2"),
+        ("obsoleted=10.7.1", "obsoleted=10.7"),
+        ("use g", "use h"),
+        ("replacement=\"g\"", "replacement=\"h\""),
+        (", message=\"use g\"", ""),
+        ("replacement=\"g\", ", ""),
+        ("introduced=10.4", "unavailable"),
+    ] {
+        let after = f(&all.replace(from, to));
+        assert_ne!(after, f(all));
+        wrong += &cast_pair(&f(all), &after, "unit different\ndifferent f");
+    }
+    assert!(wrong.is_empty(), "\n{wrong}");
+}
+
+/// The unavailable flag changes on its own. Replacing an introduced version
+/// at the same time would hide an omitted flag.
+#[test]
+fn unavailable_alone_changes_the_function() {
+    let wrong = cast_pair(
+        r#"__attribute__((availability(macos, message="use g"))) int f(int a) { return a; }"#,
+        r#"__attribute__((availability(macos, unavailable, message="use g"))) int f(int a) { return a; }"#,
+        "unit different\ndifferent f",
+    );
+    assert!(wrong.is_empty(), "\n{wrong}");
+}
+
 /// The settings and the format of an outcome are compared before its rows.
 #[test]
 fn outcomes_of_other_settings_are_not_compared() {
