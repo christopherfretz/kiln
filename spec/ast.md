@@ -20765,9 +20765,9 @@ or not, has a row only when the unit records substitution keys (§18.14.3):
 without them the rows of the failed trial are dropped, and the candidates
 with them.
 
-**An incomplete set** says so in its flags, except in the four shapes
-under "Limits" below, and `incomplete()` returns the causes; a consumer
-that finds one must not conclude from what is absent.
+**An incomplete set** records the causes in its flags. See "Limits" below
+for three examples where the mark is missing. A consumer that finds a
+cause through `incomplete()` must not conclude from what is absent.
 
 - `FOUND_INCOMPLETE_UNMAPPED`: a module image does not carry a candidate,
   or the importer has no declaration for it. The set keeps the others.
@@ -20843,10 +20843,33 @@ place holds a function of the name.
   argument-dependent lookup. A listed class: its friends of the name were
   not, whatever namespace they are members of.
 - The order: the namespaces, then the classes. In each part the entities
-  the arguments name, in argument order, then the text of closure types,
-  including closures reached only through the named types, and among the
-  namespaces last those of befriended functions. No place is listed twice,
-  and none that the lookup searched.
+  the arguments name, in argument order, then the text of the closure
+  classes in the associated and named sets, and among the namespaces last
+  those of befriended functions. No place is listed twice, and none that
+  the lookup searched.
+- For a nested closure kiln takes the namespace of the outermost
+  lambda-expression, as measured for `g(lib::f2)` below, where the list
+  includes `al` alongside `lib`, `user` and the two closure classes
+  (`a_nested_closure_named_by_an_overload_brings_the_alias_namespace`, WP-6876).
+
+  ```cpp
+  namespace al { template<class T> using L = decltype([]{ return []{}; }()); }
+  namespace user { using C = al::L<int>; }
+  namespace lib {
+    template<class, class> struct W {};
+    template<class T> void f2(W<T, user::C>*) {}
+  }
+  namespace al { void g(void(*)(lib::W<int, user::C>*)) {} }
+  void g(void(*)(lib::W<char, user::C>*)) {}
+  void h() { g(lib::f2); }
+  ```
+
+- When the named walk omits a closure class as a templated entity, it
+  adds the namespace of the lambda-expression alongside the namespace of
+  the declaration during that walk. For example, replacing the expression
+  in the alias above with `[](decltype([]{}) x) { return x; }({})` gives
+  `lib`, `user`, `al` without either closure class. Passing `user::C{}`
+  directly to a global `g(...)` gives `user`, `al`.
 - **The list is whole or empty.** It holds every place the causes above
   give, or, when one of them is not known, none. That is so when the walk
   over what the arguments name is itself incomplete
@@ -20876,16 +20899,10 @@ void f(legacy::Log& l) { l << std::endl; }
 has the place `std`: `std::endl` is a function template, whose type names
 `std::basic_ostream`.
 
-**Limits.** In four known shapes a candidate is missing and the row has no
-mark (WP-6193). Each has an `xfail(kiln)` test in `written_refs/` whose golden
-states the mark the row should have:
+**Limits.** In these three examples kiln misses a candidate and leaves
+the row unmarked (WP-6193). Each has an `xfail(kiln)` test in
+`written_refs/` whose golden states the mark the row should have.
 
-- An argument has the closure type of a lambda inside the lambda of an
-  alias template: `LL<int>{}()` with
-  `template <class T> using LL = decltype([] { return [] {}; });`. g++ 13,
-  14 and 16.1 search the namespace of the alias template; clang 19 and 22
-  do not
-  (`call-candidates-limit-nested-lambda.cpp`).
 - An argument's class is derived from the closure type of a lambda that
   stands before an `auto` parameter. g++ 13, 14 and 16.1 and clang 19 and
   22 search the function's namespace

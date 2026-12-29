@@ -469,12 +469,21 @@ pub fn std_meta(ast: &Ast) -> Option<StdMeta> {
 impl Ast {
     /// The innermost namespace enclosing the text of the lambda-expression
     /// of closure type `c` ([`Ast::closure_owner`]), as a primary context;
-    /// `None` when `c` is not a closure type. For the lambda of an alias
-    /// template it differs from [`Self::innermost_namespace`]: like clang,
-    /// kiln declares the closure type where the alias is used.
+    /// `None` for a non-closure or an unfinished walk. Kiln declares the
+    /// closure of an alias template where the alias is used. An inner
+    /// lambda's owner can be the call operator of that closure or a
+    /// declaration inside it, so follow each enclosing closure back to
+    /// its own text before taking the namespace (WP-6876).
     pub fn closure_text_namespace(&self, c: DeclId) -> Option<DeclId> {
-        self.closure_lambda(c)?;
-        Some(self.enclosing_namespace_by_ctx(self.closure_owner(c)?))
+        let mut d = self.closure_owner(c)?;
+        for _ in 0..MAX_ASSOC_DEPTH {
+            let decl = self.decls.get(d);
+            if matches!(decl.kind(), DeclKind::Namespace | DeclKind::TranslationUnit) {
+                return Some(self.primary_context(d));
+            }
+            d = self.closure_owner(d).or_else(|| decl.ctx())?;
+        }
+        None
     }
 
     /// The namespace `ns` (a primary context) is an inline namespace of,
@@ -2111,6 +2120,17 @@ impl Assoc<'_> {
                             self.add_entity_ns(d, ast.first(d), out);
                             if ast.closure_lambda(d).is_some() {
                                 self.add_closure_class(ast.decls.get(d).ctx(), out);
+                                // The named walk skips the closure itself. A lambda
+                                // in a parameter type can be written in a different
+                                // namespace from the one where the alias is used.
+                                if let Some(ns) = ast.closure_text_namespace(d) {
+                                    self.add_namespace(ns, Some(ast.first(d)), out);
+                                } else {
+                                    // Pass the unresolved closure to the text walk
+                                    // so it withholds the whole list even if the
+                                    // use-site namespace was already searched.
+                                    self.add_class_only(d, out);
+                                }
                             }
                         }
                     }

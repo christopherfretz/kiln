@@ -163,7 +163,15 @@ impl Sema<'_, '_> {
         }
         let more = self.named_by_arguments(args, assoc);
         depth |= more.incomplete_reasons();
-        let elsewhere = self.closures_declared_elsewhere(assoc, &more);
+        // Only this reason: a class template without a definition and an
+        // invalid type have nothing to find, and neither has a
+        // `std::meta::info` without `<meta>`.
+        if depth.contains(AssocIncompleteReason::DepthLimit) {
+            flags |= FOUND_INCOMPLETE_DEPTH;
+        }
+        let Some(elsewhere) = self.closures_declared_elsewhere(assoc, &more) else {
+            return AdlGaps { flags: flags | FOUND_INCOMPLETE_UNSEARCHED, unsearched: Vec::new() };
+        };
         let sets = [&more, &elsewhere];
         // Namespaces, each for its inline ones too, then classes. An
         // enumeration is no place: no lookup searches it, and the namespace
@@ -178,12 +186,6 @@ impl Sema<'_, '_> {
             if !unsearched.contains(&d) {
                 unsearched.push(d);
             }
-        }
-        // Only this reason: a class template without a definition and an
-        // invalid type have nothing to find, and neither has a
-        // `std::meta::info` without `<meta>`.
-        if depth.contains(AssocIncompleteReason::DepthLimit) {
-            flags |= FOUND_INCOMPLETE_DEPTH;
         }
         AdlGaps::from_places(flags, unsearched, &more, &elsewhere)
     }
@@ -256,17 +258,19 @@ impl Sema<'_, '_> {
     /// and the class it is written in. It is the lambda of an alias
     /// template, which clang and kiln declare where the alias is used and
     /// g++ in the template's namespace.
-    fn closures_declared_elsewhere(&self, assoc: &AssocSet, named: &AssocSet) -> AssocSet {
+    fn closures_declared_elsewhere(&self, assoc: &AssocSet, named: &AssocSet) -> Option<AssocSet> {
         let mut more = AssocSet::default();
         for &c in assoc.classes.iter().chain(&named.classes) {
-            if let Some(ns) = self.ast.closure_text_namespace(c)
-                && !assoc.namespaces.contains(&ns)
-            {
+            if self.ast.closure_lambda(c).is_none() {
+                continue;
+            }
+            let ns = self.ast.closure_text_namespace(c)?;
+            if !assoc.namespaces.contains(&ns) {
                 more.namespaces.push(ns);
                 kiln_ast::assoc::add_closure_text_class(&self.ast, c, &mut more);
             }
         }
-        more
+        Some(more)
     }
 
     /// The namespaces outside `assoc` in which a searched or unsearched class befriends
@@ -575,5 +579,43 @@ mod tests {
         let gaps = AdlGaps::from_places(0, vec![ast.tu], &named, &elsewhere);
         assert_eq!(gaps.flags, FOUND_INCOMPLETE_UNSEARCHED);
         assert!(gaps.unsearched.is_empty());
+    }
+
+    /// Put a closure declared in the translation unit under a text owner
+    /// in a class template. The named walk is complete (no overloads)
+    /// but the text walk cannot supply the template's class (WP-6876).
+    #[test]
+    fn a_missing_text_class_withholds_even_the_known_namespace() {
+        use kiln_ast::DeclHead;
+        use kiln_ast::decl::TagKind;
+        use kiln_ast::lambda::LambdaData;
+        use kiln_source::Loc;
+
+        crate::written_keys::tests::with_sema(|s| {
+            let ast = &mut s.ast;
+            let loc = Loc::from_raw(10);
+            let head = |ctx| DeclHead::new(ctx, DeclName::EMPTY, loc);
+            let tu = ast.tu;
+            let ns = ast.builder().namespace(head(tu), false, None);
+            let owner = ast.builder().record(head(ns), TagKind::Struct, None);
+            let params = ast.builder().template_param_list(loc, loc, loc, 0, &[], None);
+            ast.builder().template_decl(DeclKind::ClassTemplate, owner, params, None);
+            let c = ast.builder().closure_record(head(tu), false);
+            let lambda = ast.exprs.lambdas.push(LambdaData::new(c, loc));
+            ast.decls.set_closure(c, lambda);
+            ast.set_closure_owner(c, owner);
+            let mut assoc = AssocSet::default();
+            assoc.classes.push(c);
+            assoc.namespaces.push(tu);
+            assert_eq!(s.ast.closure_text_namespace(c), Some(ns));
+            let gaps = s.adl_unsearched(&[], &[], &assoc, &[]);
+            assert_eq!(gaps.flags, FOUND_INCOMPLETE_UNSEARCHED);
+            assert!(gaps.unsearched.is_empty());
+
+            // A broken chain cannot certify even the text namespace.
+            s.ast.set_closure_owner(c, c);
+            assert_eq!(s.ast.closure_text_namespace(c), None);
+            assert_eq!(s.adl_unsearched(&[], &[], &assoc, &[]), gaps);
+        });
     }
 }
