@@ -31,6 +31,8 @@ pub enum UnitVerdict {
 /// One row on both sides.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RowPair {
+    /// The row key; `None` for an entity without one.
+    pub key: Option<u128>,
     /// The kind of the row before the edit, else after it.
     pub kind: RowKind,
     /// The entity in the parse before the edit.
@@ -84,15 +86,15 @@ pub fn compare(before: &UnitOutcome, after: &UnitOutcome) -> Comparison {
     let mut rows = Vec::new();
     let mut right = after.rows.iter().peekable();
     for (key, b) in &before.rows {
-        while let Some((_, a)) = right.next_if(|(k, _)| *k < key) {
-            rows.push(alone(a, false));
+        while let Some((k, a)) = right.next_if(|(k, _)| *k < key) {
+            rows.push(alone(*k, a, false));
         }
         rows.push(match right.next_if(|(k, _)| *k == key) {
-            Some((_, a)) => pair(b, a),
-            None => alone(b, true),
+            Some((_, a)) => pair(*key, b, a),
+            None => alone(*key, b, true),
         });
     }
-    rows.extend(right.map(|(_, a)| alone(a, false)));
+    rows.extend(right.map(|(k, a)| alone(*k, a, false)));
     rows.extend(before.unkeyed.iter().map(|r| unkeyed(r, true)));
     rows.extend(after.unkeyed.iter().map(|r| unkeyed(r, false)));
     let unit = verdict(states(before.unit, after.unit), &rows);
@@ -122,9 +124,10 @@ fn digests(before: Digest, after: Digest) -> RowVerdict {
     })
 }
 
-fn pair(b: &Row, a: &Row) -> RowPair {
+fn pair(key: u128, b: &Row, a: &Row) -> RowPair {
     let verdict = if b.kind == a.kind { states(b.state, a.state) } else { RowVerdict::Different };
     RowPair {
+        key: Some(key),
         kind: b.kind,
         before: Some(b.decl),
         after: Some(a.decl),
@@ -133,8 +136,9 @@ fn pair(b: &Row, a: &Row) -> RowPair {
     }
 }
 
-fn side(r: &Row, before: bool, verdict: RowVerdict) -> RowPair {
+fn side(key: Option<u128>, r: &Row, before: bool, verdict: RowVerdict) -> RowPair {
     RowPair {
+        key,
         kind: r.kind,
         before: before.then_some(r.decl),
         after: (!before).then_some(r.decl),
@@ -143,8 +147,8 @@ fn side(r: &Row, before: bool, verdict: RowVerdict) -> RowPair {
     }
 }
 
-fn alone(r: &Row, before: bool) -> RowPair {
-    side(r, before, if before { RowVerdict::Removed } else { RowVerdict::Added })
+fn alone(key: u128, r: &Row, before: bool) -> RowPair {
+    side(Some(key), r, before, if before { RowVerdict::Removed } else { RowVerdict::Added })
 }
 
 /// A row without a key has no partner to look for: it is unknown on its
@@ -154,7 +158,7 @@ fn unkeyed(r: &Row, before: bool) -> RowPair {
         RowState::Unknown(r) => RowVerdict::Unknown(r),
         RowState::Digest(_) => RowVerdict::Different,
     };
-    side(r, before, verdict)
+    side(None, r, before, verdict)
 }
 
 fn verdict(items: RowVerdict, rows: &[RowPair]) -> UnitVerdict {

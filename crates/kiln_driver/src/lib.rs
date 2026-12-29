@@ -91,6 +91,7 @@ pub use placement::{
 mod using_decl;
 pub use using_decl::{UsingDeclPlacement, UsingDeclReason, using_decl_admissible};
 mod designator;
+pub mod outcome;
 mod output_input;
 pub mod pp_cmd;
 pub use designator::{

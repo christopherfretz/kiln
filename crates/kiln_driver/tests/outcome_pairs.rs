@@ -1,12 +1,22 @@
 //! WP-6892: the outcome digest over pairs of programs (spec/sema.md
 //! "Outcome digest"). Each directory of `tests/outcome/` holds a unit
-//! before and after an edit and what the comparison must say:
+//! before and after an edit: the files `before.cpp` and `after.cpp`, or
+//! the directories `before/` and `after/` with the same layout, where the
+//! file `main` beside them names the main file in each (`src/a.cpp`) and an
+//! optional file `args` holds the command line (`-std=c++23` without it;
+//! relative paths are those of the side's directory). A pair of
+//! directories may include system headers. It is skipped, with a line
+//! printed, on a host that lacks one.
+//!
+//! The file `expect` says what the comparison must find:
 //!
 //! ```text
 //! # a comment
-//! rename old -> app            the map: this, or
+//! rename old -> app            the map: this (or `rename old app`), or
 //! move old -> app: Pt, f(int)  these declarations of a namespace, or
 //! identity                     no name changes
+//! stay Pt<int>                 a specialization of a moved template that
+//!                              does not move with it
 //! args -std=c++23              more command line
 //! unit unknown                 the unit verdict: equal, equal-in-core,
 //!                              unknown, different
@@ -18,41 +28,48 @@
 //! not-live app::Box<int>
 //! ```
 //!
-//! A row that no line names must be equal. A name is the one before the
+//! A row that no line names must be equal. In a pair of directories a row
+//! of an entity written outside them, in a system header, may be unknown. A name is the one before the
 //! edit; an added row has only the one after it.
 #![forbid(unsafe_code)]
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
 use kiln_ast::decl::DeclKind;
 use kiln_ast::dump::AstNames;
 use kiln_ast::{Ast, DeclId};
 use kiln_driver::front_end::{FrontEnd, FrontEndOptions, run_front_end};
-use kiln_driver::{DeclIdentityMove, NamespaceRename};
-use kiln_sema::outcome::{
-    Comparison, Components, OutcomeConfig, OutcomeMap, RowVerdict, UnitOutcome, UnitVerdict,
-    compare, unit_outcome,
+use kiln_driver::outcome::{
+    Comparison, Components, OutcomeMap, RowVerdict, UnitOutcome, UnitVerdict, compare, unit_outcome,
 };
+use kiln_driver::{DeclIdentityMove, NamespaceRename};
 
 /// The name map of an `expect` file.
 #[derive(Clone, Debug)]
 enum Map {
     Identity,
     Rename { from: String, to: String },
-    Move { from: String, to: String, names: Vec<String> },
+    Move { from: String, to: String, names: Vec<String>, stay: Vec<String> },
 }
 
 impl Map {
-    fn inverse(&self) -> Self {
-        match self {
+    /// The map from the names after the edit to those before it; none when
+    /// a specialization was left behind by its template.
+    fn inverse(&self) -> Option<Self> {
+        Some(match self {
             Self::Identity => Self::Identity,
             Self::Rename { from, to } => Self::Rename { from: to.clone(), to: from.clone() },
-            Self::Move { from, to, names } => {
-                Self::Move { from: to.clone(), to: from.clone(), names: names.clone() }
+            Self::Move { from, to, names, stay } => {
+                if !stay.is_empty() {
+                    return None;
+                }
+                let (from, to) = (to.clone(), from.clone());
+                Self::Move { from, to, names: names.clone(), stay: Vec::new() }
             }
-        }
+        })
     }
 }
 
@@ -71,9 +88,12 @@ struct Expect {
     lines: Vec<Line>,
 }
 
-/// `A -> B`.
+/// `A -> B`, or `A B`.
 fn arrow(text: &str) -> (String, String) {
-    let (from, to) = text.split_once(" -> ").unwrap_or_else(|| panic!("no arrow in {text:?}"));
+    let (from, to) = text
+        .split_once(" -> ")
+        .or_else(|| text.split_once(' '))
+        .unwrap_or_else(|| panic!("no two names in {text:?}"));
     (from.trim().to_owned(), to.trim().to_owned())
 }
 
@@ -136,6 +156,7 @@ fn row_line(word: &str, rest: &str) -> Line {
 fn parse_expect(text: &str) -> Expect {
     let mut e =
         Expect { map: Map::Identity, args: Vec::new(), unit: String::new(), lines: Vec::new() };
+    let mut staying = Vec::new();
     for l in text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
         let (word, rest) = l.split_once(' ').unwrap_or((l, ""));
         match word {
@@ -147,12 +168,23 @@ fn parse_expect(text: &str) -> Expect {
             "move" => {
                 let (from, rest) = arrow(rest);
                 let (to, list) = rest.split_once(": ").expect("the moved declarations");
-                e.map = Map::Move { from, to: to.trim().to_owned(), names: names(list) };
+                e.map = Map::Move {
+                    from,
+                    to: to.trim().to_owned(),
+                    names: names(list),
+                    stay: Vec::new(),
+                };
             }
+            "stay" => staying.extend(names(rest)),
             "args" => e.args.extend(rest.split_whitespace().map(str::to_owned)),
             "unit" => rest.clone_into(&mut e.unit),
             _ => e.lines.push(row_line(word, rest)),
         }
+    }
+    if let Map::Move { stay, .. } = &mut e.map {
+        *stay = staying;
+    } else {
+        assert!(staying.is_empty(), "`stay` without a move");
     }
     e
 }
@@ -162,6 +194,20 @@ fn parse_expect(text: &str) -> Expect {
 struct Side {
     outcome: UnitOutcome,
     names: BTreeMap<u32, String>,
+    directory: Option<PathBuf>,
+}
+
+impl Side {
+    /// Whether `d` is written outside the directory of the side.
+    fn is_foreign(&self, d: DeclId) -> bool {
+        let place = self.outcome.entity(d).and_then(|e| e.place.as_ref());
+        self.directory.as_ref().is_some_and(|dir| {
+            place.is_none_or(|p| {
+                let file = Path::new(&*p.file);
+                file.is_absolute() && !file.starts_with(dir)
+            })
+        })
+    }
 }
 
 /// The name of an entity: whole scope, a class with its arguments, a
@@ -181,14 +227,15 @@ fn is_named(full: &str, text: &str) -> bool {
     full == text || full.strip_prefix(text).is_some_and(|rest| rest.starts_with('('))
 }
 
-/// The declarations of namespace `from` that `text` names.
-fn moved(fe: &FrontEnd<'_, '_>, from: &str, text: &str) -> Vec<DeclId> {
+/// The declarations of namespace `from` that `text` names: no
+/// specialization, or only specializations.
+fn members(fe: &FrontEnd<'_, '_>, from: &str, text: &str, specializations: bool) -> Vec<DeclId> {
     let (ast, names) = (fe.ast, AstNames::for_keys(fe.ast, fe.sm));
     let in_from = |d: DeclId| {
         let n = ast.decls.get(d);
         n.ctx().is_some_and(|c| {
             ast.decls.get(c).kind() == DeclKind::Namespace && names.decl_key(c) == from
-        }) && ast.spec_info(d).is_none()
+        }) && ast.spec_info(d).is_some() == specializations
     };
     let found: Vec<DeclId> = ast
         .decls
@@ -198,7 +245,9 @@ fn moved(fe: &FrontEnd<'_, '_>, from: &str, text: &str) -> Vec<DeclId> {
             let full = name_of(&names, ast, d);
             let own = full.strip_prefix(from).and_then(|s| s.strip_prefix("::"));
             own.is_some_and(|own| {
-                is_named(own, text) || own.strip_prefix(text).is_some_and(|r| r.starts_with('<'))
+                is_named(own, text)
+                    || !specializations
+                        && own.strip_prefix(text).is_some_and(|r| r.starts_with('<'))
             })
         })
         .collect();
@@ -207,33 +256,92 @@ fn moved(fe: &FrontEnd<'_, '_>, from: &str, text: &str) -> Vec<DeclId> {
 }
 
 fn outcome_of(fe: &FrontEnd<'_, '_>, map: &Map) -> UnitOutcome {
-    let cfg = OutcomeConfig::default();
     let path = |s: &'static str| -> Vec<&'static str> { s.split("::").collect() };
     // The paths live as long as the test.
     let leak = |s: &str| -> &'static str { Box::leak(s.to_owned().into_boxed_str()) };
     match map {
-        Map::Identity => unit_outcome(fe.ast, fe.sm, &cfg, OutcomeMap::Identity),
+        Map::Identity => unit_outcome(fe, OutcomeMap::Identity),
         Map::Rename { from, to } => {
             let (from, to) = (path(leak(from)), path(leak(to)));
             let rename = NamespaceRename { from: &from, to: &to };
-            unit_outcome(fe.ast, fe.sm, &cfg, OutcomeMap::Namespace(rename))
+            unit_outcome(fe, OutcomeMap::Namespace(rename))
         }
-        Map::Move { from, to, names } => {
-            let picked: Vec<DeclId> = names.iter().flat_map(|n| moved(fe, from, n)).collect();
+        Map::Move { from, to, names, stay } => {
+            let pick = |list: &[String], specializations| -> Vec<DeclId> {
+                list.iter().flat_map(|n| members(fe, from, n, specializations)).collect()
+            };
+            let (picked, retained) = (pick(names, false), pick(stay, true));
             let (from, to) = (path(leak(from)), path(leak(to)));
             let rename = NamespaceRename { from: &from, to: &to };
-            let m = DeclIdentityMove::new(fe.ast, fe.sm, rename, &picked, &[])
+            let m = DeclIdentityMove::new(fe.ast, fe.sm, rename, &picked, &retained)
                 .unwrap_or_else(|e| panic!("the move is refused: {e:?}"));
-            unit_outcome(fe.ast, fe.sm, &cfg, OutcomeMap::Move(&m))
+            unit_outcome(fe, OutcomeMap::Move(&m))
         }
     }
 }
 
-fn side(path: &Path, args: &[String], map: &Map) -> Side {
-    let mut line = vec!["-fsyntax-only".to_owned(), "-std=c++20".to_owned()];
-    line.extend(args.iter().cloned());
-    line.push(path.to_str().unwrap().to_owned());
-    let report = run_front_end("kiln++", &line, FrontEndOptions::default(), |fe| {
+/// One side of a pair as a command line. Without a `directory` the main
+/// file is an absolute path.
+#[derive(Clone, Debug)]
+struct Input {
+    line: Vec<String>,
+    directory: Option<PathBuf>,
+}
+
+/// The two inputs of the pair `dir`, whose `expect` file is `e`.
+fn inputs(dir: &Path, e: &Expect) -> (Input, Input) {
+    let read = |name: &str| std::fs::read_to_string(dir.join(name)).ok();
+    let main = read("main");
+    let args = match (&main, read("args")) {
+        (Some(_), Some(args)) => args.split_whitespace().map(str::to_owned).collect(),
+        (Some(_), None) => vec!["-std=c++23".to_owned()],
+        (None, _) => vec!["-std=c++20".to_owned()],
+    };
+    let input = |name: &str| {
+        let mut line = vec!["-fsyntax-only".to_owned()];
+        line.extend(args.iter().chain(&e.args).cloned());
+        let directory = main.is_some().then(|| dir.join(name));
+        line.push(match &main {
+            Some(main) => main.trim().to_owned(),
+            None => dir.join(name).with_extension("cpp").to_str().unwrap().to_owned(),
+        });
+        Input { line, directory }
+    };
+    (input("before"), input("after"))
+}
+
+/// A system header that the host lacks: the pair says nothing here.
+#[derive(Debug)]
+struct Lacks(String);
+
+fn files(dir: &Path) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    for e in std::fs::read_dir(dir).unwrap() {
+        let p = e.unwrap().path();
+        if p.is_dir() { out.extend(files(&p)) } else { out.push(p) }
+    }
+    out
+}
+
+/// The header the message says is not found, when a file of the side
+/// includes it as `<...>` and no file of the side can be meant.
+fn system_header(message: &str, dir: &Path) -> Option<String> {
+    let name = message.strip_prefix('\'')?.split_once("' file not found")?.0;
+    let files = files(dir);
+    let written = format!("<{name}>");
+    let included = files.iter().any(|f| {
+        std::fs::read_to_string(f).unwrap().lines().any(|l| {
+            let l = l.trim_start();
+            l.starts_with('#') && l.contains("include") && l.contains(&written)
+        })
+    });
+    (included && !files.iter().any(|f| f.ends_with(name))).then(|| name.to_owned())
+}
+
+fn side(input: &Input, map: &Map) -> Result<Side, Lacks> {
+    let mut options = FrontEndOptions::default();
+    options.working_directory.clone_from(&input.directory);
+    let report = run_front_end("kiln++", &input.line, options, |fe| {
         let outcome = outcome_of(fe, map);
         let names = AstNames::for_keys(fe.ast, fe.sm);
         let names = outcome
@@ -242,11 +350,16 @@ fn side(path: &Path, args: &[String], map: &Map) -> Side {
             .chain(&outcome.unkeyed)
             .map(|r| (r.decl.index(), name_of(&names, fe.ast, r.decl)))
             .collect();
-        Side { outcome, names }
+        Side { outcome, names, directory: input.directory.clone() }
     })
     .unwrap();
-    assert_eq!(report.errors, 0, "{:?} in {}", report.first_error, path.display());
-    report.value.unwrap()
+    if let (Some(e), Some(dir)) = (&report.first_error, &input.directory)
+        && let Some(header) = system_header(&e.message, dir)
+    {
+        return Err(Lacks(header));
+    }
+    assert_eq!(report.errors, 0, "{:?} in {input:?}", report.first_error);
+    Ok(report.value.unwrap())
 }
 
 fn verdict_text(v: RowVerdict) -> String {
@@ -304,15 +417,29 @@ fn rows(c: &Comparison, before: &Side, after: &Side, swap: bool) -> Vec<(String,
     out
 }
 
+/// The names of the entities that `before` has from outside its directory.
+fn foreign(before: &Side) -> BTreeSet<&str> {
+    let rows = before.outcome.rows.values().chain(&before.outcome.unkeyed);
+    rows.filter(|r| before.is_foreign(r.decl))
+        .map(|r| before.names[&r.decl.index()].as_str())
+        .collect()
+}
+
 /// What differs from the `expect` file, one line each.
-fn check(e: &Expect, unit: UnitVerdict, rows: &[(String, String, bool)]) -> String {
+fn check(
+    e: &Expect,
+    unit: UnitVerdict,
+    rows: &[(String, String, bool)],
+    foreign: &BTreeSet<&str>,
+) -> String {
     let mut wrong = String::new();
     if e.unit != unit_text(unit) {
         let _ = writeln!(wrong, "unit {} ({unit:?}), expected {}", unit_text(unit), e.unit);
     }
     let mut used = vec![false; e.lines.len()];
     for (name, verdict, live) in rows {
-        let mut expected = "equal";
+        let may_be_unknown = verdict.starts_with("unknown ") && foreign.contains(name.as_str());
+        let mut expected = if may_be_unknown { verdict } else { "equal" };
         for (l, used) in e.lines.iter().zip(&mut used).filter(|(l, _)| is_named(name, &l.name)) {
             *used = true;
             if l.verdict == "not-live" {
@@ -337,14 +464,15 @@ fn check(e: &Expect, unit: UnitVerdict, rows: &[(String, String, bool)]) -> Stri
 /// (P, P') as the file says, and (P', P) under the inverse map mirrored.
 /// The reason of an unknown pair is the earlier side's, so the mirrored
 /// one can carry another.
-fn pair(dir: &Path) -> String {
+fn pair(dir: &Path) -> Result<String, Lacks> {
     let e = parse_expect(&std::fs::read_to_string(dir.join("expect")).unwrap());
-    let (p, q) = (dir.join("before.cpp"), dir.join("after.cpp"));
-    let (before, after) = (side(&p, &e.args, &e.map), side(&q, &e.args, &Map::Identity));
+    let (p, q) = inputs(dir, &e);
+    let (before, after) = (side(&p, &e.map)?, side(&q, &Map::Identity)?);
     let forward = compare(&before.outcome, &after.outcome);
     let found = rows(&forward, &before, &after, false);
-    let mut wrong = check(&e, forward.unit, &found);
-    let (first, second) = (side(&q, &e.args, &e.map.inverse()), side(&p, &e.args, &Map::Identity));
+    let mut wrong = check(&e, forward.unit, &found, &foreign(&before));
+    let Some(inverse) = e.map.inverse() else { return Ok(wrong) };
+    let (first, second) = (side(&q, &inverse)?, side(&p, &Map::Identity)?);
     let backward = compare(&first.outcome, &second.outcome);
     let plain = |rows: Vec<(String, String, bool)>| -> Vec<(String, String, bool)> {
         let word = |v: String| if v.starts_with("unknown") { "unknown".to_owned() } else { v };
@@ -361,16 +489,16 @@ fn pair(dir: &Path) -> String {
             let _ = writeln!(wrong, "    only here: {r:?}");
         }
     }
-    wrong
+    Ok(wrong)
 }
 
 /// (P, P) is equal wherever it is known, and two runs give the same bytes.
-fn itself(dir: &Path) -> String {
+fn itself(dir: &Path) -> Result<String, Lacks> {
     let e = parse_expect(&std::fs::read_to_string(dir.join("expect")).unwrap());
-    let p = dir.join("before.cpp");
-    let (one, two) = (side(&p, &e.args, &Map::Identity), side(&p, &e.args, &Map::Identity));
+    let (p, _) = inputs(dir, &e);
+    let (one, two) = (side(&p, &Map::Identity)?, side(&p, &Map::Identity)?);
     let mut wrong = String::new();
-    if one.outcome != two.outcome {
+    if one.outcome.to_bytes() != two.outcome.to_bytes() {
         let _ = writeln!(wrong, "two runs differ");
     }
     let c = compare(&one.outcome, &two.outcome);
@@ -382,7 +510,7 @@ fn itself(dir: &Path) -> String {
     if c.unit == UnitVerdict::Different {
         let _ = writeln!(wrong, "unit different");
     }
-    wrong
+    Ok(wrong)
 }
 
 fn pairs() -> Vec<PathBuf> {
@@ -397,15 +525,25 @@ fn pairs() -> Vec<PathBuf> {
     dirs
 }
 
-fn each(run: impl Fn(&Path) -> String) {
-    let mut wrong = String::new();
+fn each(run: impl Fn(&Path) -> Result<String, Lacks>) {
+    let (mut wrong, mut ran) = (String::new(), 0);
     for dir in pairs() {
-        let w = run(&dir);
-        if !w.is_empty() {
-            let _ = writeln!(wrong, "== {}\n{w}", dir.file_name().unwrap().display());
+        let name = dir.file_name().unwrap().display();
+        match run(&dir) {
+            Ok(w) => {
+                ran += 1;
+                if !w.is_empty() {
+                    let _ = writeln!(wrong, "== {name}\n{w}");
+                }
+            }
+            // Past the capture of a passing test's output.
+            Err(Lacks(header)) => {
+                let _ = writeln!(std::io::stderr(), "SKIPPED {name}: the host lacks <{header}>");
+            }
         }
     }
     assert!(wrong.is_empty(), "\n{wrong}");
+    assert!(ran > 0);
 }
 
 #[test]
