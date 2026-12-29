@@ -16661,13 +16661,22 @@ list with its length:
   label, which sema keeps at the first declaration. Contracts on any of them
   make the row unknown. An instantiation also has from its pattern whether
   that says `inline` and the attributes of `Ast::inherited_attr`.
-- It writes the visibility and whether it is written in the source, since the
-  `Ast` does not hold the command line for five settings (default, default
-  with `-fvisibility-inlines-hidden`, hidden, hidden with default types,
-  protected), each with clang 21 and 22 compatibility; how the definition is
-  emitted (`kiln_abi::emission`) under both compatibilities; and how a
-  specialization came to be (its own `SpecKind` and the explicit instantiation
-  that governs it).
+- It writes its visibility (below); how the definition is emitted
+  (`kiln_abi::emission`); and how a specialization came to be (its own
+  `SpecKind` and the explicit instantiation that governs it).
+- **Visibility and emission** are asked under the command line's options, which
+  the `Ast` does not hold: they come in `OutcomeConfig` (`visibility`,
+  `emission`, `static_destructors`), and `Queries` (`outcome/queries.rs`) is
+  the one place of the walker that makes a query from them. A row writes the
+  visibility of each declaration of its entity in order, always with whether
+  it is explicit, and nothing for one that answers as the one before it. A
+  function and a variable also write that of the definition's symbol. The
+  visibility of an undefined symbol is that of the declaration which the last
+  use names; a row does not know that use, so when the declarations of an
+  undefined function or variable give different ones the row is unknown
+  (`NotCovered(visibility)`). A `static` variable of a function, a local class
+  and a closure have their own visibility in the stream they are in: a
+  function that only `-fvisibility-inlines-hidden` hides does not hide them.
 - Its symbol holds facts that no key does: the ABI tags of the entities in it
   are written (`kiln_abi::mangle::name_facts`), and before C++17 an exception
   specification in it makes the row unknown.
