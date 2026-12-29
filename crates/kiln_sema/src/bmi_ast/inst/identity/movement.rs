@@ -2,19 +2,20 @@
 
 use std::fmt;
 
-use kiln_ast::decl::{DeclFlags, DeclKind, Defaulted, FriendKind, PayloadClass};
-use kiln_ast::linkage::LanguageLinkage;
-use kiln_ast::lookup::{LookupKind, NsLookupResult};
+use kiln_ast::decl::{DeclFlags, DeclKind, Defaulted, FriendKind, PayloadClass, TagKind};
+use kiln_ast::linkage::{LanguageLinkage, Linkage};
+use kiln_ast::lookup::LookupKind;
 use kiln_ast::names::{DeclName, DeclNameView};
 use kiln_ast::templates::{SpecKind, is_template_parm_kind};
-use kiln_ast::{Ast, DeclId};
+use kiln_ast::types::{TypeFlags, TypeView};
+use kiln_ast::{Ast, DeclId, QualType};
 use kiln_source::SourceManager;
 use kiln_source::fx::{FxHashMap, FxHashSet};
 
 use super::super::MAX_DEPTH;
 use super::{
     IdentityTarget, NamespaceRename, decl_identity_target, encode, encode_overload_signature,
-    identity_parent, namespace_path, valid_rename,
+    identity_parent, namespace_path, template_friend_owner, valid_rename,
 };
 
 /// A block declaration can occupy an identity without introducing a
@@ -25,16 +26,29 @@ type BlockExterns = FxHashMap<(DeclId, DeclName), Vec<DeclId>>;
 /// [`DeclIdentityMoveError::DestinationCollision`] are to each other.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum DestinationCollisionKind {
-    /// They declare one name for different things, or one function twice.
+    /// The two cannot stand in one namespace: one name for different
+    /// things, two definitions, or declarations that do not agree.
     Clash,
-    /// They say the same thing: two typedefs of one type or two aliases of
-    /// one namespace. Both may stand in one namespace, but they have one
-    /// key. Equal using-declarations that name the same entities are no
-    /// collision.
-    Redundant,
-    /// Equal using-declarations that name different entities, because one
-    /// was declared between the two ([namespace.udecl]).
-    DifferentTargets,
+    /// The edited unit reads the second as a redeclaration of the first.
+    /// Two entities of this parse become one there, under one key. A
+    /// repeated using-declaration is no collision.
+    OneEntity(MergedEntity),
+}
+
+/// What two declarations of a [`DestinationCollisionKind::OneEntity`]
+/// become. A template counts as what it declares.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum MergedEntity {
+    /// One function or function template.
+    Function,
+    /// One variable or variable template.
+    Variable,
+    /// One class, class template or enumeration.
+    ClassOrEnum,
+    /// One name of the same type, or one alias template.
+    TypedefName,
+    /// One alias of the same namespace.
+    NamespaceAlias,
 }
 
 /// Why an identity could not be matched under a selective namespace move.
@@ -56,14 +70,15 @@ pub enum DeclIdentityMoveError {
     ConflictingSelection(DeclId),
     /// A selected specialization's primary or originating partial specialization stays.
     SpecializationWithoutTemplate(DeclId),
-    /// The destination path or name is ambiguous from this namespace.
+    /// A namespace of the destination path exists only in the inline
+    /// namespace set of `scope`. The edited unit would open that one
+    /// ([namespace.def.general]), not the one the path names.
     DestinationAmbiguous {
         /// Declaration whose placement needs this destination.
         incoming: DeclId,
-        /// Namespace from which lookup is ambiguous.
+        /// Namespace that has no such member itself.
         scope: DeclId,
-        /// The first declaration found there that `incoming` is ambiguous
-        /// with: a using-declaration when the name comes from one.
+        /// The namespace that the edited unit would open.
         existing: DeclId,
     },
     /// The destination already contains a competing entity.
@@ -75,17 +90,16 @@ pub enum DeclIdentityMoveError {
         /// Why the two introductions cannot be merged.
         kind: DestinationCollisionKind,
     },
-    /// A selected namespace would merge into one that differs in `inline`.
-    /// No reopening can declare the result ([namespace.def.general]).
+    /// A selected inline namespace would merge into one that is not inline.
+    /// A reopening cannot add `inline` ([namespace.def.general]).
     DestinationInlineMismatch {
         /// The moving namespace.
         incoming: DeclId,
         /// The namespace at its destination.
         existing: DeclId,
     },
-    /// The identity, or a competing destination declaration, cannot be
-    /// encoded. Also a moving unnamed namespace whose destination has one:
-    /// they would be one namespace, and its members have no keys.
+    /// The identity cannot be encoded, or the placement of this declaration
+    /// cannot be decided.
     Unkeyable(DeclId),
 }
 
@@ -227,14 +241,18 @@ impl<'a> DeclIdentityMove<'a> {
         listed(ast, canonical_selection(ast, d))
     }
 
-    /// Validate the selection and check for competing destination identities
-    /// before making keys. The destination namespace may already contain
-    /// distinct overloads. Unmatched prefix components describe new namespaces.
+    /// Validate the selection and compare each arriving declaration with the
+    /// members of its landing namespace itself. If the edited unit parses
+    /// without error, a key under an accepted plan that equals a key of that
+    /// unit belongs to the same declaration, and no two declarations share a
+    /// key. Acceptance does not say that the edited unit is well-formed or
+    /// that its uses of names mean what they meant.
     ///
     /// # Errors
     ///
-    /// Returns a typed error for invalid inputs, an ambiguous destination,
-    /// a competing identity, or insufficient identity evidence.
+    /// Returns a typed error for invalid inputs, a destination that the edited
+    /// unit would not open, two declarations that collide in it, or
+    /// insufficient identity evidence.
     pub fn new(
         ast: &'a Ast,
         sm: &'a SourceManager,
@@ -467,7 +485,6 @@ impl<'a> DeclIdentityMove<'a> {
                 index.blocks.entry((ast.first(ns), ast.decls.get(d).name())).or_default().push(d);
             }
             if let Some(slot) = using_slot(ast, d) {
-                index.usings.push(d);
                 index.by_name.entry(slot).or_default().push(d);
             }
             // Members of a selected namespace can only compete with what
@@ -499,11 +516,10 @@ impl<'a> DeclIdentityMove<'a> {
             let members = members.get_or_insert_with(|| self.namespace_members());
             self.merge_members(d, scope, members, &mut incoming)?;
         }
-        self.check_other_scopes(&index)
+        Ok(())
     }
 
-    /// The members of each named namespace of the source, and the unnamed
-    /// namespace of every namespace that has one.
+    /// The members of each named namespace of the source.
     fn namespace_members(&self) -> NamespaceMembers {
         let ast = self.ast;
         let mut all = NamespaceMembers::default();
@@ -521,15 +537,12 @@ impl<'a> DeclIdentityMove<'a> {
                 continue;
             }
             let Some(parent) = identity_parent(ast, d).map(|p| ast.first(p)) else { continue };
-            if ast.is_anonymous_namespace(d) {
-                all.unnamed.insert(parent, d);
-            }
             let in_source = *in_source.entry(parent).or_insert_with(|| {
                 is_ns(ast.decls.get(parent).kind())
                     && namespace_path(ast, parent).is_some_and(|p| p.starts_with(self.rename.from))
             });
             if in_source {
-                all.members.entry(parent).or_default().push(d);
+                all.entry(parent).or_default().push(d);
             }
         }
         all
@@ -545,23 +558,23 @@ impl<'a> DeclIdentityMove<'a> {
         incoming: &mut Vec<DeclId>,
     ) -> Result<(), DeclIdentityMoveError> {
         let ast = self.ast;
-        if ast.is_inline_namespace(d) != ast.is_inline_namespace(scope) {
+        if ast.is_inline_namespace(d)
+            && !ast.is_inline_namespace(scope)
+            && !self.is_moved(scope).ok_or(DeclIdentityMoveError::Unkeyable(scope))?
+        {
             return Err(DeclIdentityMoveError::DestinationInlineMismatch {
                 incoming: d,
                 existing: scope,
             });
         }
-        for &m in all.members.get(&d).into_iter().flatten().rev() {
-            // A member selected on its own is in the queue already.
-            if self.moved.contains(&m)
-                || !self.is_moved(m).ok_or(DeclIdentityMoveError::Unkeyable(m))?
+        for &m in all.get(&d).into_iter().flatten().rev() {
+            // A member selected on its own is in the queue already. What an
+            // unnamed namespace holds has no key.
+            if !self.moved.contains(&m)
+                && !ast.is_anonymous_namespace(m)
+                && self.is_moved(m).ok_or(DeclIdentityMoveError::Unkeyable(m))?
             {
-                continue;
-            }
-            if !ast.is_anonymous_namespace(m) {
                 incoming.push(m);
-            } else if all.unnamed.contains_key(&scope) {
-                return Err(DeclIdentityMoveError::Unkeyable(m));
             }
         }
         Ok(())
@@ -591,113 +604,77 @@ impl<'a> DeclIdentityMove<'a> {
         Ok(None)
     }
 
+    /// The namespace at `path`, by the rule that a namespace definition
+    /// follows in the edited unit ([namespace.def.general]): a member of the
+    /// scope itself, else one of its inline namespace set. It never consults
+    /// a using-directive. What moves away is no member any more.
     fn existing_namespace<'p>(
         &self,
         incoming: DeclId,
         path: impl Iterator<Item = &'p str>,
-    ) -> Result<Option<DeclId>, DeclIdentityMoveError> {
+    ) -> MoveResult<Option<DeclId>> {
         let ast = self.ast;
         let mut scope = ast.tu;
-        let mut walked = Vec::new();
         for part in path {
-            walked.push(part);
-            match ast.lookup_ns_qualified_name(scope, part, LookupKind::All) {
-                NsLookupResult::NotFound => return Ok(None),
-                NsLookupResult::Found(v) if v.len() == 1 => {
-                    let d = v[0].decl;
-                    if ast.decls.get(d).kind() != DeclKind::Namespace {
-                        return Err(DeclIdentityMoveError::DestinationCollision {
-                            incoming,
-                            existing: d,
-                            kind: DestinationCollisionKind::Clash,
-                        });
-                    }
-                    if ast.semantic_parent(d).map(|parent| ast.first(parent)) != Some(scope) {
-                        // Found through a using-directive, so `scope` has
-                        // no such member. The namespace that comes here is
-                        // not in its own way.
-                        if self.lands_at(d, &walked)? {
-                            return Ok(None);
-                        }
-                        return Err(DeclIdentityMoveError::DestinationAmbiguous {
-                            incoming,
-                            scope,
-                            existing: d,
-                        });
-                    }
-                    scope = ast.first(d);
+            let Some(name) = ast.symbols().get(part).map(DeclName::ident) else {
+                return Ok(None);
+            };
+            let mut other = None;
+            let mut inline = None;
+            let mut next = None;
+            for found in ast.lookup_local(scope, name).iter_ordinary() {
+                let via = ast.shadow_using(found);
+                let d = via.unwrap_or_else(|| canonical_selection(ast, found));
+                let namespace = is_ns(ast.decls.get(d).kind());
+                let direct = home(ast, d) == Some(scope);
+                if direct && namespace {
+                    // Some of its members can stay. The rest are skipped
+                    // one by one.
+                    next = Some(ast.first(d));
+                    break;
                 }
-                NsLookupResult::Ambiguous(v) | NsLookupResult::Found(v) => {
-                    let existing =
-                        v.first().ok_or(DeclIdentityMoveError::Unkeyable(incoming))?.found;
-                    let existing = canonical_selection(ast, existing);
-                    return Err(DeclIdentityMoveError::DestinationAmbiguous {
-                        incoming,
-                        scope,
-                        existing,
-                    });
+                let slot = if direct {
+                    &mut other
+                } else if namespace {
+                    &mut inline
+                } else {
+                    continue;
+                };
+                if slot.is_none() && !self.is_moved(d).ok_or(DeclIdentityMoveError::Unkeyable(d))? {
+                    *slot = Some(d);
                 }
             }
+            if let Some(next) = next {
+                scope = next;
+                continue;
+            }
+            return match (other, inline) {
+                (Some(existing), _) => Err(DeclIdentityMoveError::DestinationCollision {
+                    incoming,
+                    existing,
+                    kind: DestinationCollisionKind::Clash,
+                }),
+                (None, Some(existing)) => {
+                    Err(DeclIdentityMoveError::DestinationAmbiguous { incoming, scope, existing })
+                }
+                (None, None) => Ok(None),
+            };
         }
         Ok(Some(scope))
     }
 
-    /// Whether namespace `ns` moves, and to `path`.
-    fn lands_at(&self, ns: DeclId, path: &[&str]) -> Result<bool, DeclIdentityMoveError> {
-        if !self.is_moved(ns).ok_or(DeclIdentityMoveError::Unkeyable(ns))? {
-            return Ok(false);
-        }
-        let from = namespace_path(self.ast, ns).ok_or(DeclIdentityMoveError::Unkeyable(ns))?;
-        Ok(from.strip_prefix(self.rename.from).is_some_and(|tail| {
-            path.strip_prefix(self.rename.to).is_some_and(|landed| landed == tail)
-        }))
-    }
-
-    /// A using-declaration outside the move can acquire the same key as
-    /// another one in its scope when its qualifier changes. Compare it with
-    /// the declarations already there, never with another arrival.
-    fn check_other_scopes(&self, index: &Destinations) -> MoveResult<()> {
-        for &d in &index.usings {
-            let Some((scope, name)) = using_slot(self.ast, d) else { continue };
-            let group = &index.by_name[&(scope, name)];
-            if group.len() < 2 || self.is_moved(d) != Some(false) {
-                continue;
-            }
-            let Ok(old) = encode(self.ast, d, None, None) else { continue };
-            if old != self.declaration_key(d)? {
-                self.repeat(d, group, true)?;
-            }
-        }
-        Ok(())
-    }
-
-    /// Lookup can miss a previous declaration entirely. Its own shadows,
-    /// including any hidden by later declarations, record the original set.
-    fn repeat(&self, d: DeclId, group: &[DeclId], outside: bool) -> MoveResult<bool> {
-        let ast = self.ast;
-        let key = self.declaration_key(d)?;
-        let mut last = None;
-        let targets = used_entities(ast, d);
+    /// Whether the using-declaration `d` repeats one that stays in `group`.
+    /// Both have that one key in the edited unit too, whatever they name.
+    /// Lookup can miss the previous declaration entirely.
+    fn repeats(&self, d: DeclId, group: &[DeclId]) -> MoveResult<bool> {
+        let Ok(key) = self.declaration_key(d) else { return Ok(false) };
         for &other in group {
-            if other == d || self.is_moved(other).ok_or(DeclIdentityMoveError::Unkeyable(other))? {
-                continue;
-            }
-            if self.declaration_key(other)? != key
-                || outside && encode(ast, other, None, None).ok().as_ref() != Some(&key)
+            if other != d
+                && !self.is_moved(other).ok_or(DeclIdentityMoveError::Unkeyable(other))?
+                && self.declaration_key(other).is_ok_and(|k| k == key)
             {
-                continue;
-            }
-            if targets == used_entities(ast, other) {
                 return Ok(true);
             }
-            last = Some(other);
-        }
-        if let Some(existing) = last {
-            return Err(DeclIdentityMoveError::DestinationCollision {
-                incoming: d,
-                existing,
-                kind: DestinationCollisionKind::DifferentTargets,
-            });
         }
         Ok(false)
     }
@@ -709,145 +686,228 @@ impl<'a> DeclIdentityMove<'a> {
         index: &Destinations,
     ) -> MoveResult<()> {
         let arrivals = introductions(self.ast, incoming)?;
-        if let Some(name) = arrivals.repeat_name
-            && let Some(group) = index.by_name.get(&(scope, name))
-            && self.repeat(incoming, group, false)?
+        if self.ast.decls.get(incoming).kind() == DeclKind::Using
+            && let Some(first) = arrivals.first()
+            && let Some(group) = index.by_name.get(&(scope, first.name))
+            && self.repeats(incoming, group)?
         {
             return Ok(());
         }
         let mut worst = None;
         let mut candidates = FxHashMap::default();
-        for a in &arrivals.items {
+        for a in &arrivals {
             if let std::collections::hash_map::Entry::Vacant(slot) = candidates.entry(a.name) {
                 let existing = self.existing(scope, incoming, a.name, index)?;
                 slot.insert(existing);
             }
             for b in &candidates[&a.name] {
-                let existing = b.item.introducer();
-                let ambiguity =
-                    DeclIdentityMoveError::DestinationAmbiguous { incoming, scope, existing };
-                let relation = if b.ambiguous {
-                    Relation::Compete
-                } else {
-                    self.judge(a, &b.item, ambiguity)?
-                };
-                let both = a.class == Bound::Callable && b.item.class == Bound::Callable;
-                let same_set_member =
-                    !b.ambiguous && arrivals.entities.contains(&(a.name, b.item.entity));
-                let refusal = verdict(b.direct, relation, both, same_set_member);
-                if let Some(kind) = refusal
-                    && worst.is_none_or(|(prior, _)| kind > prior)
+                let Some(kind) = self.judge(a, b)? else { continue };
+                // A pair that cannot stand together outranks one that merges.
+                if worst.is_none()
+                    || kind == DestinationCollisionKind::Clash
+                        && worst.is_some_and(|(prior, _)| prior != kind)
                 {
-                    worst = Some((kind, existing));
+                    worst = Some((kind, b.introducer()));
                 }
             }
         }
-        let Some((kind, existing)) = worst else { return Ok(()) };
-        let kind = match kind {
-            Refusal::Ambiguous => {
-                return Err(DeclIdentityMoveError::DestinationAmbiguous {
-                    incoming,
-                    scope,
-                    existing,
-                });
-            }
-            Refusal::Redundant => DestinationCollisionKind::Redundant,
-            Refusal::Clash => DestinationCollisionKind::Clash,
-        };
-        Err(DeclIdentityMoveError::DestinationCollision { incoming, existing, kind })
+        worst.map_or(Ok(()), |(kind, existing)| {
+            Err(DeclIdentityMoveError::DestinationCollision { incoming, existing, kind })
+        })
     }
 
-    /// Qualified lookup sees the indirect routes. The local table also
-    /// contains hidden friends and declarations behind a module boundary.
+    /// The introductions of `name` that are members of `scope` itself. What
+    /// it reaches through an inline or unnamed namespace or a using-directive
+    /// has another key, or none. The local table adds hidden friends and
+    /// declarations behind a module boundary to what qualified lookup sees.
     fn existing(
         &self,
         scope: DeclId,
         incoming: DeclId,
         name: DeclName,
         index: &Destinations,
-    ) -> MoveResult<Vec<Existing>> {
+    ) -> MoveResult<Vec<Introduction>> {
         let ast = self.ast;
-        let (lookup, ambiguous) = match ast.lookup_ns_qualified(scope, name, LookupKind::All) {
-            NsLookupResult::NotFound => (Vec::new(), false),
-            NsLookupResult::Found(v) => (v, false),
-            NsLookupResult::Ambiguous(v) => (v, true),
-        };
+        let lookup = ast.lookup_ns_qualified(scope, name, LookupKind::All);
+        let lookup = lookup.entries().iter().map(|e| e.found);
         let local = ast.lookup_local(scope, name);
         let hidden = index.blocks.get(&(scope, name)).into_iter().flatten().copied();
         let source = home(ast, incoming);
         let mut out = Vec::new();
         let mut seen = FxHashSet::default();
-        for candidate in lookup.into_iter().map(|e| e.found).chain(local.iter()).chain(hidden) {
-            let item = Introduction::new(ast, candidate)?;
-            let existing = item.introducer();
-            if !seen.insert((item.entity, existing)) {
+        for candidate in lookup.chain(local.iter()).chain(hidden) {
+            let entity = canonical_selection(ast, ast.strip_shadow(candidate));
+            let introducer = ast.shadow_using(candidate).unwrap_or(entity);
+            if home(ast, introducer) != Some(scope) || !seen.insert((entity, introducer)) {
                 continue;
             }
-            // Siblings that move from one scope already coexisted there.
-            let sibling = |d| -> MoveResult<bool> {
-                Ok(d == incoming
-                    || home(ast, d) == source
-                        && self.is_moved(d).ok_or(DeclIdentityMoveError::Unkeyable(d))?)
-            };
-            if sibling(item.entity)? || sibling(existing)? {
+            let moves = |d| self.is_moved(d).ok_or(DeclIdentityMoveError::Unkeyable(d));
+            // What moves away is not there. What moves from the scope of
+            // `incoming` coexisted with it already.
+            if moves(introducer)? || home(ast, entity) == source && moves(entity)? {
                 continue;
             }
-            out.push(Existing {
-                item,
-                direct: !ambiguous && home(ast, existing) == Some(scope),
-                ambiguous,
-            });
+            out.push(Introduction::new(ast, candidate)?);
         }
         Ok(out)
     }
 
+    /// What keeps `a` and `b` from standing in one namespace as two
+    /// entities. `None` where they can, or where that is in doubt.
     fn judge(
         &self,
         a: &Introduction,
         b: &Introduction,
-        unavailable: DeclIdentityMoveError,
-    ) -> MoveResult<Relation> {
+    ) -> MoveResult<Option<DestinationCollisionKind>> {
         use Bound::{Callable, NamespaceName, Other, Tag, TypedefName, Value};
-        use Relation::{Apart, Compete, Redundant, Same};
+        use DestinationCollisionKind::{Clash, OneEntity};
         if a.entity == b.entity {
-            return Ok(Same);
+            return Ok(None);
         }
         let ast = self.ast;
+        let direct = a.via.is_none() && b.via.is_none();
         let ty = |d| ast.decls.get(d).ty().map(|t| ast.types.canonical(t));
+        let names_tag = |alias: &Introduction, tag: &Introduction| {
+            ty(alias.entity)
+                .and_then(|t| ast.types.as_record(t).or_else(|| ast.types.as_enum(t)))
+                .is_some_and(|d| canonical_selection(ast, d) == tag.entity)
+        };
         Ok(match (a.class, b.class) {
-            (Callable, Callable) => {
-                if a.signature(self, unavailable)? == b.signature(self, unavailable)? {
-                    Compete
-                } else {
-                    Apart
-                }
+            (Callable, Callable) if !self.same_signature(a, b)? => None,
+            (Tag, Callable | Value) | (Callable | Value, Tag) => None,
+            (TypedefName, TypedefName) if ty(a.entity) == ty(b.entity) => {
+                // A using-declaration has a key of its own.
+                direct.then_some(OneEntity(MergedEntity::TypedefName))
             }
-            (Tag, Callable | Value) | (Callable | Value, Tag) => Apart,
-            (TypedefName, TypedefName) => {
-                if a.via.is_none()
-                    && b.via.is_none()
-                    && ty(a.entity).is_some_and(|a| ty(b.entity) == Some(a))
-                {
-                    Redundant
-                } else {
-                    Compete
-                }
+            (TypedefName, Tag) if names_tag(a, b) => None,
+            (Tag, TypedefName) if names_tag(b, a) => None,
+            (NamespaceName, NamespaceName)
+                if ast.resolve_alias(a.entity) == ast.resolve_alias(b.entity) =>
+            {
+                Some(OneEntity(MergedEntity::NamespaceAlias))
             }
-            (NamespaceName, NamespaceName) => {
-                if ast.resolve_alias(a.entity) == ast.resolve_alias(b.entity) {
-                    Redundant
-                } else {
-                    Compete
-                }
+            (Callable, Callable) | (Value, Value) | (Tag, Tag) | (Other, Other) if direct => {
+                Some(self.redeclared(a.entity, b.entity).map_or(Clash, OneEntity))
             }
-            (Other, Other | Tag | Value | Callable | NamespaceName | TypedefName)
-            | (Tag | Value | Callable | NamespaceName | TypedefName, Other)
-            | (Value, Value | NamespaceName | TypedefName | Callable)
-            | (Tag, Tag | NamespaceName | TypedefName)
-            | (Callable, Value | NamespaceName | TypedefName)
-            | (TypedefName, Tag | Value | Callable | NamespaceName)
-            | (NamespaceName, Tag | Value | Callable | TypedefName) => Compete,
+            (
+                Other | Tag | Value | Callable | NamespaceName | TypedefName,
+                Other | Tag | Value | Callable | NamespaceName | TypedefName,
+            ) => Some(Clash),
         })
+    }
+
+    /// What two members of one kind and name become when the edited unit
+    /// takes the second as a redeclaration of the first ([basic.link]).
+    /// `None` when they are known to disagree. A repeated default argument
+    /// and an attribute are not compared.
+    fn redeclared(&self, a: DeclId, b: DeclId) -> Option<MergedEntity> {
+        use DeclKind as K;
+        let ast = self.ast;
+        let kind = ast.decls.get(a).kind();
+        if ast.decls.get(b).kind() != kind {
+            return None;
+        }
+        // The key has the template head. Two functions have been compared
+        // with theirs, and a friend's key can name its owner as well.
+        if kind != K::FunctionTemplate
+            && matches!(kind, K::ClassTemplate | K::VarTemplate | K::TypeAliasTemplate)
+            && let (Ok(x), Ok(y)) = (self.declaration_key(a), self.declaration_key(b))
+            && x != y
+        {
+            return None;
+        }
+        let pattern = |d| ast.template_info(d).and_then(|t| t.pattern).unwrap_or(d);
+        let (first, second) = (pattern(a.min(b)), pattern(a.max(b)));
+        if kind != K::TypeAliasTemplate && defined(ast, first) && defined(ast, second) {
+            return None;
+        }
+        // `static` cannot follow a declaration with external linkage.
+        let internal = |d| ast.formal_linkage(d) == Linkage::Internal;
+        let agree = || types_agree(ast, first, second) && (internal(first) || !internal(second));
+        let (agree, entity) = match kind {
+            K::Function | K::FunctionTemplate => {
+                let spec = |d| ast.decls.function(d).map(|f| f.spec);
+                let constant = |d| spec(d).map(kiln_ast::decl::FnSpec::constexpr_kind);
+                // [dcl.fct.def.delete] Only a first declaration is deleted.
+                let deleted = spec(second).is_some_and(kiln_ast::decl::FnSpec::is_deleted);
+                // [dcl.link] A later declaration cannot add C linkage.
+                let adds_c = ast.is_extern_c(second) && !ast.is_extern_c(first);
+                let same = !deleted && !adds_c && constant(first) == constant(second);
+                (agree() && same, MergedEntity::Function)
+            }
+            K::Var | K::VarTemplate => (agree(), MergedEntity::Variable),
+            K::CXXRecord | K::ClassTemplate => {
+                let union = |d| ast.decls.record(d).map(|r| r.tag == TagKind::Union);
+                (union(first) == union(second), MergedEntity::ClassOrEnum)
+            }
+            K::Enum => {
+                let ty = |d| ast.decls.enumeration(d)?.int_type.map(|t| ast.types.canonical(t));
+                let scoped = ast.is_scoped_enum(first) == ast.is_scoped_enum(second);
+                (scoped && ty(first) == ty(second), MergedEntity::ClassOrEnum)
+            }
+            K::TypeAliasTemplate => (types_agree(ast, first, second), MergedEntity::TypedefName),
+            _ => return None,
+        };
+        agree.then_some(entity)
+    }
+
+    /// Whether two functions or function templates meet. A template and a
+    /// function never do ([basic.scope.scope]). A signature that cannot be
+    /// written belongs to a declaration without a key, which no other key
+    /// can equal. Only two such functions with the same parameter types are
+    /// taken as one. Friends that two class templates define stay two
+    /// declarations, and their keys name the templates.
+    fn same_signature(&self, a: &Introduction, b: &Introduction) -> MoveResult<bool> {
+        let ast = self.ast;
+        let template = |d| ast.decls.get(d).kind() == DeclKind::FunctionTemplate;
+        if template(a.entity) != template(b.entity) {
+            return Ok(false);
+        }
+        let owner = |d: DeclId| {
+            template_friend_owner(ast, ast.template_info(d).and_then(|t| t.pattern).unwrap_or(d))
+        };
+        if let (Some(x), Some(y)) = (owner(a.entity), owner(b.entity))
+            && x != y
+        {
+            return Ok(false);
+        }
+        match (a.signature(self)?, b.signature(self)?) {
+            (Some(x), Some(y)) => Ok(x == y),
+            (None, None) if !template(a.entity) => {
+                let params = |d| {
+                    let ty = ast.types.canonical(ast.decls.get(d).ty()?);
+                    let TypeView::Function(proto) = ast.types.view(ty.ty()) else { return None };
+                    Some((proto.info().variadic(), ast.types.params(&proto)))
+                };
+                Ok(params(a.entity) == params(b.entity))
+            }
+            _ => Ok(false),
+        }
+    }
+}
+
+/// Whether two declarations of one entity can have these types. An array
+/// can get its bound, and a placeholder its type, from the other one.
+fn types_agree(ast: &Ast, a: DeclId, b: DeclId) -> bool {
+    let ty = |d| ast.decls.get(d).ty().map(|t| ast.types.canonical(t));
+    let (Some(a), Some(b)) = (ty(a), ty(b)) else { return false };
+    let undeduced = |t: QualType| ast.types.flags(t.ty()).intersects(TypeFlags::UNDEDUCED);
+    let unbounded = |t: QualType| matches!(ast.types.view(t.ty()), TypeView::IncompleteArray(_));
+    a == b
+        || undeduced(a)
+        || undeduced(b)
+        || (unbounded(a) || unbounded(b))
+            && ast.types.element(a).is_some()
+            && ast.types.element(a) == ast.types.element(b)
+}
+
+fn defined(ast: &Ast, d: DeclId) -> bool {
+    if ast.decls.get(d).kind() == DeclKind::Var {
+        ast.redecls_of(d).any(|r| ast.is_var_definition(r))
+    } else {
+        // A friend's instantiation gets its body when it is used.
+        ast.definition(d).is_some()
+            || ast.instantiated_from(d).is_some_and(|p| ast.definition(p).is_some())
     }
 }
 
@@ -856,7 +916,6 @@ type MoveResult<T> = Result<T, DeclIdentityMoveError>;
 #[derive(Default)]
 struct Destinations {
     blocks: BlockExterns,
-    usings: Vec<DeclId>,
     by_name: FxHashMap<(DeclId, DeclName), Vec<DeclId>>,
 }
 
@@ -869,22 +928,12 @@ fn using_slot(ast: &Ast, d: DeclId) -> Option<(DeclId, DeclName)> {
     Some((scope, ast.decls.get(first).name()))
 }
 
-fn used_entities(ast: &Ast, d: DeclId) -> FxHashSet<DeclId> {
-    ast.using_shadows(d).map(|s| canonical_selection(ast, ast.strip_shadow(s))).collect()
-}
-
 fn home(ast: &Ast, d: DeclId) -> Option<DeclId> {
     let mut parent = identity_parent(ast, d)?;
     if ast.decls.get(d).kind() == DeclKind::EnumConstant && !ast.is_scoped_enum(parent) {
         parent = identity_parent(ast, parent)?;
     }
     Some(ast.first(parent))
-}
-
-struct Existing {
-    item: Introduction,
-    direct: bool,
-    ambiguous: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -902,7 +951,7 @@ struct Introduction {
     entity: DeclId,
     via: Option<DeclId>,
     class: Bound,
-    signature: std::cell::OnceCell<Box<[u8]>>,
+    signature: std::cell::OnceCell<Option<Box<[u8]>>>,
 }
 
 impl Introduction {
@@ -921,16 +970,14 @@ impl Introduction {
         self.via.unwrap_or(self.entity)
     }
 
-    fn signature(
-        &self,
-        plan: &DeclIdentityMove<'_>,
-        unavailable: DeclIdentityMoveError,
-    ) -> MoveResult<&[u8]> {
-        if let Some(s) = self.signature.get() {
-            return Ok(s);
+    /// `None` when the signature cannot be written, as with a type that is
+    /// local to a function.
+    fn signature(&self, plan: &DeclIdentityMove<'_>) -> MoveResult<Option<&[u8]>> {
+        if self.signature.get().is_none() {
+            let shape = encode_overload_signature(plan.ast, self.entity, plan)?;
+            return Ok(self.signature.get_or_init(|| shape).as_deref());
         }
-        let shape = encode_overload_signature(plan.ast, self.entity, plan, unavailable)?;
-        Ok(self.signature.get_or_init(|| shape))
+        Ok(self.signature.get().and_then(Option::as_deref))
     }
 }
 
@@ -991,26 +1038,17 @@ fn bound(ast: &Ast, d: DeclId) -> MoveResult<Bound> {
     })
 }
 
-#[derive(Default)]
-struct Introductions {
-    items: Vec<Introduction>,
-    entities: FxHashSet<(DeclName, DeclId)>,
-    repeat_name: Option<DeclName>,
-}
-
-fn introductions(ast: &Ast, d: DeclId) -> MoveResult<Introductions> {
+/// The names that `d` puts into its namespace.
+fn introductions(ast: &Ast, d: DeclId) -> MoveResult<Vec<Introduction>> {
     use DeclKind as K;
-    let mut out = Introductions::default();
+    let mut out = Vec::new();
     let mut add = |found| -> MoveResult<()> {
         if !ast.decls.get(found).name().is_empty() {
-            let item = Introduction::new(ast, found)?;
-            out.entities.insert((item.name, item.entity));
-            out.items.push(item);
+            out.push(Introduction::new(ast, found)?);
         }
         Ok(())
     };
-    let kind = ast.decls.get(d).kind();
-    match kind {
+    match ast.decls.get(d).kind() {
         K::Function
         | K::FunctionTemplate
         | K::Var
@@ -1039,9 +1077,6 @@ fn introductions(ast: &Ast, d: DeclId) -> MoveResult<Introductions> {
             for s in ast.using_shadows(d) {
                 add(s)?;
             }
-            if kind == K::Using {
-                out.repeat_name = out.items.first().map(|i| i.name);
-            }
         }
         K::Namespace
         | K::LinkageSpec
@@ -1057,7 +1092,12 @@ fn introductions(ast: &Ast, d: DeclId) -> MoveResult<Introductions> {
         | K::ClassTemplateSpecialization
         | K::ClassTemplatePartialSpecialization
         | K::VarTemplateSpecialization
-        | K::VarTemplatePartialSpecialization => {}
+        | K::VarTemplatePartialSpecialization
+        | K::ImplicitConceptSpecialization
+        | K::RequiresExprBody
+        | K::LifetimeExtendedTemporary
+        | K::TemplateParamObject
+        | K::ContractResultName => {}
         K::TranslationUnit
         | K::ConstructorUsingShadow
         | K::UsingPack
@@ -1078,47 +1118,12 @@ fn introductions(ast: &Ast, d: DeclId) -> MoveResult<Introductions> {
         | K::TemplateTypeParm
         | K::NonTypeTemplateParm
         | K::TemplateTemplateParm
-        | K::ImplicitConceptSpecialization
-        | K::RequiresExprBody
-        | K::LifetimeExtendedTemporary
-        | K::TemplateParamObject
-        | K::Label
-        | K::ContractResultName => return Err(DeclIdentityMoveError::Unkeyable(d)),
+        | K::Label => return Err(DeclIdentityMoveError::Unkeyable(d)),
     }
     Ok(out)
 }
 
-enum Relation {
-    Same,
-    Redundant,
-    Apart,
-    Compete,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum Refusal {
-    Ambiguous,
-    Redundant,
-    Clash,
-}
-
-/// Through an indirect route a shared target clears that lookup result.
-/// Direct introductions still compete with every other arriving target.
-fn verdict(direct: bool, relation: Relation, both_callable: bool, shared: bool) -> Option<Refusal> {
-    match (direct, relation) {
-        (true | false, Relation::Same) | (true, Relation::Apart) => None,
-        (true, Relation::Redundant) => Some(Refusal::Redundant),
-        (true, Relation::Compete) => Some(Refusal::Clash),
-        (false, Relation::Apart) => (!shared && !both_callable).then_some(Refusal::Ambiguous),
-        (false, Relation::Redundant | Relation::Compete) => (!shared).then_some(Refusal::Ambiguous),
-    }
-}
-
-#[derive(Default)]
-struct NamespaceMembers {
-    members: FxHashMap<DeclId, Vec<DeclId>>,
-    unnamed: FxHashMap<DeclId, DeclId>,
-}
+type NamespaceMembers = FxHashMap<DeclId, Vec<DeclId>>;
 
 struct BlockHost {
     anchor: DeclId,

@@ -37,7 +37,7 @@ mod bitfield_constant;
 mod bmi_ast;
 pub use bmi_ast::{
     DeclIdentityMove, DeclIdentityMoveError, DestinationCollisionKind, IdentityTarget,
-    NamespaceRename, NoIdentityTarget, UnkeyableReason, decl_identity_key,
+    MergedEntity, NamespaceRename, NoIdentityTarget, UnkeyableReason, decl_identity_key,
     decl_identity_key_or_reason, decl_identity_target,
 };
 mod bmi_image;
