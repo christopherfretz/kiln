@@ -63,7 +63,8 @@ use kiln_ast::dump::AstNames;
 use kiln_ast::{Ast, DeclId};
 use kiln_driver::front_end::{FrontEnd, FrontEndOptions, run_front_end};
 use kiln_driver::outcome::{
-    Comparison, Components, OutcomeMap, RowVerdict, UnitOutcome, UnitVerdict, compare, unit_outcome,
+    Comparison, Components, OutcomeMap, RowVerdict, UnitOutcome, UnitVerdict, UnknownReason,
+    compare, unit_outcome,
 };
 use kiln_driver::{DeclIdentityMove, NamespaceRename};
 
@@ -1110,14 +1111,6 @@ fn a_changed_specifier_changes_the_row() {
     all_are(
         &[
             ("int f(int a) { return a; }", "int f(int a) noexcept { return a; }"),
-            (
-                "int f(int a) { return a; } int g1() { return f(1); }",
-                "inline int f(int a) { return a; } int g1() { return f(1); }",
-            ),
-            (
-                "int f(int a) { return a; } int g1() { return f(1); }",
-                "constexpr int f(int a) { return a; } int g1() { return f(1); }",
-            ),
             ("int f(int a) { return a; }", "[[noreturn]] int f(int a) { return a; }"),
             ("int f(int a) { return a; }", "__attribute__((noinline)) int f(int a) { return a; }"),
             (
@@ -1141,6 +1134,15 @@ fn a_changed_annotation_changes_the_row() {
         )],
         RowVerdict::Different,
     );
+}
+
+/// How a function is emitted is in its row.
+#[test]
+fn a_changed_emission_changes_the_row() {
+    let f = |s: &str| format!("{s} int f(int a) {{ return a; }} int g1() {{ return f(1); }}");
+    let plain = f("");
+    let texts = ["inline", "constexpr"].map(f);
+    all_are(&texts.each_ref().map(|t| (plain.as_str(), t.as_str())), RowVerdict::Different);
 }
 
 /// One fact of a class changes and its row is different. Every class is
@@ -1217,8 +1219,7 @@ fn a_use_of_a_class_does_not_change_its_row() {
     all_of("Q<int>", &instance, RowVerdict::Equal);
 }
 
-/// The same for an enumeration, a variable, a member initializer and an
-/// entity without a definition.
+/// The same for an enumeration and a variable.
 #[test]
 fn a_changed_fact_changes_the_other_rows() {
     let cases = [
@@ -1257,6 +1258,12 @@ fn a_changed_fact_changes_the_other_rows() {
         ],
         RowVerdict::Different,
     );
+}
+
+/// The same for a function without a definition and for a default member
+/// initializer.
+#[test]
+fn a_changed_fact_changes_a_declared_row() {
     all_of(
         "u",
         &[
@@ -1320,6 +1327,10 @@ fn a_row_is_live_when_the_unit_can_emit_it_or_refers_to_it() {
                   return 2; } int f() { return c(); }",
             ),
             live("inline int x = h(1);"),
+            live("int o; extern int x __attribute__((alias(\"o\")));"),
+            live("extern \"C\" int o() { return 1; } int x() __attribute__((alias(\"o\")));"),
+            live("inline int x = 1; extern int o __attribute__((alias(\"x\")));"),
+            live("__attribute__((cpu_specific(generic))) void x() {}"),
             live("inline int x = 1; int f() { return x; }"),
             live("struct x { int m; }; int f(x *(*p)[2]) { return 1; }"),
             live("struct x { int m; }; struct Q { x a[2]; }; Q q1;"),
@@ -1339,6 +1350,20 @@ fn a_row_is_live_when_the_unit_can_emit_it_or_refers_to_it() {
         ],
         RowVerdict::Equal,
     );
+}
+
+/// A dispatcher has code and no body: it is in the outcome.
+#[test]
+fn a_dispatcher_is_live() {
+    let dir = scratch::scratch("outcome-pairs");
+    let outcome = |name: &str, cpus: &str| {
+        let p = dir.join(name);
+        std::fs::write(&p, format!("__attribute__((cpu_dispatch({cpus}))) void f();\n")).unwrap();
+        side(&alone(&p, &["--target=x86_64-unknown-linux-gnu"]), &Map::Identity).unwrap().outcome
+    };
+    let c = compare(&outcome("before.cpp", "generic"), &outcome("after.cpp", "atom, generic"));
+    assert!(matches!(c.unit, UnitVerdict::Different | UnitVerdict::Unknown(_)), "{c:?}");
+    assert!(c.rows.iter().any(|r| r.live), "{c:?}");
 }
 
 /// An allocation builtin writes the global function it calls.
@@ -1392,6 +1417,8 @@ fn what_is_not_covered_is_unknown() {
         same("void f(int a) { int b[a]; }"),
         same("unsigned long f(int a) { return sizeof(int[a]); }"),
         same("unsigned long f(int a) { alignas(16) int b; return __alignof__(b); }"),
+        same("int f() __attribute__((alias(\"no_such_symbol\")));"),
+        same("extern int f __attribute__((alias(\"no_such_symbol\")));"),
     ];
     for ((text, _), v) in cases.iter().zip(verdicts(&cases)) {
         assert!(
@@ -1408,6 +1435,21 @@ fn what_is_not_covered_is_unknown() {
             "{v:?} {text}"
         );
     }
+}
+
+/// A name for a symbol that the unit does not have. A use of the name is a
+/// use of its key, and the name's own row is unknown.
+#[test]
+fn a_weakref_to_another_unit_is_unknown() {
+    let same = |s: &'static str| (s, s);
+    all_of(
+        "g1",
+        &[
+            same("static int g1() __attribute__((weakref(\"o\"))); int f() { return g1(); }"),
+            same("static int g1 __attribute__((weakref(\"o\"))); int f() { return g1; }"),
+        ],
+        RowVerdict::Unknown(UnknownReason::SymbolNameString),
+    );
 }
 
 /// A unit or a map that the comparison says nothing about, and why.

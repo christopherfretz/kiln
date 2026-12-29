@@ -16358,7 +16358,13 @@ when it is a root or a live row refers to it. Roots are
   `Unknown`, and a class whose vtable it answers so for;
 - a variable that is not discardable (`Emit::discardable_var`), or that has
   to be emitted because it is `used`, or because its initializer or its
-  destructor can run code at the start (`Emit::var_must_emit`).
+  destructor can run code at the start (`Emit::var_must_emit`);
+- a variable that `alias` defines, whatever its linkage: code generation
+  emits every alias at namespace scope, an unused `static` one too;
+- a function without a body for which emission still answers `Always` or
+  `Unknown`, such as a `cpu_dispatch` declaration, whose resolver is emitted.
+  It has a declared row. A `weakref` is emitted where it is used and is no
+  root, nor is a specialization whose signature could not be formed.
 
 A function, variable or member-initializer row refers to every entity its
 stream names and to every class and enumeration in a type it writes, through
@@ -16524,6 +16530,12 @@ list with its length:
   written at each call that uses it); of a variable what a variable row
   writes but the evaluation and the initializer; of a class the attributes;
   of an enumeration what its row writes but the enumerators.
+- `alias` and `ifunc` define a function without a body and `alias` a variable
+  that is only declared: they have a function or variable row. The string of
+  `alias`, `ifunc` and `weakref` is not written, since the entity it names has
+  another symbol after the edit: `kiln_abi::unit_symbols` gives the function or
+  variable of the unit with that symbol, and the row refers to it and says
+  which symbol of a constructor or destructor it is.
 - `__builtin_operator_new` and `__builtin_operator_delete` call a global
   allocation function that no node names. `Ast::builtin_allocation_function`
   selects it for code generation and for the walk.
@@ -16558,7 +16570,7 @@ header word that must hold an id and holds none is an `ErrorNode`.
 | `DuplicateKey` | two entities of the unit have one row key |
 | `Reflection` | a reflection expression or value |
 | `ErrorNode` | a recovery node, or a dependent one outside a pattern |
-| `SymbolNameString` | the string of an `alias`, `ifunc` or `weakref` attribute is the symbol of no entity of the unit, or of more than one |
+| `SymbolNameString` | the string of an `alias`, `ifunc` or `weakref` attribute is the symbol of no function or variable of the unit, or of more than one |
 | `NotCovered(what)` | the list below |
 
 **The order of initialization.** `init_order` lists the row keys of the
@@ -16598,6 +16610,9 @@ type `Word` moves to a namespace where `Word` is `long`, the row of a function
 that returns the class's `sizeof` is equal, the class row is different, and so
 is the unit. When a move makes a class template specialization complete for a
 candidate that loses, the unit is equal and that class is added, not live.
+With `int a, b;`, another target of `extern int v __attribute__((alias("a")))`
+makes the row of `v` and the unit different; a target that moves, with its new
+symbol in the string, leaves them equal.
 
 Tests: `crates/kiln_driver/tests/outcome_entry.rs`, and
 `crates/kiln_driver/tests/outcome_pairs.rs`, over the pairs of
