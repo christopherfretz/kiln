@@ -1,8 +1,8 @@
 ## Scope of the integration review
 
-The comparison is against main `d65d05cc9aed`. The tested tree is `dce07cfef69e`. All 494 pair directories passed for both target selections, including 65 reduced examples. System headers used the native AArch64 installation. The definition-order check reported no mismatch on an equal pair.
+The comparison is against main `d65d05cc9aed`. The tested tree is `efbdbb95fe91`. All 494 pair directories passed for both target selections, including 65 reduced examples. System headers used the native AArch64 installation. The definition-order check reported no mismatch on an equal pair.
 
-All 157 outcome pair tests, 23 entry tests, 179 move tests and 127 linkage tests passed. All 33 xtask tests matching `outcome`, formatting and Clippy passed. The four stringizing pairs, `move-merge-lookup`, the five unconverted member pointer pairs and the four sequence pairs passed 300 extent comparisons across 28 files with four macro skips.
+All 159 outcome pair tests, 23 entry tests, 153 move tests and 127 linkage tests passed. The 33 xtask tests matching `outcome`, the 17 matching `ci_tests`, formatting and Clippy passed. The four stringizing pairs, `move-merge-lookup`, the five unconverted member pointer pairs and the four sequence pairs passed 300 extent comparisons across 28 files with four macro skips.
 
 ### Included unit heads
 
@@ -19,6 +19,7 @@ All 157 outcome pair tests, 23 entry tests, 179 move tests and 127 linkage tests
 | #2096 | `df111db97399` |
 | #2097 | `add5557db3cd` |
 | #2099 | `7dd3fbdfd5cc` |
+| #2100 | `7aed11ec8990` |
 | #2101 | `7a383abb84c1` |
 | #2104 | `7d368a1d0782` |
 | #2105 | `bb7cecdbc6f0` |
@@ -29,19 +30,21 @@ All 157 outcome pair tests, 23 entry tests, 179 move tests and 127 linkage tests
 | #2110 | `218e3fc923df` |
 | #2111 | `d49714dfe83a` |
 
-#2104 includes the earlier #2103 revision `39334ad3cd95`. #2087 is already in main. The following three revisions are also ancestors of the tested tree.
-
-### Destination and qualifier revisions
+#2104 includes the earlier #2103 revision `39334ad3cd95`. #2087 is already in main. The older revisions of #2098 and #2102 below are also ancestors of the tested tree.
 
 * #2100 at `7aed11ec8990` replaces `46bb4af093a4`. `DeclIdentityMove::new` and `with_stays` call the destination checks in `identity/movement.rs`. They compare direct introductions by name and distinguish a clash, a single entity and a specialization that may bind to a different template. Acceptance concerns keys when the edited program parses successfully.
-* #2098 at `e6b520a771c8` replaces `0eb4bfe89096`. In `identity/written.rs`, `push_written_lookup` calls `push_lookup_qualifier`. In `identity.rs`, `step_using_scope` uses `using_qualifier_part` and `push_qualifier_part`. The map checks what each spelling can reach after the edit. Where neither path preserves the lookup the qualifier is undecided.
+
+### State of units still in work
+
+* #2098 stays at `0eb4bfe89096`. In `identity/written.rs`, `push_written_lookup` calls `push_lookup_qualifier`. In `identity.rs`, `step_using_scope` uses `using_qualifier_part` and `push_qualifier_part`. A lookup that mixes moving and staying declarations can refuse the key. The later revision `e6b520a771c8` is excluded.
+* A separate replay of the qualified lookup grid at this revision measured 179 cells where equal template signature keys found different declarations, 460 refusals despite an edited spelling finding the same entities and 1,226 other cells (1,865 total, counting each map and destination once across readers and spellings).
 * Closed #2102 at `997aae1ff737` supplied the repeated using-declaration tests. #2100 now owns that rule. `repeats` compares declaration keys, even where a later overload changes the visible set. The earlier target-set comparison and `DifferentTargets` are gone.
 
-The first merge reconciles the identity API and destination checks, their driver tests, the AST, driver and semantic specifications and the sequence expectation in `move-merge-stay`. The second reconciles the shared placement query, the qualifier error in `outcome/names.rs` and the move and specialization tests. It keeps the direct check from #2100 where #2098 modified a deleted path.
+Commit `efbdbb95fe91` wraps the import of `valid_rename` in `identity/movement.rs` for formatting alone. The merge `a2bfc1cb5fc1` reconciles the identity API and destination checks, their driver tests, the AST, driver and semantic specifications and the sequence expectation in `move-merge-stay`.
 
 ### Changes where units meet
 
-30 items. Paths under `outcome/` are relative to `crates/kiln_sema/src`. The identity files are under `crates/kiln_sema/src/bmi_ast/inst`. The list includes joins that a later PR inherited in its base. The last column identifies a regression check or a build requirement. A named check describes the behavior it covers. Separate removal checks are described below.
+29 items. Paths under `outcome/` are relative to `crates/kiln_sema/src`. The identity files are under `crates/kiln_sema/src/bmi_ast/inst`. The list includes joins that a later PR inherited in its base. The last column identifies a regression check or a build requirement. A named check describes the behavior it covers. Separate removal checks are described below.
 
 | File and function | Integration rule | Check |
 |---|---|---|
@@ -62,12 +65,11 @@ The first merge reconciles the identity API and destination checks, their driver
 | `outcome/class.rs` · `enumeration_facts` | Record the underlying type and a definition bit for a fixed opaque enumeration, even with zero enumerators. | `enum-opaque-definition`, `enum-opaque-type` |
 | `outcome/rows.rs` · `unit` and `queries.rs` | Include work from visibility queries in the type-step count and share the queries with the row walk. | `a_walk_visits_a_type_once_and_not_once_per_path` |
 | `outcome/stream.rs` · `reach` and `local.rs` · `holder` | Ignore discarded uses and attribute embedded definitions to their holding row. | `a_pattern_has_no_row`, `local-escape`, `local-generic`, `local-this` |
-| `identity.rs` · `encode_overload_signature` and `identity/movement.rs` · `same_signature` | Preserve the placement and qualifier errors when writing an overload signature. Only an otherwise unavailable signature gives `Ok(None)` for the parameter comparison. | The signature result type must match `Introduction::signature`. See `functions_without_keys_meet_by_their_parameter_types` and `an_unresolved_name_that_finds_the_merged_set_has_no_key`. |
-| `identity/movement.rs` · `repeats`, `is_moved_in` and `DeclIdentityMove` | Keep the qualifier cache and shared placement query. The destination check already handles an unavailable using key as no repetition. The old checks in `check_other_scopes` and `repeat` have no callers. | `a_split_using_declaration_repeats_no_other`, `only_a_different_route_can_collide`, `qualifier_grid` |
+| `identity.rs` · `encode_overload_signature` and `identity/movement.rs` · `same_signature` | Preserve the placement and qualifier errors when writing an overload signature. Only an otherwise unavailable signature gives `Ok(None)` for the parameter comparison. | The signature result type must match `Introduction::signature`. See `functions_without_keys_meet_by_their_parameter_types` and `a_signature_that_finds_the_merged_set_changes_its_key`. |
 | `outcome/local.rs` · `Ordinals::depend`, `take_asked` and `names.rs` · `new`, `note` | Queue dependencies until key completion, then resolve holders with the unit’s emission settings, including on cache hits. | `a_value_from_a_reflection_query_refers_to_its_class`, `value-class-member-type` |
 | `outcome/rows.rs` · `unit`, `split_named` | Collect the function’s emission references before adding key dependencies for liveness and coverage. A type in a value key need not be a call. | `a_row_that_holds_a_value_refers_to_its_class`, `value-class-member-array`, `value-class-member-to-base` |
 | `outcome/live.rs` · `emits_vtable`, `is_forced` and `local.rs` · local variables | Use the unit’s class emission query, skip invalid classes and retain static-local visibility without counting the variable as a block type. | `block-module-purview-virtual`, `block-failed-substitution`, `visibility-local-method` |
-| `outcome/sequence.rs` · `Walk::incomplete` (`f775ee1f1418`) | Remember the user’s direct references and enqueue each additional declaration only once. Otherwise shared default member initializers cause work proportional to the number of paths. Direct references retain their positions. | `shared_member_initializers_do_not_expand_once_per_path` compares both a two-field chain and a braced chain of depth 24 with themselves. Both read equal. |
+| `outcome/sequence.rs` · `Walk::incomplete` (`c453d4086a7a`) | Remember the user’s direct references and enqueue each additional declaration only once. Otherwise shared default member initializers cause work proportional to the number of paths. Direct references retain their positions. | `shared_member_initializers_do_not_expand_once_per_path` compares both a two-field chain and a braced chain of depth 24 with themselves. Both read equal. |
 | `outcome/sequence.rs` · `sequence`, `positions`, `epoch_of`, `takes_a_name`, `retained_in_instances` | Pass the walk’s emission query to holder, alias and emission decisions. Two retained local methods can leave their order unknown. | `a_closure_of_a_template_is_owed_for_its_instantiations_alone`, `sequence-new-candidate` |
 | `outcome/order.rs` · `is_followed`, `order` and `rows.rs` · `unit` | Use the same query for attribute lookups and name all emission, place and row states. | `the_walker_has_no_open_pattern`, `sequence-stays-in-place` |
 | `outcome/touched.rs` · `check_touched`, `row_of`, `shares_live_key` | Derive names and row kinds from the unit configuration. Accept a duplicate key already recorded as live and distinguish missing and unknown rows. | `a_touched_entity_outside_the_list_fails` checks the report. The query signatures are required to compile. |
@@ -78,7 +80,7 @@ The first merge reconciles the identity API and destination checks, their driver
 
 ### Changed assertions
 
-155 entries, counting each directory or named test once. Of these, 117 directories differ from the unit that supplied them, one reverse comparison changed during integration, and 37 named checks changed. For each directory the PR on the left supplies the starting expectation. Only changed lines are shown, with a dot between lines. ∅ means no explicit line on that side. The order verdict `unknown` means that a changed declaration sequence prevents equality even if every live row agrees. A row difference takes precedence.
+154 entries, counting each directory or named test once. Of these, 117 directories differ from the unit that supplied them, one reverse comparison changed during integration, and 36 named checks changed. For each directory the PR on the left supplies the starting expectation. Only changed lines are shown, with a dot between lines. ∅ means no explicit line on that side. The order verdict `unknown` means that a changed declaration sequence prevents equality even if every live row agrees. A row difference takes precedence.
 
 #### Internal keys and liveness separate named entities from unused ones
 
@@ -273,21 +275,9 @@ The first merge reconciles the identity API and destination checks, their driver
 * `a_reader_sees_the_anonymous_records_direct_fields` (#2101) Different reader → equal reader with a different class row. The class owns the direct fields.
 * `an_indirect_field_writes_the_path_and_defines_its_object_once` (#2101) Object definition in the reader → each field of the path in the reader, with the object defined by its class.
 
-* `qualifier_grid` (#2098) changes five rows at compatibility level 22 when the destination rule from #2100 is present. The 1,852 cells become 1,856. No other row changes. The comparison of declarations found by each equal key is unchanged.
+#### Changes since the previous integrated tree
 
-#### Qualifier grid readings where the units meet
-
-The letters mean plan refused (`p`), plan accepted with a key but no successfully parsed edited spelling (`x`), matching mapped key (`m`) and plan accepted with a refused key (`r`). A destination member reached indirectly no longer prevents construction of the plan.
-
-| Row | Old → new | What the edited source shows |
-|---|---|---|
-| `22 enumerator 1 list` | `mmpppppmmm` → `mmpxmmpmmm` | The plan succeeds in all three changed columns. No spelling parses for the inline destination. For the unnamed namespace and the directive, the mapped spelling parses and its key agrees. |
-| `22 enumerator 1 list back` | `mm.....mmm` → `mm..mm.mmm` | Both newly available reverse plans succeed. The mapped programs parse and the keys agree. |
-| `22 enumerator 1 whole` | `mmpppppmmm` → `mmpxmmpmmm` | The whole namespace move has the same three acceptances. The inline edit fails to parse. The unnamed and directive edits parse with matching mapped keys. |
-| `22 enumerator 1 whole back` | `mm.....mmm` → `mm..mm.mmm` | Both reverse plans succeed, both mapped edits parse and both keys agree. |
-| `22 unnamed 2 whole` | `mmrrprrmmm` → `mmrrrrrmmm` | The plan succeeds. The mapped and alias spellings parse but find an extra overload. The source reader refuses the key with `UndecidedQualifier`, so neither edit has a matching key. The original spelling fails to parse. |
-
-Compared with `d5ca117e87da`, all 480 existing directory verdicts are unchanged on both targets. The 478 comparisons have identical live unknown counts. The other two directories still refuse the plan before comparison. The new directory `move-merge-lookup` reads `unit different`. Both overload rows agree, while `legacy::f` changes because the call now selects `acme::h(int)`. The repeated using-declaration itself has no row. The two destination and qualifier revisions also change the API tests below. These are changes within the revisions themselves and are separate from the integration counts.
+Compared with `d5ca117e87da`, all 480 existing directory verdicts are unchanged on both targets. The 478 comparisons have identical live unknown counts. The other two directories still refuse the plan before comparison. The new directory `move-merge-lookup` reads `unit different`. Both overload rows agree, while `legacy::f` changes because the call now selects `acme::h(int)`. The repeated using-declaration itself has no row. The destination revision also changes the API tests below. These are changes within the revisions themselves and are separate from the integration counts.
 
 * In `move-merge-members`, both orders of `g()`, the hidden friend `f()` and the class `S` go from `Clash` to `OneEntity` with the function or class kind. The two typedef cases and the namespace alias go from `Redundant` to `OneEntity` with the typedef or alias kind.
 * `move-merge-nested-answers` (the nested `a()`), `move-merge-using` (`h(int)`), `block_only_overloads_occupy_identities_without_lookup_bindings` and `a_stay_and_a_merge_give_each_set_its_key` (`f(char)` without a stay) change from `Clash` to `OneEntity(Function)`. The plan with the stay still succeeds.
@@ -295,7 +285,12 @@ Compared with `d5ca117e87da`, all 480 existing directory verdicts are unchanged 
 * `move-repeated-different` now accepts all three orderings where a growing overload set was rejected with `DifferentTargets`. The route of the repeated declaration agrees. `move-merge-inline-answers` accepts reopening an inline namespace without repeating the specifier. The opposite direction is still refused. `move-merge-unnamed` accepts a nested unnamed namespace that lacked a key.
 * The five indirect lookups in `move-merge-overloads` change from ambiguity to acceptance. They reach an inline namespace, an unnamed namespace, one or two directives, or a using-declaration in an inline namespace. The same rule removes the refusals for `move-indirect-repeat`, `move-inline-tag`, the inline class in `move-merge-members`, the directive in `move-tag-hiding` and the two functions, variable, record and enumerator in `move-unnamed-name`.
 * `move-merge-alias`, `move-path-tail` and `what_moves_along_is_not_in_the_way` accept the former indirect ambiguities at the namespace path, its tail and a staying overload reached by a directive.
-* In `a_route_moves_with_the_namespace_that_holds_it` a listed using-declaration now yields the edited key in place of `UndecidedQualifier`. The inline case is still refused. In `qualified_closure` the same change covers a moving directive to a staying namespace, a later directive, a moving import of a staying name, a staying import of a moving name, a chain through `mid`, a library directive alone or alongside an internal one, and an outside namespace importing the moving name. The tests exercise the reverse moves too. A lookup that still mixes both sides in `x-undecided-qualifier` keeps both different verdicts.
+
+### Lookup checks and IR comparison limits
+
+* `4618e698d5be` adds `changed_lookup_through_using_directives`. Moving a template into the namespace with the directive selects a callee returning 2 in place of one returning 3. Moving the pointer overload out of the only namespace visible at the reader changes the result from 2 to 4. Both comparisons differ in both directions. The forward reader has an undecided qualifier, its edited row is added and the callee changes.
+* In the same commit `changed_lookup_in_template_signatures` instantiates two readers with `int*`. Six edits move a direct overload by whole namespace or member list into a direct, inline or using-declaration destination. Five move a sibling reached through a directive into those destinations or an unnamed namespace or directive. Both reader rows differ in all eleven examples on both targets with the literal table on and off.
+* `4d286bf0e5c6` collects the two alignment cases and the IR comparison limits in `docs/status/deviations.md` under “Unit equal although the emitted code differs”.
 
 ### Harness and coverage
 
@@ -309,7 +304,7 @@ Compared with `d5ca117e87da`, all 480 existing directory verdicts are unchanged 
 
 ### Measured limits of the destination check
 
-Commit `7c092df4c216` adds six tests in `decl_identity_move/claim.rs` and documents their results in `spec/ast.md` §18.12.9, the outcome section of `spec/sema.md` and `docs/status/deviations.md`. It changes no implementation. The first five tests record current limitations. The sixth checks a valid repetition.
+Commit `2fb371b493fc` adds six tests in `decl_identity_move/claim.rs` and documents their results in `spec/ast.md` §18.12.9, the outcome section of `spec/sema.md` and `docs/status/deviations.md`. It changes no implementation. The first five tests record current limitations. The sixth checks a valid repetition.
 
 * `c_linkage_in_another_namespace_first` accepts the move when the C declaration in `other` comes first. With `acme` first the answer is `OneEntity(Function)` or `OneEntity(Variable)`. Both accepted examples read *unit different* against their edited forms.
 * `a_stay_keeps_the_inline_namespace_open` accepts moving the namespace with `keep()` staying but refuses the member list with `DestinationAmbiguous`. The edited `q` still belongs to the inline namespace’s `sub`. The digest reads *unit different*. Both this example and the preceding function with its caller were also measured on x86_64 and AArch64 in both literal modes.
@@ -319,9 +314,9 @@ Commit `7c092df4c216` adds six tests in `decl_identity_move/claim.rs` and docume
 
 ### Sequence and alignment checks
 
-* `f42eaacf3c38` adds four pairs. Each reads *unit unknown* with identical IR on x86_64 and AArch64. Omitting the name reservation in `taken_names` changes `sequence-name-taken` to equal. Ignoring `handed` when computing the epoch changes `sequence-handed-variable` to equal. Following only member initializers instead of also following the direct references changes `sequence-initializer-reference` to equal. Each was measured with that change alone. In `sequence-added-overload` the unused overload adds a declaration entry.
-* `258f7d031796` adds the named test `alignment_moves_between_variable_redeclarations` and records the limit in the deviations table and the design page §10.7. Both edits read equal on both targets despite the store to `x` changing alignment from 64 to 4 and the load of `S::x` from 4 to 64. The test checks these differences explicitly. Every equal directory pair still has to pass the IR comparison. The design page also describes the unused overload and the swap of declarations with identical sequence entries.
-* `dce07cfef69e` clarifies the test binding and corrects the changelog for #2110. The unknown result for users of `<string>` or `<iostream>` describes the earlier behaviour.
+* `76746649923f` adds four pairs. Each reads *unit unknown* with identical IR on x86_64 and AArch64. Omitting the name reservation in `taken_names` changes `sequence-name-taken` to equal. Ignoring `handed` when computing the epoch changes `sequence-handed-variable` to equal. Following only member initializers instead of also following the direct references changes `sequence-initializer-reference` to equal. Each was measured with that change alone. In `sequence-added-overload` the unused overload adds a declaration entry.
+* `d7d7ac576a5a` adds the named test `alignment_moves_between_variable_redeclarations` and records the limit in the deviations table and the design page §10.7. Both edits read equal on both targets despite the store to `x` changing alignment from 64 to 4 and the load of `S::x` from 4 to 64. The test checks these differences explicitly. Every equal directory pair still has to pass the IR comparison. The design page also describes the unused overload and the swap of declarations with identical sequence entries.
+* `ede39353fa61` clarifies the test binding and corrects the changelog for #2110. The unknown result for users of `<string>` or `<iostream>` describes the earlier behaviour.
 
 ### Added integration controls
 
@@ -332,8 +327,8 @@ The following directories were introduced during integration. They have no earli
 * `enum-opaque-definition` and `enum-opaque-type` separate an opaque fixed declaration from a definition and a changed underlying type. In `declared-explicit-object` the plain function pointer to an explicit object member does not require the class row.
 * `visibility-local-method-template` and `visibility-declared-pointer` each changed from different to equal with their respective visibility writes removed, despite different IR. `visibility-destroy-disabled` reads different with identical IR. `visibility-shared-asm-name` reads unknown by order and `visibility-shared-call-order` reads different by the caller. Both have different IR.
 * `visibility-move` and `visibility-move-inlines` agree after mapping. `visibility-move-default` differs with different IR. `visibility-move-removed` differs with identical IR because the explicit attribute is recorded. `visibility-move-option` has a configuration mismatch and no rows.
-* Four directories change the argument of `#define S(x) #x` from `alpha` to `alphabet`. With the literal table on and off, `stringize-sizeof` changes `n`, `stringize-array` changes the array bound and both rows `a` and `first`, and `stringize-length` changes the stored constant `k` while `len` and `g` agree. All three units differ. In `stringize-pointer` the unit and `p` agree in core and only `spelled_text` differs.
-* Commit `4b8604b0e164` adds five C++23 pairs for unconverted pointers to members. All five units compare equal on x86_64 and AArch64 with the literal table on and off. Each checks that the declaring class stays out of the live set. Removing `!path.is_empty()` from `note_value` makes `value-member-unconverted-data`, `value-member-unconverted-function` and `value-member-unconverted-type` differ in `S`. In `value-member-unconverted-inherited`, `&D::y` names the member of `B` and the difference is in `B`. The unchanged program in `value-member-unconverted-closure` then reads unknown with `RefersToUnkeyable(Local)` on `S` and `S::l`.
+* Commit `47e7cfa7da18` adds four directories that change the argument of `#define S(x) #x` from `alpha` to `alphabet`. With the literal table on and off, `stringize-sizeof` changes `n`, `stringize-array` changes the array bound and both rows `a` and `first`, and `stringize-length` changes the stored constant `k` while `len` and `g` agree. All three units differ. In `stringize-pointer` the unit and `p` agree in core and only `spelled_text` differs.
+* Commit `bf94569133d4` adds five C++23 pairs for unconverted pointers to members. All five units compare equal on x86_64 and AArch64 with the literal table on and off. Each checks that the declaring class stays out of the live set. Removing `!path.is_empty()` from `note_value` makes `value-member-unconverted-data`, `value-member-unconverted-function` and `value-member-unconverted-type` differ in `S`. In `value-member-unconverted-inherited`, `&D::y` names the member of `B` and the difference is in `B`. The unchanged program in `value-member-unconverted-closure` then reads unknown with `RefersToUnkeyable(Local)` on `S` and `S::l`.
 * The two bound-name cases and the mixed qualifier reverse comparison are described above.
 
 The emission test `a_constructor_uses_the_emitted_definition_in_c` checks the GNU inline definition chosen for the constructor list. Dropping the first-body check changes the answer for the earlier definition. The ABI notes and `Emit::emitted_at_definition` describe the nested local class and ignored member attribute limits. The semantic specification and design page record the explicit object pointer exception and the two variable facts, namely a defining declaration in the unit and a template declaration outside a class for a specialization. The comment at `pointee_string` records why the longer stored array check is defensive.
