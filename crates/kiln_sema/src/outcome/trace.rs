@@ -59,7 +59,8 @@ pub struct RowStream {
 struct StreamPart {
     offset: usize,
     depth: usize,
-    info: NodeInfo,
+    /// [`IndexedNode::node`].
+    info: Option<NodeInfo>,
 }
 
 /// Why a row has no [`RowStream`].
@@ -102,37 +103,41 @@ impl RowStream {
         let nodes = nodes
             .into_iter()
             .map(|IndexedNode { offset, depth, node }| {
-                let (kind, loc) = match node {
-                    StreamNode::Expr(e) => {
-                        let n = ast.exprs.get(e);
-                        (NodeKind::Expr(n.kind()), n.loc())
-                    }
-                    StreamNode::Stmt(s) => {
-                        let n = ast.stmts.get(s);
-                        (NodeKind::Stmt(n.kind()), n.loc())
-                    }
-                    StreamNode::Decl(d) => {
-                        let n = ast.decls.get(d);
-                        (NodeKind::Decl(n.kind()), n.loc())
-                    }
-                };
-                StreamPart { offset, depth, info: NodeInfo { node, kind, place: places.of(loc) } }
+                let info = node.map(|node| {
+                    let (kind, loc) = match node {
+                        StreamNode::Expr(e) => {
+                            let n = ast.exprs.get(e);
+                            (NodeKind::Expr(n.kind()), n.loc())
+                        }
+                        StreamNode::Stmt(s) => {
+                            let n = ast.stmts.get(s);
+                            (NodeKind::Stmt(n.kind()), n.loc())
+                        }
+                        StreamNode::Decl(d) => {
+                            let n = ast.decls.get(d);
+                            (NodeKind::Decl(n.kind()), n.loc())
+                        }
+                    };
+                    NodeInfo { node, kind, place: places.of(loc) }
+                });
+                StreamPart { offset, depth, info }
             })
             .collect();
         Self { bytes, nodes }
     }
 
     /// The nodes whose part of the stream holds `offset`, the innermost
-    /// first. A node is inside an earlier one when no node from there on
-    /// was taken up with fewer items deferred.
+    /// first. A node is inside an earlier one when no part from there on
+    /// was taken up with fewer items deferred. A part without a node ends
+    /// the earlier children of the node it belongs to.
     fn nodes_at(&self, offset: usize) -> Vec<NodeInfo> {
         let mut found = Vec::new();
         let mut least = usize::MAX;
         for part in self.nodes.iter().rev().skip_while(|p| p.offset > offset) {
-            if found.is_empty() || part.depth <= least {
-                found.push(part.info.clone());
+            if part.depth <= least {
+                found.extend(part.info.clone());
+                least = part.depth;
             }
-            least = least.min(part.depth);
         }
         found
     }

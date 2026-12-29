@@ -1,10 +1,9 @@
-# Every function has its partner. `legacy::f` finds one function after the
-# move and `acme::f` three, and a call writes whether there were several.
+# `legacy::f` finds one function after the move and `acme::f` three.
 move legacy -> acme
 stay f(char)
-unit different
+unit equal
 equal legacy::f(char)
 equal legacy::f(int)
 equal legacy::f(unsigned char)
 equal acme::f(long)
-different use
+equal use

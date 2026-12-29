@@ -52,13 +52,15 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
 use kiln_ast::decl::{DeclFlags, DeclKind};
 use kiln_ast::dump::AstNames;
 use kiln_ast::{Ast, DeclId};
 use kiln_driver::front_end::{FrontEnd, FrontEndOptions, run_front_end};
 use kiln_driver::outcome::{
-    Comparison, Components, OutcomeMap, RowVerdict, UnitOutcome, UnitVerdict, compare, unit_outcome,
+    Comparison, Components, EditSide, OutcomeMap, RowVerdict, UnitOutcome, UnitVerdict,
+    UnknownReason, compare, unit_outcome,
 };
 use kiln_driver::{
     DeclIdentityMove, DeclIdentityMoveError, DestinationCollisionKind, NamespaceRename,
@@ -320,33 +322,43 @@ impl Members<'_> {
         })
     }
 
+    // Resolve spellings before normalizing. In particular, the name of
+    // a binding is not the name of its decomposition.
+    fn entries(&self, ids: impl IntoIterator<Item = DeclId>) -> Vec<DeclId> {
+        let mut entries: Vec<_> = ids
+            .into_iter()
+            .filter_map(|d| DeclIdentityMove::selection_entry(self.ast, d).unwrap())
+            .collect();
+        entries.sort_unstable();
+        entries.dedup();
+        entries
+    }
+
     /// What the namespace `scope` declares, specializations aside.
     fn of(&self, scope: &str) -> Vec<DeclId> {
-        self.firsts()
-            .filter(|&d| {
-                let n = self.ast.decls.get(d);
-                let entity = matches!(
-                    n.kind(),
-                    DeclKind::Namespace
-                        | DeclKind::CXXRecord
-                        | DeclKind::Enum
-                        | DeclKind::Function
-                        | DeclKind::Var
-                        | DeclKind::Typedef
-                        | DeclKind::TypeAlias
-                        | DeclKind::ClassTemplate
-                        | DeclKind::FunctionTemplate
-                        | DeclKind::VarTemplate
-                        | DeclKind::TypeAliasTemplate
-                        | DeclKind::Concept
-                );
-                entity
-                    && !n.flags().contains(DeclFlags::IMPLICIT)
-                    && self.ast.spec_info(d).is_none()
-                    && self.scope(d).is_some_and(|s| s == scope)
-                    && self.independent(d)
-            })
-            .collect()
+        self.entries(self.firsts().filter(|&d| {
+            let n = self.ast.decls.get(d);
+            let entity = matches!(
+                n.kind(),
+                DeclKind::Namespace
+                    | DeclKind::CXXRecord
+                    | DeclKind::Enum
+                    | DeclKind::Function
+                    | DeclKind::Var
+                    | DeclKind::Typedef
+                    | DeclKind::TypeAlias
+                    | DeclKind::ClassTemplate
+                    | DeclKind::FunctionTemplate
+                    | DeclKind::VarTemplate
+                    | DeclKind::TypeAliasTemplate
+                    | DeclKind::Concept
+            );
+            entity
+                && !n.flags().contains(DeclFlags::IMPLICIT)
+                && self.ast.spec_info(d).is_none()
+                && self.scope(d).is_some_and(|s| s == scope)
+                && self.independent(d)
+        }))
     }
 
     /// What is declared in the namespace `scope` and in those inside it,
@@ -375,7 +387,7 @@ impl Members<'_> {
 
     /// The declarations that `text` names from inside the namespace
     /// `from`: also specializations when it has arguments.
-    fn named(&self, from: &str, text: &str) -> Vec<DeclId> {
+    fn matching(&self, from: &str, text: &str) -> Vec<DeclId> {
         let found: Vec<DeclId> = self
             .firsts()
             .filter(|&d| {
@@ -394,6 +406,39 @@ impl Members<'_> {
             .collect();
         assert!(!found.is_empty(), "{text} in {from}");
         found
+    }
+
+    fn named(&self, from: &str, text: &str) -> Vec<DeclId> {
+        self.entries(self.matching(from, text))
+    }
+
+    // A bound entry is ignored by the API. The inverse pair would try
+    // to find its name in the other namespace even though it never moved.
+    fn missing_owner(&self, from: &str, names: &[String], picked: &[DeclId]) -> Option<String> {
+        for name in names {
+            for d in self.matching(from, name) {
+                if DeclIdentityMove::selection_entry(self.ast, d).unwrap().is_some() {
+                    continue;
+                }
+                let mut parent = d;
+                loop {
+                    let Some(owners) = DeclIdentityMove::owners_of(self.ast, parent) else {
+                        return Some(name.clone());
+                    };
+                    parent = owners[0];
+                    if DeclIdentityMove::selection_entry(self.ast, parent)
+                        .unwrap()
+                        .is_some_and(|entry| picked.contains(&entry))
+                    {
+                        break;
+                    }
+                    if parent == self.ast.tu {
+                        return Some(name.clone());
+                    }
+                }
+            }
+        }
+        None
     }
 
     /// Selects a namespace as it is, also when the destination exists. The
@@ -427,9 +472,10 @@ impl Members<'_> {
         let mut open = names.map_or_else(
             || {
                 if there.is_empty() {
-                    self.firsts()
-                        .filter(|&d| self.is_namespace(d) && self.names.decl_key(d) == from)
-                        .collect()
+                    self.entries(
+                        self.firsts()
+                            .filter(|&d| self.is_namespace(d) && self.names.decl_key(d) == from),
+                    )
                 } else {
                     self.of(from)
                 }
@@ -472,7 +518,13 @@ impl Members<'_> {
     }
 }
 
-fn outcome_of(fe: &FrontEnd<'_, '_>, map: &Map) -> Result<UnitOutcome, DeclIdentityMoveError> {
+#[derive(Debug)]
+enum MoveIssue {
+    Refused(DeclIdentityMoveError),
+    MissingOwner(String),
+}
+
+fn outcome_of(fe: &FrontEnd<'_, '_>, map: &Map) -> Result<UnitOutcome, MoveIssue> {
     let path = |s: &'static str| -> Vec<&'static str> { s.split("::").collect() };
     // The paths live as long as the test.
     let leak = |s: &str| -> &'static str { Box::leak(s.to_owned().into_boxed_str()) };
@@ -486,10 +538,15 @@ fn outcome_of(fe: &FrontEnd<'_, '_>, map: &Map) -> Result<UnitOutcome, DeclIdent
         Map::Move { from, to, names, stay, there } => {
             let members = Members { ast: fe.ast, names: AstNames::for_keys(fe.ast, fe.sm) };
             let (picked, stays, retained) = members.moved(from, to, names.as_deref(), stay, there);
+            if let Some(names) = names
+                && let Some(name) = members.missing_owner(from, names, &picked)
+            {
+                return Err(MoveIssue::MissingOwner(name));
+            }
             let (from, to) = (path(leak(from)), path(leak(to)));
             let rename = NamespaceRename { from: &from, to: &to };
-            let m =
-                DeclIdentityMove::with_stays(fe.ast, fe.sm, rename, &picked, &stays, &retained)?;
+            let m = DeclIdentityMove::with_stays(fe.ast, fe.sm, rename, &picked, &stays, &retained)
+                .map_err(MoveIssue::Refused)?;
             unit_outcome(fe, OutcomeMap::Move(&m))
         }
     })
@@ -561,7 +618,7 @@ fn side(input: &Input, map: &Map) -> Result<Side, Lacks> {
     Ok(try_side(input, map)?.unwrap_or_else(|e| panic!("the move is refused: {e:?}")))
 }
 
-fn try_side(input: &Input, map: &Map) -> Result<Result<Side, DeclIdentityMoveError>, Lacks> {
+fn try_side(input: &Input, map: &Map) -> Result<Result<Side, MoveIssue>, Lacks> {
     // A closure's name holds its file's path.
     let main = Path::new(input.line.last().unwrap());
     let dir = format!("{}/", main.parent().unwrap().display());
@@ -618,7 +675,7 @@ fn verdict_text(v: RowVerdict) -> String {
             s
         }
         RowVerdict::Different => "different".to_owned(),
-        RowVerdict::Unknown(r) => format!("unknown {r}"),
+        RowVerdict::Unknown(_, r) => format!("unknown {r}"),
         RowVerdict::Added => "added".to_owned(),
         RowVerdict::Removed => "removed".to_owned(),
     }
@@ -707,9 +764,16 @@ fn check(
 /// one can carry another.
 fn pair(dir: &Path, e: &Expect) -> Result<String, Lacks> {
     let (p, q) = inputs(dir, e);
+    let before = match try_side(&p, &e.map)? {
+        Err(MoveIssue::MissingOwner(name)) => {
+            return Ok(format!("member list names {name} without its owner\n"));
+        }
+        Err(MoveIssue::Refused(error)) => Err(error),
+        Ok(before) => Ok(before),
+    };
     if let Some(reason) = e.unit.strip_prefix("refused ") {
         assert!(e.lines.is_empty(), "a refused move has no rows");
-        let error = try_side(&p, &e.map)?.expect_err("expected a refused move");
+        let error = before.expect_err("expected a refused move");
         eprintln!("{}: {error:?}", dir.display());
         let printed = format!("{error:?}");
         let variant = printed.split(['(', ' ', '{']).next().unwrap();
@@ -720,7 +784,8 @@ fn pair(dir: &Path, e: &Expect) -> Result<String, Lacks> {
         side(&q, &Map::Identity)?;
         return Ok(String::new());
     }
-    let (before, after) = (side(&p, &e.map)?, side(&q, &Map::Identity)?);
+    let before = before.unwrap_or_else(|e| panic!("the move is refused: {e:?}"));
+    let after = side(&q, &Map::Identity)?;
     let forward = compare(&before.outcome, &after.outcome);
     let found = rows(&forward, &before, &after, false);
     let mut wrong = check(e, forward.unit, &found, &foreign(&before));
@@ -941,26 +1006,38 @@ fn alone(p: &Path, args: &[&str]) -> Input {
 
 /// The verdict on the row of `f` in two units that share [`COMMON`].
 fn verdicts(cases: &[(&str, &str)]) -> Vec<RowVerdict> {
+    row_verdicts("f", &[], cases)
+}
+
+/// The verdict on the row that `row` names, in units that share
+/// [`COMMON`].
+fn row_verdicts(row: &str, args: &[&str], cases: &[(&str, &str)]) -> Vec<RowVerdict> {
     let dir = scratch::scratch("outcome-pairs");
+    let line = [&["-Wno-everything"], args].concat();
     let write = |name: &str, text: &str| {
         let p = dir.join(name);
         std::fs::write(&p, format!("{COMMON}{text}\n")).unwrap();
-        side(&alone(&p, &["-Wno-everything"]), &Map::Identity).unwrap()
+        side(&alone(&p, &line), &Map::Identity).unwrap()
     };
     cases
         .iter()
         .map(|(before, after)| {
             let (b, a) = (write("before.cpp", before), write("after.cpp", after));
             let c = compare(&b.outcome, &a.outcome);
-            let is_f = |d: DeclId| b.names[&d.index()].starts_with("f(");
-            c.rows.iter().find(|r| r.before.is_some_and(is_f)).expect("a row of f").verdict
+            let is_row = |d: DeclId| is_named(&b.names[&d.index()], row);
+            let found = c.rows.iter().find(|r| r.before.is_some_and(is_row));
+            found.unwrap_or_else(|| panic!("no row of {row}: {:?}", b.names)).verdict
         })
         .collect()
 }
 
 fn all_are(cases: &[(&str, &str)], wanted: RowVerdict) {
+    rows_are("f", &[], cases, wanted);
+}
+
+fn rows_are(row: &str, args: &[&str], cases: &[(&str, &str)], wanted: RowVerdict) {
     let mut wrong = String::new();
-    for ((b, a), v) in cases.iter().zip(verdicts(cases)) {
+    for ((b, a), v) in cases.iter().zip(row_verdicts(row, args, cases)) {
         if v != wanted {
             let _ = writeln!(wrong, "{v:?}\n    {b}\n    {a}");
         }
@@ -1086,6 +1163,22 @@ fn spelling_does_not_change_the_row() {
                 "__attribute__((noinline)) void f() {}",
                 "__attribute__((noinline)) void f(); void f() {}",
             ),
+            ("int f() { return 16; }", "int f() { return 0x10; }"),
+            // The candidates that a call's lookup found beside the callee.
+            (
+                "namespace old { int o(unsigned char); int o(char); } int f(char x) { return old::o(x); }",
+                "namespace old { int o(char); } int f(char x) { return old::o(x); }",
+            ),
+            (
+                "namespace old { template<class T> int o(T *); int o(char); } int f(char x) { return old::o(x); }",
+                "namespace old { int o(char); } int f(char x) { return old::o(x); }",
+            ),
+            ("int f() { return 16; }", "int f() { return 020; }"),
+            ("int f(int *p) { return *p; }", "typedef int U; int f(U *p) { return *p; }"),
+            (
+                "typedef int U; int f(U *p) { return *p; }",
+                "typedef int U __attribute__((unused)); int f(U *p) { return *p; }",
+            ),
         ],
         RowVerdict::Equal,
     );
@@ -1098,6 +1191,7 @@ fn what_is_not_covered_is_unknown() {
     let cases = [
         same("void f(int a) { typedef int T[a]; }"),
         same("void f(int a) { int b[a]; }"),
+        same("void f(int a, int b[a++]) {}"),
         same("unsigned long f(int a) { return sizeof(int[a]); }"),
         same("unsigned long f(int a) { alignas(16) int b; return __alignof__(b); }"),
         same("void *f() { return __builtin_operator_new(4); }"),
@@ -1111,7 +1205,7 @@ fn what_is_not_covered_is_unknown() {
     for ((text, _), v) in cases.iter().zip(verdicts(&cases)) {
         assert!(
             match v {
-                RowVerdict::Unknown(_) => true,
+                RowVerdict::Unknown(_, _) => true,
                 RowVerdict::Equal
                 | RowVerdict::EqualInCore(_)
                 | RowVerdict::Different
@@ -1136,7 +1230,7 @@ fn unit_level_unknowns_have_their_reason() {
         let s = side(&alone(p, args), map).unwrap();
         let c = compare(&s.outcome, &s.outcome);
         match (s.outcome.unknown, c.unit) {
-            (Some(r), UnitVerdict::Unknown(Some(q))) if r == q && c.rows.is_empty() => {
+            (Some(r), UnitVerdict::Unknown(Some((_, q)))) if r == q && c.rows.is_empty() => {
                 r.to_string()
             }
             other => panic!("{map:?} {other:?}"),
@@ -1148,6 +1242,365 @@ fn unit_level_unknowns_have_their_reason() {
     let c = dir.join("a.c");
     std::fs::write(&c, "int f(void) { return 1; }\n").unwrap();
     assert_eq!(reason(&c, &["-x", "c", "-std=c17"], &Map::Identity), "CMode");
+    let (m, pcm, user) = (dir.join("m.cppm"), dir.join("m.pcm"), dir.join("user.cpp"));
+    std::fs::write(&m, "export module m;\nexport int f() { return 41; }\n").unwrap();
+    std::fs::write(&user, "import m;\nint g() { return f(); }\n").unwrap();
+    let kilnpp = Path::new(env!("CARGO_BIN_EXE_kiln")).with_file_name("kiln++");
+    let built = Command::new(kilnpp)
+        .args(["-std=c++20", "--precompile", "-o"])
+        .args([&pcm, &m])
+        .output()
+        .unwrap();
+    assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+    let import = format!("-fmodule-file=m={}", pcm.display());
+    assert_eq!(reason(&user, &[&import], &Map::Identity), "UnitImportsModule");
+}
+
+/// What code generation reads from a type as it is written, and the
+/// canonical type does not hold.
+#[test]
+fn a_fact_of_the_written_type_changes_the_row() {
+    // The same function `f` over two meanings of the name `U`.
+    let over = |plain: &str, other: &str, f: &str| (format!("{plain} {f}"), format!("{other} {f}"));
+    let int = "typedef int U;";
+    let wide = "typedef int U __attribute__((aligned(16)));";
+    let narrow = "typedef int U __attribute__((aligned(1)));";
+    let alias = "typedef int __attribute__((may_alias)) U;";
+    let cases = [
+        over(int, wide, "unsigned long f() { return alignof(U); }"),
+        over(int, wide, "unsigned long f() { return alignof(const U); }"),
+        over(int, narrow, "unsigned long f() { return alignof(U[2]); }"),
+        over(int, narrow, "int f(const char *p) { return *(const U *)p; }"),
+        over(int, wide, "void f() { U a; }"),
+        over(int, wide, "void f() { U a = 1; g(a); }"),
+        over(int, narrow, "void f() { U a[2]; }"),
+        over(int, wide, "void f(U a) {}"),
+        over(int, wide, "U f() { return 1; }"),
+        over(int, narrow, "int f(U **p) { return **p; }"),
+        over(int, narrow, "int f(U &p) { return p; }"),
+        over(int, narrow, "typedef U V; int f(V *p) { return *p; }"),
+        over(int, narrow, "using P = U *; int f(P p) { return *p; }"),
+        over(int, narrow, "template <class T> using P = T *; int f(P<U> p) { return *p; }"),
+        over(int, narrow, "bool f(U *p) { return __atomic_is_lock_free(sizeof(U), p); }"),
+        over(int, alias, "int f(int *i, float *p) { *i = 1; *(U *)p = 0; return *i; }"),
+        over(int, alias, "int f(U *p) { return *p; }"),
+        over(int, alias, "void f(U (*p)[2]) { (*p)[0] = 1; }"),
+        // On the first typedef-name, even where a class's own alignment is
+        // the same.
+        over(
+            "typedef A U;",
+            "typedef A U __attribute__((aligned(4)));",
+            "void f(U *p) { p->m(); }",
+        ),
+        over(
+            "typedef int *U __attribute__((align_value(32)));",
+            "typedef int *U __attribute__((align_value(64)));",
+            "int f(U p) { return *p; }",
+        ),
+        over(
+            "typedef int *U;",
+            "typedef int *U __attribute__((align_value(64)));",
+            "int f(U p) { return *p; }",
+        ),
+    ];
+    let cases: Vec<(&str, &str)> = cases.iter().map(|(b, a)| (b.as_str(), a.as_str())).collect();
+    all_are(&cases, RowVerdict::Different);
+    // Before C++17 the canonical type does not say what a call through a
+    // pointer can throw.
+    let cases = [
+        ("void f(void (*p)()) { p(); }", "void f(void (*p)() noexcept) { p(); }"),
+        ("void f(void (*p)()) { p(); }", "void f(void (*p)() throw()) { p(); }"),
+        (
+            "void f(void (A::*p)(), A *a) { (a->*p)(); }",
+            "void f(void (A::*p)() noexcept, A *a) { (a->*p)(); }",
+        ),
+        (
+            "void k(); void f(decltype(&k) p) { p(); }",
+            "void k() noexcept; void f(decltype(&k) p) { p(); }",
+        ),
+    ];
+    rows_are("f", &["-std=c++14"], &cases, RowVerdict::Different);
+}
+
+/// How a specialization came to be decides its linkage.
+#[test]
+fn the_origin_of_a_specialization_changes_its_row() {
+    let used = "template<class T> int f(T x) { return x; } int g() { return f(1); }";
+    let member =
+        "template<class T> struct S { int f() { return 1; } }; int g(S<int> &s) { return s.f(); }";
+    let with = |base: &str, more: &str| format!("{base} {more}");
+    let special = "template<class T> int f(T x) { return x; } template<> int f<int>(int x) { return x; } int g() { return f(1); }";
+    rows_are(
+        "f<int>",
+        &[],
+        &[
+            (used, special),
+            (used, &with(used, "template int f<int>(int);")),
+            (special, &with(used, "template int f<int>(int);")),
+            (
+                "template<class T> inline int f(T x) { return x; } template<> inline int f<int>(int x) { return x; } int g() { return f(1); }",
+                "template<class T> inline int f(T x) { return x; } int g() { return f(1); }",
+            ),
+        ],
+        RowVerdict::Different,
+    );
+    // Nothing is emitted for either.
+    let immediate = "template<class T> consteval int f(T x) { return x; } int g() { return f(1); }";
+    rows_are(
+        "f<int>",
+        &[],
+        &[(immediate, &with(immediate, "template int f<int>(int);"))],
+        RowVerdict::Different,
+    );
+    // Without a definition of its own the function has no row.
+    rows_are(
+        "f<int>",
+        &[],
+        &[(used, &with(used, "extern template int f<int>(int);"))],
+        RowVerdict::Removed,
+    );
+    rows_are(
+        "S<int>::f",
+        &[],
+        &[
+            (member, &with(member, "template struct S<int>;")),
+            (member, &with(member, "extern template struct S<int>;")),
+            (member, &with(member, "template int S<int>::f();")),
+        ],
+        RowVerdict::Different,
+    );
+}
+
+/// What `expect` says of two units, in both orders: what is wrong.
+fn inline_pair(before: &str, after: &str, expect: &str) -> String {
+    let dir = scratch::scratch("outcome-inline");
+    std::fs::write(dir.join("before.cpp"), before).unwrap();
+    std::fs::write(dir.join("after.cpp"), after).unwrap();
+    let mut e = parse_expect(expect);
+    e.args.push("-Wno-everything".to_owned());
+    let wrong = pair(&dir, &e).unwrap();
+    if wrong.is_empty() { wrong } else { format!("{before}\n{after}\n{wrong}\n") }
+}
+
+/// All declarations of a variable or function decide whether it has a row,
+/// not the first alone.
+#[test]
+fn an_entity_first_declared_in_a_block_has_a_row() {
+    let mut wrong = String::new();
+    // A row is named by the first declaration of its entity.
+    for (before, after, name) in [
+        (
+            "void g() { extern int v; }\nint v = 1;",
+            "void g() { extern int v; }\nint v = 2;",
+            "g()::v",
+        ),
+        (
+            "extern \"C\" { void g() { extern int w; } }\nextern \"C\" int w = 1;",
+            "extern \"C\" { void g() { extern int w; } }\nextern \"C\" int w = 2;",
+            "g()::w",
+        ),
+        (
+            "template<class T> void g() { extern int v; }\nint v = 1;",
+            "template<class T> void g() { extern int v; }\nint v = 2;",
+            "v",
+        ),
+    ] {
+        let expect = |name: &str| {
+            let g = name.rsplit_once("()::").map_or(String::new(), |(g, _)| format!("equal {g}\n"));
+            format!("unit unknown\nunknown NotCovered(variable) {name}\n{g}")
+        };
+        wrong += &inline_pair(before, after, &expect(name));
+        let inside = |text: &str| format!("namespace n {{\n{text}\n}}");
+        wrong += &inline_pair(&inside(before), &inside(after), &expect(&format!("n::{name}")));
+    }
+    for (g, name) in [
+        ("void g() { int k(); }", "g()::k"),
+        ("template<class T> void g() { int k(); }", "k"),
+        ("int k(); template<class T> void g() { int k(); }", "k"),
+        ("struct S; template<class T> struct Q { void g() { int k(); } friend int k(); };", "k"),
+    ] {
+        wrong += &inline_pair(
+            &format!("{g}\nint k() {{ return 1; }}"),
+            &format!("{g}\nint k() {{ return 2; }}"),
+            &format!("unit different\ndifferent {name}"),
+        );
+    }
+    assert!(wrong.is_empty(), "\n{wrong}");
+    // In the block it names the entity, also when that was declared before.
+    all_are(
+        &[(
+            "int v, w; int f() { extern int v; return v; }",
+            "int v, w; int f() { extern int w; return w; }",
+        )],
+        RowVerdict::Different,
+    );
+}
+
+/// A function that a class template defines as a friend is a pattern, with
+/// all that is in it. Its instantiation has a row.
+#[test]
+fn a_friend_that_a_class_template_defines_is_a_pattern() {
+    let mut wrong = String::new();
+    for (before, after, expect) in [
+        (
+            "template <class T> struct A { friend int k() { return 1; } };\nint f() { return 1; }",
+            "template <class T> struct A { friend int k() { return 9; } };\nint f() { return 1; }",
+            "unit equal\nequal f",
+        ),
+        (
+            "template <class T> struct A { friend int k() { struct L { int m() { return 1; } int i = 1; }; enum E { e }; return L().m(); } };\nint f() { return 1; }",
+            "template <class T> struct A { friend int k() { struct L { int m() { return 2; } int i = 2; }; enum E { e, d }; return L().m(); } };\nint f() { return 1; }",
+            "unit equal\nequal f",
+        ),
+        (
+            "template <class T> struct A { friend bool eq(const A &a, const A &b) { return &a == &b; } };\nint f() { return 1; }",
+            "template <class T> struct A { friend bool eq(const A &a, const A &b) { return &b == &a; } };\nint f() { return 1; }",
+            "unit equal\nequal f",
+        ),
+        (
+            "template <class T> struct A { friend int k(A) { return 1; } };\nint f() { return k(A<int>()); }",
+            "template <class T> struct A { friend int k(A) { return 9; } };\nint f() { return k(A<int>()); }",
+            "unit different\ndifferent k\nequal f\nunknown NotCovered(class) A<int>\nunknown NotCovered(declared) A<int>::A",
+        ),
+        (
+            "int k(); template <class T> struct A { friend int k() { return 1; } };\nA<int> a; int f() { return k(); }",
+            "int k(); template <class T> struct A { friend int k() { return 9; } };\nA<int> a; int f() { return k(); }",
+            "unit different\ndifferent k\nequal f\nunknown NotCovered(class) A<int>\nunknown NotCovered(variable) a",
+        ),
+    ] {
+        wrong += &inline_pair(before, after, expect);
+    }
+    assert!(wrong.is_empty(), "\n{wrong}");
+}
+
+/// What sema adds to a constructor or destructor, and how a definition is
+/// emitted: facts of the function that its body does not show.
+#[test]
+fn a_fact_beside_the_body_changes_the_row() {
+    let different = |row: &str, cases: &[(&str, &str)]| {
+        rows_are(row, &[], cases, RowVerdict::Different);
+    };
+    different(
+        "V::V",
+        &[
+            (
+                "struct V { int a; V(); }; V::V() : a(1) {}",
+                "struct V { int a; V(); }; V::V() : a(2) {}",
+            ),
+            ("struct V { int a; V(); }; V::V() : a(1) {}", "struct V { int a; V(); }; V::V() {}"),
+            (
+                "struct V { int a, b; V(); }; V::V() : a(1) {}",
+                "struct V { int a, b; V(); }; V::V() : b(1) {}",
+            ),
+            ("struct V : A { V(); }; V::V() : A(1) {}", "struct V : A { V(); }; V::V() : A(2) {}"),
+        ],
+    );
+    // The deallocation function that the deleting destructor calls.
+    different(
+        "V::~V",
+        &[(
+            "struct V { virtual ~V(); void operator delete(void *); }; V::~V() {}",
+            "struct V { virtual ~V(); void operator delete(void *, unsigned long); }; V::~V() {}",
+        )],
+    );
+    // With its key function defined here a class's table is emitted, and its
+    // virtual functions with it.
+    different(
+        "V::f",
+        &[(
+            "struct V { virtual void f(); }; inline void V::f() {}",
+            "struct V { virtual void o(); virtual void f(); }; inline void V::f() {}",
+        )],
+    );
+    // What the deallocation function is given: the conversion of `this`.
+    let destroying = |v: &str| {
+        format!(
+            "namespace std {{ struct destroying_delete_t {{}}; }}
+             struct Q {{ void operator delete(Q *, std::destroying_delete_t); }};
+             struct M : Q {{}}; struct V : {v} {{ virtual ~V(); }}; V::~V() {{}}"
+        )
+    };
+    different("V::~V", &[(&destroying("Q"), &destroying("M"))]);
+    // The constructor that an inherited one stands for, where the base's
+    // own is an inherited one too. It has that constructor's name.
+    let inherits = |from: &str| {
+        format!(
+            "struct A1 {{ A1(); A1(int); }}; struct A2 {{ A2(); A2(int); }};
+             struct V0 : A1, A2 {{ using {from}; }}; struct V : V0 {{ using V0::V0; }}; V v(1);"
+        )
+    };
+    different("V::A1", &[(&inherits("A1::A1"), &inherits("A2::A2"))]);
+    // An explicit object parameter is in the function's key.
+    let (object, none) = (
+        "struct V { int f(this V v) { return 1; } };",
+        "struct V { static int f(V v) { return 1; } };",
+    );
+    rows_are("V::f", &["-std=c++23"], &[(object, none), (none, object)], RowVerdict::Removed);
+}
+
+/// The settings and the format of an outcome are compared before its rows.
+#[test]
+fn outcomes_of_other_settings_are_not_compared() {
+    let dir = scratch::scratch("outcome-config");
+    let p = dir.join("a.cpp");
+    std::fs::write(&p, "int f() { return 1; }\n").unwrap();
+    let outcome = |args: &[&str]| side(&alone(&p, args), &Map::Identity).unwrap().outcome;
+    let (plain, table) = (outcome(&[]), outcome(&["-fkiln-builtin-literals"]));
+    let is_unknown = |b: &UnitOutcome, a: &UnitOutcome| {
+        let c = compare(b, a);
+        assert!(c.rows.is_empty());
+        assert_eq!(c.unit, UnitVerdict::Unknown(None));
+    };
+    assert_eq!(compare(&plain, &outcome(&[])).unit, UnitVerdict::Equal);
+    is_unknown(&plain, &table);
+    is_unknown(&table, &plain);
+    let mut other = plain.clone();
+    other.scheme = "another";
+    is_unknown(&plain, &other);
+    is_unknown(&other, &plain);
+}
+
+/// Two definitions with one key: the versions of a multiversioned function.
+#[test]
+fn two_entities_with_one_key_are_unknown() {
+    let of = |avx2: &str| {
+        format!(
+            "__attribute__((target(\"default\"))) int f() {{ return 1; }}
+             __attribute__((target(\"avx2\"))) int f() {{ return {avx2}; }}"
+        )
+    };
+    let args = &["--target=x86_64-unknown-linux-gnu"];
+    let unknown = RowVerdict::Unknown(EditSide::Before, UnknownReason::DuplicateKey);
+    rows_are("f", args, &[(&of("2"), &of("2")), (&of("2"), &of("3"))], unknown);
+}
+
+/// A template's definition has no row, however it was declared before.
+#[test]
+fn a_pattern_has_no_row() {
+    let text = "template<class T> int f(T); template<class T> int f(T x) { return x; }
+        template<class T> struct S; template<class T> struct S {
+            int m(); static int s; struct N; enum E : int; template<class U> int t(U);
+            int d = 1; S(); friend int r(S) { return 1; }
+        };
+        template<class T> int S<T>::m() { return 1; }
+        template<class T> S<T>::S() : d(2) {}
+        template<class T> int S<T>::s = 1;
+        template<class T> struct S<T>::N { int i = 1; void n() {} };
+        template<class T> enum S<T>::E : int { e };
+        template<class T> template<class U> int S<T>::t(U) { return 1; }
+        template<class T> struct S<T *> { int i = 1; void p() {} };
+        template<class T> extern const int v; template<class T> const int v = 1;
+        template<class T> const int v<T *> = 2;
+        struct O { template<class T> void o() { struct L { int i = 1; void l() {} }; } };
+        void a() { auto g = [](auto x) { struct L { void l() {} }; return x; }; }";
+    let dir = scratch::scratch("outcome-patterns");
+    let p = dir.join("a.cpp");
+    std::fs::write(&p, text).unwrap();
+    let s = side(&alone(&p, &[]), &Map::Identity).unwrap();
+    let mut found: Vec<&str> = s.names.values().map(String::as_str).collect();
+    found.sort_unstable();
+    // The class of a generic closure is complete.
+    assert_eq!(found, ["O", "a()", "a()::(lambda at a.cpp:16:29)"]);
 }
 
 #[test]
@@ -1220,4 +1673,27 @@ fn alias_guides_in_a_namespace_move() {
         side(&input, &e.map).unwrap().outcome
     };
     assert_eq!(select(": Al, g"), select(""));
+}
+
+#[test]
+fn a_member_list_names_a_bound_follower_without_its_owner() {
+    let dir = scratch::scratch("outcome-member-owner");
+    let text = "namespace acme { inline int seen(){return 0;} }
+        namespace legacy { template<class T> struct W { W(T){} friend int g(W){return 1;} };
+        W(int)->W<long>; inline int f(){return 1;} }
+        int use(){ legacy::W w(1); return g(w)+legacy::f(); }";
+    let after = text
+        .replace("inline int f()", "} namespace acme { inline int f()")
+        .replace("legacy::f()", "acme::f()");
+    write_pair(&dir, &[("before.cpp", text), ("after.cpp", &after)]);
+    for name in ["g", "<deduction guide for W>"] {
+        let e = parse_expect(&format!("move legacy -> acme: f, {name}\nunit equal\n"));
+        assert_eq!(
+            pair(&dir, &e).unwrap(),
+            format!("member list names {name} without its owner\n")
+        );
+        let with_owner = parse_expect(&format!("move legacy -> acme: W, {name}\nunit equal\n"));
+        let (input, _) = inputs(&dir, &with_owner);
+        try_side(&input, &with_owner.map).unwrap().unwrap();
+    }
 }

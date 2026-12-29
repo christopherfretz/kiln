@@ -1,5 +1,7 @@
-# expected: unit equal, once the call flag DEPENDENT_CALLEE_LOOKUP is written as its ABI query's answer (the spine)
 move old -> app
 stay f(char)
-unit different
-different calls
+unit equal
+equal calls
+equal old::f(char)
+equal old::f(unsigned char)
+equal old::f(int)

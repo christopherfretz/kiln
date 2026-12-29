@@ -1,10 +1,9 @@
-# `detail` is on both sides, `fresh` is new at the destination. Every key
-# has its partner. The call in `there` finds two functions after the merge,
-# and a call writes whether there were several.
+# `detail` is on both sides, `fresh` is new at the destination. The call in
+# `there` finds two functions after the merge, which changes no row.
 move legacy -> acme
-unit different
+unit equal
 equal legacy::detail::f(int)
 equal legacy::fresh::h()
 equal legacy::g()
 equal acme::detail::f(long)
-different acme::there()
+equal acme::there()

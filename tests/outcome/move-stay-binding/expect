@@ -1,0 +1,7 @@
+move legacy -> acme
+stay P, source, a
+unit unknown
+unknown Unkeyable(UnnamedClass) legacy::
+unknown NotCovered(class) legacy::P
+unknown NotCovered(variable) legacy::source
+equal legacy::f

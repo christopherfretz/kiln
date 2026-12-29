@@ -370,6 +370,8 @@ impl Sema<'_, '_> {
         if k == DeclKind::Var || k.is_function() {
             let a = self.ast.attrs.push(weak_pragma_attr(loc));
             self.builder().append_attrs(d, &[a]);
+        } else {
+            self.ast.attrs.note_silent_pragma();
         }
         // g++ goes by the symbol. Another entity can have it, unless `d`
         // is known to.

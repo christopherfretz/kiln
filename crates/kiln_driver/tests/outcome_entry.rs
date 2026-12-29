@@ -13,13 +13,15 @@ use std::sync::Arc;
 use kiln_ast::decl::DeclKind;
 use kiln_ast::dump::AstNames;
 use kiln_ast::expr::ExprKind;
+use kiln_ast::stmt::StmtKind;
 use kiln_driver::front_end::{FrontEnd, FrontEndOptions, UnitEnd, run_front_end};
 use kiln_driver::outcome::{
-    EntityInfo, NoRowStream, NodeInfo, NodeKind, OutcomeBytesError, OutcomeMap, RowState,
-    RowStream, RowVerdict, StreamNode, UnitOutcome, UnitVerdict, UnknownReason, compare,
-    first_difference, row_stream, unit_outcome,
+    EditSide, EntityInfo, NoRowStream, NodeInfo, NodeKind, OutcomeBytesError, OutcomeMap, RowKind,
+    RowState, RowStream, RowVerdict, StreamNode, Uncovered, UnitOutcome, UnitVerdict,
+    UnknownReason, compare, first_difference, row_stream, unit_outcome,
 };
 use kiln_driver::{DeclIdentityMove, NamespaceRename, UnkeyableReason};
+use kiln_sema::outcome::{OutcomeConfig, unit_type_steps};
 use kiln_source::Overlay;
 
 const _: () = {
@@ -176,9 +178,11 @@ fn a_populated_destination_needs_the_move_form() {
 /// code generation or the evaluator reads.
 #[test]
 fn an_option_that_code_generation_reads_separates_outcomes() {
+    // Both targets are named: the default one is the host's.
+    const X86: &str = "--target=x86_64-unknown-linux-gnu";
     let s = Scratch::new("outcome-config");
     let text = "int f(int a) { return a + 1; }\n";
-    let plain = of_text(&s, text, &[]);
+    let plain = of_text(&s, text, &[X86]);
     assert_eq!(compare(&plain, &plain).unit, UnitVerdict::Equal);
     for read in [
         "-std=c++23",
@@ -199,10 +203,21 @@ fn an_option_that_code_generation_reads_separates_outcomes() {
         "-fkiln-builtin-literals",
         "-ftrivial-auto-var-init=pattern",
         "--target=aarch64-unknown-linux-gnu",
+        // Read by the passes and by the LLVM tools alone.
+        "-O1",
+        "-Og",
+        "-ffunction-sections",
+        "-fdata-sections",
+        "-mbranches-within-32B-boundaries",
+        "-mtls-dialect=gnu2",
+        "-ffp-contract=fast",
+        "-flto",
+        "-fsanitize-coverage=trace-pc-guard",
+        "-Wa,--noexecstack",
         // The pragmas are in the unit's digest only when they are recorded.
         "-fkiln-decl-extents",
     ] {
-        let other = of_text(&s, text, &[read]);
+        let other = of_text(&s, text, &[X86, read]);
         assert_eq!(other.unknown, None, "{read}");
         assert_ne!(plain.config, other.config, "{read}");
         let unit = compare(&plain, &other).unit;
@@ -217,14 +232,49 @@ fn an_option_that_code_generation_reads_separates_outcomes() {
         "-fkiln-fn-names",
         "-DUNUSED=1",
         "-Iinclude",
+        "-ferror-limit=3",
+        "-fno-caret-diagnostics",
+        "-fcolor-diagnostics",
+        "-oanother.o",
+        "-MD",
+        "-MFanother.d",
     ] {
-        let other = of_text(&s, text, &[not_read]);
+        let other = of_text(&s, text, &[X86, not_read]);
         assert_eq!(plain.config, other.config, "{not_read}");
         assert_eq!(compare(&plain, &other).unit, UnitVerdict::Equal, "{not_read}");
     }
+    // An option of a pass that another option adds.
+    for (pass, option) in [
+        ("-fsanitize=address", "-fsanitize-address-use-after-return=always"),
+        ("-fsanitize=address", "-fno-sanitize-address-use-after-scope"),
+        ("-fsanitize=address", "-fsanitize-recover=address"),
+        ("-fsanitize=memory", "-fsanitize-memory-track-origins"),
+        ("-fsanitize-coverage=trace-pc-guard", "-fsanitize-coverage=trace-cmp"),
+        ("-fprofile-instr-generate", "-fprofile-update=atomic"),
+        ("--coverage", "-fprofile-update=atomic"),
+        ("-flto=thin", "-fsplit-lto-unit"),
+    ] {
+        let one = of_text(&s, text, &[X86, pass]);
+        let two = of_text(&s, text, &[X86, pass, option]);
+        assert_eq!((one.unknown, two.unknown), (None, None), "{pass} {option}");
+        let unit = compare(&one, &two).unit;
+        assert!(matches!(unit, UnitVerdict::Unknown(_)), "{pass} {option}: {unit:?}");
+        assert_eq!(compare(&one, &of_text(&s, text, &[X86, pass])).unit, UnitVerdict::Equal);
+        let not_read = of_text(&s, text, &[X86, pass, "-fcolor-diagnostics"]);
+        assert_eq!(compare(&one, &not_read).unit, UnitVerdict::Equal, "{pass}");
+    }
     // Nor the input's name.
     let main = s.write("another-name.cpp", text);
-    assert_eq!(plain.config, outcome(&["-std=c++20", &main]).config);
+    assert_eq!(plain.config, outcome(&["-std=c++20", X86, &main]).config);
+    // Nor whether the unit has rows.
+    let error = of_text(&s, "int f() { return missing; }\n", &[X86]);
+    assert_eq!((error.unknown, error.config), (Some(UnknownReason::UnitHasErrors), plain.config));
+    // Nor whether the entry or the walker finds that it has none.
+    let into_std = OutcomeMap::Namespace(NamespaceRename { from: &["a"], to: &["std"] });
+    let line = ["-std=c++20", X86, &main];
+    let rejected = on(&line, FrontEndOptions::default(), |fe| unit_outcome(fe, into_std));
+    assert!(rejected.unknown.is_some());
+    assert_eq!(rejected.config, plain.config);
 }
 
 /// The items of a unit that have no entity.
@@ -237,7 +287,7 @@ fn asm_and_pragmas_are_in_the_digest_of_the_unit() {
         assert!(matches!(o.unit, RowState::Digest(_)), "{text}: {:?}", o.unit);
         o
     };
-    let f = "extern \"C\" { int f(); int g() { return 1; } }\n";
+    let f = "extern \"C\" { int e(); int f(); int g() { return 1; } }\n";
     let texts = [
         f.to_owned(),
         format!("{f}asm(\"nop\");\n"),
@@ -246,6 +296,14 @@ fn asm_and_pragmas_are_in_the_digest_of_the_unit() {
         // An alias that no row describes.
         format!("{f}#pragma weak h = g\n"),
         format!("{f}#pragma weak i = g\n"),
+        format!("{f}#pragma weak h = f\n"),
+        format!("{f}#pragma weak f\n"),
+        // Another declaration, with nothing else to tell them apart.
+        format!("{f}#pragma weak e\n"),
+        format!("{f}#pragma redefine_extname f h\n"),
+        format!("{f}#pragma redefine_extname f i\n"),
+        format!("{f}#pragma comment(lib, \"m\")\n"),
+        format!("{f}#pragma comment(lib, \"n\")\n"),
     ];
     for args in [&[][..], &["-fkiln-decl-extents"]] {
         let all: Vec<UnitOutcome> = texts.iter().map(|t| digest(t, args)).collect();
@@ -258,6 +316,355 @@ fn asm_and_pragmas_are_in_the_digest_of_the_unit() {
         // Where the items are is not a fact of the unit.
         let moved = digest(&format!("\n\n  {}", texts[4]), args);
         assert_eq!(moved.unit, all[4].unit);
+    }
+}
+
+/// A symbol that an attribute makes of a declaration without a definition,
+/// so without a row: another target, another attribute, and with or without
+/// it are never equal.
+#[test]
+fn symbols_made_by_an_attribute_are_in_the_digest_of_the_unit() {
+    let s = Scratch::new("outcome-alias");
+    let f = "extern \"C\" { int f() { return 1; } int g() { return 2; }\n\
+             int (*r())() { return f; } int v = 1; }\nnamespace n { ";
+    let texts = [
+        "int h();",
+        "int h() __attribute__((alias(\"f\")));",
+        "int h() __attribute__((alias(\"g\")));",
+        // The same target, so only the kind of the attribute differs.
+        "int h() __attribute__((alias(\"r\")));",
+        "int h() __attribute__((ifunc(\"r\")));",
+        "int i() __attribute__((alias(\"f\")));",
+        "int h(); int h() __attribute__((weak, alias(\"f\"))); int i() __attribute__((alias(\"f\")));",
+        "struct S { static int h() __attribute__((alias(\"f\"))); };",
+        "struct S { static int h() __attribute__((alias(\"g\"))); };",
+    ]
+    .map(|t| format!("{f}{t} }}\n"));
+    let args = &["--target=x86_64-unknown-linux-gnu"];
+    let all: Vec<UnitOutcome> = texts.iter().map(|t| of_text(&s, t, args)).collect();
+    for (one, a) in all.iter().zip(&texts) {
+        assert!(matches!(one.unit, RowState::Digest(_)), "{a}: {:?}", one.unit);
+        for (two, b) in all.iter().zip(&texts) {
+            assert_eq!(one.unit == two.unit, a == b, "{a}\n{b}");
+        }
+    }
+    // A redeclaration after it adds nothing, a weak
+    // reference makes no symbol, and the entity goes by the edit's map.
+    let twice = "int h() __attribute__((alias(\"f\"))); int h();";
+    assert_eq!(of_text(&s, &format!("{f}{twice} }}\n"), args).unit, all[1].unit);
+    let weakref = "static int h() __attribute__((weakref(\"f\")));";
+    assert_eq!(of_text(&s, &format!("{f}{weakref} }}\n"), args).unit, all[0].unit);
+    let renamed = s.write("renamed.cpp", &texts[1].replace("namespace n", "namespace old"));
+    let map = OutcomeMap::Namespace(NamespaceRename { from: &["old"], to: &["n"] });
+    let line = ["-std=c++20", args[0], &renamed];
+    let renamed = on(&line, FrontEndOptions::default(), |fe| unit_outcome(fe, map));
+    assert_eq!(renamed.unit, all[1].unit);
+    // An alias in a template that nothing instantiates makes no symbol.
+    let member = "template<class T> struct S { static int h(); };";
+    let alias = member.replace("h()", "h() __attribute__((alias(\"f\")))");
+    let [plain, pattern] = [member, &alias]
+        .map(|t| of_text(&s, &format!("extern \"C\" int f() {{ return 1; }}\n{t}\n"), args));
+    assert_eq!(compare(&plain, &pattern).unit, UnitVerdict::Equal);
+    // A mangled target can be the old name of what the edit moves.
+    let mangled = s.write(
+        "mangled.cpp",
+        "namespace old { int f() { return 1; } int h() __attribute__((alias(\"_ZN3old1fEv\"))); }\n",
+    );
+    for (map, reason) in
+        [(OutcomeMap::Identity, None), (map, Some(UnknownReason::SymbolNameString))]
+    {
+        let line = ["-std=c++20", args[0], &mangled];
+        let o = on(&line, FrontEndOptions::default(), |fe| unit_outcome(fe, map));
+        assert_eq!(o.unit.unknown(), reason);
+    }
+}
+
+/// The symbol of an `alias` or `ifunc` has the facts that a defined
+/// function has before its body, whether the source writes them on the same
+/// declaration, on another one or in a pragma: with and without each, the
+/// unit is never equal.
+#[test]
+fn a_symbol_made_by_an_attribute_has_the_facts_of_a_definition() {
+    const X86: &str = "--target=x86_64-unknown-linux-gnu";
+    let s = Scratch::new("outcome-alias-facts");
+    let before = "extern \"C\" { int a() { return 1; } int (*r())() { return a; } }\n";
+    let hidden =
+        |t: &str| format!("#pragma GCC visibility push(hidden)\n{t}\n#pragma GCC visibility pop\n");
+    let by_pragma = |a: &str, t: &str| {
+        format!(
+            "#pragma clang attribute push(__attribute__(({a})), apply_to = function)\n{t}\n\
+             #pragma clang attribute pop\n"
+        )
+    };
+    for made in ["alias(\"a\")", "ifunc(\"r\")"] {
+        let plain = format!("extern \"C\" int c() __attribute__(({made}));");
+        // What each says of the symbol, and how it says it.
+        let texts = [
+            ("nothing", plain.clone()),
+            ("weak", format!("extern \"C\" int c() __attribute__((weak, {made}));")),
+            ("weak", format!("{plain}\nextern \"C\" int c() __attribute__((weak));")),
+            ("weak", format!("{plain}\n#pragma weak c")),
+            ("weak", by_pragma("weak", &plain)),
+            (
+                "hidden",
+                format!("extern \"C\" int c() __attribute__((visibility(\"hidden\"), {made}));"),
+            ),
+            ("hidden", hidden(&plain)),
+            (
+                "hidden",
+                format!(
+                    "namespace n __attribute__((visibility(\"hidden\"))) {{ extern \"C\" int c() \
+                     __attribute__(({made})); }}"
+                ),
+            ),
+            (
+                "protected",
+                format!("extern \"C\" int c() __attribute__((visibility(\"protected\"), {made}));"),
+            ),
+            ("x1", format!("extern \"C\" int c() __asm__(\"x1\") __attribute__(({made}));")),
+            ("x1", format!("#pragma redefine_extname c x1\n{plain}")),
+            ("x2", format!("extern \"C\" int c() __asm__(\"x2\") __attribute__(({made}));")),
+            ("mangled", format!("int c() __attribute__(({made}));")),
+            ("long", format!("extern \"C\" long c() __attribute__(({made}));")),
+            ("int parameter", format!("extern \"C\" int c(int) __attribute__(({made}));")),
+            ("noexcept", format!("extern \"C\" int c() noexcept __attribute__(({made}));")),
+            ("s1", format!("extern \"C\" int c() __attribute__((section(\"s1\"), {made}));")),
+            ("s2", format!("extern \"C\" int c() __attribute__((section(\"s2\"), {made}));")),
+            ("cold", format!("extern \"C\" int c() __attribute__((cold, {made}));")),
+        ]
+        .map(|(fact, t)| (fact, format!("{before}{t}\n")));
+        let all: Vec<UnitOutcome> = texts.iter().map(|(_, t)| of_text(&s, t, &[X86])).collect();
+        for (one, (says, a)) in all.iter().zip(&texts) {
+            assert_eq!(compare(one, one).unit, UnitVerdict::Equal, "{a}");
+            for (two, (other, b)) in all.iter().zip(&texts) {
+                // Two ways to say the same can be equal and need not be.
+                if says != other {
+                    assert_eq!(compare(one, two).unit, UnitVerdict::Different, "{a}\n{b}");
+                }
+            }
+        }
+    }
+    // With internal linkage it has no key, so the unit is unknown.
+    let text = format!("{before}static int c() __attribute__((alias(\"a\")));\n");
+    let unit = of_text(&s, &text, &[X86]).unit;
+    assert!(matches!(unit.unknown(), Some(UnknownReason::RefersToUnkeyable(..))), "{unit:?}");
+    // What only says how a declaration is written changes nothing.
+    let plain = format!("{before}extern \"C\" int c() __attribute__((alias(\"a\")));\n");
+    let again = format!("{plain}\n\nextern \"C\" int c();\n");
+    let c = compare(&of_text(&s, &plain, &[X86]), &of_text(&s, &again, &[X86]));
+    assert_eq!(c.unit, UnitVerdict::Equal);
+
+    // Nothing writes the facts of a variable yet: no unit with such a
+    // symbol equals another, itself included.
+    let reason = UnknownReason::NotCovered(Uncovered::Row(RowKind::Variable));
+    for variable in [
+        "extern int w __attribute__((alias(\"v\")));",
+        "extern int w __attribute__((weak, alias(\"v\")));",
+        "extern unsigned w __attribute__((alias(\"v\")));",
+        "extern __thread int w __attribute__((alias(\"t\")));",
+    ] {
+        let text = format!("extern \"C\" {{ int v = 1; __thread int t = 1; {variable} }}\n");
+        let o = of_text(&s, &text, &[X86]);
+        assert_eq!((o.unknown, o.unit.unknown()), (None, Some(reason)), "{text}");
+        assert!(matches!(compare(&o, &o).unit, UnitVerdict::Unknown(_)), "{text}");
+    }
+}
+
+/// The reason of the unit's items can name a declaration that has no row:
+/// it is described as every other one.
+#[test]
+fn the_declaration_that_makes_the_items_unknown_is_described() {
+    let s = Scratch::new("outcome-unit-referent");
+    let text = "extern \"C\" int f() { return 1; }\n\
+                namespace { int h() __attribute__((alias(\"f\"))); }\n";
+    let o = of_text(&s, text, &["--target=x86_64-unknown-linux-gnu"]);
+    let Some(UnknownReason::RefersToUnkeyable(d, _)) = o.unit.unknown() else {
+        panic!("{:?}", o.unit)
+    };
+    assert!(o.rows.values().all(|r| r.decl != d));
+    let o = UnitOutcome::from_bytes(&o.to_bytes()).unwrap();
+    let place = o.entity(d).expect("the declaration has no entry").place.as_ref().unwrap();
+    assert_eq!(place.offset as usize, text.find("h()").unwrap());
+}
+
+/// The types that the walks without a budget of their own visit for `text`.
+fn type_steps(s: &Scratch, text: &str) -> u64 {
+    let main = s.write("dag.cpp", text);
+    on(&["-std=c++23", &main], FrontEndOptions::default(), |fe| {
+        let o = unit_outcome(fe, OutcomeMap::Identity);
+        assert_eq!(o.unknown, None, "{text}");
+        unit_type_steps(fe.ast, fe.sm, &OutcomeConfig::default(), OutcomeMap::Identity)
+    })
+}
+
+/// Each level names the one before it ten times, so the last has 10^n paths
+/// through n types. What the walks visit is counted: every level adds the
+/// same number, which is a small one.
+#[test]
+fn a_walk_visits_a_type_once_and_not_once_per_path() {
+    let s = Scratch::new("outcome-type-dag");
+    let ten = |x: String| vec![x; 10].join(", ");
+    let levels = |n: usize, one: &dyn Fn(usize) -> String| -> String {
+        (1..=n).map(|i| format!("using A{i} = {};", one(i - 1))).collect::<Vec<_>>().join("\n")
+    };
+    let function = |i| format!("void (*)({})", ten(format!("A{i}")));
+    let member = |i| format!("int (C::*)({})", ten(format!("A{i}")));
+    let argument = |i| format!("T<{}>", ten(format!("A{i}")));
+    let pack = |i| format!("void (*)(P<{0}>, {0})", ten(format!("A{i}")));
+    let start = "using A0 = void (*)(int);\nstruct C {};\n\
+                 template<class, class, class, class, class, class, class, class, class, class>\n\
+                 struct T {};\ntemplate<class...> struct P {};\n\
+                 template<class X> int g() { return 1; }\n\
+                 template<class... X> int k() { return 1; }\n\
+                 __attribute__((visibility(\"hidden\"))) int hidden() { return 1; }\n";
+    // The same for a row of each level, each of which walks its own type.
+    let rows = |n: usize| {
+        let each: Vec<String> = (1..=n).map(|i| format!("void f{i}(A{i}*) {{}}")).collect();
+        type_steps(&s, &format!("{start}{}\n{}\n", levels(n, &function), each.join("\n")))
+    };
+    let counts = [rows(5), rows(12), rows(24), rows(36)];
+    assert_eq!(counts[3] - counts[2], counts[2] - counts[1], "{counts:?}");
+    let shapes: [(&str, &dyn Fn(usize) -> String); 4] =
+        [("function", &function), ("member", &member), ("argument", &argument), ("pack", &pack)];
+    for (name, shape) in shapes {
+        // A parameter, a template argument, a pack, and a class's member.
+        let steps = |n: usize| {
+            let uses = format!(
+                "void f(A{n}*) {{}}\nint a = g<A{n}>();\nint b = k<A{n}, A{n}*, A{n}>();\n\
+                 struct M {{ int m(A{n} p) {{ return p ? 1 : 2; }} int operator()(A{n}&) \
+                 {{ return 1; }} }};\n"
+            );
+            let uses = if name == "argument" { uses.replace("p ? 1 : 2", "1") } else { uses };
+            type_steps(&s, &format!("{start}{}\n{uses}", levels(n, shape)))
+        };
+        // Few paths first: a walk per path fails here in little time.
+        let counts = [2, 3, 4, 5, 9, 12, 16].map(|n| {
+            let count = steps(n);
+            assert!(count <= 64 * (n as u64 + 1), "{name}: {count} steps for {n} levels");
+            count
+        });
+        // No key of the last levels is within the encoder's budget: each
+        // level adds the same number.
+        let [.., nine, twelve, sixteen] = counts;
+        assert_eq!((twelve - nine) * 4, (sixteen - twelve) * 3, "{name}: {counts:?}");
+    }
+}
+
+/// Every pragma that the parser can record, where it changes a declaration
+/// and where it changes none: the unit with it is never equal to the unit
+/// without it, whether the run records pragmas or not.
+#[test]
+fn no_pragma_that_names_a_symbol_reads_equal() {
+    let s = Scratch::new("outcome-pragmas");
+    let silent = UnknownReason::NotCovered(Uncovered::Fact("pragma that changed no declaration"));
+    // The text before the pragma, the pragma, the text after it, and
+    // whether the tree does not tell of it.
+    let cases = [
+        ("extern \"C\" int f();", "weak f", "", false),
+        ("extern \"C\" int f() { return 1; }", "weak f", "", false),
+        ("", "weak f", "extern \"C\" int f();", false),
+        ("", "weak f", "int f();", true),
+        ("", "weak f", "", true),
+        ("struct f;", "weak f", "", true),
+        ("extern \"C\" int f() { return 1; }", "weak h = f", "", false),
+        ("", "weak h = f", "extern \"C\" int f();", false),
+        ("", "weak h = f", "", true),
+        (
+            "extern \"C\" { int g() { return 1; } int f() __attribute__((alias(\"g\"))); }",
+            "weak h = f",
+            "",
+            true,
+        ),
+        ("extern \"C\" int f();", "redefine_extname f h", "", false),
+        ("", "redefine_extname f h", "extern \"C\" int f();", false),
+        ("", "redefine_extname f h", "", true),
+        ("int f();", "redefine_extname f h", "", true),
+        ("extern \"C\" int f() { return 1; } int z();", "redefine_extname f h", "", true),
+        ("extern \"C\" int f() __asm__(\"i\");", "redefine_extname f h", "", true),
+        ("extern int v;", "unused(v)", "", true),
+        ("int v __attribute__((unused));", "unused(v)", "", true),
+        ("int f();", "unused(f)", "", true),
+        ("", "unused(v)", "", true),
+        ("extern int v; int f() {", "unused(v)", "return 1; }", true),
+    ];
+    for (before, pragma, after, is_silent) in cases {
+        let with = format!("{before}\n#pragma {pragma}\n{after}\n");
+        let without = format!("{before}\n\n{after}\n");
+        for recorded in [false, true] {
+            let args = if recorded { &["-fkiln-decl-extents"][..] } else { &[] };
+            let (o, plain) = (of_text(&s, &with, args), of_text(&s, &without, args));
+            assert_eq!((o.unknown, plain.unknown), (None, None), "{with}");
+            assert_ne!(o.unit, plain.unit, "{with}");
+            let unknown = is_silent && !recorded;
+            assert_eq!(o.unit.unknown(), unknown.then_some(silent), "{with}");
+            for c in [compare(&plain, &o), compare(&o, &plain), compare(&o, &o)] {
+                let same = c.unit == UnitVerdict::Equal;
+                assert!(!same || o.unit.unknown().is_none(), "{with}");
+            }
+            let c = compare(&plain, &o).unit;
+            assert!(!matches!(c, UnitVerdict::Equal | UnitVerdict::EqualInCore), "{with}: {c:?}");
+        }
+    }
+    // The second of two for one name is dropped where the first waits.
+    for twice in ["weak f", "redefine_extname f h"] {
+        let text = format!("#pragma {twice}\n#pragma {twice}\nextern \"C\" int f();\n");
+        assert_eq!(of_text(&s, &text, &[]).unit.unknown(), Some(silent), "{text}");
+    }
+    // A pragma that names no symbol of the unit's is not one of them.
+    let local = "int f(int a) {\n#pragma unused(a)\nreturn 1; }\n";
+    assert_eq!(of_text(&s, local, &[]).unit.unknown(), None);
+}
+
+/// A verdict without a digest says whose declaration its reason names.
+#[test]
+fn an_unknown_verdict_says_its_side() {
+    let s = Scratch::new("outcome-side");
+    let known = of_text(&s, "int f() { return 1; }\n", &[]);
+    let error = of_text(&s, "int f() { return missing; }\n", &[]);
+    let errors = UnknownReason::UnitHasErrors;
+    let unit = |b, a| compare(b, a).unit;
+    assert_eq!(unit(&error, &known), UnitVerdict::Unknown(Some((EditSide::Before, errors))));
+    assert_eq!(unit(&known, &error), UnitVerdict::Unknown(Some((EditSide::After, errors))));
+
+    // The row of `f`, and the items of the unit.
+    let silent = of_text(&s, "int f() { return 1; }\n#pragma weak z\n", &[]);
+    let RowState::Unknown(reason) = silent.unit else { panic!("{:?}", silent.unit) };
+    assert_eq!(unit(&silent, &known), UnitVerdict::Unknown(Some((EditSide::Before, reason))));
+    assert_eq!(unit(&known, &silent), UnitVerdict::Unknown(Some((EditSide::After, reason))));
+    let row = of_text(&s, "int f() { return \"a\"[0]; }\n", &[]);
+    let reason = |o: &UnitOutcome| o.rows.values().next().unwrap().state.unknown().unwrap();
+    let verdict = |b, a| compare(b, a).rows[0].verdict;
+    assert_eq!(verdict(&row, &known), RowVerdict::Unknown(EditSide::Before, reason(&row)));
+    assert_eq!(verdict(&known, &row), RowVerdict::Unknown(EditSide::After, reason(&row)));
+}
+
+/// A printed name has a bound, and takes time and memory for what it
+/// prints, not for each of the 10^9 paths through a type.
+#[test]
+fn a_printed_name_is_bounded() {
+    let stress = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/stress");
+    for file in ["linkage-type-dag-10x10.cpp", "linkage-pack-dag-36x17.cpp"] {
+        let o = outcome(&["-std=c++20", stress.join(file).to_str().unwrap()]);
+        assert_eq!(o.unknown, None, "{file}");
+        let names: Vec<&str> = o.entities.values().map(|e| &*e.name).collect();
+        assert!(names.iter().all(|n| n.len() <= EntityInfo::MAX_NAME), "{file}");
+        assert!(names.iter().any(|n| n.ends_with("...")), "{file}");
+        assert_eq!(UnitOutcome::from_bytes(&o.to_bytes()), Ok(o), "{file}");
+    }
+    let s = Scratch::new("outcome-names");
+    // `name()`: whole up to the bound, cut between characters after it.
+    for (letter, len) in [("x", 1022), ("x", 1023), ("\u{e9}", 511), ("\u{e9}", 512)] {
+        let name = letter.repeat(len);
+        let o = of_text(&s, &format!("int {name}() {{ return 1; }}\n"), &[]);
+        let row = o.rows.values().next().unwrap();
+        let printed = &o.entity(row.decl).unwrap().name;
+        let whole = format!("{name}()");
+        if whole.len() <= EntityInfo::MAX_NAME {
+            assert_eq!(*printed, whole);
+        } else {
+            let kept = printed.strip_suffix("...").unwrap();
+            assert!(whole.starts_with(kept) && kept.len() >= EntityInfo::MAX_NAME - 6);
+        }
     }
 }
 
@@ -482,4 +889,37 @@ fn row_streams_outlive_their_parses() {
     let found = first_difference(&before, &after).unwrap();
     call(&found.before);
     call(&found.after);
+}
+
+/// A child that is absent on one side is a difference of the node around
+/// it, not of the child before it.
+#[test]
+fn an_absent_child_is_a_difference_of_its_parent() {
+    let s = Scratch::new("outcome-absent");
+    let declared = "int g(); int k(); int h(int);\n";
+    let stream = |body: &str| {
+        let main = s.write("a.cpp", &format!("{declared}void f() {{ {body} }}\n"));
+        on(&["-std=c++20", &main], FrontEndOptions::default(), |fe| {
+            let o = unit_outcome(fe, OutcomeMap::Identity);
+            let row = o.rows.iter().find(|(_, r)| o.entity(r.decl).unwrap().name == "f()");
+            row_stream(fe, OutcomeMap::Identity, *row.unwrap().0).unwrap()
+        })
+    };
+    let kinds = |nodes: &[NodeInfo]| nodes.iter().map(|n| n.kind).collect::<Vec<_>>();
+    let body = NodeKind::Stmt(StmtKind::CompoundStmt);
+    let owner = NodeKind::Decl(DeclKind::Function);
+    for (absent, present, parent) in [
+        ("for (h(5); ; k()) break;", "for (h(5); g(); k()) break;", StmtKind::ForStmt),
+        ("for (int i = 0; i < g();) k();", "for (int i = 0; i < g(); ++i) k();", StmtKind::ForStmt),
+        ("if (g()) h(1); h(9);", "if (g()) h(1); else h(2); h(9);", StmtKind::IfStmt),
+    ] {
+        let (without, with) = (stream(absent), stream(present));
+        let around = [NodeKind::Stmt(parent), body, owner];
+        let found = first_difference(&without, &with).unwrap();
+        assert_eq!(kinds(&found.before), around, "{absent}");
+        // The other side names the child, in the same parent.
+        assert_eq!(kinds(&found.after)[1..], around, "{present}");
+        let back = first_difference(&with, &without).unwrap();
+        assert_eq!((back.before, back.after), (found.after, found.before));
+    }
 }

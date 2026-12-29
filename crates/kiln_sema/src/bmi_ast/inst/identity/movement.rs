@@ -6,7 +6,7 @@ use kiln_ast::decl::{DeclFlags, DeclKind, Defaulted, FriendKind, PayloadClass};
 use kiln_ast::linkage::LanguageLinkage;
 use kiln_ast::lookup::{LookupKind, NsLookupResult};
 use kiln_ast::names::{DeclName, DeclNameView};
-use kiln_ast::templates::is_template_parm_kind;
+use kiln_ast::templates::{SpecKind, is_template_parm_kind};
 use kiln_ast::{Ast, DeclId};
 use kiln_source::SourceManager;
 use kiln_source::fx::{FxHashMap, FxHashSet};
@@ -99,9 +99,9 @@ pub enum DeclIdentityMoveError {
 /// selections. Selecting an entity moves all its redeclarations,
 /// nested declarations and specializations. A structured binding or an
 /// injected member of an anonymous union selects its whole declaration.
-/// Guides and friends defined in templated classes have no placement of
-/// their own. A friend defined in a plain class follows it unless listed
-/// separately. A listed retained specialization
+/// Guides and friends defined inside a template or produced by instantiation
+/// have no placement of their own. Other defined friends follow their class
+/// unless listed separately. A listed retained specialization
 /// and its members keep their original placement. Independently named
 /// entities in signatures and template arguments use their own placement.
 pub struct DeclIdentityMove<'a> {
@@ -212,6 +212,21 @@ impl<'a> Selection<'a> {
 }
 
 impl<'a> DeclIdentityMove<'a> {
+    /// The entry used when comparing names in move and stay lists.
+    /// Parts of a declaration share one entry. A deduction guide or a
+    /// friend bound to its class has no independent entry. This does
+    /// not check whether the name lies in the source namespace.
+    ///
+    /// # Errors
+    ///
+    /// Rejects an invalid declaration or an excessively deep chain of parts.
+    pub fn selection_entry(ast: &Ast, d: DeclId) -> Result<Option<DeclId>, DeclIdentityMoveError> {
+        if d.index() as usize > ast.decls.len() {
+            return Err(DeclIdentityMoveError::InvalidSelection(d));
+        }
+        listed(ast, canonical_selection(ast, d))
+    }
+
     /// Validate the selection and check for competing destination identities
     /// before making keys. The destination namespace may already contain
     /// distinct overloads. Unmatched prefix components describe new namespaces.
@@ -253,7 +268,7 @@ impl<'a> DeclIdentityMove<'a> {
             sel.add_stay(d)?;
         }
         for &d in moved {
-            let Some(id) = listed(ast, canonical_selection(ast, d))? else { continue };
+            let Some(id) = Self::selection_entry(ast, d)? else { continue };
             if !stays.is_empty() && under_namespace(ast, id, &sel.retained)? {
                 return Err(DeclIdentityMoveError::ConflictingSelection(d));
             }
@@ -469,6 +484,10 @@ impl<'a> DeclIdentityMove<'a> {
                 && (follows(ast, d).is_none()
                     || !self.is_moved(d).ok_or(DeclIdentityMoveError::Unkeyable(d))?)
             {
+                continue;
+            }
+            // No named destination path passes through an unnamed namespace.
+            if ast.in_anonymous_namespace(d) {
                 continue;
             }
             incoming.push(d);
@@ -1435,16 +1454,41 @@ fn defined_friend_owner(ast: &Ast, d: DeclId) -> Option<(DeclId, Tie)> {
     };
     let mut class = owner;
     for _ in 0..MAX_DEPTH {
-        if ast.described_template(class).is_some()
-            || ast.spec_info(class).is_some()
-            || ast.partial_spec_info(class).is_some()
-        {
-            return Some((owner, Tie::Bound));
-        }
-        let Some(parent) = ast.semantic_parent(class) else { break };
-        if is_ns(ast.decls.get(parent).kind()) {
+        if ast.decls.get(class).kind().payload() != PayloadClass::Record {
             break;
         }
+        let first = ast.first(class);
+        let def = ast.definition(class).unwrap_or(class);
+        // [temp.pre] A template or a partial specialization binds the
+        // friend wherever the template itself was defined.
+        if ast.described_template(first).is_some() || ast.partial_spec_info(first).is_some() {
+            return Some((owner, Tie::Bound));
+        }
+        let kind = ast
+            .spec_info(first)
+            .map(|(_, s)| s.kind)
+            .or_else(|| ast.member_spec_info(first).map(|(_, s)| s.kind));
+        let next = match kind {
+            // A member of a template can be defined out of line.
+            None => ast.semantic_parent(def),
+            // [temp.expl.spec] An explicit specialization can itself
+            // be written inside a template. Follow its definition.
+            Some(SpecKind::ExplicitSpecialization) => ast.decls.lexical_ctx(def),
+            Some(
+                SpecKind::Undeclared
+                | SpecKind::ImplicitInstantiation
+                | SpecKind::ExplicitInstantiationDeclaration
+                | SpecKind::ExplicitInstantiationDefinition,
+            ) => {
+                // A member first produced by instantiation can still
+                // have a written definition at namespace scope.
+                if ast.has_written_out_of_class_member_def(first) {
+                    break;
+                }
+                return Some((owner, Tie::Bound));
+            }
+        };
+        let Some(parent) = next else { break };
         class = parent;
     }
     Some((owner, Tie::Carried))

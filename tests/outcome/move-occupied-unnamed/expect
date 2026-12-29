@@ -1,6 +1,6 @@
 move old -> app
-unit unknown
-unknown Unkeyable(UnnamedNamespace) app::(anonymous namespace)::helper()
-unknown RefersToUnkeyable(UnnamedNamespace) app::u0()
+unit equal
+equal app::(anonymous namespace)::helper()
+equal app::u0()
 equal old::f
 equal use

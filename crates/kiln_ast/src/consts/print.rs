@@ -82,6 +82,9 @@ pub struct PrintOptions {
     /// canonical form and member-pointer conversion paths
     /// (`&A::x[base:B->D]`). Default `false`.
     pub exact_keys: bool,
+    /// No further element is printed once the whole output is longer than
+    /// this (`usize::MAX`: no limit); no brace is closed then.
+    pub max_length: usize,
 }
 
 impl PrintOptions {
@@ -96,6 +99,7 @@ impl PrintOptions {
         gcc_float: false,
         exact_floats: false,
         exact_keys: false,
+        max_length: usize::MAX,
     };
 
     /// The defaults in `style`.
@@ -827,6 +831,10 @@ impl Printer<'_> {
 
         let mut stack = vec![Frame::Object { ty, at, depth }];
         while let Some(frame) = stack.pop() {
+            if out.len() > self.opts.max_length {
+                self.lost();
+                return;
+            }
             match frame {
                 Frame::CloseBrace => out.push('}'),
                 Frame::Seq { elem, stride, at, depth, next, shown, len } => {

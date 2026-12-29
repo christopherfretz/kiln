@@ -1162,3 +1162,6 @@ mod grid;
 
 #[path = "decl_identity_move/repeated_usings.rs"]
 mod repeated_usings;
+
+#[path = "decl_identity_move/friend_grid.rs"]
+mod friend_grid;

@@ -23,6 +23,7 @@ mod stmt;
 mod stream;
 mod trace;
 mod value;
+mod written;
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -37,7 +38,7 @@ use kiln_source::SourceManager;
 use crate::{DeclIdentityMove, NamespaceRename, UnkeyableReason};
 
 pub use bytes::OutcomeBytesError;
-pub use compare::{Comparison, Components, RowPair, RowVerdict, UnitVerdict, compare};
+pub use compare::{Comparison, Components, EditSide, RowPair, RowVerdict, UnitVerdict, compare};
 pub use place::{EntityInfo, Place};
 pub use trace::{
     NoRowStream, NodeInfo, NodeKind, RowStream, StreamDifference, StreamNode, first_difference,
@@ -66,6 +67,10 @@ pub struct OutcomeConfig {
     /// The parse kept the builtin-macro literal table (spec/ast.md §22).
     /// Not read yet: every literal is hashed by its value.
     pub literal_table: bool,
+    /// The parse recorded every ordered pragma of the unit, and the caller
+    /// adds them to [`UnitOutcome::unit`]. Without it a pragma that names
+    /// a symbol and changed no declaration makes the unit's items unknown.
+    pub ordered_pragmas: bool,
 }
 
 /// The digests of one unit under one name map. Owned data: it outlives the
@@ -79,7 +84,8 @@ pub struct UnitOutcome {
     pub config: u128,
     /// The reason the whole unit has no rows, if it has none.
     pub unknown: Option<UnknownReason>,
-    /// The unit's items that have no entity (file-scope `asm`).
+    /// The unit's items that no row describes: file-scope `asm`, symbols
+    /// made by an attribute, and pragmas.
     pub unit: RowState,
     /// The rows by row key: a hash of the row kind and the identity key of
     /// its entity under the map.
@@ -302,9 +308,23 @@ pub fn unit_outcome(
     cfg: &OutcomeConfig,
     map: OutcomeMap<'_>,
 ) -> UnitOutcome {
-    let mut out = rows::unit(ast, sm, *cfg, map);
+    let (mut out, _) = rows::unit(ast, sm, *cfg, map);
     out.entities = place::entities(ast, sm, &out);
     out
+}
+
+/// How many types the walks of [`unit_outcome`] visit, for a test that
+/// their cost follows the number of types, not of the paths through them.
+/// The key encoder and the name printer are not counted: each stops at a
+/// limit of its own for every key and every name.
+#[doc(hidden)]
+pub fn unit_type_steps(
+    ast: &Ast,
+    sm: &SourceManager,
+    cfg: &OutcomeConfig,
+    map: OutcomeMap<'_>,
+) -> u64 {
+    rows::unit(ast, sm, *cfg, map).1
 }
 
 /// The stream of the row `key` of the unit `ast` under `map`, written
