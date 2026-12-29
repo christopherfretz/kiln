@@ -1,104 +1,555 @@
 //! WP-6917: a selected namespace whose destination exists merges into it
-//! ([namespace.def.general], [basic.link], [over.dcl]).
+//! ([namespace.def.general], [namespace.udecl], [basic.scope.scope]).
 
 use std::collections::BTreeMap;
 
 use super::{
-    DeclId, DeclIdentityMove, DeclIdentityMoveError as Error, RENAME, parse, plain, scratch,
+    Clash, DeclId, DeclIdentityMove, DeclIdentityMoveError as Error, RENAME, decl_identity_key,
+    parse, plain, scratch,
 };
 use kiln_ast::decl::DeclKind;
 use kiln_ast::dump::AstNames;
 use kiln_driver::front_end::FrontEnd;
 
 fn namespace(fe: &FrontEnd<'_, '_>, path: &str) -> DeclId {
-    let ast = fe.ast;
-    let names = AstNames::for_keys(ast, fe.sm);
-    ast.decls
-        .ids()
-        .find(|&d| ast.decls.get(d).kind() == DeclKind::Namespace && names.decl_key(d) == path)
-        .unwrap_or_else(|| panic!("no namespace {path}"))
+    named(fe, path, |k| k == DeclKind::Namespace)
 }
 
-fn answer(fe: &FrontEnd<'_, '_>, moved: &[DeclId]) -> String {
+fn named(fe: &FrontEnd<'_, '_>, name: &str, kind: impl Fn(DeclKind) -> bool) -> DeclId {
     let names = AstNames::for_keys(fe.ast, fe.sm);
-    let name = |d: DeclId| names.decl_key(d);
-    match DeclIdentityMove::new(fe.ast, fe.sm, RENAME, moved, &[]) {
-        Ok(_) => "accepted".to_owned(),
-        Err(Error::DestinationCollision { incoming, existing }) => {
-            format!("collision {} / {}", name(incoming), name(existing))
-        }
-        Err(Error::DestinationAmbiguous { incoming, scope }) => {
-            format!("ambiguous {} in {}", name(incoming), name(scope))
-        }
-        Err(e) => format!("{e:?}"),
-    }
+    fe.ast
+        .decls
+        .ids()
+        .find(|&d| kind(fe.ast.decls.get(d).kind()) && names.decl_key(d) == name)
+        .unwrap_or_else(|| panic!("no {name}"))
 }
 
-/// The keys of the functions, variables and classes of a parse by name,
-/// under `plan` or as they are.
-fn keys(fe: &FrontEnd<'_, '_>, plan: Option<&DeclIdentityMove<'_>>) -> BTreeMap<String, Box<[u8]>> {
+/// What the namespaces under `path` declare, one by one and without the
+/// namespaces.
+fn listed(fe: &FrontEnd<'_, '_>, path: &str) -> Vec<DeclId> {
     let ast = fe.ast;
     let names = AstNames::for_keys(ast, fe.sm);
-    let kinds = [DeclKind::Function, DeclKind::Var, DeclKind::CXXRecord, DeclKind::Namespace];
+    let below = |ns: DeclId| {
+        ast.decls.get(ns).kind() == DeclKind::Namespace
+            && names
+                .decl_key(ns)
+                .strip_prefix(path)
+                .is_some_and(|r| r.is_empty() || r.starts_with("::"))
+    };
     ast.decls
         .ids()
-        .filter(|&d| kinds.contains(&ast.decls.get(d).kind()) && ast.first(d) == d)
-        .filter(|&d| !ast.decls.get(d).name().is_empty())
-        .map(|d| {
-            let key = plan.map_or_else(|| plain(fe, d), |p| p.declaration_key(d).unwrap());
-            (names.decl_key(d), key)
+        .filter(|&d| {
+            ast.decls.get(d).kind() != DeclKind::Namespace
+                && ast.spec_info(d).is_none()
+                && ast.semantic_parent(d).is_some_and(below)
         })
         .collect()
 }
 
-const PROGRAM: &str = "
-namespace acme { inline int there() { return 3; } }
-namespace legacy { inline int g() { return 4; } }
-int main() { return acme::there() + legacy::g() - 7; }
-";
+fn answer(fe: &FrontEnd<'_, '_>, moved: &[DeclId], stays: &[DeclId]) -> String {
+    let ast = fe.ast;
+    let names = AstNames::for_keys(ast, fe.sm);
+    let name = |d: DeclId| {
+        let using = ast.decls.get(d).kind() == DeclKind::Using;
+        let name = names.decl_key(d);
+        // An unnamed enumeration prints its place.
+        let name = name.split_once("(unnamed").map_or(&*name, |(scope, _)| scope);
+        format!("{}{name}", if using { "using " } else { "" })
+    };
+    match DeclIdentityMove::with_stays(ast, fe.sm, RENAME, moved, stays, &[]) {
+        Ok(_) => "accepted".to_owned(),
+        Err(Error::DestinationCollision { incoming, existing, kind }) => {
+            let kind = if kind == Clash { "clash" } else { "redundant" };
+            format!("{kind} {} / {}", name(incoming), name(existing))
+        }
+        Err(Error::DestinationInlineMismatch { incoming, existing }) => {
+            format!("inline {} / {}", name(incoming), name(existing))
+        }
+        Err(Error::DestinationAmbiguous { incoming, scope }) => {
+            format!("ambiguous {} in {}", name(incoming), name(scope))
+        }
+        Err(Error::Unkeyable(d)) => format!("unkeyable {}", name(d)),
+        Err(e) => panic!("{e:?}"),
+    }
+}
+
+/// The answer to a move of `legacy` as a namespace, for each program. The
+/// list of its members must get the same one where `list` says so.
+fn answers(name: &str, list: bool, cases: &[(&str, &str)]) {
+    let dir = scratch(name);
+    for compat in [22, 19] {
+        for (text, wanted) in cases {
+            parse(&dir.join("test.cpp"), text, compat, |fe| {
+                assert_eq!(answer(fe, &[namespace(fe, "legacy")], &[]), *wanted, "{text}");
+                if list {
+                    assert_eq!(answer(fe, &listed(fe, "legacy"), &[]), *wanted, "list: {text}");
+                }
+            });
+        }
+    }
+}
+
+type Keys = BTreeMap<String, Option<Box<[u8]>>>;
+
+/// The keys of the entities of a parse by name, under `plan` or as they
+/// are.
+fn keys(fe: &FrontEnd<'_, '_>, plan: Option<&DeclIdentityMove<'_>>) -> Keys {
+    let ast = fe.ast;
+    let names = AstNames::for_keys(ast, fe.sm);
+    let mut keys = Keys::new();
+    for d in ast.decls.ids().filter(|&d| ast.first(d) == d && ast.spec_info(d).is_none()) {
+        let kind = ast.decls.get(d).kind();
+        if ast.decls.get(d).name().is_empty()
+            || ast.described_template(d).is_some()
+            || !matches!(
+                kind,
+                DeclKind::Namespace
+                    | DeclKind::Function
+                    | DeclKind::FunctionTemplate
+                    | DeclKind::Var
+                    | DeclKind::CXXRecord
+                    | DeclKind::ClassTemplate
+                    | DeclKind::Enum
+                    | DeclKind::Using
+            )
+        {
+            continue;
+        }
+        let key = plan
+            .map_or_else(|| decl_identity_key(ast, fe.sm, d, None), |p| p.declaration_key(d).ok());
+        // A class and a function can share a name, and so can a
+        // using-declaration and what it names.
+        let name = format!("{kind:?} {}", names.decl_key(d));
+        if let Some(other) = keys.insert(name.clone(), key.clone()) {
+            assert_eq!(other, key, "{name}");
+        }
+    }
+    keys
+}
+
+/// Moves the namespace `legacy` of `before` except for `stays`, and
+/// requires every entity to have the key it has in `after`, and distinct
+/// entities distinct keys. The names of the two differ in `legacy` alone.
+fn moves_to(name: &str, before: &str, stays: &[&str], after: &str) {
+    let dir = scratch(name);
+    let path = dir.join("test.cpp");
+    for compat in [22, 19] {
+        let moved = parse(&path, before, compat, |fe| {
+            let is_function = |k: DeclKind| k == DeclKind::Function;
+            let stay: Vec<_> = stays.iter().map(|n| named(fe, n, is_function)).collect();
+            let ns = namespace(fe, "legacy");
+            let plan =
+                DeclIdentityMove::with_stays(fe.ast, fe.sm, RENAME, &[ns], &stay, &[]).unwrap();
+            let mut moved = Keys::new();
+            for (name, key) in keys(fe, Some(&plan)) {
+                let stays = stays.iter().any(|s| name == format!("Function {s}"));
+                let name = if stays { name } else { name.replace("legacy", "acme") };
+                if let Some(other) = moved.insert(name.clone(), key.clone()) {
+                    assert_eq!(other, key, "two keys for {name}");
+                }
+            }
+            moved
+        });
+        let mut after = parse(&path, after, compat, |fe| keys(fe, None));
+        if !stays.is_empty() {
+            // The namespace itself moves, and what stays is still in one.
+            after.remove("Namespace legacy");
+        }
+        assert_eq!(moved, after);
+        let known: Vec<_> = moved.values().flatten().collect();
+        let distinct: std::collections::BTreeSet<_> = known.iter().collect();
+        assert_eq!(known.len(), distinct.len());
+    }
+}
+
+const THERE: &str = "namespace acme { inline int there() { return 3; } }";
+const G: &str = "namespace legacy { inline int g() { return 4; } }";
+const MAIN: &str = "int main() { return acme::there() + legacy::g() - 7; }";
 
 #[test]
 fn a_namespace_merges_into_a_populated_one_with_equal_keys() {
-    let dir = scratch("move-merge-program");
-    let path = dir.join("test.cpp");
-    let (there, g) = ("inline int there() { return 3; }", "inline int g() { return 4; }");
-    let main = "int main() { return acme::there() + acme::g() - 7; }";
-    let afters = [
-        format!("namespace acme {{ {there} {g} }} {main}"),
-        format!("namespace acme {{ {g} {there} }} {main}"),
-        format!("namespace acme {{ {there} }} namespace acme {{ {g} }} {main}"),
-        format!("namespace acme {{ {g} }} namespace acme {{ {there} }} {main}"),
-    ];
-    let [acme, legacy, use_] = PROGRAM.trim().lines().collect::<Vec<_>>()[..] else { panic!() };
-    let reversed = format!("{legacy}\n{acme}\n{use_}");
-    for compat in [22, 19] {
-        for before in [PROGRAM, &reversed] {
-            let moved = parse(&path, before, compat, |fe| {
-                let ns = namespace(fe, "legacy");
-                let plan = DeclIdentityMove::new(fe.ast, fe.sm, RENAME, &[ns], &[]).unwrap();
-                let there = keys(fe, None).remove("acme::there()").unwrap();
-                let moved = keys(fe, Some(&plan));
-                assert_eq!(moved["acme::there()"], there);
-                assert_eq!(moved["legacy"], moved["acme"]);
-                moved
-            });
-            for after in &afters {
-                let after = parse(&path, after, compat, |fe| keys(fe, None));
-                for (old, new) in [
-                    ("acme::there()", "acme::there()"),
-                    ("legacy::g()", "acme::g()"),
-                    ("main()", "main()"),
-                    ("legacy", "acme"),
-                ] {
-                    assert_eq!(moved[old], after[new], "{old}");
-                }
-                // The two namespaces are one, and there is nothing else new.
-                assert_eq!(moved.len(), after.len() + 1);
-            }
+    let moved = G.replace("legacy", "acme");
+    let one = |a: &str, b: &str| {
+        let body = |s: &str| s["namespace acme {".len()..s.len() - 1].to_owned();
+        format!("namespace acme {{ {} {} }}", body(a), body(b))
+    };
+    let main = MAIN.replace("legacy", "acme");
+    // The destination may come after the moving namespace.
+    for before in [format!("{THERE}\n{G}\n{MAIN}"), format!("{G}\n{THERE}\n{MAIN}")] {
+        for after in [
+            one(THERE, &moved),
+            one(&moved, THERE),
+            format!("{THERE} {moved}"),
+            format!("{moved} {THERE}"),
+        ] {
+            moves_to("move-merge-program", &before, &[], &format!("{after} {main}"));
         }
-        let clash = PROGRAM.replace("there", "g");
-        parse(&path, &clash, compat, |fe| {
-            assert_eq!(answer(fe, &[namespace(fe, "legacy")]), "collision legacy::g() / acme::g()");
+        let dir = scratch("move-merge-unchanged");
+        parse(&dir.join("test.cpp"), &before, 22, |fe| {
+            let ns = namespace(fe, "legacy");
+            let plan = DeclIdentityMove::new(fe.ast, fe.sm, RENAME, &[ns], &[]).unwrap();
+            let there = named(fe, "acme::there()", |k| k == DeclKind::Function);
+            assert_eq!(plan.declaration_key(there).unwrap(), plain(fe, there));
         });
     }
+}
+
+#[test]
+fn only_a_competing_member_is_a_collision() {
+    answers(
+        "move-merge-members",
+        true,
+        &[
+            (
+                "namespace legacy { int g(); } namespace acme { int g(); }",
+                "clash legacy::g() / acme::g()",
+            ),
+            (
+                "namespace acme { int g(); } namespace legacy { int g(); }",
+                "clash legacy::g() / acme::g()",
+            ),
+            (
+                "namespace acme { int g(long); struct S; } namespace legacy { int g(int); }",
+                "accepted",
+            ),
+            (
+                "namespace legacy { struct S; } namespace acme { struct S; }",
+                "clash legacy::S / acme::S",
+            ),
+            // The friend is a member that lookup does not find.
+            (
+                "namespace legacy { int f(); } namespace acme { struct H { friend int f(); }; }",
+                "clash legacy::f() / acme::f()",
+            ),
+            // One entity, whatever its namespaces ([dcl.link]).
+            (
+                "namespace legacy { extern \"C\" int f(); } namespace acme { extern \"C\" int f(); }",
+                "accepted",
+            ),
+            // The same thing said twice is one key too.
+            (
+                "namespace legacy { using T = int; } namespace acme { typedef int T; }",
+                "redundant legacy::T / acme::T",
+            ),
+            (
+                "namespace legacy { struct S; using T = S*; } namespace acme { using T = legacy::S*; }",
+                "redundant legacy::T / acme::T",
+            ),
+            (
+                "namespace legacy { using T = int; } namespace acme { using T = long; }",
+                "clash legacy::T / acme::T",
+            ),
+            (
+                "namespace o {} namespace legacy { namespace n = o; } namespace acme { namespace n = o; }",
+                "redundant legacy::n / acme::n",
+            ),
+            (
+                "namespace o {} namespace p {} namespace legacy { namespace n = o; } \
+                 namespace acme { namespace n = p; }",
+                "clash legacy::n / acme::n",
+            ),
+        ],
+    );
+}
+
+/// [dcl.enum] An unnamed enumeration has its first enumerator's name, and
+/// its key holds that. Both forms of the move accepted equal keys.
+#[test]
+fn an_unnamed_enumeration_competes_by_its_first_enumerator() {
+    answers(
+        "move-merge-unnamed-enum",
+        true,
+        &[
+            (
+                "namespace legacy { enum { A }; } namespace acme { enum { A }; }",
+                "clash legacy:: / acme::A",
+            ),
+            ("namespace legacy { enum { A }; } namespace acme { enum { B }; }", "accepted"),
+        ],
+    );
+}
+
+const UMBRELLA: &str = "
+namespace acme {
+struct Ref { int v; };
+template <class T> int isa(const T &) { return 1; }
+inline int h(int) { return 2; }
+}
+namespace legacy {
+  using acme::Ref; using acme::isa; using acme::h;
+  inline int h(long) { return 3; }
+  inline int g(Ref r) { return r.v + isa(r) + h(0) + h(0L); }
+}
+int main() { return legacy::g(legacy::Ref{0}) - 6; }
+";
+
+/// [namespace.udecl] What a using-declaration names is already there.
+#[test]
+fn a_using_declaration_of_a_destination_member_moves_beside_it() {
+    moves_to("move-merge-umbrella", UMBRELLA, &[], &UMBRELLA.replace("legacy", "acme"));
+    answers(
+        "move-merge-using",
+        true,
+        &[
+            // The destination has it from an inline namespace, and from a
+            // using-declaration that is not the same.
+            (
+                "namespace acme { inline namespace v { struct R; } } \
+                 namespace legacy { using acme::R; }",
+                "accepted",
+            ),
+            (
+                "namespace o { struct R; } namespace acme { using o::R; } \
+                 namespace legacy { using acme::R; }",
+                "accepted",
+            ),
+            // A third namespace's class.
+            (
+                "namespace o { struct R; } namespace acme { struct R; } \
+                 namespace legacy { using o::R; }",
+                "clash using legacy::R / acme::R",
+            ),
+            // The using-declaration names an earlier overload only, so the
+            // unit is valid.
+            (
+                "namespace acme { int h(char); } namespace legacy { using acme::h; int h(int); } \
+                 namespace acme { int h(int); }",
+                "clash legacy::h(int) / acme::h(int)",
+            ),
+            (
+                "namespace o { struct R; } namespace acme { using o::R; } \
+                 namespace legacy { using o::R; }",
+                "redundant using legacy::R / using acme::R",
+            ),
+            (
+                "namespace o { int f(); } namespace acme { using o::f; } \
+                 namespace legacy { using o::f; }",
+                "redundant using legacy::f / using acme::f",
+            ),
+        ],
+    );
+}
+
+/// Overloads that a scope has by other means than its own declaration, and
+/// a function beside a class ([basic.scope.hiding]).
+#[test]
+fn distinct_entities_of_one_name_keep_distinct_keys() {
+    for (name, before) in [
+        (
+            "move-merge-used-overload",
+            "namespace o { int f(char); } namespace acme { using o::f; } \
+             namespace legacy { int f(int); }",
+        ),
+        (
+            "move-merge-using-overload",
+            "namespace o { int f(char); } namespace acme { int f(int); } \
+             namespace legacy { using o::f; }",
+        ),
+        (
+            "move-merge-inline-overload",
+            "namespace acme { inline namespace v { int f(char); } } namespace legacy { int f(int); }",
+        ),
+        ("move-merge-class", "namespace acme { struct st; } namespace legacy { int st(); }"),
+        ("move-merge-function", "namespace acme { int st(); } namespace legacy { struct st; }"),
+    ] {
+        moves_to(name, before, &[], &before.replace("legacy", "acme"));
+    }
+    answers(
+        "move-merge-overloads",
+        true,
+        &[
+            (
+                "namespace o { int f(int); } namespace acme { using o::f; } \
+                 namespace legacy { int f(int); }",
+                "clash legacy::f(int) / using acme::f",
+            ),
+            (
+                "namespace o { int f(int); } namespace acme { int f(int); } \
+                 namespace legacy { using o::f; }",
+                "clash using legacy::f / acme::f(int)",
+            ),
+            (
+                "namespace acme { inline namespace v { int f(int); } } \
+                 namespace legacy { int f(int); }",
+                "ambiguous legacy::f(int) in acme",
+            ),
+            (
+                "namespace acme { namespace { int f(char); } } namespace legacy { int f(int); }",
+                "ambiguous legacy::f(int) in acme",
+            ),
+            (
+                "namespace o { int f(char); } namespace acme { using namespace o; } \
+                 namespace legacy { int f(int); }",
+                "ambiguous legacy::f(int) in acme",
+            ),
+            (
+                "namespace acme { typedef struct {} st; } namespace legacy { int st(); }",
+                "clash legacy::st() / acme::st",
+            ),
+        ],
+    );
+}
+
+/// A declaration that a using shows at the destination is no obstacle to
+/// its siblings when all of them move there.
+#[test]
+fn what_moves_along_is_not_in_the_way() {
+    let two = "namespace legacy { int g(int); int g(char); struct Q; }";
+    answers(
+        "move-merge-siblings",
+        true,
+        &[
+            (&format!("{two} namespace acme {{ using legacy::g; using legacy::Q; }}"), "accepted"),
+            (&format!("{two} namespace acme {{ using namespace legacy; }}"), "accepted"),
+            // It moves, but not to the same place.
+            (
+                "namespace legacy { struct Q; namespace d { struct Q; } } \
+                 namespace acme { using legacy::d::Q; }",
+                "clash legacy::Q / using acme::Q",
+            ),
+            (
+                "namespace legacy { int g(int); namespace d { int g(int); } } \
+                 namespace acme { using legacy::d::g; }",
+                "clash legacy::g(int) / using acme::g",
+            ),
+        ],
+    );
+    answers(
+        "move-merge-sibling-namespace",
+        false,
+        &[(
+            "namespace legacy { namespace d { int g(); } } namespace acme { using namespace legacy; }",
+            "accepted",
+        )],
+    );
+    let dir = scratch("move-merge-sibling-stays");
+    for (using, wanted) in [
+        ("using namespace legacy;", "ambiguous legacy::g(char) in acme"),
+        ("using legacy::g;", "accepted"),
+    ] {
+        parse(&dir.join("test.cpp"), &format!("{two} namespace acme {{ {using} }}"), 22, |fe| {
+            let stay = named(fe, "legacy::g(int)", |k| k == DeclKind::Function);
+            assert_eq!(answer(fe, &[namespace(fe, "legacy")], &[stay]), wanted);
+        });
+    }
+}
+
+#[test]
+fn nested_namespaces_merge_or_land_as_a_whole() {
+    let before = "
+namespace legacy::detail { int a(); namespace deep { int b(); } }
+namespace acme::detail { int c(); int a(int); }
+namespace legacy::other { int d(); }
+int main();
+";
+    moves_to("move-merge-nested", before, &[], &before.replace("legacy", "acme"));
+    answers(
+        "move-merge-nested-answers",
+        true,
+        &[
+            (
+                "namespace legacy::detail::deep { int a(); } namespace acme::detail::deep { int a(); }",
+                "clash legacy::detail::deep::a() / acme::detail::deep::a()",
+            ),
+            (
+                "namespace legacy { int detail(); } namespace acme::detail {}",
+                "clash legacy::detail() / acme::detail",
+            ),
+        ],
+    );
+    answers(
+        "move-merge-nested-occupied",
+        false,
+        &[(
+            "namespace legacy::detail { int a(); } namespace acme { int detail(); }",
+            "clash legacy::detail / acme::detail()",
+        )],
+    );
+}
+
+/// [namespace.def.general] A namespace is inline from its first
+/// declaration or not at all.
+#[test]
+fn inline_namespaces_merge_only_with_inline_ones() {
+    let inline = "
+namespace acme { inline namespace v1 { int a(); } }
+namespace legacy { inline namespace v1 { int b(); } }
+";
+    moves_to("move-merge-inline", inline, &[], &inline.replace("legacy", "acme"));
+    answers(
+        "move-merge-inline-answers",
+        false,
+        &[
+            (
+                "namespace acme { namespace v1 {} } namespace legacy { inline namespace v1 {} }",
+                "inline legacy::v1 / acme::v1",
+            ),
+            (
+                "namespace acme { inline namespace v1 {} } namespace legacy { namespace v1 {} }",
+                "inline legacy::v1 / acme::v1",
+            ),
+            ("namespace acme {} inline namespace legacy {}", "inline legacy / acme"),
+        ],
+    );
+}
+
+/// Two unnamed namespaces would be one, and their members have no keys to
+/// compare. One alone lands as before.
+#[test]
+fn an_unnamed_namespace_does_not_merge() {
+    let unnamed = |ns: &str, f: &str| format!("namespace {ns} {{ namespace {{ int {f}(); }} }}");
+    answers(
+        "move-merge-unnamed",
+        false,
+        &[
+            (
+                &format!("{} {}", unnamed("legacy", "a"), unnamed("acme", "b")),
+                "unkeyable legacy::(anonymous namespace)",
+            ),
+            (&format!("{} namespace acme {{ int b(); }}", unnamed("legacy", "a")), "accepted"),
+            (&format!("namespace legacy {{ int a(); }} {}", unnamed("acme", "b")), "accepted"),
+        ],
+    );
+}
+
+/// Something else than a namespace has the path of the destination.
+#[test]
+fn an_alias_or_a_used_namespace_is_no_destination() {
+    answers(
+        "move-merge-alias",
+        false,
+        &[
+            ("namespace legacy { int f(); } namespace acme = legacy;", "clash legacy / acme"),
+            (
+                "namespace legacy { int f(); } namespace o {} namespace acme = o;",
+                "clash legacy / acme",
+            ),
+            (
+                "namespace legacy { int f(); } namespace x { namespace acme {} } using namespace x;",
+                "ambiguous legacy in ",
+            ),
+        ],
+    );
+}
+
+#[test]
+fn a_stay_and_a_merge_give_each_set_its_key() {
+    let before = "
+namespace legacy { int f(char); int f(int); int f(unsigned char); }
+namespace acme { int f(long); }
+";
+    let after = "
+namespace legacy { int f(char); }
+namespace acme { int f(long); int f(int); int f(unsigned char); }
+";
+    moves_to("move-merge-stay", before, &["legacy::f(char)"], after);
+    let dir = scratch("move-merge-stay-clash");
+    // What stays does not compete.
+    let clash = before.replace("f(long)", "f(char)");
+    parse(&dir.join("test.cpp"), &clash, 22, |fe| {
+        let ns = [namespace(fe, "legacy")];
+        let stay = named(fe, "legacy::f(char)", |k| k == DeclKind::Function);
+        assert_eq!(answer(fe, &ns, &[stay]), "accepted");
+        assert_eq!(answer(fe, &ns, &[]), "clash legacy::f(char) / acme::f(char)");
+    });
 }

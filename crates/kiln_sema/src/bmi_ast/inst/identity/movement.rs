@@ -13,12 +13,24 @@ use kiln_source::fx::{FxHashMap, FxHashSet};
 use super::super::MAX_DEPTH;
 use super::{
     IdentityTarget, NamespaceRename, decl_identity_target, encode, encode_overload_signature,
-    identity_parent, namespace_path, valid_rename,
+    encode_type_mapped, identity_parent, namespace_path, valid_rename,
 };
 
 /// A block declaration can occupy an identity without introducing a
 /// binding into its target namespace. Index those names for this check only.
 type BlockExterns = FxHashMap<(DeclId, DeclName), Vec<DeclId>>;
+
+/// What the two declarations of a
+/// [`DeclIdentityMoveError::DestinationCollision`] are to each other.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum DestinationCollisionKind {
+    /// They declare one name for different things, or one function twice.
+    Clash,
+    /// They say the same thing: equal using-declarations, two typedefs of
+    /// one type or two aliases of one namespace. Both may stand in one
+    /// namespace, but they have one key.
+    Redundant,
+}
 
 /// Why an identity could not be matched under a selective namespace move.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -52,6 +64,8 @@ pub enum DeclIdentityMoveError {
         incoming: DeclId,
         /// Declaration already occupying the corresponding identity.
         existing: DeclId,
+        /// Whether the two only repeat each other.
+        kind: DestinationCollisionKind,
     },
     /// A selected namespace would merge into one that differs in `inline`.
     /// No reopening can declare the result ([namespace.def.general]).
@@ -541,7 +555,9 @@ impl<'a> DeclIdentityMove<'a> {
     ) -> Result<Option<DeclId>, DeclIdentityMoveError> {
         let ast = self.ast;
         let mut scope = ast.tu;
+        let mut walked = Vec::new();
         for part in path {
+            walked.push(part);
             match ast.lookup_ns_qualified_name(scope, part, LookupKind::All) {
                 NsLookupResult::NotFound => return Ok(None),
                 NsLookupResult::Found(v) if v.len() == 1 => {
@@ -550,9 +566,16 @@ impl<'a> DeclIdentityMove<'a> {
                         return Err(DeclIdentityMoveError::DestinationCollision {
                             incoming,
                             existing: d,
+                            kind: DestinationCollisionKind::Clash,
                         });
                     }
                     if ast.semantic_parent(d).map(|parent| ast.first(parent)) != Some(scope) {
+                        // Found through a using-directive, so `scope` has
+                        // no such member. The namespace that comes here is
+                        // not in its own way.
+                        if self.lands_at(d, &walked)? {
+                            return Ok(None);
+                        }
                         return Err(DeclIdentityMoveError::DestinationAmbiguous {
                             incoming,
                             scope,
@@ -568,6 +591,17 @@ impl<'a> DeclIdentityMove<'a> {
         Ok(Some(scope))
     }
 
+    /// Whether namespace `ns` moves, and to `path`.
+    fn lands_at(&self, ns: DeclId, path: &[&str]) -> Result<bool, DeclIdentityMoveError> {
+        if !self.is_moved(ns).ok_or(DeclIdentityMoveError::Unkeyable(ns))? {
+            return Ok(false);
+        }
+        let from = namespace_path(self.ast, ns).ok_or(DeclIdentityMoveError::Unkeyable(ns))?;
+        Ok(from.strip_prefix(self.rename.from).is_some_and(|tail| {
+            path.strip_prefix(self.rename.to).is_some_and(|landed| landed == tail)
+        }))
+    }
+
     fn check_destination_name(
         &self,
         incoming: DeclId,
@@ -575,7 +609,6 @@ impl<'a> DeclIdentityMove<'a> {
         blocks: &BlockExterns,
     ) -> Result<(), DeclIdentityMoveError> {
         let ast = self.ast;
-        let node = ast.decls.get(incoming);
         let name = occupied_name(ast, incoming);
         if name.is_empty() {
             return Ok(());
@@ -592,41 +625,154 @@ impl<'a> DeclIdentityMove<'a> {
         let local = ast.lookup_local(scope, name);
         let hidden = blocks.get(&(scope, name)).into_iter().flatten().copied();
         let candidates =
-            candidates.into_iter().map(|entry| entry.decl).chain(local.iter()).chain(hidden);
-        let source = identity_parent(ast, incoming).map(|p| ast.first(p));
+            candidates.into_iter().map(|entry| entry.found).chain(local.iter()).chain(hidden);
+        let mut arrival = Arrival::new(ast, incoming, scope);
         let mut seen = FxHashSet::default();
-        let mut incoming_shape = None;
         for candidate in candidates {
-            let existing = canonical_selection(ast, ast.strip_shadow(candidate));
-            if existing == incoming || !seen.insert(existing) {
-                continue;
-            }
-            // A using at the destination can find what moves there now.
-            // Two such siblings already are distinct entities of one scope.
-            if identity_parent(ast, existing).map(|p| ast.first(p)) == source
-                && self.is_moved(existing).ok_or(DeclIdentityMoveError::Unkeyable(existing))?
-            {
-                continue;
-            }
-            let kind = ast.decls.get(existing).kind();
-            let overloadable = |k: DeclKind| k.is_function() || k == DeclKind::FunctionTemplate;
-            if !overloadable(node.kind()) || !overloadable(kind) {
-                return Err(DeclIdentityMoveError::DestinationCollision { incoming, existing });
-            }
-            if identity_parent(ast, existing).map(|parent| ast.first(parent)) != Some(scope) {
-                return Err(DeclIdentityMoveError::DestinationAmbiguous { incoming, scope });
-            }
-            let ambiguity = DeclIdentityMoveError::DestinationAmbiguous { incoming, scope };
-            let existing_shape = encode_overload_signature(ast, existing, self, ambiguity)?;
-            if incoming_shape.is_none() {
-                incoming_shape = Some(encode_overload_signature(ast, incoming, self, ambiguity)?);
-            }
-            if incoming_shape.as_ref() == Some(&existing_shape) {
-                return Err(DeclIdentityMoveError::DestinationCollision { incoming, existing });
+            let entity = canonical_selection(ast, ast.strip_shadow(candidate));
+            let existing =
+                ast.shadow_using(candidate).map_or(entity, |using| canonical_selection(ast, using));
+            if seen.insert((entity, existing)) {
+                self.check_candidate(&mut arrival, entity, existing)?;
             }
         }
         Ok(())
     }
+
+    /// Check an arrival against `entity`, which the destination has through
+    /// `existing`: the entity itself, or the using-declaration that
+    /// introduces it.
+    fn check_candidate(
+        &self,
+        arrival: &mut Arrival,
+        entity: DeclId,
+        existing: DeclId,
+    ) -> Result<(), DeclIdentityMoveError> {
+        let ast = self.ast;
+        let Arrival { incoming, scope, source, .. } = *arrival;
+        let home = |d| identity_parent(ast, d).map(|p| ast.first(p));
+        for d in [entity, existing] {
+            // A using at the destination can find what moves there now.
+            // Two such siblings already are distinct entities of one scope.
+            if d == incoming
+                || home(d) == source
+                    && self.is_moved(d).ok_or(DeclIdentityMoveError::Unkeyable(d))?
+            {
+                return Ok(());
+            }
+        }
+        let collision =
+            |kind| DeclIdentityMoveError::DestinationCollision { incoming, existing, kind };
+        let direct = home(existing) == Some(scope);
+        if direct && self.repeats(incoming, existing)? {
+            return Err(collision(DestinationCollisionKind::Redundant));
+        }
+        // [namespace.udecl] A using-declaration that names what the
+        // destination has under this name adds no entity to it.
+        if arrival.entities.contains(&entity) {
+            return Ok(());
+        }
+        let node = |d| ast.decls.get(d);
+        let overloadable = |d: DeclId| {
+            node(d).kind().is_function() || node(d).kind() == DeclKind::FunctionTemplate
+        };
+        let functions = overloadable(entity)
+            && !arrival.entities.is_empty()
+            && arrival.entities.iter().all(|&d| overloadable(d));
+        if functions {
+            let ambiguity = DeclIdentityMoveError::DestinationAmbiguous { incoming, scope };
+            if !direct && !inline_member(ast, existing, scope) {
+                return Err(ambiguity);
+            }
+            let shape = encode_overload_signature(ast, entity, self, ambiguity)?;
+            if arrival.shapes.is_empty() {
+                for &d in &arrival.entities {
+                    arrival.shapes.push(encode_overload_signature(ast, d, self, ambiguity)?);
+                }
+            }
+            return if !arrival.shapes.contains(&shape) {
+                Ok(())
+            } else if direct {
+                Err(collision(DestinationCollisionKind::Clash))
+            } else {
+                Err(ambiguity)
+            };
+        }
+        // [basic.scope.hiding] A function hides a class of its name.
+        let class =
+            |d| node(d).kind() == DeclKind::CXXRecord && ast.described_template(d).is_none();
+        let function = |d| node(d).kind() == DeclKind::Function;
+        if direct
+            && (class(existing) && function(incoming) || class(incoming) && function(existing))
+        {
+            return Ok(());
+        }
+        Err(collision(DestinationCollisionKind::Clash))
+    }
+
+    /// Whether two introductions of one name say the same thing.
+    fn repeats(&self, a: DeclId, b: DeclId) -> Result<bool, DeclIdentityMoveError> {
+        let ast = self.ast;
+        let kind = |d| ast.decls.get(d).kind();
+        let typedef = |d| matches!(kind(d), DeclKind::Typedef | DeclKind::TypeAlias);
+        if typedef(a) && typedef(b) {
+            let ty = |d| {
+                let ty = ast.decls.get(d).ty()?;
+                encode_type_mapped(ast, ty, None, Some(self)).ok()
+            };
+            return Ok(ty(a).is_some_and(|a| ty(b) == Some(a)));
+        }
+        Ok(match (kind(a), kind(b)) {
+            (DeclKind::Using, DeclKind::Using) => {
+                self.declaration_key(a)? == self.declaration_key(b)?
+            }
+            (DeclKind::NamespaceAlias, DeclKind::NamespaceAlias) => {
+                ast.resolve_alias(a) == ast.resolve_alias(b)
+            }
+            _ => false,
+        })
+    }
+}
+
+/// A declaration on its way into a namespace that exists.
+struct Arrival {
+    incoming: DeclId,
+    scope: DeclId,
+    source: Option<DeclId>,
+    /// What it declares, or what a using-declaration names.
+    entities: Vec<DeclId>,
+    /// The overload signatures of `entities`, once one was needed.
+    shapes: Vec<Box<[u8]>>,
+}
+
+impl Arrival {
+    fn new(ast: &Ast, incoming: DeclId, scope: DeclId) -> Self {
+        let entities = if ast.decls.get(incoming).kind() == DeclKind::Using {
+            let targets = ast.using_shadows(incoming);
+            targets.map(|s| canonical_selection(ast, ast.strip_shadow(s))).collect()
+        } else {
+            vec![incoming]
+        };
+        let source = identity_parent(ast, incoming).map(|p| ast.first(p));
+        Self { incoming, scope, source, entities, shapes: Vec::new() }
+    }
+}
+
+/// Whether `d` is a member of an inline namespace of `scope`, at any depth.
+/// An unnamed one does not count: its members have no keys.
+fn inline_member(ast: &Ast, d: DeclId, scope: DeclId) -> bool {
+    let mut ns = identity_parent(ast, d);
+    for _ in 0..MAX_DEPTH {
+        let Some(n) = ns.filter(|&n| ast.is_inline_namespace(n) && !ast.is_anonymous_namespace(n))
+        else {
+            return false;
+        };
+        ns = ast.semantic_parent(n);
+        if ns.is_some_and(|p| ast.first(p) == scope) {
+            return true;
+        }
+    }
+    false
 }
 
 #[derive(Default)]
