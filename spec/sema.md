@@ -16453,6 +16453,15 @@ Tests: `crates/kiln_driver/tests/outcome_pairs.rs`, over the pairs of
 `tests/outcome/` (each in both orders, and each unit with itself) and over
 single changes of a function.
 
+The `real*` pairs are reduced from real code. Their expected verdicts record
+a tooling client's findings. For each target the harness reports how many
+of these pairs and how many of all pairs meet their expectations.
+`tests/outcome/not-yet.txt` lists outstanding mismatches, one `pair # reason`
+per line. Listed pairs still run. A match on either target requires removing
+the entry, and a missing directory or an unlisted mismatch fails the test.
+A panic counts as a mismatch for that pair and the run continues. The list
+does not excuse failures of self-comparison or repeatability.
+
 ## 9. Target (`target.rs`)
 - `pub use kiln_abi::{Arch, Target}`.
 - `target_for_types` maps `TargetTypes` to a layout target.
