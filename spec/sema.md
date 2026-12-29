@@ -16931,8 +16931,7 @@ core*, and the comparison names the components.
   nothing there takes the array's size, and the parts give the string's
   length. Everywhere else it is in the core, so a member `char a[9]` that
   `__FILE__` initializes differs from a member `char a[10]` whatever the
-  length of the name. A stored pointer into a string whose array is longer
-  than the string has the bound too.
+  length of the name.
   `__extension__` and a cast that pass the string
   on with that same type, through parentheses and each other, have the marker
   of the string's site in the core in place of their type. A

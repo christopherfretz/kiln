@@ -11,6 +11,8 @@ struct Named { char a[6]; Named(); }; Named::Named() : a(S2(alpha)) {}
 #line 100 "unit.cpp"
 struct Pointer { const char* p; Pointer(); }; Pointer::Pointer() : p(__FILE__) {}
 #line 100 "unit.cpp"
+struct Two { const char* p; char a[9]; Two(); }; Two::Two() : p(__FILE__), a(__FILE__) {}
+#line 100 "unit.cpp"
 struct Pair { char a[12]; }; void aggregate() { v(Pair{__FILE__}); }
 #line 100 "unit.cpp"
 void heap() { v(new char[12]{__FILE__}); }
