@@ -834,6 +834,58 @@ results>` marks the x86_64-only failures), record the run in
 docs/status/x86_64-sweep.md, and delete the branch. The first run and its
 triage are in that page.
 
+## Outcome differential
+
+The outcome digest (spec/driver.md, docs/design/wp-6891-outcome-digest.md)
+says of two versions of a unit whether the generated code can differ. Its
+oracle is the LLVM IR that kiln emits for both versions (WP-6898).
+
+- **In the unit tests**, every pair of `crates/kiln_driver/tests/outcome_pairs.rs`
+  whose verdict is `equal` must also have equal IR.
+- **Over the conformance corpus**, `cargo xtask outcome-diff` edits every
+  file of `tests/conformance` that is one valid C++ unit, and compares the
+  verdict on each edit with the IR of both sides. Five generators make the
+  edits: `shift` (lines added before the first token), `rename` (a
+  namespace, with the map that says so), `swap` (two neighbouring
+  declarations at namespace scope), `literal` (one integer literal) and
+  `wrap` (a class moved into a further namespace, with its map).
+
+What is asserted (the design's 5.5):
+
+1. Under `shift` and `rename`, a unit that is `equal` has the same IR items.
+2. A function whose row is `equal`, as are all rows it refers to, has the
+   same IR item. The rows it refers to are taken from the symbols its IR
+   names, so a reference that leaves no symbol is not seen.
+3. A `shift` or `rename` pair is `equal`, or `equal-in-core`.
+4. Under `swap`, `literal` and `wrap`, a pair whose IR differs is not
+   `equal`.
+
+IR is compared as a set of top-level items. What the compiler numbered
+(string literals, attribute groups, metadata, types that share a name) is
+compared by its content, and the lists whose order no program can observe
+(`@llvm.used`, `@llvm.compiler.used`, `@llvm.global.annotations`) by their
+elements. Source positions in the IR do count. Under a map, names are
+compared by their identifiers.
+
+Two pinned lists hold what is known. `xtask/outcome-diff-known.txt` has the
+violations of 1, 2 and 4, each with its cause. `xtask/outcome-diff-misses.txt`
+has the pairs that miss 3: the digest says less than it could, which is no
+error. A run fails on a finding outside its list, and on a listed one that no
+longer occurs, so that a cure also shortens the list. The output names each
+in the form of the lists. `-v` lists every pair, and `differ in function
+attributes only` counts the pairs whose IR differs in nothing else.
+
+```
+cargo xtask outcome-diff --shard 3/8                      # one shard, all generators
+cargo xtask outcome-diff --generator swap --filter dcl.asm # some files, one generator
+```
+
+A shard of 8 takes two to four minutes on eight processors. The run is not
+part of the per-change checks. Run it after a change to the digest, to its
+walker or to code generation.
+`cargo test -p xtask` holds the walker's source lint
+(`xtask/src/outcome_lint.rs`), which is part of every change's checks.
+
 ## Differential testing against clang
 
 `clang-22` is the oracle for everything that is not a kiln-specific feature,

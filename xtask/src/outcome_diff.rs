@@ -407,7 +407,7 @@ fn judge(
     let mut totals: BTreeMap<&str, Totals> = BTreeMap::new();
     let (mut bad, mut notes) = (Vec::new(), Vec::new());
     let mut met: BTreeSet<Key> = BTreeSet::new();
-    let mut missed: BTreeSet<Key> = BTreeSet::new();
+    let mut seen: BTreeSet<Key> = BTreeSet::new();
     let mut ran: BTreeSet<(&str, &str)> = BTreeSet::new();
     for (file, generator, f) in results {
         let t = totals.entry(generator).or_default();
@@ -446,19 +446,17 @@ fn judge(
             t.violations += 1;
             t.known += usize::from(listed.is_some());
             met.insert(key(row));
-            let list = if let Some(cause) = listed {
+            if let Some(cause) = listed {
                 notes.push(format!("known {file} {generator} {row} # {cause}"));
                 continue;
-            } else {
-                &mut bad
-            };
-            list.push(format!(
+            }
+            bad.push(format!(
                 "violation of assertion {assertion}: {file} {generator} {row}\n    edit: {edit}\n    {detail}"
             ));
         }
         for (edit, rows) in &f.misses {
             t.misses += 1;
-            missed.insert(key(edit));
+            seen.insert(key(edit));
             if !misses.contains_key(&key(edit)) {
                 bad.push(format!("miss: {file} {generator} {edit} # {rows}"));
             }
@@ -479,7 +477,7 @@ fn judge(
     for (file, generator, row) in known.keys().filter(|k| in_run(k) && !met.contains(*k)) {
         bad.push(format!("no longer: {file} {generator} {row}: remove it from {KNOWN}"));
     }
-    for (file, generator, edit) in misses.keys().filter(|k| in_run(k) && !missed.contains(*k)) {
+    for (file, generator, edit) in misses.keys().filter(|k| in_run(k) && !seen.contains(*k)) {
         bad.push(format!("no longer: {file} {generator} {edit}: remove it from {MISSES}"));
     }
     let mut text = String::new();
