@@ -99,7 +99,14 @@ fn is_root(ast: &Ast, d: DeclId, kind: RowKind, handed_over: &FxHashSet<DeclId>)
     match kind {
         RowKind::Function => emits_function(ast, d),
         RowKind::Class => match ast.vtable_emission(d, opts) {
-            Emission::Always(_) | Emission::Unknown(_) => true,
+            Emission::Always(_)
+            | Emission::Unknown(
+                Unknown::Invalid
+                | Unknown::NoTemplateLink
+                | Unknown::Attribute
+                | Unknown::Module
+                | Unknown::AnonymousSubobject,
+            ) => true,
             Emission::OnUse(_) | Emission::Elsewhere(_) | Emission::NoSymbol(_) => false,
         },
         // Code generation emits every alias at namespace scope, an unused
