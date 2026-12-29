@@ -1217,7 +1217,7 @@ impl Cg<'_> {
             .get(first)
             .ty()
             .and_then(|t| ast.types.proto(t))
-            .is_some_and(|p| !ast.types.exc_spec(p).is_nothrow())
+            .is_some_and(|p| !self.exc_spec(p).is_nothrow())
     }
 
     /// Whether an active normal cleanup above `base` may throw.

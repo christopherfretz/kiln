@@ -18,6 +18,7 @@ use kiln_llvm::{FuncId, TypeId as LTy};
 use kiln_source::fx::FxHashSet;
 
 use crate::module::Cg;
+use crate::touched::{Own, Symbol};
 
 impl Cg<'_> {
     /// Per unit: it defines a variable clang adds to its module's
@@ -246,7 +247,7 @@ impl Cg<'_> {
                 continue;
             }
             let ty = self.m.types.function(LTy::VOID, &[], false);
-            if let Ok(f) = self.m.add_function(&name, ty) {
+            if let Ok(f) = self.add_function(Symbol::Own(Own::ModuleInitializer), &name, ty) {
                 out.push(f);
             }
         }

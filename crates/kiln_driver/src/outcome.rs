@@ -2,22 +2,27 @@
 //! digests of `kiln_sema::outcome` with what the command line, the target
 //! and the end of the run add to them.
 
+use std::collections::BTreeMap;
 use std::fmt::{Debug, Write as _};
 
 use kiln_abi::Target;
 use kiln_abi::odr::fnv1a_128;
+use kiln_ast::dump::AstNames;
 use kiln_ast::sanitize::SanitizerSet;
-use kiln_codegen::{CodegenOptions, CoverageOptions, SanitizeOptions};
+use kiln_codegen::{
+    CodegenError, CodegenOptions, CoverageOptions, Emitted, SanitizeOptions, Touched,
+};
 use kiln_oven::Budget;
-use kiln_parse::{ConstexprLimits, ParseOptions};
+use kiln_parse::{ConstexprLimits, ParseOptions, ParsedTu};
+use kiln_source::{FileId, SourceManager};
 
 pub use kiln_sema::outcome::{
-    Comparison, Components, Digest, EditSide, EntityInfo, NoRowStream, NodeInfo, NodeKind, Order,
-    OutcomeBytesError, OutcomeMap, Place, Row, RowKind, RowPair, RowState, RowStream, RowVerdict,
-    SCHEME, StreamDifference, StreamNode, Uncovered, UnitOutcome, UnitVerdict, UnknownReason,
-    compare, first_difference,
+    Comparison, Components, Digest, EditSide, EntityInfo, Exempt, Fault, Gap, NoRowStream,
+    NodeInfo, NodeKind, Order, OutcomeBytesError, OutcomeMap, Place, Row, RowKind, RowPair,
+    RowState, RowStream, RowVerdict, SCHEME, StreamDifference, StreamNode, Touch, TouchedReport,
+    Uncovered, UnitOutcome, UnitVerdict, UnknownReason, Use, compare, first_difference,
 };
-use kiln_sema::outcome::{OutcomeConfig, unit_outcome as walk};
+use kiln_sema::outcome::{OutcomeConfig, check_touched, unit_outcome as walk};
 
 use crate::args::{Args, PredefArgs};
 use crate::constexpr_opts::ConstexprOpts;
@@ -48,9 +53,9 @@ pub fn unit_outcome(fe: &FrontEnd<'_, '_>, map: OutcomeMap<'_>) -> UnitOutcome {
             config,
             unknown: Some(reason),
             unit: RowState::Unknown(reason),
-            rows: std::collections::BTreeMap::new(),
+            rows: BTreeMap::new(),
             unkeyed: Vec::new(),
-            entities: std::collections::BTreeMap::new(),
+            entities: BTreeMap::new(),
             init_order: RowState::Unknown(reason),
             order: Order {
                 sequence: RowState::Unknown(reason),
@@ -93,6 +98,77 @@ pub fn row_stream(
     kiln_sema::outcome::row_stream(fe.ast, fe.sm, &cfg, map, key)
 }
 
+/// What code generation touched in a unit, held against the live rows of
+/// the unit's outcome ([`ParsedUnit::touched_set`]).
+///
+/// [`ParsedUnit::touched_set`]: crate::front_end::ParsedUnit::touched_set
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TouchedSet {
+    /// Why the outcome has no rows, if it has none. Nothing is then held
+    /// against it.
+    pub unknown: Option<UnknownReason>,
+    /// How many entities of each kind of use were touched.
+    pub touched: BTreeMap<Use, usize>,
+    /// How each is accounted for.
+    pub report: TouchedReport,
+    /// How many symbols of the module are no entity's, by kind.
+    pub own: BTreeMap<String, usize>,
+    /// Symbols of the module whose creation was not recorded.
+    pub unaccounted: Vec<String>,
+    /// The functions whose exception specification code generation read
+    /// while it was deferred.
+    pub deferred_specs: Vec<String>,
+}
+
+/// The touched set of `tu`, which has no error and is complete.
+pub(crate) fn touched_set(
+    fe: &FrontEndSettings<'_>,
+    ParsedTu { ast, oven, .. }: &mut ParsedTu,
+    out: &UnitOutcome,
+) -> Result<TouchedSet, CodegenError> {
+    let mut options = fe.options.clone();
+    options.record_touched = true;
+    options.debug.main_id = fe.main;
+    oven.set_clang_compat(options.clang_compat);
+    let Emitted { module, touched, .. } =
+        kiln_codegen::emit_recording(ast, oven, fe.target, &options, Some(fe.sm));
+    module?;
+    let Touched { functions, variables, vtables, layouts, own, unaccounted, deferred_specs } =
+        touched.unwrap_or_default();
+    let mut all: Vec<Touch> = Vec::new();
+    let vtables = vtables.into_iter().map(|d| (d, None)).collect();
+    for (what, set) in [
+        (Use::Function, functions),
+        (Use::Variable, variables),
+        (Use::Vtable, vtables),
+        (Use::Layout, layouts),
+    ] {
+        all.extend(set.into_iter().map(|(decl, reader)| Touch { what, decl, reader }));
+    }
+    let mut touched = BTreeMap::new();
+    for t in &all {
+        *touched.entry(t.what).or_default() += 1;
+    }
+    let names = AstNames::for_keys(ast, fe.sm);
+    Ok(TouchedSet {
+        unknown: out.unknown,
+        touched,
+        report: check_touched(ast, fe.sm, &fe.config, out, &all),
+        own: own.into_iter().map(|(k, n)| (format!("{k:?}"), n)).collect(),
+        unaccounted,
+        deferred_specs: deferred_specs.into_iter().map(|d| names.decl_key(d)).collect(),
+    })
+}
+
+/// What [`touched_set`] needs of a [`FrontEnd`], which borrows the tree.
+pub(crate) struct FrontEndSettings<'a> {
+    pub(crate) sm: &'a SourceManager,
+    pub(crate) target: &'a Target,
+    pub(crate) main: Option<FileId>,
+    pub(crate) options: CodegenOptions,
+    pub(crate) config: OutcomeConfig,
+}
+
 /// Why no row of the run can be trusted.
 fn unknown(fe: &FrontEnd<'_, '_>) -> Option<UnknownReason> {
     if !fe.error_diags.is_empty() {
@@ -104,7 +180,7 @@ fn unknown(fe: &FrontEnd<'_, '_>) -> Option<UnknownReason> {
     }
 }
 
-fn walker_config(fe: &FrontEnd<'_, '_>, options: &CodegenOptions) -> OutcomeConfig {
+pub(crate) fn walker_config(fe: &FrontEnd<'_, '_>, options: &CodegenOptions) -> OutcomeConfig {
     // A check that traps has no data. The other sanitizers write no place.
     let SanitizeOptions {
         kinds,
@@ -142,7 +218,7 @@ pub fn walker_config_of(fe: &FrontEnd<'_, '_>) -> OutcomeConfig {
 
 /// The options that the compiler driver gives code generation for the
 /// command line of `fe`.
-fn codegen_options(fe: &FrontEnd<'_, '_>) -> CodegenOptions {
+pub(crate) fn codegen_options(fe: &FrontEnd<'_, '_>) -> CodegenOptions {
     let tc = crate::quiet_toolchain_of(fe.args);
     let feats = crate::features::resolve(fe.args, &tc.target).0;
     // The input's name reaches only fields that are not read.
@@ -525,6 +601,7 @@ fn code_generation(s: &mut Settings, o: &CodegenOptions) {
         // Checks of kiln itself.
         check_start_order: _,
         verify_odr_uses: _,
+        record_touched: _,
     } = o;
     read!(s: c, exceptions, bad_array_new_length, rtti_local_name_marker, check_new);
     read!(s: contract_checks, elide_constructors, dynamic_exception_specs, rtti);

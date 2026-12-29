@@ -23,6 +23,7 @@ use kiln_source::fx::{FxHashMap, FxHashSet};
 use crate::fir::{Fir, Op, V};
 use crate::func::min_align;
 use crate::module::{Cg, R, err};
+use crate::touched::{Own, Symbol};
 
 /// How a class's vtable is emitted (clang `getVTableLinkage` with
 /// `isVTableExternal`).
@@ -205,7 +206,7 @@ impl Cg<'_> {
         let ty = self.vtable_ir_ty(&l);
         let name = mangle::mangle_class_special(self.ast, &mut self.anon, "_ZTV", first);
         let vis = self.class_visibility(first, false);
-        let g = self.named_global_decl(&name, ty);
+        let g = self.named_global_decl(Own::Vtable, &name, ty);
         let gv = self.m.global_mut(g);
         gv.is_constant = true;
         gv.linkage = Linkage::External;
@@ -224,13 +225,13 @@ impl Cg<'_> {
     /// `CreateOrReplaceCXXRuntimeVariable` and `BuildTypeInfo` replace
     /// it; else a new global (spec/codegen.md §7a, one global per
     /// symbol, WP-1620). One map lookup, which `add_global` makes anyway.
-    pub(crate) fn named_global_decl(&mut self, name: &str, ty: LTy) -> GlobalId {
+    pub(crate) fn named_global_decl(&mut self, own: Own, name: &str, ty: LTy) -> GlobalId {
         match self.m.get_global(name) {
             Some(g) if self.m.global(g).initializer().is_none() => {
                 self.m.retype_global_to_end(g, ty);
                 g
             }
-            _ => self.m.add_global(name, ty),
+            _ => self.add_global(Symbol::Own(own), name, ty),
         }
     }
 
@@ -543,6 +544,10 @@ impl Cg<'_> {
     /// [`Self::emit_vtable_def`] with linkage `linkage` (clang
     /// `GenerateClassData`).
     pub(crate) fn emit_vtable_def_as(&mut self, rd: DeclId, linkage: VtLinkage) -> R<()> {
+        self.code_of(rd, |cg| cg.gen_vtable_def_as(rd, linkage))
+    }
+
+    fn gen_vtable_def_as(&mut self, rd: DeclId, linkage: VtLinkage) -> R<()> {
         let first = self.ast.first(rd);
         let g = self.vtable_global(first)?;
         if self.m.global(g).initializer().is_some() || !self.vt_emitted.insert(first) {
@@ -666,7 +671,7 @@ impl Cg<'_> {
         };
         let ty = self.m.types.array(LTy::PTR, n as u64);
         let vis = self.class_visibility(first, false);
-        let g = self.m.add_global(&name, ty);
+        let g = self.add_global(Symbol::Own(Own::Vtable), &name, ty);
         let gv = self.m.global_mut(g);
         gv.is_constant = true;
         gv.visibility = vis;
@@ -715,7 +720,7 @@ impl Cg<'_> {
             let ty = self.vtable_ir_ty(&l);
             let g = match self.m.get_global(&name) {
                 Some(g) => g,
-                None => self.m.add_global(&name, ty),
+                None => self.add_global(Symbol::Own(Own::Vtable), &name, ty),
             };
             {
                 let gv = self.m.global_mut(g);
@@ -879,7 +884,7 @@ impl Cg<'_> {
             return Value::func(f);
         }
         let ty = self.m.types.function(LTy::VOID, &[], false);
-        match self.m.add_function(name, ty) {
+        match self.add_function(Symbol::Own(Own::Runtime), name, ty) {
             Ok(f) => {
                 self.m.func_mut(f).unnamed_addr = UnnamedAddr::Global;
                 Value::func(f)
@@ -1327,7 +1332,7 @@ impl Cg<'_> {
             // clang `GetAddrOfThunk` of a type `isFuncTypeConvertible`
             // rejects: `void ()` without attributes (spec/codegen.md §7z).
             let ty = self.m.types.function(LTy::VOID, &[], false);
-            let f = match self.m.add_function(&name, ty) {
+            let f = match self.add_function(Symbol::Function(first), &name, ty) {
                 Ok(f) => f,
                 Err(e) => {
                     return err(
@@ -2165,7 +2170,7 @@ impl Cg<'_> {
         if self.contains_incomplete_class(pointee) {
             flags |= 8;
         }
-        let nothrow = ast.types.proto(pointee).is_some_and(|p| ast.types.exc_spec(p).is_nothrow());
+        let nothrow = ast.types.proto(pointee).is_some_and(|p| self.exc_spec(p).is_nothrow());
         if !nothrow {
             return Ok((flags, self.rtti(pointee)?));
         }
@@ -2312,7 +2317,7 @@ impl Cg<'_> {
             self.m.const_cstring(&ts_name.as_bytes()[4..])
         };
         let ty = self.m.const_type(init);
-        let g = self.m.add_global(&ts_name, ty);
+        let g = self.add_global(Symbol::Own(Own::TypeInformation), &ts_name, ty);
         let _ = self.m.set_initializer(g, Some(init));
         let gv = self.m.global_mut(g);
         gv.is_constant = true;
@@ -2328,7 +2333,8 @@ impl Cg<'_> {
     /// it after them (spec/codegen.md §6a). The reserved placeholder is
     /// retyped by [`Self::finish_rtti`].
     fn reserve_rtti(&mut self, name: &str) -> Option<GlobalId> {
-        (self.opts.clang_compat >= 22).then(|| self.named_global_decl(name, LTy::PTR))
+        (self.opts.clang_compat >= 22)
+            .then(|| self.named_global_decl(Own::TypeInformation, name, LTy::PTR))
     }
 
     /// The `_ZTI` global `name` (the `reserve_rtti` placeholder `pre`, or
@@ -2364,7 +2370,7 @@ impl Cg<'_> {
                 self.m.set_global_value_type(g, ty);
                 g
             }
-            None => self.named_global_decl(name, ty),
+            None => self.named_global_decl(Own::TypeInformation, name, ty),
         };
         let _ = self.m.set_initializer(g, Some(init));
         let gv = self.m.global_mut(g);
@@ -2472,7 +2478,7 @@ impl Cg<'_> {
             return Value::global(g);
         }
         let vis = rd.map_or(Visibility::Default, |rd| self.class_visibility(rd, false));
-        let g = self.m.add_global(name, LTy::PTR);
+        let g = self.add_global(Symbol::Own(Own::TypeInformation), name, LTy::PTR);
         let gv = self.m.global_mut(g);
         gv.is_constant = true;
         gv.linkage = Linkage::External;
@@ -2485,7 +2491,7 @@ impl Cg<'_> {
     fn abi_vtable(&mut self, name: &str) -> R<Value> {
         let g = self.m.get_global(name).unwrap_or_else(|| {
             let t = self.m.types.array(LTy::PTR, 0);
-            let g = self.m.add_global(name, t);
+            let g = self.add_global(Symbol::Own(Own::Runtime), name, t);
             self.m.global_mut(g).linkage = Linkage::External;
             g
         });

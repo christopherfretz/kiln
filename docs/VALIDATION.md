@@ -863,6 +863,30 @@ What is asserted (the design's 5.5):
 4. Under `swap`, `literal` and `wrap`, a pair whose IR differs is not
    `equal`.
 
+**The touched set (WP-6909).** Those four compare a unit with an edited one,
+so they see an entity that the live rows lack only where an edit happens to
+reach it. The pass `touched` makes no edit. It generates code for every file
+of the corpus with a recording on and asserts:
+
+5. Every function and variable with a symbol in the module, every class
+   whose vtable was requested and every class whose layout was read is in a
+   live row, or inside one, or of an exempt kind, or needed by an entity
+   whose row is unknown (spec/sema.md §9b). The last are counted by the
+   reason of that row and do not fail the run: such a unit is never equal.
+6. Code generation reads no exception specification that is still deferred.
+
+`xtask/outcome-diff-touched.txt` has the known faults of both, each with its
+cause. A line is one fault: the entity, what is missing, and the entity whose
+code needed it first. Faults of a file that are the same in all of that (two
+entities can have one name) are numbered. The run fails on a fault that is
+not listed and on a listed one that is gone. A symbol that was created past the recording is a fault too. The
+pass also prints what it counted: the touched entities of each kind, the
+symbols of no entity, and the entities in a live row, inside one, exempt, or
+needed by an unknown row. For each generator the run prints how many pairs
+had the verdict `equal`: the number that "no false equal" is said of. The
+differential drops a corpus file's optimization options, so code is
+generated at `-O0`: what only an optimizing run touches is not measured.
+
 IR is compared as a set of top-level items. What the compiler numbered
 (string literals, attribute groups, metadata, types that share a name) is
 compared by its content, and the lists whose order no program can observe
@@ -889,6 +913,7 @@ attributes only` counts the pairs whose IR differs in nothing else.
 ```
 cargo xtask outcome-diff --shard 3/8                      # one shard, all generators
 cargo xtask outcome-diff --generator swap --filter dcl.asm # some files, one generator
+cargo xtask outcome-diff --generator touched              # the touched set of every file
 ```
 
 A shard of 8 takes one to four minutes on eight processors. No job of the CI

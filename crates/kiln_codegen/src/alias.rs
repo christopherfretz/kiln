@@ -25,6 +25,7 @@ use kiln_source::fx::{FxHashMap, FxHashSet};
 use kiln_source::{Loc, Span};
 
 use crate::module::{Cg, R, err};
+use crate::touched::Symbol;
 
 /// The alias bookkeeping of a module.
 #[derive(Default)]
@@ -140,7 +141,8 @@ impl Cg<'_> {
             }
             let vt = self.m.global(g).value_type();
             let aliasee = self.aliasee(&target, first, false, vt)?;
-            let Ok(a) = self.m.replace_global_with_alias(g, vt, aliasee) else {
+            let Ok(a) = self.replace_global_with_alias(Symbol::Variable(first), g, vt, aliasee)
+            else {
                 self.alias_error(DiagId::cg_cyclic_alias, at, false);
                 return Ok(true);
             };
@@ -155,9 +157,9 @@ impl Cg<'_> {
             let fty = self.m.func(f).ty();
             let aliasee = self.aliasee(&target, first, ifunc, fty)?;
             let r = if ifunc {
-                self.m.replace_function_with_ifunc(f, fty, aliasee)
+                self.replace_function_with_ifunc(Symbol::Function(first), f, fty, aliasee)
             } else {
-                self.m.replace_function_with_alias(f, fty, aliasee)
+                self.replace_function_with_alias(Symbol::Function(first), f, fty, aliasee)
             };
             let Ok(a) = r else {
                 self.alias_error(DiagId::cg_cyclic_alias, at, ifunc);
@@ -210,13 +212,13 @@ impl Cg<'_> {
             // of the module) by the resolver's definition
             // ([`Cg::fn_for_definition`]).
             let rty = self.m.types.function(TypeId::VOID, &[], false);
-            return match self.m.add_function(target, rty) {
+            return match self.add_function(Symbol::Function(first), target, rty) {
                 Ok(f) => Ok(Value::func(f)),
                 Err(e) => err(loc, format!("cannot declare {target}: {e:?}")),
             };
         }
         if self.ast.decls.get(first).kind() == DeclKind::Var {
-            return Ok(Value::global(self.m.add_global(target, vt)));
+            return Ok(Value::global(self.add_global(Symbol::Variable(first), target, vt)));
         }
         let sig = self.decl_sig(first)?;
         let f = self.declare_fn(target, first, &sig)?;

@@ -88,7 +88,7 @@ pub(super) fn entities(
 /// The printed name of `d`: a class or enumeration as a type, so with its
 /// arguments. The printer stops soon after the limit of `names`; what is
 /// past it is cut here.
-fn name(names: &AstNames<'_>, d: DeclId) -> String {
+pub(super) fn name(names: &AstNames<'_>, d: DeclId) -> String {
     let n = names.ast.decls.get(d);
     let tag = [K::CXXRecord, K::ClassTemplateSpecialization, K::Enum].contains(&n.kind());
     let mut name = match n.ty() {

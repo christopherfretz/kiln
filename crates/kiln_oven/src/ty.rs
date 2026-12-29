@@ -253,6 +253,11 @@ pub(crate) struct Types {
     /// remembered across a rebuild is stale (the union-path memo,
     /// `vm::umemo`, stamps its entries with it; WP-760).
     rebuilt: u32,
+    /// The types asked for since [`Types::start_noting`], when it runs: a
+    /// class interned for an earlier evaluation is not laid out again, so
+    /// the bridge is not told of it.
+    #[snap(skip)]
+    noted: Option<Box<FxHashSet<OTy>>>,
 }
 
 /// Records with fewer fields are scanned linearly ([`Types::near`]).
@@ -794,6 +799,9 @@ impl Types {
         // walks compare it with glvalues of either.
         let c = bridge.ast().types.canonical_unspaced(q).without_quals();
         if let Some(&t) = self.map.get(&c) {
+            if let Some(noted) = &mut self.noted {
+                noted.insert(t);
+            }
             if !self.provisional_slots.is_empty() {
                 // A pointer's step is its pointee's size. A class is
                 // rebuilt by `refresh`; an enumeration (or an array of
@@ -817,7 +825,38 @@ impl Types {
         }
         let t = self.build(bridge, c);
         self.map.insert(c, t);
+        if let Some(noted) = &mut self.noted {
+            noted.insert(t);
+        }
         t
+    }
+
+    /// From now on keeps the types that are asked for, for
+    /// [`Types::take_noted`].
+    pub fn start_noting(&mut self) {
+        self.noted = Some(Box::default());
+    }
+
+    /// The classes with a layout among the types asked for since the last
+    /// call, those of an array's elements too, in declaration order.
+    pub fn take_noted(&mut self) -> Vec<DeclId> {
+        let Some(noted) = &mut self.noted else { return Vec::new() };
+        let noted = std::mem::take(&mut **noted);
+        let mut out: Vec<DeclId> = noted
+            .into_iter()
+            .filter_map(|mut t| {
+                loop {
+                    match self.kind(t) {
+                        TyKind::Array { elem, .. } => t = elem,
+                        TyKind::Record { decl, .. } => return Some(decl),
+                        _ => return None,
+                    }
+                }
+            })
+            .collect();
+        out.sort_unstable();
+        out.dedup();
+        out
     }
 
     /// Tells the bridge that the class whose layout `t` has, only named so

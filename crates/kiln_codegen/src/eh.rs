@@ -15,6 +15,7 @@ use crate::cleanup::{Cleanup, Depth, Kind};
 use crate::fir::{Blk, Fir, Op, V};
 use crate::func::Addr;
 use crate::module::{Cg, R, err};
+use crate::touched::{Own, Symbol};
 
 /// `ASTContext::getExnObjectAlignment` on the Itanium targets.
 const EXN_ALIGN: u64 = 16;
@@ -53,7 +54,7 @@ impl Cg<'_> {
             return f;
         }
         let ty = self.m.types.function(ret, params, false);
-        let f = self.m.add_function(name, ty).expect("a function type");
+        let f = self.add_function(Symbol::Own(Own::Runtime), name, ty).expect("a function type");
         let a = self.m.attr_set(fa);
         self.m.func_mut(f).attrs.func = a;
         f
@@ -70,7 +71,8 @@ impl Cg<'_> {
             p
         } else {
             let ty = self.m.types.function(LTy::I32, &[], true);
-            self.m.add_function("__gxx_personality_v0", ty).expect("a function type")
+            self.add_function(Symbol::Own(Own::Runtime), "__gxx_personality_v0", ty)
+                .expect("a function type")
         };
         self.m.func_mut(f).personality = Some(Value::func(p));
     }
@@ -349,7 +351,7 @@ impl Cg<'_> {
             return f;
         }
         let ty = self.m.types.function(LTy::VOID, &[LTy::PTR], false);
-        let f = self.m.add_function(NAME, ty).expect("a function type");
+        let f = self.add_function(Symbol::Own(Own::Runtime), NAME, ty).expect("a function type");
         let mut fa = vec![
             Attr::Flag(AttrKind::NoInline),
             Attr::Flag(AttrKind::NoReturn),

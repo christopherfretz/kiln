@@ -23,6 +23,7 @@ use crate::cleanup::Cleanup;
 use crate::fir::{Op, V};
 use crate::func::{Addr, CallArg, min_align};
 use crate::module::{Cg, Def, R, Sig, err};
+use crate::touched::Symbol;
 use crate::ubsan::{Tck, TypeCheck, UbDesc};
 
 /// A special member function (clang `CXXSpecialMemberKind`, the subset
@@ -156,9 +157,9 @@ impl Cg<'_> {
     /// The class whose destructor variable `d` of type `q` needs at the
     /// end of its lifetime (clang `VarDecl::needsDestruction`):
     /// [`Cg::destructed_class`], unless `d` has constant destruction
-    /// ([expr.const]/7, [`crate::fold::Folds::const_destroyed`]).
+    /// ([expr.const]/7, [`crate::fold::Folds::is_const_destroyed`]).
     pub(crate) fn var_destructed_class(&self, d: DeclId, q: QualType) -> Option<DeclId> {
-        if self.folds.const_destroyed.contains(&self.ast.first(d)) || self.is_no_destroy(d) {
+        if self.folds.is_const_destroyed(self.ast.first(d)) || self.is_no_destroy(d) {
             return None;
         }
         self.destructed_class(q)
@@ -795,12 +796,12 @@ impl Cg<'_> {
                 }
                 let r = match held.map(Value::get) {
                     Some(kiln_llvm::ValueRef::Func(g)) => {
-                        self.m.replace_function_with_alias(g, fty, target)
+                        self.replace_function_with_alias(Symbol::Function(first), g, fty, target)
                     }
                     Some(kiln_llvm::ValueRef::Global(g)) => {
-                        self.m.replace_global_with_alias(g, fty, target)
+                        self.replace_global_with_alias(Symbol::Function(first), g, fty, target)
                     }
-                    _ => self.m.add_alias(&name, fty, target),
+                    _ => self.add_alias(Symbol::Function(first), &name, fty, target),
                 };
                 let a = match r {
                     Ok(a) => a,
@@ -995,11 +996,11 @@ impl Cg<'_> {
         }
         let r = if let Some(f) = declared {
             let fty = self.m.func(f).ty();
-            self.m.replace_function_with_alias(f, fty, target)
+            self.replace_function_with_alias(Symbol::Function(first), f, fty, target)
         } else {
             let name = mangle::mangle_structor(ast, &mut self.anon, first, Structor::Base);
             let fty = self.structor_sig(first, Some(Structor::Base))?.fn_ty;
-            self.m.add_alias(&name, fty, target)
+            self.add_alias(Symbol::Function(first), &name, fty, target)
         };
         let a = match r {
             Ok(a) => a,

@@ -14,10 +14,10 @@ crates/kiln_codegen/src/coverage/pgo.rs instr_profile_trailer 1 # constant: hidd
 crates/kiln_codegen/src/coverage/pgo.rs prof_name_var 1 # constant: hidden, for the name of a function in a profile
 crates/kiln_codegen/src/coverage/records.rs cov_emit 1 # constant: hidden, for the coverage mapping
 crates/kiln_codegen/src/eh.rs clang_call_terminate_fn 1 # constant: hidden, for `__clang_call_terminate`
-crates/kiln_codegen/src/func.rs gen_code_or_thunk 1 # decl_visibility: a thunk without a body here, as a declaration
+crates/kiln_codegen/src/func.rs gen_body 1 # decl_visibility: a thunk without a body here, as a declaration
 crates/kiln_codegen/src/global_init.rs dso_handle 1 # constant: hidden, for `__dso_handle`
 crates/kiln_codegen/src/global_init.rs guard_var 1 # decl_visibility: that of the guarded variable
-crates/kiln_codegen/src/module.rs emit_var_def 1 # decl_visibility: the definition of a variable
+crates/kiln_codegen/src/module.rs gen_var_def 1 # decl_visibility: the definition of a variable
 crates/kiln_codegen/src/module.rs get_fn 1 # decl_visibility: an undefined function, by the declaration that the use names
 crates/kiln_codegen/src/module.rs get_gvar 1 # decl_visibility: an undefined variable, by the declaration that the use names
 crates/kiln_codegen/src/module.rs param_object_global 1 # type_visibility: the type of a template parameter object

@@ -602,7 +602,7 @@ impl Cg<'_> {
         let fn_can_throw = |d: DeclId| {
             !ast.decls.get(d).ty().and_then(|t| ast.types.proto(t)).is_some_and(|p| {
                 matches!(
-                    ast.types.exc_spec(p),
+                    self.exc_spec(p),
                     ExcSpec::Nothrow
                         | ExcSpec::BasicNoexcept
                         | ExcSpec::NoexceptExpr { value: NoexceptValue::True, .. }
@@ -684,7 +684,7 @@ impl Cg<'_> {
             SuspendKind::Handle => LTy::PTR,
         };
         let fty = self.m.types.function(rty, &[LTy::PTR, LTy::PTR], false);
-        let f = match self.m.add_function(&name, fty) {
+        let f = match self.add_function(self.current_symbol(), &name, fty) {
             Ok(f) => f,
             Err(e) => return err(self.loc_of(p.suspend), format!("bad suspend wrapper: {e:?}")),
         };

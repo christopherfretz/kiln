@@ -1,0 +1,109 @@
+# The entities that code generation is known to touch, that no live row of the
+# outcome digest holds, and that no entity with an unknown row is known to
+# need; and the exception specifications that it is known to read while they
+# are deferred (docs/VALIDATION.md "Outcome differential", "The touched set").
+# One per line:
+#
+#   <file> touched <use> <declaration kind> <name>: <what is missing>[, for <entity>] # <cause>
+#   <file> touched exception specification of <function>: read while it is deferred # <cause>
+#
+# `for` names the entity whose code needed it first. Faults of a file that are
+# the same in all of that end in `(number 2)` and so on. The run fails on a
+# fault that is not here, and on a line whose fault is gone.
+
+# The class of a class-type template argument, or one inside it. The symbol
+# spells the value member by member, so it needs the layout; the digest
+# writes the value as its bytes and the name of the class. An edit of the class
+# can get a wrong `equal`. Measured, with
+#   template <S V> int f() { return 1; }
+#   int g() { return f<S{}>(); }
+# the edit of `struct S { int x = 0; int y = 5; };` to
+#   struct S { unsigned x = 0; int y = 5; };
+# is `equal`, and `f` has the symbol `_Z1fIXtl1SLi0ELi5EEEEiv` before and
+# `_Z1fIXtl1SLj0ELi5EEEEiv` after it.
+tests/conformance/dcl.fct.def.general/predefined-pointer-to-array-member-arg-run.cpp touched layout CXXRecord W<const int (*)[2][2]>: no live row refers to its class row, for main() # class of a class-type template argument
+tests/conformance/dcl.fct.def.general/predefined-pointer-to-array-member-arg-run.cpp touched layout CXXRecord W<const int (*)[3]>: no live row refers to its class row, for main() # class of a class-type template argument
+tests/conformance/expr.prim.lambda/alias-linkage-spec-run.cpp touched layout CXXRecord (lambda at alias-linkage-spec-run.cpp:18:38): it is a pattern, which has no row # class of a class-type template argument
+tests/conformance/expr.prim.lambda/alias-linkage-spec-run.cpp touched layout CXXRecord N::(lambda at alias-linkage-spec-run.cpp:26:39): it is a pattern, which has no row # class of a class-type template argument
+tests/conformance/expr.prim.lambda/template-argument.cpp touched layout CXXRecord (lambda at template-argument.cpp:3:20): it is a pattern, which has no row # class of a class-type template argument
+tests/conformance/expr.prim.lambda/template-operator-call.cpp touched layout CXXRecord (lambda at template-operator-call.cpp:14:20): it is a pattern, which has no row # class of a class-type template argument
+tests/conformance/expr.prim.lambda/template-operator-call.cpp touched layout CXXRecord (lambda at template-operator-call.cpp:14:20): it is a pattern, which has no row (number 2) # class of a class-type template argument
+tests/conformance/expr.prim.req.nested/p1-skipped-operand.cpp touched layout CXXRecord (lambda at p1-skipped-operand.cpp:85:27): it is a pattern, which has no row # class of a class-type template argument
+tests/conformance/expr.prim.req.nested/p1-skipped-operand.cpp touched layout CXXRecord (lambda at p1-skipped-operand.cpp:85:27): it is a pattern, which has no row (number 2) # class of a class-type template argument
+tests/conformance/fn_names/bracket-values.cpp touched layout CXXRecord ns::X: no live row refers to its class row, for use() # class of a class-type template argument
+tests/conformance/fn_names/nttp-float-exact.cpp touched layout CXXRecord F: no live row refers to its class row # class of a class-type template argument
+tests/conformance/fn_names/nttp-float-exact.cpp touched layout CXXRecord U: no live row refers to its class row # class of a class-type template argument
+tests/conformance/fn_names/nttp-float-exact.cpp touched layout CXXRecord U::(anonymous struct at nttp-float-exact.cpp:8:11): the row it is written in is not live # class of a class-type template argument
+tests/conformance/lex.ext/run-string-operator-over-gnu-char-pack-template.cpp touched layout CXXRecord Fixed: no live row refers to its class row, for main() # class of a class-type template argument
+tests/conformance/temp.arg.nontype/class-type-argument-debuginfo-run.cpp touched layout CXXRecord Q: no live row refers to its class row, for main() # class of a class-type template argument
+tests/conformance/temp.arg.nontype/class-type-argument-debuginfo-run.cpp touched layout CXXRecord S: no live row refers to its class row, for main() # class of a class-type template argument
+tests/conformance/temp.arg.nontype/class-type-argument-debuginfo-run.cpp touched layout CXXRecord U: no live row refers to its class row, for main() # class of a class-type template argument
+tests/conformance/temp.arg.nontype/class-type-argument-local-debuginfo-run.cpp touched layout CXXRecord E: no live row refers to its class row, for main() # class of a class-type template argument
+tests/conformance/temp.arg.nontype/lambda-default-argument-siblings.cpp touched layout CXXRecord (lambda at lambda-default-argument-siblings.cpp:22:28): it is a pattern, which has no row # class of a class-type template argument
+tests/conformance/temp.arg.nontype/lambda-default-argument-siblings.cpp touched layout CXXRecord X: no live row refers to its class row # class of a class-type template argument
+tests/conformance/temp.arg.nontype/union-member-pointer-mangling-ir.cpp touched layout CXXRecord P: no live row refers to its class row # class of a class-type template argument
+tests/conformance/temp.arg.nontype/union-member-pointer-run.cpp touched layout CXXRecord P: no live row refers to its class row # class of a class-type template argument
+tests/conformance/temp.deduct.type/constrained-placeholder-nttp-prior-param-constrained-ref-run.cpp touched layout CXXRecord origin: no live row refers to its class row, for main() # class of a class-type template argument
+tests/conformance/temp.deduct.type/constrained-placeholder-nttp-prior-param-run.cpp touched layout CXXRecord origin: no live row refers to its class row, for main() # class of a class-type template argument
+tests/conformance/temp.expl.spec/qualified-cdtor-and-literal-op-run.cpp touched layout CXXRecord Str: no live row refers to its class row # class of a class-type template argument
+tests/conformance/temp.spec.partial.match/nttp-param-type-own-template-run.cpp touched layout CXXRecord dq: no live row refers to its class row, for main() # class of a class-type template argument
+tests/conformance/temp.type/converted-value-args-dependent-pack-run.cpp touched layout CXXRecord S: no live row refers to its class row, for main() # class of a class-type template argument
+tests/conformance/temp.type/converted-value-args-dependent-specialization-run.cpp touched layout CXXRecord P: no live row refers to its class row, for main() # class of a class-type template argument
+tests/conformance/written_refs/explicit-inst-nttp-overload.cpp touched layout CXXRecord Box: no live row refers to its class row # class of a class-type template argument
+tests/conformance/written_refs/explicit-inst-nttp-overload.cpp touched layout CXXRecord Outer: no live row refers to its class row # class of a class-type template argument
+
+# The class of the object that a pointer or reference template argument
+# points at or into: the symbol has the path to the subobject, and
+# `__PRETTY_FUNCTION__` its members. No wrong verdict is known: the digest
+# writes the offset, the members of unions and the printed text.
+tests/conformance/dcl.fct.def.general/predefined-pointer-to-array-member-arg-run.cpp touched layout CXXRecord S: no live row refers to its class row, for main() # object that a template argument points into
+tests/conformance/dcl.fct.def.general/predefined-pointer-to-array-member-arg-run.cpp touched layout CXXRecord T5: no live row refers to its class row, for main() # object that a template argument points into
+tests/conformance/templates/nttp/temp.param-reference.cpp touched layout CXXRecord A: no live row refers to its class row # object that a template argument points into
+
+# A class whose size a member template's signature asks for (`sizeof(T)`, `T`
+# the enclosing class template's argument). The layout is read to spell the
+# mangled name. Measured with `struct X {};` and `template <bool> struct B {};`:
+#   template <class T> struct M {
+#     template <class U, B<sizeof(T) == 1 && sizeof(U) == 4> *p = nullptr>
+#     int head(U) { return 1; } };
+#   int main() { return M<X>().head(1); }
+tests/conformance/expr.prim.req.nested/member-head-x-ir.cpp touched layout CXXRecord X: no live row refers to its class row, for use() # sized in a member template's signature
+tests/conformance/expr.prim.req.nested/p1-member-template-signature-run.cpp touched layout CXXRecord X: no live row refers to its class row, for main() # sized in a member template's signature
+
+# The object of a compound literal in a default member initializer. Measured:
+#   struct S { int q = ((const int[]){4, 5})[0]; };
+#   int member() { S s; return s.q; }
+tests/conformance/ext.gnu.compound.literal/variable-template-from-function-run.cpp touched variable Var (unnamed): no live row refers to its variable row # compound literal in a default member initializer
+tests/conformance/support.srcloc/use-differs-19-run.cpp touched variable Var (unnamed): no live row refers to its variable row # compound literal in a default member initializer
+tests/conformance/support.srcloc/use-differs-run.cpp touched variable Var (unnamed): no live row refers to its variable row # compound literal in a default member initializer
+
+# A function that is declared with an `asm` label, or by a friend declaration
+# after a block-scope one. Its symbol is made before any code is, so the run
+# names nothing that needs it. In each of these files the row of `main`, which
+# calls them, is unknown. Measured: with a known `main` there is no fault.
+tests/conformance/class.friend/after-block-declaration-run.cpp touched function Function f()::inst(A): no live row refers to the declaration # symbol made before any code, called by an unknown row
+tests/conformance/class.friend/after-block-declaration-run.cpp touched function Function f()::plain(A): no live row refers to the declaration # symbol made before any code, called by an unknown row
+tests/conformance/class.friend/after-block-declaration-run.cpp touched function Function n::M::f()::member(n::B): no live row refers to the declaration # symbol made before any code, called by an unknown row
+tests/conformance/class.friend/after-block-declaration-run.cpp touched function Function n::f()::qual(A): no live row refers to the declaration # symbol made before any code, called by an unknown row
+tests/conformance/class.friend/after-block-declaration-run.cpp touched function Function n::t<n::B>()::early(n::B): no live row refers to the declaration # symbol made before any code, called by an unknown row
+tests/conformance/ext.gnu.builtins/integer-pack-mangle.cpp touched function Function by_symbol(tuple<integer_sequence<unsigned long>>): no live row refers to the declaration # symbol made before any code, called by an unknown row
+tests/conformance/temp.arg.nontype/cwg3135-tuple-binding-arg-run.cpp touched function Function probe_a(): no live row refers to the declaration # symbol made before any code, called by an unknown row
+tests/conformance/temp.arg.nontype/cwg3135-tuple-binding-arg-run.cpp touched function Function probe_b(): no live row refers to the declaration # symbol made before any code, called by an unknown row
+tests/conformance/temp.arg.nontype/cwg3135-tuple-binding-arg-run.cpp touched function Function probe_d(): no live row refers to the declaration # symbol made before any code, called by an unknown row
+tests/conformance/temp.arg.nontype/cwg3135-tuple-binding-arg-run.cpp touched function Function probe_f(): no live row refers to the declaration # symbol made before any code, called by an unknown row
+
+# A closure of an alias template that is the type of a member. Its layout is
+# read with that of the enclosing class, whose row is unknown.
+tests/conformance/expr.prim.lambda/alias-linkage-spec-run.cpp touched layout CXXRecord (lambda at alias-linkage-spec-run.cpp:17:43): it is a pattern, which has no row # closure of an alias template as a member's type
+tests/conformance/expr.prim.lambda/alias-linkage-spec-run.cpp touched layout CXXRecord N::(lambda at alias-linkage-spec-run.cpp:25:44): it is a pattern, which has no row # closure of an alias template as a member's type
+tests/conformance/expr.prim.lambda/alias-linkage-spec-run.cpp touched layout CXXRecord TS<int>::(lambda at alias-linkage-spec-run.cpp:14:44): it is a pattern, which has no row # closure of an alias template as a member's type
+
+# A comparison that is defaulted outside its class, or a friend one: its
+# exception specification is still deferred when a signature is formed from
+# it. Measured:
+#   struct N { int m; bool operator==(const N &) const; };
+#   bool N::operator==(const N &) const = default;
+#   int main() { return N{} == N{}; }
+tests/conformance/expr.const/immediate-escalating-used-before-defined-tolerated.cpp touched exception specification of NonConstexprEqAfter::operator==(const NonConstexprEqAfter &) const: read while it is deferred # comparison defaulted outside its class
+tests/conformance/expr.const/immediate-escalating-used-before-defined-tolerated.cpp touched exception specification of NonConstexprReadEqAfter::operator==(const NonConstexprReadEqAfter &) const: read while it is deferred # comparison defaulted outside its class
+tests/conformance/expr.const/immediate-escalating-used-before-defined-tolerated.cpp touched exception specification of operator==(const NonConstexprFriendEqAfter &, const NonConstexprFriendEqAfter &): read while it is deferred # comparison defaulted outside its class

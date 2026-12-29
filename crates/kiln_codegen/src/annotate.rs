@@ -32,6 +32,7 @@ use kiln_source::fx::{FxHashMap, FxHashSet};
 
 use crate::fir::V;
 use crate::module::{Cg, R, err, gval};
+use crate::touched::{Own, Symbol};
 
 /// The section every annotation constant lives in.
 const SECTION: &str = "llvm.metadata";
@@ -154,7 +155,7 @@ impl Cg<'_> {
         b.push(0);
         let init = self.m.const_bytes(&b);
         let ty = self.m.const_type(init);
-        let g = self.m.add_global(".str", ty);
+        let g = self.add_global(Symbol::Own(Own::Annotation), ".str", ty);
         let _ = self.m.set_initializer(g, Some(init));
         let gv = self.m.global_mut(g);
         gv.linkage = Linkage::Private;
@@ -258,7 +259,7 @@ impl Cg<'_> {
             Ok(v) => v,
             Err(e) => return err(Some(n.loc), format!("bad annotation arguments: {e:?}")),
         };
-        let g = self.m.add_global(".args", sty);
+        let g = self.add_global(Symbol::Own(Own::Annotation), ".args", sty);
         let _ = self.m.set_initializer(g, Some(init));
         let gv = self.m.global_mut(g);
         gv.linkage = Linkage::Private;

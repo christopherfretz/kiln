@@ -1411,6 +1411,19 @@ impl Oven {
         self.run.impure
     }
 
+    /// From now on keeps which classes the evaluations use the layout of
+    /// (spec/oven.md "Noted classes"), for [`Oven::take_noted_classes`].
+    pub fn note_classes(&mut self) {
+        self.types.start_noting();
+    }
+
+    /// The classes whose layout the evaluations since the last call used,
+    /// whether the bridge laid them out for these or for an earlier one,
+    /// in declaration order. Empty unless [`Oven::note_classes`] was called.
+    pub fn take_noted_classes(&mut self) -> Vec<DeclId> {
+        self.types.take_noted()
+    }
+
     /// Total number of function-call memoization hits across all evaluations
     /// on this Oven so far (monotonic). O(1).
     pub fn memo_hits(&self) -> u64 {

@@ -25,6 +25,7 @@ use kiln_source::fx::FxHashMap;
 use crate::mason_ctype;
 use crate::mason_defs::{DEF_SCHEME, definitions_block, mason_place};
 use crate::module::{Cg, gval};
+use crate::touched::{Own, Symbol};
 
 /// The unit's magic (MT-10).
 const MAGIC: [u8; 4] = *b"MASN";
@@ -735,7 +736,7 @@ impl Cg<'_> {
         }
         if extern_c {
             flags |= DECL_EXTERN_C;
-        } else if !var && ast.types.proto(ty).is_some_and(|p| ast.types.exc_spec(p).is_nothrow()) {
+        } else if !var && ast.types.proto(ty).is_some_and(|p| self.exc_spec(p).is_nothrow()) {
             flags |= DECL_NOEXCEPT;
         }
         let size = if var { self.mason_object_size(ty) } else { 0 };
@@ -1014,7 +1015,7 @@ impl Cg<'_> {
         let bytes = encode_unit(PRODUCER_KILN, &blocks, &st);
         let init = self.m.const_bytes(&bytes);
         let ty = self.m.types.array(LTy::I8, bytes.len() as u64);
-        let g = self.m.add_global("__mason_meta", ty);
+        let g = self.add_global(Symbol::Own(Own::LinkTimeMetadata), "__mason_meta", ty);
         let _ = self.m.set_initializer(g, Some(init));
         let exclude = self.m.md_kind("exclude");
         let empty = self.m.md_tuple(&[]);

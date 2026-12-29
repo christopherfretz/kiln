@@ -22,6 +22,7 @@ use kiln_ast::{Ast, DeclId, QualType};
 use kiln_source::fx::{FxHashMap, FxHashSet};
 
 use crate::target::Target;
+pub use kiln_ast::types::LayoutReads;
 use props::max_align_attr;
 pub use subobject::{MAX_SUBOBJECTS, subobjects};
 
@@ -332,6 +333,7 @@ impl<'a> Layouter<'a> {
                 self.in_progress.remove(&d);
                 self.records.insert(d, facts);
                 self.fresh.push(d);
+                LayoutReads::note(&[d]);
                 continue;
             }
             if !self.in_progress.insert(d) {

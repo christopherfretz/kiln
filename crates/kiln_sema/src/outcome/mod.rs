@@ -32,6 +32,7 @@ mod stmt;
 mod stream;
 #[cfg(test)]
 mod tables;
+mod touched;
 mod trace;
 mod value;
 mod written;
@@ -54,6 +55,7 @@ use crate::{DeclIdentityMove, NamespaceRename, UnkeyableReason};
 pub use bytes::OutcomeBytesError;
 pub use compare::{Comparison, Components, EditSide, RowPair, RowVerdict, UnitVerdict, compare};
 pub use place::{EntityInfo, Place};
+pub use touched::{Exempt, Fault, Gap, Touch, TouchedReport, Use, check_touched};
 pub use trace::{
     NoRowStream, NodeInfo, NodeKind, RowStream, StreamDifference, StreamNode, first_difference,
 };
