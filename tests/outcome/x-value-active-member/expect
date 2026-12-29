@@ -1,0 +1,7 @@
+# A constant whose bytes are the same and whose active union member is not.
+identity
+unit different
+different make
+different use
+unknown NotCovered(class) Holder
+unknown NotCovered(class) Word

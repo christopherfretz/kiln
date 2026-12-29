@@ -1,0 +1,6 @@
+# The body of a generic lambda with an unevaluated name of the enclosing function.
+identity
+unit different
+different use()::(lambda at before.cpp:3:10)::operator()<int>(int) const
+unknown NotCovered(closure) use()
+unknown NotCovered(class) use()::(lambda at before.cpp:3:10)
