@@ -4,19 +4,21 @@
 use std::collections::BTreeMap;
 use std::collections::btree_map::Entry;
 
+use kiln_abi::emission::{EmissionOpts, EmissionQuery};
+use kiln_ast::attr::AttrNode;
 use kiln_ast::decl::{
     CtorInit, CtorInitKind, DeclFlags, DeclKind as K, FieldData, FnSpec, FunctionData,
 };
 use kiln_ast::types::ExcSpec;
 use kiln_ast::types::NoexceptValue;
 use kiln_ast::visibility::{VisibilityOptions, VisibilityQuery};
-use kiln_ast::{Ast, DeclId, QualType, TypeId};
+use kiln_ast::{Ast, DeclId, QualType};
 use kiln_source::SourceManager;
 use kiln_source::fx::FxHashSet;
 
 use super::local::in_function;
 use super::names::Names;
-use super::stream::{Stream, Walker, Work, Written, fact, not_covered, tag};
+use super::stream::{Stream, Walker, Work, Written, fact, id, not_covered, tag};
 use super::{
     Digest, OutcomeConfig, OutcomeMap, Row, RowKind, RowState, SCHEME, Uncovered, UnitOutcome,
     UnknownReason,
@@ -45,7 +47,7 @@ pub(super) fn unit(
     let mut functions = FxHashSet::default();
     let mut refs = Vec::new();
     for d in ast.decls.ids() {
-        if d != ast.first(d) || is_builtin_tag(ast, d) {
+        if d != ast.first(d) || is_predeclared_tag(ast, d) {
             continue;
         }
         let Some(kind) = row_kind(ast, d) else { continue };
@@ -55,7 +57,7 @@ pub(super) fn unit(
             match w.function(d, &visibility) {
                 Ok(()) => {
                     refs.append(&mut w.refs);
-                    RowState::Digest(Digest { core: w.out.finish(), ..Digest::default() })
+                    RowState::Digest(core_only(w.out))
                 }
                 Err(r) => RowState::Unknown(r),
             }
@@ -106,6 +108,11 @@ fn add(out: &mut UnitOutcome, names: &mut Names<'_>, mut row: Row) {
     }
 }
 
+/// A digest without masked sites.
+const fn core_only(s: Stream) -> Digest {
+    Digest { core: s.finish(), position: 0, name_text: 0, spelled_text: 0 }
+}
+
 /// The settings the [`Ast`] holds. The rest of the command line and the
 /// target are the caller's.
 fn config(ast: &Ast, cfg: OutcomeConfig) -> u128 {
@@ -141,16 +148,19 @@ fn unit_items(ast: &Ast) -> RowState {
     if !ast.dependent_libraries.is_empty() {
         return RowState::Unknown(fact("#pragma comment(lib)"));
     }
-    RowState::Digest(Digest { core: Stream::new().finish(), ..Digest::default() })
+    RowState::Digest(core_only(Stream::new()))
 }
 
-/// Whether `d` is a class the compiler declares at the start of every unit
-/// of the target, as `__va_list_tag`.
-fn is_builtin_tag(ast: &Ast, d: DeclId) -> bool {
-    let n = ast.decls.get(d);
-    n.kind() == K::CXXRecord
-        && n.flags().contains(DeclFlags::IMPLICIT)
-        && n.ctx().is_none_or(|c| ast.decls.get(c).kind() == K::TranslationUnit)
+/// Whether the definition of `d` is one the compiler itself predeclares
+/// for the target: implicit, and at no place in the source. `va_list`'s
+/// class is one, in a scope and with a name that depend on the target.
+fn is_predeclared_tag(ast: &Ast, d: DeclId) -> bool {
+    ast.definition(d).is_some_and(|def| {
+        let n = ast.decls.get(def);
+        (ast.decls.record(def).is_some() || n.kind() == K::Enum)
+            && n.flags().contains(DeclFlags::IMPLICIT)
+            && !n.loc().is_valid()
+    })
 }
 
 /// The kind of the row entity `d` (a first declaration) has: `None` for a
@@ -254,14 +264,18 @@ impl Walker<'_, '_> {
         if spec.has_contracts() {
             return Err(fact("function contracts"));
         }
-        // Every declaration can add an attribute or an `asm` label.
-        let chain: Vec<DeclId> = ast.redecls_of(def).collect();
-        for &r in chain.iter().rev() {
-            self.attrs(r)?;
-            match ast.decls.cold.asm_label.get(r) {
-                Some(&label) => self.string(label),
-                None => self.none(),
-            }
+        // Strong, weak or on use: how a template's instantiation came to be
+        // and what every declaration says of `inline` decide it.
+        let emission = ast.fn_emission(d, EmissionOpts::default());
+        self.out.text(format!("{emission:?}").as_bytes());
+        // Every declaration can add an attribute or an `asm` label; one
+        // copied from an earlier declaration is there too.
+        let mut chain: Vec<DeclId> = ast.redecls_of(def).collect();
+        chain.reverse();
+        self.attrs_of(&chain, AttrNode::INHERITED)?;
+        match chain.iter().find_map(|&r| ast.decls.cold.asm_label.get(r)) {
+            Some(&label) => self.string(label),
+            None => self.none(),
         }
         self.count(ast.lists.len(params));
         for p in ast.lists.iter::<DeclId>(params) {
@@ -328,10 +342,10 @@ impl Walker<'_, '_> {
         self.out.bytes(&[tag::CTOR_INIT, kind as u8]);
         match kind {
             CtorInitKind::Base | CtorInitKind::VirtualBase => {
-                self.ty(QualType::unqual(TypeId::new(target)))?;
+                self.ty(QualType::unqual(id(target)?))?;
             }
             CtorInitKind::Field | CtorInitKind::IndirectField => {
-                self.decl_ref(DeclId::new(target))?;
+                self.decl_ref(id(target)?)?;
             }
             CtorInitKind::Delegating => {}
         }

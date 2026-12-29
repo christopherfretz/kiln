@@ -7,17 +7,17 @@ use std::cell::RefCell;
 use kiln_ast::attr::{AttrKind, AttrNode};
 use kiln_ast::decl::{
     BaseSpec, CtorInit, CtorInitKind, DeclFlags, DeclKind as K, EnumData, EnumeratorData,
-    FieldData, FunctionData, ParamData, RecordData, VarData, VarEvalState, VarSpec,
+    FieldData, FunctionData, ParamData, RecordData, VarData, VarEvalState, VarSpec, builtin,
 };
 use kiln_ast::expr::ExprKind;
 use kiln_ast::fp::FpOverride;
 use kiln_ast::lambda::{CaptureKind, LambdaCapture, LambdaData};
 use kiln_ast::roles::{Words, attr_roles, expr_roles};
-use kiln_ast::types::ExcSpec;
-use kiln_ast::{Ast, AttrId, DeclId, ExprId, QualType, StmtId, TypeId};
+use kiln_ast::types::{ExcSpec, TypeKind};
+use kiln_ast::{Ast, AttrId, DeclId, ExprId, QualType, StmtId};
 use kiln_source::fx::{FxHashMap, FxHashSet};
 
-use super::stream::{Walker, Work, Written, fact, tag};
+use super::stream::{Walker, Work, Written, fact, id, tag};
 use super::{Uncovered, UnknownReason};
 use crate::UnkeyableReason;
 
@@ -37,10 +37,12 @@ impl Locals {
         *self.index.entry(d).or_insert(next)
     }
 
-    /// The index of a label, which can be named before its statement.
-    fn label(&mut self, d: DeclId) -> u32 {
+    /// The index of a label, which can be named before its statement, and
+    /// whether this is its first appearance.
+    fn label(&mut self, d: DeclId) -> (u32, bool) {
         let next = self.labels.len() as u32;
-        *self.labels.entry(d).or_insert(next)
+        let index = *self.labels.entry(d).or_insert(next);
+        (index, index == next)
     }
 
     /// The index of the value `source` computes, and whether this is its
@@ -63,10 +65,10 @@ impl Walker<'_, '_> {
         let kind = self.ast.decls.get(d).kind();
         match kind {
             K::Label => {
-                let i = self.locals.label(d);
+                let (i, first) = self.locals.label(d);
                 self.out.byte(tag::LABEL);
                 self.out.u32(i);
-                Ok(())
+                if first { self.attrs(d) } else { Ok(()) }
             }
             K::Var => {
                 if self.is_block_variable(d) {
@@ -141,12 +143,33 @@ impl Walker<'_, '_> {
         in_function(self.ast, d) && !self.ast.is_block_scope_extern(self.ast.first(d))
     }
 
+    /// Whether `q` holds an array bound that is computed where `q` is
+    /// declared.
+    fn has_run_time_bound(&self, q: QualType) -> bool {
+        let types = &self.ast.types;
+        let mut q = types.canonical(q);
+        loop {
+            if types.canonical_kind(q) == TypeKind::VariableArray {
+                return true;
+            }
+            match types.element(q).or_else(|| types.pointee(q)) {
+                Some(inner) => q = inner,
+                None => return false,
+            }
+        }
+    }
+
     /// The key of the entity `d` names, or the row's failure.
     fn key(&mut self, d: DeclId) -> Result<u128, UnknownReason> {
         self.names.decl_key(d).map_err(|r| UnknownReason::RefersToUnkeyable(self.ast.first(d), r))
     }
 
     fn entity(&mut self, d: DeclId) -> Written {
+        // Code generation looks these two up in the global scope by name.
+        if let Some(builtin::OPERATOR_NEW | builtin::OPERATOR_DELETE) = self.ast.decls.builtin_id(d)
+        {
+            return Err(fact("builtin allocation call"));
+        }
         let k = self.key(d)?;
         if !embedded(self.ast, d) {
             self.refs.push(self.ast.first(d));
@@ -161,9 +184,15 @@ impl Walker<'_, '_> {
     fn field(&mut self, d: DeclId) -> Written {
         if self.ast.decls.get(d).name().as_ident().is_none() {
             if let Some(owner) = self.ast.semantic_parent(d)
-                && let Some(id) = self.ast.closure_lambda(owner)
-                && let Some(pos) =
-                    self.ast.exprs.lambdas.get(id).captures.iter().position(|c| c.field == Some(d))
+                && let Some(lambda) = self.ast.closure_lambda(owner)
+                && let Some(pos) = self
+                    .ast
+                    .exprs
+                    .lambdas
+                    .get(lambda)
+                    .captures
+                    .iter()
+                    .position(|c| c.field == Some(d))
             {
                 let key = self.key(owner)?;
                 self.out.byte(CAPTURE_FIELD);
@@ -207,13 +236,18 @@ impl Walker<'_, '_> {
             }
             K::CXXRecord => local_class(self, d),
             K::Enum => local_enumeration(self, d),
+            K::Typedef | K::TypeAlias => {
+                if self.ast.decls.get(d).ty().is_some_and(|t| self.has_run_time_bound(t)) {
+                    return Err(fact("name for a type with a run-time bound"));
+                }
+                self.none();
+                Ok(())
+            }
             K::Field => self.local_field(d),
             K::CXXMethod | K::CXXConstructor | K::CXXDestructor | K::CXXConversion => {
                 self.local_method(d)
             }
             K::AccessSpec
-            | K::Typedef
-            | K::TypeAlias
             | K::Using
             | K::UsingDirective
             | K::UsingEnum
@@ -352,15 +386,30 @@ impl Walker<'_, '_> {
         }
     }
 
-    /// The attributes and annotations of `d`.
+    /// The attributes of one declaration `d`.
     pub(super) fn attrs(&mut self, d: DeclId) -> Written {
+        self.attrs_of(&[d], 0)
+    }
+
+    /// The attributes of `decls`, without those that have a bit of `skip`.
+    pub(super) fn attrs_of(&mut self, decls: &[DeclId], skip: u8) -> Written {
         let ast = self.ast;
-        if ast.annots.has_list(d) {
-            return Err(fact("annotation"));
+        let mut list = Vec::new();
+        for &d in decls {
+            if ast.annots.has_list(d) {
+                return Err(fact("annotation"));
+            }
+            if let Some(&e) = ast.decls.cold.alignment.get(d) {
+                self.defer(&[Work::Expr(e)]);
+            }
+            list.extend(
+                ast.lists
+                    .iter::<AttrId>(ast.attrs.of_decl(d))
+                    .filter(|&a| ast.attrs.get(a).flags & skip == 0),
+            );
         }
-        let list = ast.attrs.of_decl(d);
-        self.count(ast.lists.len(list));
-        for a in ast.lists.iter::<AttrId>(list) {
+        self.count(list.len());
+        for a in list {
             self.attr(a)?;
         }
         Ok(())
@@ -591,10 +640,10 @@ impl Walker<'_, '_> {
             self.out.bytes(&[tag::CTOR_INIT, kind as u8]);
             match kind {
                 CtorInitKind::Base | CtorInitKind::VirtualBase => {
-                    self.ty(QualType::unqual(TypeId::new(target)))?;
+                    self.ty(QualType::unqual(id(target)?))?;
                 }
                 CtorInitKind::Field | CtorInitKind::IndirectField => {
-                    self.decl_ref(DeclId::new(target))?;
+                    self.decl_ref(id(target)?)?;
                 }
                 CtorInitKind::Delegating => {}
             }
