@@ -1,0 +1,4 @@
+# The length of the stringized operand determines the result of sizeof.
+identity
+unit different
+different n
