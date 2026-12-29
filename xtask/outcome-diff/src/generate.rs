@@ -54,10 +54,12 @@ pub enum Map {
         to: Vec<String>,
     },
     /// The declaration whose name is at `name` moves from the namespace
-    /// `from` into the namespace `to` in it.
+    /// `from` into the namespace `to` in it. `symbol` is `from` as a symbol
+    /// has it.
     Move {
         from: Vec<String>,
         to: Vec<String>,
+        symbol: Vec<String>,
         name: u32,
         kind: K,
     },
@@ -74,7 +76,7 @@ pub struct Edit {
 }
 
 /// The name of the namespace that *wrap* writes.
-pub const WRAPPER: &str = "kiln_wrapper";
+const WRAPPER: &str = "kiln_wrapper";
 
 /// A token of the unit's own text.
 struct Tok {
@@ -399,7 +401,16 @@ fn wrap(fe: &FrontEnd<'_, '_>, text: &str, toks: &[Tok]) -> Vec<Edit> {
         let from: Vec<String> = path.split("::").map(str::to_owned).collect();
         let mut to = from.clone();
         to.push(WRAPPER.to_owned());
-        let map = Map::Move { from, to, name: at, kind: n.kind() };
+        // A symbol has the namespaces as they are written around the
+        // declaration: `namespace A { inline namespace I { namespace R {} }
+        // namespace R { int y; } }` makes `A::R::y`.
+        let written = |&d: &DeclId| ast.decls.lexical_ctx(d).or_else(|| ast.decls.get(d).ctx());
+        let mut symbol: Vec<String> = std::iter::successors(written(&w.decls[0]), written)
+            .filter(|&s| ast.decls.get(s).kind() == K::Namespace)
+            .filter_map(|s| names.decl_key(s).rsplit("::").next().map(str::to_owned))
+            .collect();
+        symbol.reverse();
+        let map = Map::Move { from, to, symbol, name: at, kind: n.kind() };
         out.push(Edit { label: names.decl_key(d), text: edited, map });
     }
     out

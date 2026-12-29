@@ -48,7 +48,8 @@
 //! common key space in both orders.
 //!
 //! Of a pair whose unit is equal the LLVM IR is compared too, item by item
-//! at `-O0`, under the map.
+//! at `-O0`, under the map: only the two paths that it names are compared as
+//! one, and two symbols of one side must not get one name by that.
 //!
 //! A row that no line names must be equal, or live on neither side and not
 //! compared; an `equal` line says that there is such a live row. In a pair
@@ -851,22 +852,6 @@ fn ir_of(input: &Input) -> Result<String, Lacks> {
     })
 }
 
-/// The namespaces that the files of a pair write. When only a part of a
-/// nested namespace moves, a mangled name that had a substitution for it
-/// has its name instead.
-fn namespaces(dir: &Path) -> BTreeSet<String> {
-    let mut out = BTreeSet::new();
-    for f in files(dir) {
-        let text = std::fs::read_to_string(f).unwrap();
-        for after in text.split("namespace ").skip(1) {
-            let word = |c: char| c.is_alphanumeric() || c == '_' || c == ':';
-            let path = after.split(|c| !word(c)).next().unwrap_or_default();
-            out.extend(path.split("::").filter(|p| !p.is_empty()).map(str::to_owned));
-        }
-    }
-    out
-}
-
 /// The unit of a pair that is equal has equal LLVM IR under the map. One
 /// that is equal in core has a position or a spelling in its IR that
 /// changed: it is not compared.
@@ -882,27 +867,44 @@ fn ir_agrees(dir: &Path, e: &Expect) -> Result<String, Lacks> {
         return Ok(String::new());
     }
     let (p, q) = inputs(dir, e);
-    let (mut before, after) = (ir_of(&p)?, ir_of(&q)?);
+    Ok(ir_difference(&ir_of(&p)?, &ir_of(&q)?, &e.map))
+}
+
+/// What differs in two IR texts under the map. Of all names only the two
+/// paths of the map are compared as one. Two symbols of one side that this
+/// gives one name could stand for each other, so that is a difference too.
+fn ir_difference(before: &str, after: &str, map: &Map) -> String {
     let path = |p: &str| p.split("::").map(str::to_owned).collect::<Vec<_>>();
-    let names = match &e.map {
+    let mut before = before.to_owned();
+    let names = match map {
         Map::Identity => ir::Names::Same,
         Map::Rename { from, to } | Map::Move { from, to, names: _, stay: _, there: _ } => {
             let (from, to) = (path(from), path(to));
             let same_length = from.len() == to.len()
                 && from[..from.len() - 1] == to[..to.len() - 1]
                 && from.last().unwrap().len() == to.last().unwrap().len();
-            if same_length && matches!(e.map, Map::Rename { .. }) {
+            if same_length && matches!(map, Map::Rename { .. }) {
                 before = ir::renamed(&before, from.last().unwrap(), to.last().unwrap());
                 ir::Names::Same
             } else {
-                let mut words = [from, to].concat();
-                words.extend(namespaces(dir));
-                ir::Names::Without(words)
+                ir::Names::Moved(ir::Moved::new(&from, &to))
             }
         }
     };
     let (before, after) = (ir::items(&before, &names), ir::items(&after, &names));
-    Ok(ir::difference(&before, &after).map_or_else(String::new, |d| format!("IR: {d}\n")))
+    let mut out = String::new();
+    for (side, items) in [("before", &before), ("after", &after)] {
+        let mut by_name: BTreeMap<&str, &str> = BTreeMap::new();
+        for i in items.iter().filter(|i| !i.unnamed && i.name.starts_with(['@', '$', '%'])) {
+            if let Some(other) = by_name.insert(&i.compared_name, &i.name) {
+                let _ = writeln!(out, "IR: {other} and {} are one name {side} the edit", i.name);
+            }
+        }
+    }
+    if let Some(d) = ir::difference(&before, &after) {
+        let _ = writeln!(out, "IR: {d}");
+    }
+    out
 }
 
 fn pairs(root: &Path) -> Vec<PathBuf> {
@@ -1053,6 +1055,49 @@ fn every_unit_equals_itself_and_two_runs_agree() {
 #[test]
 fn every_equal_pair_has_equal_ir() {
     each(ir_agrees, false);
+}
+
+/// The IR check itself: a move of `old::k` that also exchanges two
+/// functions of namespaces that the map does not name.
+#[test]
+fn the_ir_check_keeps_the_other_namespaces() {
+    let s = scratch::scratch("outcome-pair-namespaces");
+    let unit = |f: &str, k: &str, call: &str| {
+        format!(
+            "namespace a {{ inline int g() {{ return 1; }} }}\n\
+             namespace b {{ inline int g() {{ return 2; }} }}\n\
+             namespace old {{ inline int f() {{ return {f}; }} }}\n\
+             namespace {k} {{ inline void k() {{}} }}\n\
+             int use() {{ {call}::k(); return old::f(); }}\n"
+        )
+    };
+    let expect = "move old -> app: k\nunit equal\n";
+    let write = |f: &str| {
+        let before = unit("a::g() - b::g()", "old", "old");
+        let after = unit(f, "app", "app");
+        write_pair(&s, &[("expect", expect), ("before.cpp", &before), ("after.cpp", &after)]);
+        ir_agrees(&s, &expect_of(&s)).unwrap()
+    };
+    assert_eq!(write("a::g() - b::g()"), "");
+    assert!(write("b::g() - a::g()").contains("@_ZN3old1fEv: "));
+}
+
+#[test]
+fn the_ir_check_refuses_two_symbols_with_one_name() {
+    let ir = "define void @_ZN3old1fEv() {\n  ret void\n}\n\
+              define void @_ZN3app1fEv() {\n  ret void\n}\n";
+    let map = |to: &str| Map::Move {
+        from: "old".to_owned(),
+        to: to.to_owned(),
+        names: None,
+        stay: Vec::new(),
+        there: Vec::new(),
+    };
+    assert_eq!(ir_difference(ir, ir, &map("other")), "");
+    let one = "@_ZN3old1fEv and @_ZN3app1fEv are one name";
+    assert!(ir_difference(ir, ir, &map("app")).contains(one));
+    let rename = Map::Rename { from: "old".to_owned(), to: "app".to_owned() };
+    assert!(ir_difference(ir, ir, &rename).contains("are one name before the edit"));
 }
 
 /// Writes the files of a pair of directories.

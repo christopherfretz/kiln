@@ -12,17 +12,19 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::Write as _;
 
+#[path = "names.rs"]
+mod names;
+
+pub use names::Moved;
+
 /// How the symbol and type names of the two texts are compared.
 #[derive(Clone, Debug)]
 pub enum Names {
     /// As they are.
     Same,
-    /// By the identifiers in them, without these: the components of the
-    /// namespace paths that a map changes. A move changes which parts of a
-    /// mangled name are substitutions, so that no byte substitution gives
-    /// the new name. Two overloads can then have one name; their items are
-    /// still both compared.
-    Without(Vec<String>),
+    /// With every substitution of a mangled name written out, and one path
+    /// of this map for the other. All other names are compared as they are.
+    Moved(Moved),
 }
 
 /// One top-level item.
@@ -500,7 +502,20 @@ impl<'a> Module<'a> {
     fn plain(&self, name: &str) -> String {
         match self.names {
             Names::Same => name.to_owned(),
-            Names::Without(words) => identifiers(name, words),
+            Names::Moved(map) => names::compared(name, map, true),
+        }
+    }
+
+    /// [`Self::plain`] without the numbers that the compiler counted.
+    fn plain_base(&self, name: &str) -> String {
+        let without = base(name).0;
+        match self.names {
+            Names::Moved(map) if name.contains("$_") && without != "@" => {
+                let number = |n: &str| !n.is_empty() && n.bytes().all(|c| c.is_ascii_digit());
+                let stem = name.rsplit_once('.').filter(|(_, n)| number(n));
+                names::compared(stem.map_or(name, |(b, _)| b), map, false)
+            }
+            Names::Same | Names::Moved(_) => self.plain(&without),
         }
     }
 
@@ -510,7 +525,7 @@ impl<'a> Module<'a> {
         if self.is_unnamed(r) && matches!(r.sigil, '#' | '!') {
             r.sigil.to_string()
         } else if r.sigil == '%' || self.is_unnamed(r) {
-            self.plain(&base(&r.name).0)
+            self.plain_base(&r.name)
         } else {
             self.plain(&r.name)
         }
@@ -538,10 +553,12 @@ impl<'a> Module<'a> {
     fn written(&self, r: &'a Raw) -> String {
         let mut out = String::with_capacity(r.text.len());
         let own = r.name.get(1..).unwrap_or_default();
-        let type_name = r.name.starts_with("@_ZTS") && matches!(self.names, Names::Without(_));
+        let type_name = r.name.starts_with("@_ZTS");
         for t in tokens(&r.text) {
             match t {
-                Token::Text(t) if type_name => out.push_str(&self.type_name(t)),
+                Token::Text(t) if type_name && let Names::Moved(map) = self.names => {
+                    out.push_str(&type_name_text(t, map));
+                }
                 Token::Text(t) => out.push_str(t),
                 Token::Name(s, n) => {
                     let full = format!("{s}{n}");
@@ -566,14 +583,6 @@ impl<'a> Module<'a> {
         if is_unordered(&r.name) { sorted_elements(&out) } else { out }
     }
 
-    /// The string of a type's name, `[7 x i8] c"N1a1XE\00"`.
-    fn type_name(&self, text: &str) -> String {
-        let Some((head, rest)) = text.split_once(" c\"") else { return text.to_owned() };
-        let Some((name, tail)) = rest.split_once('"') else { return text.to_owned() };
-        let head = head.rsplit_once('[').map_or(head, |(h, _)| h);
-        format!("{head}{}{tail}", self.plain(&format!("_Z{name}")))
-    }
-
     fn symbols(&self, r: &'a Raw, into: &mut BTreeSet<String>) {
         for t in tokens(&r.text) {
             if let Token::Name('@', n) = t
@@ -593,136 +602,14 @@ fn fnv(bytes: &[u8]) -> u64 {
         .fold(0xcbf2_9ce4_8422_2325, |h, &b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3))
 }
 
-/// `name` by its identifiers, without `words`: a mangled part from its
-/// `_Z` on, else the components of a qualified name.
-fn identifiers(name: &str, words: &[String]) -> String {
-    if let Some(at) = name.find("_Z") {
-        return format!("{}{}", &name[..at], mangled(&name.as_bytes()[at + 2..], words));
-    }
-    let (kind, rest) = match name.split_once('.') {
-        Some((k, r)) if name.starts_with('%') => (k, r),
-        Some(_) | None => name.split_at(1),
-    };
-    let kept: Vec<&str> = rest.split("::").filter(|c| !words.iter().any(|w| w == c)).collect();
-    format!("{kind}<{}>", kept.join("><"))
-}
-
-/// The identifiers and the codes of an Itanium name. What says only how a
-/// scope is written (`N`, `E`, the `L` of an internal name, a substitution
-/// that is a scope) is left out.
-fn mangled(s: &[u8], words: &[String]) -> String {
-    let mut out = String::new();
-    let (mut i, mut scope) = (0, false);
-    // What the next `E` ends.
-    let mut open: Vec<u8> = Vec::new();
-    while i < s.len() {
-        let c = s[i];
-        let in_scope = std::mem::take(&mut scope);
-        match c {
-            b'0'..=b'9' => {
-                let end = i + s[i..].iter().take_while(|b| b.is_ascii_digit()).count();
-                let digits = std::str::from_utf8(&s[i..end]).unwrap_or_default();
-                let n = digits.parse::<usize>().unwrap_or(0);
-                let id = s.get(end..end.saturating_add(n)).unwrap_or_default();
-                let value = open.last() == Some(&b'L') && s[i - 1] != b'L';
-                // The bound of an array or a vector, the number of a
-                // parameter or an unnamed type.
-                let number = s.get(end) == Some(&b'_')
-                    && i > 0
-                    && matches!(s[i - 1], b'A' | b'v' | b'T' | b't' | b'p');
-                if value || number || n == 0 || id.first().is_none_or(|b| !is_letter(*b)) {
-                    out.push_str(digits);
-                    i = end;
-                    continue;
-                }
-                let id = String::from_utf8_lossy(id);
-                if !words.iter().any(|w| *w == id) {
-                    out.push('<');
-                    out.push_str(&id);
-                    out.push('>');
-                }
-                i = end + n;
-            }
-            b'N' => {
-                scope = true;
-                open.push(c);
-                i += 1;
-            }
-            b'K' | b'V' | b'r' if in_scope => {
-                scope = true;
-                out.push(char::from(c));
-                i += 1;
-            }
-            b'E' => {
-                open.pop();
-                i += 1;
-            }
-            // A constructor or a destructor.
-            b'C' | b'D' if s.get(i + 1).is_some_and(u8::is_ascii_digit) => {
-                out.push(char::from(c));
-                out.push(char::from(s[i + 1]));
-                i += 2;
-            }
-            b'C' if s.get(i + 1) == Some(&b'I') && s.get(i + 2).is_some_and(u8::is_ascii_digit) => {
-                out.push_str("CI");
-                out.push(char::from(s[i + 2]));
-                i += 3;
-            }
-            // An internal name, but among template arguments a literal.
-            b'L' if s.get(i + 1).is_some_and(u8::is_ascii_digit)
-                && !matches!(open.last(), Some(b'I' | b'J' | b'X')) =>
-            {
-                i += 1;
-            }
-            b'L' if s.get(i + 1).is_some_and(u8::is_ascii_lowercase) => {
-                // The value of a fundamental type, to its `E`.
-                let end = s[i..].iter().position(|&b| b == b'E').map_or(s.len(), |n| i + n);
-                out.push_str(&String::from_utf8_lossy(&s[i..end]));
-                i = end + 1;
-            }
-            b'L' | b'I' | b'J' | b'X' | b'Z' | b'F' => {
-                open.push(c);
-                out.push(char::from(c));
-                i += 1;
-            }
-            b'U' | b'D' if matches!(s.get(i + 1), Some(b'l' | b't' | b'T')) => {
-                // A closure's parameters, or `decltype`. An unnamed type's
-                // number has no end.
-                if s[i..].starts_with(b"Ut") {
-                    out.push_str("Ut");
-                } else {
-                    open.push(c);
-                    out.push(char::from(c));
-                    out.push(char::from(s[i + 1]));
-                }
-                i += 2;
-            }
-            b'S' => {
-                let n = s[i + 1..]
-                    .iter()
-                    .take_while(|b| b.is_ascii_digit() || b.is_ascii_uppercase())
-                    .count();
-                if s.get(i + 1 + n) == Some(&b'_') {
-                    if !in_scope {
-                        out.push('S');
-                    }
-                    i += n + 2;
-                } else {
-                    out.push('S');
-                    i += 1;
-                }
-            }
-            _ => {
-                out.push(char::from(c));
-                i += 1;
-            }
-        }
-    }
-    out
-}
-
-const fn is_letter(b: u8) -> bool {
-    b.is_ascii_alphabetic() || b == b'_' || b >= 0x80
+/// The string of a type's name, `[7 x i8] c"N1a1XE\00"`, with the name as it
+/// is compared and without its length.
+fn type_name_text(text: &str, map: &Moved) -> String {
+    let Some((head, rest)) = text.split_once(" c\"") else { return text.to_owned() };
+    let Some((name, tail)) = rest.split_once('"') else { return text.to_owned() };
+    let head = head.rsplit_once('[').map_or(head, |(h, _)| h);
+    let name = name.strip_suffix("\\00").unwrap_or(name);
+    format!("{head}{}{tail}", names::compared_type(name, map))
 }
 
 #[cfg(test)]
@@ -850,26 +737,5 @@ attributes #1 = { nounwind }
         );
         // The digit before the length ends the name before it.
         assert_eq!(renamed("@_Z1PIN1n2v11w1eEEvv", "w", "q"), "@_Z1PIN1n2v11q1eEEvv");
-    }
-
-    #[test]
-    fn a_moved_name_is_compared_by_its_identifiers() {
-        let words = ["old".to_owned(), "app".to_owned()];
-        let same = |a: &str, b: &str| identifiers(a, &words) == identifiers(b, &words);
-        assert!(same("@_ZN3old1fEN3app1XE", "@_ZN3app1fENS_1XE"));
-        assert!(same("@_ZN3old1fEN3app1XES1_", "@_ZN3app1fENS_1XES0_"));
-        assert!(!same("@_ZN3old1fEN3app1XES1_", "@_ZN3app1fENS_1XE"));
-        assert!(same("@_Z1fv", "@_ZN3app1fEv"));
-        assert!(same("@x", "@_ZN3app1xE"));
-        assert!(same("@_ZN1GIN3old1SEEC2ES1_", "@_ZN1GIN3old3app1SEEC2ES2_"));
-        assert!(same("@_Z1fIcLN3old1OE0EEvv", "@_Z1fIcLN3old3app1OE0EEvv"));
-        assert!(!same("@_Z1fIcLN3old1OE0EEvv", "@_Z1fIcLN3old3app1OE1EEvv"));
-        assert!(!same("@_Z1fIL1O2EEvv", "@_Z1fIL1O3EEvv"));
-        assert!(same("@_Z1fRA3_KN3old1SES2_", "@_Z1fRA3_KN3old3app1SES3_"));
-        assert!(!same("@_Z1fi", "@_ZN3app1fEl"));
-        assert!(!same("@_Z1fILi3EEvv", "@_Z1fILi4EEvv"));
-        assert!(same("%struct.S", "%struct.app::S"));
-        assert!(same("%struct.old::S", "%struct.app::S"));
-        assert!(!same("%struct.old::S", "%struct.app::T"));
     }
 }

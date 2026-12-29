@@ -37,8 +37,8 @@ use kiln_driver::outcome::{
 };
 use kiln_driver::{DeclIdentityMove, Io, NamespaceRename, SharedWriter};
 
-use generate::{Edit, Generator, Map, WRAPPER};
-use ir::{Item, Names};
+use generate::{Edit, Generator, Map};
+use ir::{Item, Moved, Names};
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -192,7 +192,7 @@ fn before(fe: &FrontEnd<'_, '_>, map: &Map) -> Result<Side, String> {
             let (from, to) = (path(from), path(to));
             side(fe, OutcomeMap::Namespace(NamespaceRename { from: &from, to: &to }))
         }
-        Map::Move { from, to, name, kind } => {
+        Map::Move { from, to, name, kind, symbol: _ } => {
             let moved = generate::named_at(fe, *name, *kind).ok_or("the declaration is gone")?;
             let (from, to) = (path(from), path(to));
             let rename = NamespaceRename { from: &from, to: &to };
@@ -270,7 +270,10 @@ fn pair(
             let last = |p: &[String]| p.last().cloned().unwrap_or_default();
             (Names::Same, ir::renamed(before_ir, &last(from), &last(to)))
         }
-        Map::Move { .. } => (Names::Without(vec![WRAPPER.to_owned()]), before_ir.to_owned()),
+        Map::Move { from, to, symbol, .. } => {
+            let moved = [symbol, &to[from.len()..]].concat();
+            (Names::Moved(Moved::new(symbol, &moved)), before_ir.to_owned())
+        }
     };
     let (items, new_items) = (ir::items(&before_ir, &names), ir::items(&after_ir, &names));
     let whole = matches!(generator, Generator::Shift | Generator::Rename);
