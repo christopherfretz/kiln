@@ -6,6 +6,7 @@ use super::{DeclIdentityMove, NamespaceRename, decl_identity_key, parse, scratch
 use kiln_ast::decl::DeclKind;
 use kiln_ast::dump::AstNames;
 use kiln_ast::templates::SpecKind;
+use kiln_driver::DestinationCollisionKind;
 
 /// [dcl.typedef] A typedef-name can be declared again for the same type.
 /// A class and a using-declaration have keys of their own beside it.
@@ -276,43 +277,229 @@ fn functions_without_keys_meet_by_their_parameter_types() {
     );
 }
 
-/// The limit of the promise. The edited unit gives the specialization to
-/// a more specialized template that it meets there. The key under the move
-/// still names `f<int *>` of the template that it belonged to, and the
-/// edited unit has that key too, for an instantiation with another body.
+/// In the edited unit [`SPECIAL`] belongs to [`OTHER`] where it finds both
+/// templates ([temp.deduct.decl]).
+const ONE: &str = "template<class T> int f(T) { return 2; }";
+const SPECIAL: &str = "template<> int f(int *) { return 3; }";
+const OTHER: &str = "template<class T> int f(T *) { return 1; }";
+const USE: &str = "int u(int *p) { return f<int *>(p); }";
+
+/// The keys and kinds of the specializations of a parse.
+fn specializations(
+    fe: &super::FrontEnd<'_, '_>,
+    plan: Option<&DeclIdentityMove<'_>>,
+) -> Vec<(SpecKind, Box<[u8]>)> {
+    let ast = fe.ast;
+    let special = ast.decls.ids().filter_map(|d| Some((d, ast.spec_info(d)?.1.kind)));
+    let key = |d| match plan {
+        Some(plan) => plan.declaration_key(d).unwrap(),
+        None => decl_identity_key(ast, fe.sm, d, None).unwrap(),
+    };
+    special.map(|(d, kind)| (kind, key(d))).collect()
+}
+
+/// An explicit specialization does not merge beside another template of
+/// its name. Accepted, its key would stand in the edited unit for an
+/// instantiation with another body.
 #[test]
-fn a_specialization_can_go_to_another_template() {
+fn a_specialization_does_not_meet_another_template() {
     let dir = scratch("claim-specialization");
     let path = dir.join("test.cpp");
-    let used = "int u(int *p) { return f<int *>(p); }";
-    for (user, defined) in [("", false), (used, true)] {
-        let before = format!(
-            "namespace acme {{ template<class T> int f(T *) {{ return 1; }} }} \
-             namespace legacy {{ template<class T> int f(T) {{ return 2; }} \
-             template<> int f(int *) {{ return 3; }} {user} }}"
-        );
-        let specializations = |ast: &kiln_ast::Ast| -> Vec<_> {
-            ast.decls.ids().filter(|&d| ast.spec_info(d).is_some()).collect()
-        };
-        let moved = parse(&path, &before, 22, |fe| {
-            let ast = fe.ast;
-            let ns = namespace(fe, "legacy");
-            let plan = DeclIdentityMove::new(ast, fe.sm, super::RENAME, &[ns], &[]).unwrap();
-            let [written] = specializations(ast)[..] else { panic!("one specialization") };
-            plan.declaration_key(written).unwrap()
-        });
-        parse(&path, &before.replace("legacy", "acme"), 22, |fe| {
-            let ast = fe.ast;
-            let [written, instantiated] = specializations(ast)[..] else { panic!("two of them") };
-            let kind = |d| ast.spec_info(d).unwrap().1.kind;
-            let key = |d| decl_identity_key(ast, fe.sm, d, None).unwrap();
-            assert_eq!(kind(written), SpecKind::ExplicitSpecialization);
-            assert_eq!(kind(instantiated), SpecKind::ImplicitInstantiation);
-            assert_ne!(key(written), moved);
-            assert_eq!(key(instantiated), moved);
-            assert_eq!(ast.definition(instantiated).is_some(), defined);
-        });
+    let spec = "legacy::f<int *>(int *)";
+    let there = "acme::f<int *>(int *)";
+    let cases = [
+        // The specialization arrives.
+        (
+            format!("namespace acme {{ {OTHER} }} namespace legacy {{ {ONE} {SPECIAL} }}"),
+            spec,
+            "acme::f",
+            true,
+        ),
+        (
+            format!("namespace acme {{ {OTHER} }} namespace legacy {{ {ONE} {SPECIAL} {USE} }}"),
+            spec,
+            "acme::f",
+            true,
+        ),
+        (
+            format!(
+                "namespace acme {{ {OTHER} }} namespace legacy {{ {ONE} }} template<> int legacy::f(int *);"
+            ),
+            spec,
+            "acme::f",
+            true,
+        ),
+        // The other template does, before or after the specialization.
+        (
+            format!("namespace legacy {{ {OTHER} }} namespace acme {{ {ONE} {SPECIAL} }}"),
+            "legacy::f",
+            there,
+            true,
+        ),
+        (
+            format!("namespace acme {{ {ONE} {SPECIAL} }} namespace legacy {{ {OTHER} }}"),
+            "legacy::f",
+            there,
+            false,
+        ),
+        // One of the templates is in an inline namespace.
+        (
+            format!(
+                "namespace acme {{ inline namespace v {{ {OTHER} }} }} namespace legacy {{ {ONE} {SPECIAL} }}"
+            ),
+            spec,
+            "acme::v::f",
+            true,
+        ),
+        (
+            format!(
+                "namespace acme {{ inline namespace v {{ {OTHER} }} }} namespace legacy {{ {ONE} }} template<> int legacy::f(int *);"
+            ),
+            spec,
+            "acme::v::f",
+            true,
+        ),
+        (
+            format!(
+                "namespace legacy {{ inline namespace v {{ {OTHER} }} }} namespace acme {{ {ONE} {SPECIAL} }}"
+            ),
+            "legacy::v::f",
+            there,
+            true,
+        ),
+        (
+            format!(
+                "namespace acme {{ {OTHER} }} namespace legacy {{ inline namespace v {{ {ONE} }} {SPECIAL} }}"
+            ),
+            "legacy::v::f<int *>(int *)",
+            "acme::f",
+            true,
+        ),
+        (
+            format!(
+                "namespace legacy {{ {OTHER} }} namespace acme {{ inline namespace v {{ {ONE} }} {SPECIAL} }}"
+            ),
+            "legacy::f",
+            "acme::v::f<int *>(int *)",
+            true,
+        ),
+        // `v` is inline at the destination only.
+        (
+            format!(
+                "namespace acme {{ inline namespace v {{}} }} namespace legacy {{ namespace v {{ {OTHER} }} }} namespace acme {{ {ONE} {SPECIAL} }}"
+            ),
+            "legacy::v::f",
+            there,
+            true,
+        ),
+    ];
+    for (before, incoming, existing, rebinds) in cases {
+        for compat in [22, 19] {
+            let written = parse(&path, &before, compat, |fe| {
+                let ast = fe.ast;
+                let names = AstNames::for_keys(ast, fe.sm);
+                let ns = namespace(fe, "legacy");
+                let refused = DeclIdentityMove::new(ast, fe.sm, super::RENAME, &[ns], &[]);
+                let Err(super::DeclIdentityMoveError::DestinationCollision {
+                    incoming: a,
+                    existing: b,
+                    kind: DestinationCollisionKind::SpecializationMayRebind { primary },
+                }) = refused
+                else {
+                    panic!("{before}: {refused:?}")
+                };
+                assert_eq!(
+                    [names.decl_key(a), names.decl_key(b)],
+                    [incoming, existing],
+                    "{before}"
+                );
+                let special = if ast.spec_info(a).is_some() { a } else { b };
+                assert_eq!(ast.spec_info(special).unwrap().1.template, primary);
+                // What is there already keeps its key.
+                let rename = (special == a).then_some(super::RENAME);
+                decl_identity_key(ast, fe.sm, special, rename).unwrap()
+            });
+            // What an accepted plan would have promised.
+            let after = before.replace("legacy", "acme");
+            let holder = parse(&path, &after, compat, |fe| {
+                specializations(fe, None).into_iter().find(|(_, key)| *key == written).unwrap().0
+            });
+            let kind = if rebinds {
+                SpecKind::ImplicitInstantiation
+            } else {
+                SpecKind::ExplicitSpecialization
+            };
+            assert_eq!(holder, kind, "{before}");
+        }
     }
+}
+
+/// The edited unit does not look for the template of a specialization
+/// through a using-declaration, a using-directive or in an unnamed
+/// namespace. A specialization alone with its template merges too, and so
+/// do overloads without one.
+#[test]
+fn a_specialization_meets_no_template_that_it_cannot_find() {
+    let arrives = format!("namespace legacy {{ {ONE} {SPECIAL} {USE} }}");
+    let alone = format!("namespace acme {{ int g(); }} {arrives}");
+    let programs = [
+        format!("namespace o {{ {OTHER} }} namespace acme {{ using o::f; }} {arrives}"),
+        format!("namespace o {{ {OTHER} }} namespace acme {{ using namespace o; }} {arrives}"),
+        format!("namespace acme {{ namespace {{ {OTHER} }} }} {arrives}"),
+        format!("namespace acme {{ {OTHER} }} namespace legacy {{ {ONE} {USE} }}"),
+        // The lookup from inside `v` ends there.
+        format!(
+            "namespace acme {{ {OTHER} }} namespace legacy {{ inline namespace v {{ {ONE} {SPECIAL} }} }}"
+        ),
+        // Another name, and a function.
+        format!("namespace acme {{ template<class T> int g(T *); int f(int *); }} {arrives}"),
+        alone,
+    ];
+    let programs: Vec<_> = programs.iter().map(String::as_str).collect();
+    lands("claim-specialization-alone", false, &programs);
+    let dir = scratch("claim-specialization-equal");
+    let path = dir.join("test.cpp");
+    for before in programs {
+        let explicit = |all: Vec<(SpecKind, Box<[u8]>)>| -> Vec<_> {
+            all.into_iter().filter(|(k, _)| *k == SpecKind::ExplicitSpecialization).collect()
+        };
+        let moved = parse(&path, before, 22, |fe| {
+            let ns = namespace(fe, "legacy");
+            let plan = DeclIdentityMove::new(fe.ast, fe.sm, super::RENAME, &[ns], &[]).unwrap();
+            explicit(specializations(fe, Some(&plan)))
+        });
+        let after = before.replace("legacy", "acme");
+        assert_eq!(
+            moved,
+            parse(&path, &after, 22, |fe| explicit(specializations(fe, None))),
+            "{before}"
+        );
+    }
+}
+
+/// The edited unit gives an explicit instantiation to the other template
+/// in the same way. Its old key is there for an instantiation of the same
+/// template as before, so it stands for no other definition.
+#[test]
+fn an_explicit_instantiation_can_go_to_another_template() {
+    let dir = scratch("claim-instantiation");
+    let path = dir.join("test.cpp");
+    let before =
+        format!("namespace acme {{ {OTHER} }} namespace legacy {{ {ONE} template int f(int *); }}");
+    let moved = parse(&path, &before, 22, |fe| {
+        let ns = namespace(fe, "legacy");
+        let plan = DeclIdentityMove::new(fe.ast, fe.sm, super::RENAME, &[ns], &[]).unwrap();
+        specializations(fe, Some(&plan))
+    });
+    let after = parse(&path, &before.replace("legacy", "acme"), 22, |fe| specializations(fe, None));
+    let [(SpecKind::ExplicitInstantiationDefinition, key)] = &moved[..] else {
+        panic!("{moved:?}")
+    };
+    let [(written, other), (deduced, old)] = &after[..] else { panic!("{after:?}") };
+    assert_eq!(*written, SpecKind::ExplicitInstantiationDefinition);
+    assert_eq!(*deduced, SpecKind::ImplicitInstantiation);
+    assert_ne!(other, key);
+    assert_eq!(old, key);
 }
 
 /// A move out of an inline namespace. What moves away is not in the way.

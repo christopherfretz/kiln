@@ -7,8 +7,10 @@ program that was run, a pinned test, or the pinned grid table at that head).
 
 Measured after this note was written, and different from it: point 4 of section 2 says that a specialization which goes to
 another template gives a difference, never an equal. The edited unit can hold the old key too, for an implicit
-instantiation of the old template. `spec/ast.md` (18.12.9) has the program, and `claim.rs` the test. The kind that this
-note calls `Redundant` became `OneEntity`, which also covers two declarations of one function, variable or class.
+instantiation of the old template. So one refusal was added, `SpecializationMayRebind`: an explicit specialization does not
+merge beside another function template of its name. `spec/ast.md` (18.12.9) has the program, and `claim.rs` the tests. The
+kind that this note calls `Redundant` became `OneEntity`, which also covers two declarations of one function, variable or
+class.
 
 ## The ruling in five lines
 

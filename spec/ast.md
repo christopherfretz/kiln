@@ -19203,8 +19203,9 @@ members of its landing namespace itself. Hidden friends and block-scope
 extern declarations with that namespace as their home count. A
 declaration that the landing namespace reaches through an inline
 namespace, an unnamed namespace or a using-directive is not compared: it
-has another key, or none. A member that introduces no name, such as the
-body of a requires-expression, is not compared either. Declarations
+has another key, or none. The check of explicit specializations below is
+the exception. A member that introduces no name, such as the body of a
+requires-expression, is not compared either. Declarations
 moving together from one scope already coexisted, so they do not compete
 with each other, and what moves away is not there.
 
@@ -19236,8 +19237,9 @@ the same type ([dcl.typedef]): the kinds differ, and so do the keys.
 
 A plan is refused when two such members would be one entity or cannot be
 declared together, when a namespace on the path would be opened inside an
-inline namespace instead of at the path the keys name, and when an
-arriving inline namespace meets one that is not inline. Each reason names
+inline namespace instead of at the path the keys name, when an arriving
+inline namespace meets one that is not inline, and when an explicit
+specialization would meet another function template. Each reason names
 the arriving declaration and the one already there. For a name that a
 using-declaration brings in, that is the using-declaration.
 
@@ -19245,6 +19247,7 @@ using-declaration brings in, that is the using-declaration.
 |---|---|
 | `DestinationCollision` with `OneEntity` | The edited unit reads the second declaration as a redeclaration of the first, so two entities of the parse become one. `MergedEntity` says which kind: a function, a variable, a class or enumeration, a typedef-name, a namespace alias. A template counts as what it declares. Examples are two `extern int v;`, two `struct S;`, two `void f();` and two typedefs for one type. Drop one, or let the arriving one stay. |
 | `DestinationCollision` with `Clash` | The two cannot stand in one namespace: a name for different things, two definitions, or declarations that disagree in type, linkage, `constexpr` or template head. Rename one. |
+| `DestinationCollision` with `SpecializationMayRebind` | An explicit specialization of a function template would stand beside another function template of its name, as described below. One of `incoming` and `existing` is the specialization, the other that template, and `primary` in the kind is the template that the specialization belongs to. |
 | `DestinationAmbiguous` | A namespace on the path is no member of `scope` itself but one of its inline namespace set holds it. |
 | `DestinationInlineMismatch` | An arriving inline namespace meets one that is not inline. |
 
@@ -19281,21 +19284,33 @@ consulted. Measured, with `inline namespace v { namespace sub {} }` in
 allowed. Two unnamed namespaces merge without a comparison: nothing in
 them has a key.
 
+An explicit specialization of a function template does not merge beside
+another function template of its name, whatever their signatures and
+whichever of the two arrives. Which template a specialization belongs to
+follows from deduction, partial ordering and the order of the declarations
+([temp.deduct.decl]), and kiln does not repeat that. Measured, with
+`template<class T> int f(T *)` in `acme` and `template<class T> int f(T)`
+with `template<> int f(int *)` in `legacy`: the edited unit takes the
+specialization as `acme::f<int>(int *)`, of the template that was there.
+It has the old key `acme::f<int *>(int *)` as well, for an implicit
+instantiation, with the body of the primary template where the unit uses
+`f<int *>`. An accepted plan would have made two keys equal that stand for
+different definitions. This is the one refusal that looks through the
+inline namespace set, on either side, because the lookup for the template
+of a specialization does. Templates reached through a using-declaration, a
+using-directive or an unnamed namespace are not found by it. Measured,
+their programs keep every key and are accepted.
+
+An explicit instantiation such as `template int f(int *);` can go to the
+other template in the same way and is accepted. Measured in one program,
+its old key stands in the edited unit for an implicit instantiation of the
+same template as before.
+
 An accepted plan promises this, and only if the edited unit parses without
 error: a key under the move that equals a key of the edited unit belongs
 to the same declaration, and no two declarations under the move share a
-key. The repeated using-declarations above are an exception, and so is an
-explicit specialization that the edited unit gives to another template.
-Measured, with `template<class T> int f(T *)` in `acme` and
-`template<class T> int f(T)` with `template<> int f(int *)` in `legacy`:
-the edited unit takes the specialization as `acme::f<int>(int *)`, of the
-template that was there. Under the move it keeps the key of
-`acme::f<int *>(int *)`, the specialization of the template it belonged
-to. The edited unit has that key as well, for an implicit instantiation of
-that template: one without a body, or with the template's body where the
-unit uses `f<int *>`. The key of `acme::f<int>(int *)` has no partner
-under the move, so a client that compares both sets of keys sees the
-change.
+key. The two exceptions are stated above: a repeated using-declaration and
+an explicit instantiation.
 
 Where the edited unit binds a name of a declaration's signature to another
 entity than the source did, that declaration's key differs from the edited

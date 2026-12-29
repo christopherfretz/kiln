@@ -9,7 +9,7 @@ use super::{
 };
 use kiln_ast::decl::DeclKind;
 use kiln_ast::dump::AstNames;
-use kiln_driver::DestinationCollisionKind::OneEntity;
+use kiln_driver::DestinationCollisionKind::{OneEntity, SpecializationMayRebind};
 use kiln_driver::MergedEntity;
 use kiln_driver::front_end::FrontEnd;
 
@@ -71,6 +71,7 @@ pub(super) fn answer(fe: &FrontEnd<'_, '_>, moved: &[DeclId], stays: &[DeclId]) 
                 OneEntity(MergedEntity::ClassOrEnum) => "one class or enum",
                 OneEntity(MergedEntity::TypedefName) => "one typedef-name",
                 OneEntity(MergedEntity::NamespaceAlias) => "one alias",
+                SpecializationMayRebind { .. } => "specialization",
             };
             format!("{kind} {} / {}", name(incoming), name(existing))
         }

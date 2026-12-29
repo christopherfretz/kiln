@@ -33,6 +33,14 @@ pub enum DestinationCollisionKind {
     /// Two entities of this parse become one there, under one key. A
     /// repeated using-declaration is no collision.
     OneEntity(MergedEntity),
+    /// One of the two is an explicit specialization, the other a function
+    /// template that would stand beside the specialization's own. The edited
+    /// unit can give the specialization to that template. The key that it
+    /// has here would then name an instantiation with another body.
+    SpecializationMayRebind {
+        /// The function template that the specialization belongs to.
+        primary: DeclId,
+    },
 }
 
 /// What two declarations of a [`DestinationCollisionKind::OneEntity`]
@@ -245,7 +253,8 @@ impl<'a> DeclIdentityMove<'a> {
     /// members of its landing namespace itself. If the edited unit parses
     /// without error, a key under an accepted plan that equals a key of that
     /// unit belongs to the same declaration, and no two declarations share a
-    /// key. Acceptance does not say that the edited unit is well-formed or
+    /// key. spec/ast.md has the two exceptions, a repeated using-declaration
+    /// and an explicit instantiation. Acceptance does not say that the edited unit is well-formed or
     /// that its uses of names mean what they meant.
     ///
     /// # Errors
@@ -516,7 +525,92 @@ impl<'a> DeclIdentityMove<'a> {
             let members = members.get_or_insert_with(|| self.namespace_members());
             self.merge_members(d, scope, members, &mut incoming)?;
         }
+        self.check_specializations()
+    }
+
+    /// Refuses a merge that puts another function template beside the one of
+    /// an explicit specialization. Which of them the edited unit chooses
+    /// depends on deduction, partial ordering and the order of the
+    /// declarations ([temp.deduct.decl]), so any other template counts. The
+    /// lookup for the template of a specialization looks into the inline
+    /// namespace set, and so does this check.
+    fn check_specializations(&self) -> MoveResult<()> {
+        let ast = self.ast;
+        let kind = |d| ast.decls.get(d).kind();
+        let mut specializations = Vec::new();
+        for d in ast.decls.ids().filter(|&d| ast.first(d) == d) {
+            if let Some((_, info)) = ast.spec_info(d)
+                && info.kind == SpecKind::ExplicitSpecialization
+                && kind(info.template) == DeclKind::FunctionTemplate
+            {
+                specializations.push((d, canonical_selection(ast, info.template)));
+            }
+        }
+        if specializations.is_empty() {
+            return Ok(());
+        }
+        let mut templates = FxHashMap::<DeclName, Vec<DeclId>>::default();
+        let mut inline = FxHashSet::default();
+        for d in ast.decls.ids().filter(|&d| ast.first(d) == d) {
+            if kind(d) == DeclKind::FunctionTemplate && canonical_selection(ast, d) == d {
+                templates.entry(ast.decls.get(d).name()).or_default().push(d);
+            } else if ast.is_inline_namespace(d)
+                && let Some(path) = namespace_path(ast, d)
+            {
+                inline.extend(self.renamed(&path));
+                inline.insert(path);
+            }
+        }
+        let moves = |d| self.is_moved(d).ok_or(DeclIdentityMoveError::Unkeyable(d));
+        for (special, primary) in specializations {
+            let Some(mut place) = self.landing(primary)? else { continue };
+            // Written outside the namespace of its template, it finds the
+            // template through the inline namespaces between.
+            if ast.decls.lexical_ctx(special).map(|c| ast.first(c)) != home(ast, primary) {
+                while inline.contains(&place) {
+                    place.pop();
+                }
+            }
+            let arrives = moves(primary)?;
+            for &other in templates.get(&ast.decls.get(primary).name()).into_iter().flatten() {
+                // Two that move together, or stay together, are together now.
+                if moves(other)? == arrives {
+                    continue;
+                }
+                let Some(mut found) = self.landing(other)? else { continue };
+                while found != place && inline.contains(&found) {
+                    found.pop();
+                }
+                if found != place {
+                    continue;
+                }
+                let (incoming, existing) =
+                    if arrives { (special, other) } else { (other, special) };
+                return Err(DeclIdentityMoveError::DestinationCollision {
+                    incoming,
+                    existing,
+                    kind: DestinationCollisionKind::SpecializationMayRebind { primary },
+                });
+            }
+        }
         Ok(())
+    }
+
+    fn renamed(&self, path: &[&'a str]) -> Option<Vec<&'a str>> {
+        let tail = path.strip_prefix(self.rename.from)?;
+        Some(self.rename.to.iter().chain(tail).copied().collect())
+    }
+
+    /// The path of the namespace that the function template `d` is a member
+    /// of after the move. `None` in a class or an unnamed namespace.
+    fn landing(&self, d: DeclId) -> MoveResult<Option<Vec<&'a str>>> {
+        let ast = self.ast;
+        let Some(scope) = home(ast, d).filter(|&s| is_ns(ast.decls.get(s).kind())) else {
+            return Ok(None);
+        };
+        let Some(path) = namespace_path(ast, scope) else { return Ok(None) };
+        let moves = self.is_moved(d).ok_or(DeclIdentityMoveError::Unkeyable(d))?;
+        Ok(Some(moves.then(|| self.renamed(&path)).flatten().unwrap_or(path)))
     }
 
     /// The members of each named namespace of the source.
