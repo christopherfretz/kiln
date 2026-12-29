@@ -356,3 +356,25 @@ validated plan or removing `RenameCollision`; any change of the using-declaratio
 5. The `movement.rs` change of section 4 is built by this pass.
 6. The reason code of a using-declaration whose named set splits is `UndecidedQualifier`.
 7. WP-6933 is not built as a code package: its programs and the rows of section 5 are tests of this pass.
+
+## 11. Corrections after step 0 (measured; they override sections 2 and 3 where they differ)
+
+1. ALIAS. The canonical qualifier of an unresolved name drops a namespace alias: with no map, a name written through an
+   alias and the same name written with the namespace's path have the same key bytes (measured). So there is no alias arm
+   and no `through_alias` in `decide`: a reader through an alias is a reader of the namespace its canonical qualifier names,
+   and both paths are tried. This is sound by the argument of section 1: the key answers a path only when the planned unit
+   reaches the same set from it; an edited unit whose alias resolves to that path has that set, and one whose alias resolves
+   elsewhere has other qualifier bytes. Row N1 and class L5 are dropped.
+2. CHILDREN BY PATH (step (i) and step (ii)). Pairing an inline child of the stay part only with a SELECTED inline child of
+   the arrive part gave false equals (measured, a staying reader of the destination whose key was kept): a listed member of
+   an unselected inline child landing in an inline child that exists at the destination; the namespace at `from` landing in
+   an inline child of a namespace above `to`; the same where that child does not exist at the destination. The rule: the
+   children of a side at path X are found by path. For each child name c, the stay part is the child c of the side's stay
+   namespace, and the arrive part is the namespace S' of the parse with map(path S') = X::c, whether or not the side itself
+   has an arrive part. `members` filters by `moves` as before. The child is followed as inline when its stay part exists and
+   is inline, or when it has no stay part and S' is selected and inline. A child with no stay part whose S' is not selected
+   (a member listed out of an unselected inline or unnamed child, with no namespace at the landing path) is UNSURE if
+   anything named k is there: class L4 is exactly this case. The unnamed child is paired the same way: the unnamed namespace
+   of the stay part and that of a selected arrive part are one namespace in the planned unit.
+3. An empty set at the end of the unit is reachable (a dependent member expression with a namespace qualifier), so rows E1
+   and E2 have programs, and the empty-plan test covers them.
