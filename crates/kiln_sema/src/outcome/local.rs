@@ -10,6 +10,7 @@ use kiln_ast::{AttrId, DeclId, ExprId};
 use kiln_source::fx::FxHashMap;
 
 use super::stream::{Walker, Work, Written, fact, not_covered, tag};
+use super::value::Objects;
 use super::{Uncovered, UnknownReason};
 
 /// The indices given to the declarations of one row.
@@ -18,6 +19,8 @@ pub(super) struct Locals {
     index: FxHashMap<DeclId, u32>,
     labels: FxHashMap<DeclId, u32>,
     opaque: FxHashMap<ExprId, u32>,
+    /// The objects without a name that stored values point into.
+    pub(super) objects: Objects,
 }
 
 impl Locals {
@@ -115,10 +118,9 @@ impl Walker<'_, '_> {
             | K::BuiltinTemplate
             | K::ImplicitConceptSpecialization
             | K::RequiresExprBody
-            | K::LifetimeExtendedTemporary
-            | K::TemplateParamObject
             | K::StaticAssert
             | K::ConstevalBlock => Err(not_covered(Uncovered::Decl(kind))),
+            K::LifetimeExtendedTemporary | K::TemplateParamObject => self.unnamed_object(d),
         }
     }
 
@@ -129,7 +131,7 @@ impl Walker<'_, '_> {
     }
 
     /// The key of the entity `d` names, or the row's failure.
-    fn key(&mut self, d: DeclId) -> Result<u128, UnknownReason> {
+    pub(super) fn key(&mut self, d: DeclId) -> Result<u128, UnknownReason> {
         self.names.decl_key(d).map_err(|r| UnknownReason::RefersToUnkeyable(self.ast.first(d), r))
     }
 

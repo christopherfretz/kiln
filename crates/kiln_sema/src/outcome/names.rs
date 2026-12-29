@@ -7,6 +7,7 @@ use kiln_ast::{Ast, DeclId, QualType};
 use kiln_source::fx::FxHashMap;
 
 use super::OutcomeMap;
+use super::expr::Defaults;
 use super::stream::digest;
 use crate::UnkeyableReason;
 use crate::bmi_ast::{encode_decl_mapped, encode_type_mapped};
@@ -20,13 +21,22 @@ pub(super) struct Names<'a> {
     map: OutcomeMap<'a>,
     decls: FxHashMap<DeclId, Key>,
     types: FxHashMap<QualType, Key>,
+    /// The default arguments and default member initializers written.
+    pub(super) defaults: Defaults,
     /// The encoder refused the map itself.
     pub(super) rejected: Option<UnkeyableReason>,
 }
 
 impl<'a> Names<'a> {
     pub(super) fn new(ast: &'a Ast, map: OutcomeMap<'a>) -> Self {
-        Self { ast, map, decls: FxHashMap::default(), types: FxHashMap::default(), rejected: None }
+        Self {
+            ast,
+            map,
+            decls: FxHashMap::default(),
+            types: FxHashMap::default(),
+            defaults: Defaults::default(),
+            rejected: None,
+        }
     }
 
     /// The key of `d`'s entity.
