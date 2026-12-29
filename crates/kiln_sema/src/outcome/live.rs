@@ -1,8 +1,11 @@
 //! Which rows are live: what the unit emits, and what the rows of that
 //! refer to. And the order in which the unit starts its variables.
 
-use kiln_abi::emission::{Emission, EmissionOpts, EmissionQuery, Emit, Unknown};
+use kiln_abi::emission::{
+    EarlyLocalClass, Emission, EmissionOpts, EmissionQuery, Emit, Unknown, early_local_class,
+};
 use kiln_abi::startup::{StaticDestructors, runs_code_at_start, start_sequence};
+use kiln_ast::attr::AttrKind;
 use kiln_ast::consts::{ConstValue, Scalar};
 use kiln_ast::decl::DeclKind as K;
 use kiln_ast::stmt::IfKind;
@@ -11,6 +14,7 @@ use kiln_ast::{Ast, ConstValueId, DeclId, ExprId, QualType, StmtId};
 use kiln_source::fx::{FxHashMap, FxHashSet};
 
 use super::class::named_class;
+use super::local::{embedded, holder};
 use super::names::Names;
 use super::rows::{core_only, is_pattern, is_predeclared_tag, row_key, row_kind};
 use super::stream::{Stream, Walker, tag};
@@ -24,12 +28,16 @@ pub(super) struct Live {
     /// Reached, and written unless still in `queue`.
     reached: FxHashSet<DeclId>,
     queue: Vec<DeclId>,
+    /// What has no row and the unit emits, or names, without a use, by first
+    /// declaration.
+    pub(super) forced: Vec<DeclId>,
 }
 
 impl Live {
     /// The roots: what the unit emits whether or not something uses it, as
     /// `kiln_abi` answers for code generation, and what that answer leaves
-    /// open.
+    /// open. What is written inside another definition stands for the row
+    /// expected to hold it.
     pub(super) fn new(ast: &Ast) -> Self {
         let all: Vec<(DeclId, RowKind)> = ast
             .decls
@@ -38,7 +46,9 @@ impl Live {
             .filter_map(|d| Some((d, row_kind(ast, d)?)))
             .collect();
         let kinds = all.iter().copied().collect();
-        let mut live = Self { all, kinds, reached: FxHashSet::default(), queue: Vec::new() };
+        let forced = ast.decls.ids().filter(|&d| is_forced(ast, d)).map(|d| ast.first(d)).collect();
+        let mut live =
+            Self { all, kinds, reached: FxHashSet::default(), queue: Vec::new(), forced };
         let handed_over = ast.handed_over_vars();
         let roots: Vec<DeclId> = live
             .all
@@ -46,6 +56,7 @@ impl Live {
             .filter(|&&(d, kind)| is_root(ast, d, kind, &handed_over))
             .map(|&(d, _)| d)
             .chain(ast.decls.ids().filter(|&d| is_declared_root(ast, d)))
+            .chain(live.forced.iter().filter_map(|&d| holder(ast, d)))
             .collect();
         live.reach(&roots);
         live
@@ -68,7 +79,7 @@ impl Live {
 
     /// The rows that nothing reached.
     pub(super) fn rest(self) -> Vec<(DeclId, RowKind)> {
-        let Self { all, kinds: _, reached, queue: _ } = self;
+        let Self { all, kinds: _, reached, queue: _, forced: _ } = self;
         all.into_iter().filter(|(d, _)| !reached.contains(d)).collect()
     }
 }
@@ -126,17 +137,32 @@ fn is_root(ast: &Ast, d: DeclId, kind: RowKind, handed_over: &FxHashSet<DeclId>)
 /// `cpu_dispatch` declaration. Emission answers for it as for a definition.
 /// A `weakref` is emitted where it is used.
 fn is_declared_root(ast: &Ast, d: DeclId) -> bool {
+    row_kind(ast, d).is_none() && !embedded(ast, d) && emits_without_row(ast, d)
+}
+
+/// Whether `d`, which is written inside another definition, is a function
+/// the unit emits whether or not something uses it, or a class for which code
+/// generation does something before any use: it emits a member, or takes the
+/// symbol name of one.
+fn is_forced(ast: &Ast, d: DeclId) -> bool {
+    let EarlyLocalClass { module_members, inline_members } = early_local_class(ast, d);
+    // The definition of the class can be a later declaration.
+    (module_members || inline_members || emits_without_row(ast, d)) && embedded(ast, d)
+}
+
+fn emits_without_row(ast: &Ast, d: DeclId) -> bool {
     d == ast.first(d)
         && ast.decls.function(d).is_some()
-        && row_kind(ast, d).is_none()
         && ast.weakref_target(d).is_none()
         && ast.redecls_of(d).any(|r| !is_pattern(ast, r))
         && emits_function(ast, d)
 }
 
 /// The variables that need code at the start of the program, by row key and
-/// group, in the order the unit starts them.
-pub(super) fn init_order(ast: &Ast, names: &mut Names<'_>) -> RowState {
+/// group, in the order the unit starts them. Then the members in `forced`
+/// that the unit runs at the start or the end of the program (GNU
+/// `constructor`, `destructor`), in declaration order: no row is theirs.
+pub(super) fn init_order(ast: &Ast, names: &mut Names<'_>, forced: &[DeclId]) -> RowState {
     let em = Emit::new(ast, EmissionOpts::default());
     let sequence = start_sequence(em, StaticDestructors::All);
     let mut s = Stream::new();
@@ -150,6 +176,20 @@ pub(super) fn init_order(ast: &Ast, names: &mut Names<'_>) -> RowState {
             }
         }
         s.text(format!("{phase:?}").as_bytes());
+    }
+    for &d in forced.iter().filter(|&&d| ast.decls.function(d).is_some()) {
+        for (attr, when) in
+            [(AttrKind::CONSTRUCTOR, "constructor"), (AttrKind::DESTRUCTOR, "destructor")]
+        {
+            if !em.has_fn_attr(d, attr) {
+                continue;
+            }
+            match row_key(names, RowKind::Function, d) {
+                Ok(k) => s.u128(k),
+                Err(r) => return RowState::Unknown(UnknownReason::RefersToUnkeyable(d, r)),
+            }
+            s.text(when.as_bytes());
+        }
     }
     RowState::Digest(core_only(&s))
 }

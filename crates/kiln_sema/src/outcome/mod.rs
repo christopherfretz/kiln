@@ -15,6 +15,7 @@
 mod bytes;
 mod class;
 mod compare;
+mod cover;
 mod decl;
 mod expr;
 mod live;
@@ -104,8 +105,9 @@ pub struct UnitOutcome {
     /// data. Never compared by [`compare`].
     pub entities: BTreeMap<DeclId, EntityInfo>,
     /// The variables that need code at the start of the program, in the
-    /// order the unit starts them, by row key. In no row, and compared
-    /// apart from the unit's items.
+    /// order the unit starts them, by row key, and the members of local
+    /// classes that the unit runs at its start or end. In no row, and
+    /// compared apart from the unit's items.
     pub init_order: RowState,
 }
 

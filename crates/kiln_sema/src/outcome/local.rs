@@ -383,6 +383,9 @@ impl Walker<'_, '_> {
         if ast.init_fp(d) != FpOverride::NONE {
             return Err(fact("floating-point pragma"));
         }
+        if ast.is_static_local(d) {
+            self.defined.push(ast.first(d));
+        }
         self.out.byte(tag::VARIABLE);
         let i = self.locals.declare(d);
         self.out.u32(i);
@@ -521,8 +524,10 @@ impl Walker<'_, '_> {
     }
 }
 
-/// The entity whose row holds what is written in `d`'s place: `d` itself
-/// unless it is [`embedded`], then what it is written in.
+/// The entity whose row is expected to hold what is written in `d`'s place:
+/// `d` itself unless it is [`embedded`], then what it is written in. The row
+/// becomes live for it; what it holds, its stream records
+/// ([`super::cover`]): a function's does not hold its default arguments.
 pub(super) fn holder(ast: &Ast, d: DeclId) -> Option<DeclId> {
     let first = ast.first(d);
     let mut d = first;
@@ -666,7 +671,11 @@ impl Walker<'_, '_> {
     }
 
     fn first_definition(&mut self, d: DeclId, tag: u8, key: u128) -> bool {
-        let fresh = self.locals.defined.insert(self.ast.first(d));
+        let d = self.ast.first(d);
+        let fresh = self.locals.defined.insert(d);
+        if fresh {
+            self.defined.push(d);
+        }
         self.out.byte(if fresh { tag } else { SEEN });
         self.out.u128(key);
         fresh

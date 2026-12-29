@@ -2416,6 +2416,91 @@ fn an_unwritten_local_definition_prevents_equality_in_every_stream() {
     }
 }
 
+/// A member with `used` inside a closure or function is emitted without a
+/// use. A row that holds its definition through the digest of a shared
+/// default argument counts, also when an earlier row wrote that stream.
+#[test]
+fn a_shared_stream_holds_its_definitions_for_every_row() {
+    const HELD: &str = "int g(int a = [] { struct L { __attribute__((used)) static int k() \
+                        { return 1; } }; return 1; }()) { return a; }";
+    let unknown = "bool u() { g(); return static_cast<struct Tag *>(nullptr) == nullptr; }";
+    let mut wrong = String::new();
+    // `u` has no digest, so that `f` alone holds the member, from the cache.
+    for (rows, unit) in [
+        ("int f() { return g(); }", "equal"),
+        ("int f() { return g(); } int h() { return g(); }", "equal"),
+        ("int f() { if constexpr (false) return g(); else return 1; }", "equal"),
+    ] {
+        let text = format!("{HELD}\n{rows}\n");
+        wrong += &inline_pair(&text, &text, &format!("unit {unit}\nequal f\n"));
+        let text = format!("{HELD}\n{unknown}\n{rows}\n");
+        let expect = "unit unknown\nequal f\nunknown RefersToUnkeyable(Local) u\n";
+        wrong += &inline_pair(&text, &text, expect);
+    }
+    assert!(wrong.is_empty(), "\n{wrong}");
+}
+
+/// The row around a member that the unit emits without a use holds its body
+/// and is different. The member has no row of its own: one that said only
+/// that the member is declared would be equal.
+#[test]
+fn a_forced_local_member_is_in_the_row_around_it_alone() {
+    let dir = scratch::scratch("forced-members");
+    let read = |file: &str, text: &str| {
+        let p = dir.join(file);
+        std::fs::write(&p, text).unwrap();
+        side(&alone(&p, &["-std=c++23", "-Wno-everything"]), &Map::Identity).unwrap()
+    };
+    let used = "struct L { __attribute__((used)) static void k() { sink = 1; } };";
+    for (text, row) in [
+        ("inline void f() { @ }", "f"),
+        ("inline void f() { @ L::k(); }", "f"),
+        ("inline void f() { auto l = [] { @ return 0; }; }", "f"),
+        ("struct S { void f() { @ } };", "S::f"),
+        (
+            "template<class T> struct S { void f() { @ } }; inline void u() { S<long> s; s.f(); }",
+            "S<long>::f",
+        ),
+        ("inline int v = [] { @ return 0; }();", "v"),
+    ] {
+        for member in [used.to_owned(), used.replace("used", "constructor")] {
+            let a = format!("int sink; {}", text.replace('@', &member));
+            let (one, two) = (read("before.cpp", &a), read("after.cpp", &a.replace("= 1", "= 2")));
+            for (left, right) in [(&one, &two), (&two, &one)] {
+                let c = compare(&left.outcome, &right.outcome);
+                let found = rows(&c, left, right, false);
+                assert_eq!(c.unit, UnitVerdict::Different, "{a}\n{found:?}");
+                let around = |(n, v, live): &(String, String, bool)| {
+                    *live && v == "different" && is_named(n, row)
+                };
+                assert!(found.iter().any(around), "{a}\n{found:?}");
+                assert!(found.iter().all(|(n, _, _)| !n.contains("L::k")), "{a}\n{found:?}");
+            }
+        }
+    }
+}
+
+/// What a template has not been instantiated with is not emitted, so no row
+/// has to hold it.
+#[test]
+fn a_member_no_code_is_emitted_for_needs_no_row() {
+    const L: &str = "struct L { __attribute__((used)) static int k() { return 1; } };";
+    let same = [
+        format!("template<class T> void t() {{ {L} }} int f() {{ return 1; }}"),
+        format!("template<class T> struct S {{ void m() {{ {L} }} }}; S<int> *p; S<int> s;"),
+        format!(
+            "template<class T> void t(int = [] {{ {L} return 1; }}()); int f() {{ return 1; }}"
+        ),
+        format!("int f() {{ auto g = [](auto) {{ {L} }}; return 1; }}"),
+        format!(
+            "template<class T> int t() {{ if constexpr (sizeof(T) == 9) {{ {L} }} return 1; }} int f() {{ return t<int>(); }}"
+        ),
+        "int f() { struct L { int k(); }; return 1; }".to_owned(),
+    ];
+    let cases: Vec<(&str, &str)> = same.iter().map(|s| (&**s, &**s)).collect();
+    units_are(&cases, UnitVerdict::Equal);
+}
+
 /// Kiln accepts a non-static member without an object in an evaluated
 /// typeid operand today. If that becomes an error, this pair needs a
 /// different form. The walked glvalue has type P, and neither an object

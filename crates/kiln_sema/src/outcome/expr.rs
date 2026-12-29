@@ -33,6 +33,8 @@ struct Shared {
     digest: Digest,
     /// The functions and variables its stream names.
     refs: Box<[DeclId]>,
+    /// The block-scope definitions its stream holds.
+    defined: Box<[DeclId]>,
 }
 
 /// The default arguments and default member initializers a walk is inside
@@ -54,8 +56,9 @@ struct Outer {
     out: Stream,
     masks: Masks,
     locals: Locals,
-    /// How many references the walk had.
+    /// How many references the walk had, and how many definitions.
     refs: usize,
+    defined: usize,
     /// What the walk had discarded and reached. The references of a shared
     /// tree are all of its own, whichever use is met first.
     discarded: u32,
@@ -495,11 +498,13 @@ impl Walker<'_, '_> {
         let located = outer.or_else(|| x.source_loc_values(e).map(|_| e));
         if !rebuilt
             && located.is_none()
-            && let Some(Shared { digest, refs }) = self.names.defaults.0.get(&tree)
+            && let Some(Shared { digest, refs, defined }) = self.names.defaults.0.get(&tree)
         {
             if !self.is_discarded() {
                 self.refs.extend(refs);
             }
+            // The stream holds them through the digest, discarded or not.
+            self.defined.extend(defined);
             let digest = *digest;
             self.embed(digest);
             return Ok(());
@@ -517,9 +522,17 @@ impl Walker<'_, '_> {
             let locals = std::mem::take(&mut self.locals);
             let discarded = std::mem::take(&mut self.discarded);
             let reached_types = std::mem::take(&mut self.reached_types);
-            let refs = self.refs.len();
+            let (refs, defined) = (self.refs.len(), self.defined.len());
             let masks = std::mem::take(&mut self.masks);
-            self.uses.outer.push(Outer { out, masks, locals, refs, discarded, reached_types });
+            self.uses.outer.push(Outer {
+                out,
+                masks,
+                locals,
+                refs,
+                defined,
+                discarded,
+                reached_types,
+            });
             self.defer(&[Work::Expr(tree), Work::EndShared]);
         }
         self.number_scope(scope);
@@ -539,7 +552,7 @@ impl Walker<'_, '_> {
             unreachable!("invariant: `default_use` pushes both before it defers the end")
         };
         self.check_numbered()?;
-        let Outer { out, masks, locals, refs, discarded, reached_types } = o;
+        let Outer { out, masks, locals, refs, defined, discarded, reached_types } = o;
         let digest = self.digest();
         self.out = out;
         self.masks = masks;
@@ -553,7 +566,8 @@ impl Walker<'_, '_> {
             self.refs.extend(&named);
         }
         self.embed(digest);
-        self.names.defaults.0.insert(tree, Shared { digest, refs: named.into() });
+        let defined = self.defined[defined..].into();
+        self.names.defaults.0.insert(tree, Shared { digest, refs: named.into(), defined });
         Ok(())
     }
 

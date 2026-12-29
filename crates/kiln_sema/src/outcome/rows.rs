@@ -18,6 +18,7 @@ use kiln_ast::{Ast, AttrId, DeclId, QualType};
 use kiln_source::SourceManager;
 
 use super::class::named_class;
+use super::cover::Cover;
 use super::live::{Live, init_order};
 use super::local::in_function;
 use super::masks::Sites;
@@ -56,21 +57,25 @@ pub(super) fn unit(
     // A row is written when a root or a live row first leads to it: what
     // the unit's code cannot depend on is only listed.
     let mut live = Live::new(ast);
+    let mut cover = Cover::default();
     while let Some((d, kind)) = live.next() {
         let mut w = Walker::new(ast, &mut names, d);
         let written = write(&mut w, kind, d, &visibility);
         live.reach(&w.refs);
+        cover.wrote(d, std::mem::take(&mut w.defined));
         let state = match written {
             Ok(()) => RowState::Digest(w.digest()),
             Err(r) => RowState::Unknown(r),
         };
         add(&mut out, &mut names, Row { kind, decl: d, live: true, state });
     }
+    let forced = std::mem::take(&mut live.forced);
     for (d, kind) in live.rest() {
         let state = RowState::NotLive;
         add(&mut out, &mut names, Row { kind, decl: d, live: false, state });
     }
-    out.init_order = init_order(ast, &mut names);
+    cover.check_emitted(ast, &forced, &mut out);
+    out.init_order = init_order(ast, &mut names, &forced);
     if let Some(r) = names.rejected {
         out.unknown = Some(UnknownReason::MapRejected(r));
         out.rows.clear();
