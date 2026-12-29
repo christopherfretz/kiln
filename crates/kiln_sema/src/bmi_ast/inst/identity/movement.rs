@@ -33,7 +33,7 @@ pub enum DeclIdentityMoveError {
     StayInUnnamedNamespace(DeclId),
     /// A specialization must be listed in `retained_specializations`.
     StayIsSpecialization(DeclId),
-    /// Only specializations can override inherited placement.
+    /// An entry in the retained specialization list is not a selectable specialization.
     InvalidRetainedSpecialization(DeclId),
     /// Conflicting placements, including a split block-extern redeclaration chain.
     ConflictingSelection(DeclId),
@@ -150,21 +150,11 @@ impl<'a> Selection<'a> {
         }
         // Only a selected namespace permits exceptions. A selected class
         // or function cannot be split by listing one of its members.
-        if namespace_level(ast, id) {
-            let mut parent = identity_parent(ast, id);
-            for _ in 0..MAX_DEPTH {
-                let Some(ns) = parent else { break };
-                if ns == ast.tu {
-                    break;
-                }
-                if self.moved.contains(&canonical_selection(ast, ns)) {
-                    self.retained.insert(id);
-                    return Ok(());
-                }
-                parent = ast.semantic_parent(ns);
-            }
+        if !namespace_level(ast, id) || !under_namespace(ast, id, &self.moved)? {
+            return Err(DeclIdentityMoveError::InvalidStay(d));
         }
-        Err(DeclIdentityMoveError::InvalidStay(d))
+        self.retained.insert(id);
+        Ok(())
     }
 
     fn staying_specialization_owner(
@@ -223,6 +213,9 @@ impl<'a> DeclIdentityMove<'a> {
         }
         for &d in moved {
             let id = canonical_selection(ast, d);
+            if !stays.is_empty() && under_namespace(ast, id, &sel.retained)? {
+                return Err(DeclIdentityMoveError::ConflictingSelection(d));
+            }
             if sel.staying_specialization_owner(id)?.is_some() {
                 return Err(DeclIdentityMoveError::SpecializationWithoutTemplate(id));
             }
@@ -341,6 +334,7 @@ impl<'a> DeclIdentityMove<'a> {
                     return Err(DeclIdentityMoveError::ConflictingSelection(id));
                 }
             } else if (self.moved.contains(&id)
+                || self.retained.contains(&id)
                 || ast.redecls_of(id).any(|r| !ast.is_block_scope_extern(r)))
                 && self.is_moved(id) != Some(moving)
             {
@@ -669,6 +663,27 @@ fn block_placement(ast: &Ast, anchor: DeclId, ns: DeclId, fuel: &mut Fuel) -> Op
         }
         d = parent;
     }
+}
+
+// Check strict containment by declaration identity, including reopenings.
+// This does not require a textual path for any intervening namespace.
+fn under_namespace(
+    ast: &Ast,
+    d: DeclId,
+    selections: &FxHashSet<DeclId>,
+) -> Result<bool, DeclIdentityMoveError> {
+    let mut parent = identity_parent(ast, d);
+    for _ in 0..MAX_DEPTH {
+        let Some(ns) = parent else { return Ok(false) };
+        if ast.decls.get(ns).kind() != DeclKind::Namespace {
+            return Ok(false);
+        }
+        if selections.contains(&canonical_selection(ast, ns)) {
+            return Ok(true);
+        }
+        parent = ast.semantic_parent(ns);
+    }
+    Err(DeclIdentityMoveError::Unkeyable(d))
 }
 
 fn namespace_level(ast: &Ast, d: DeclId) -> bool {

@@ -16,13 +16,14 @@
 //! move old -> app: Pt, f(int)  these declarations of a namespace, or
 //! move old -> app              all of them, or
 //! identity                     no name changes
-//! stay Pt, detail::Q, Box<int> with a move: what does not move. It can be
+//! stay Pt, detail::Q, f(char)  with a move: what does not move. It can be
 //!                              any declaration of the namespace or of one
 //!                              inside it, and a specialization whose
-//!                              template moves
+//!                              template moves, such as `Box<int>`
 //! args -std=c++23              more command line
 //! unit unknown                 the unit verdict: equal, equal-in-core,
 //!                              unknown, different
+//! unit refused StayInUnnamedNamespace   a rejected move instead of a verdict
 //! different old::emit<int>     a row's verdict, by the entity's name, with
 //! added app::put(int)          its parameters where the name is not enough
 //! equal old::f
@@ -58,7 +59,7 @@ use kiln_driver::front_end::{FrontEnd, FrontEndOptions, run_front_end};
 use kiln_driver::outcome::{
     Comparison, Components, OutcomeMap, RowVerdict, UnitOutcome, UnitVerdict, compare, unit_outcome,
 };
-use kiln_driver::{DeclIdentityMove, NamespaceRename};
+use kiln_driver::{DeclIdentityMove, DeclIdentityMoveError, NamespaceRename};
 
 /// The name map of an `expect` file.
 #[derive(Clone, Debug)]
@@ -381,9 +382,15 @@ impl Members<'_> {
         stay: &[String],
         there: &[String],
     ) -> (Vec<DeclId>, Vec<DeclId>, Vec<DeclId>) {
-        let exceptions = stay.iter().flat_map(|n| self.named(from, n));
-        let (retained, mut plain): (Vec<_>, Vec<_>) =
-            exceptions.partition(|&d| self.ast.spec_info(d).is_some());
+        let exceptions = stay.iter().flat_map(|n| {
+            let ids = self.named(from, n);
+            let is_function = |&&d: &&DeclId| self.ast.decls.get(d).kind().is_function();
+            assert!(ids.iter().filter(is_function).count() <= 1, "name one overload in stay {n}");
+            ids
+        });
+        let (retained, mut plain): (Vec<_>, Vec<_>) = exceptions.partition(|&d| {
+            self.ast.spec_info(d).is_some() || self.ast.partial_spec_info(d).is_some()
+        });
         if !there.is_empty() {
             plain.extend(
                 self.below(from)
@@ -419,8 +426,14 @@ impl Members<'_> {
             if self.is_namespace(d) && self.has_namespace(&there()) {
                 open.extend(self.of(&path));
             } else {
+                // An explicit list can also mention a stay that was
+                // already left out. Only send actual exceptions to the
+                // constructor, including any direct selection conflict.
                 if self.is_namespace(d) {
                     stays.extend(plain.iter().copied().filter(inside));
+                }
+                if plain.contains(&d) {
+                    stays.push(d);
                 }
                 picked.push(d);
             }
@@ -431,11 +444,11 @@ impl Members<'_> {
     }
 }
 
-fn outcome_of(fe: &FrontEnd<'_, '_>, map: &Map) -> UnitOutcome {
+fn outcome_of(fe: &FrontEnd<'_, '_>, map: &Map) -> Result<UnitOutcome, DeclIdentityMoveError> {
     let path = |s: &'static str| -> Vec<&'static str> { s.split("::").collect() };
     // The paths live as long as the test.
     let leak = |s: &str| -> &'static str { Box::leak(s.to_owned().into_boxed_str()) };
-    match map {
+    Ok(match map {
         Map::Identity => unit_outcome(fe, OutcomeMap::Identity),
         Map::Rename { from, to } => {
             let (from, to) = (path(leak(from)), path(leak(to)));
@@ -447,11 +460,11 @@ fn outcome_of(fe: &FrontEnd<'_, '_>, map: &Map) -> UnitOutcome {
             let (picked, stays, retained) = members.moved(from, to, names.as_deref(), stay, there);
             let (from, to) = (path(leak(from)), path(leak(to)));
             let rename = NamespaceRename { from: &from, to: &to };
-            let m = DeclIdentityMove::with_stays(fe.ast, fe.sm, rename, &picked, &stays, &retained)
-                .unwrap_or_else(|e| panic!("the move is refused: {e:?}"));
+            let m =
+                DeclIdentityMove::with_stays(fe.ast, fe.sm, rename, &picked, &stays, &retained)?;
             unit_outcome(fe, OutcomeMap::Move(&m))
         }
-    }
+    })
 }
 
 /// One side of a pair as a command line. Without a `directory` the main
@@ -517,13 +530,17 @@ fn system_header(message: &str, dir: &Path) -> Option<String> {
 }
 
 fn side(input: &Input, map: &Map) -> Result<Side, Lacks> {
+    Ok(try_side(input, map)?.unwrap_or_else(|e| panic!("the move is refused: {e:?}")))
+}
+
+fn try_side(input: &Input, map: &Map) -> Result<Result<Side, DeclIdentityMoveError>, Lacks> {
     // A closure's name holds its file's path.
     let main = Path::new(input.line.last().unwrap());
     let dir = format!("{}/", main.parent().unwrap().display());
     let mut options = FrontEndOptions::default();
     options.working_directory.clone_from(&input.directory);
     let report = run_front_end("kiln++", &input.line, options, |fe| {
-        let outcome = outcome_of(fe, map);
+        let outcome = outcome_of(fe, map)?;
         let names = AstNames::for_keys(fe.ast, fe.sm);
         let names = outcome
             .rows
@@ -537,7 +554,7 @@ fn side(input: &Input, map: &Map) -> Result<Side, Lacks> {
             }
             Map::Identity | Map::Rename { from: _, to: _ } => Vec::new(),
         };
-        Side { outcome, names, target, directory: input.directory.clone() }
+        Ok(Side { outcome, names, target, directory: input.directory.clone() })
     })
     .unwrap();
     if let (Some(e), Some(dir)) = (&report.first_error, &input.directory)
@@ -653,6 +670,20 @@ fn check(
 /// one can carry another.
 fn pair(dir: &Path, e: &Expect) -> Result<String, Lacks> {
     let (p, q) = inputs(dir, e);
+    if let Some(reason) = e.unit.strip_prefix("refused ") {
+        assert!(e.lines.is_empty(), "a refused move has no rows");
+        let error = try_side(&p, &e.map)?.expect_err("expected a refused move");
+        eprintln!("{}: {error:?}", dir.display());
+        assert!(
+            matches!(
+                (reason, error),
+                ("StayInUnnamedNamespace", DeclIdentityMoveError::StayInUnnamedNamespace(_))
+            ),
+            "expected {reason}, got {error:?}"
+        );
+        side(&q, &Map::Identity)?;
+        return Ok(String::new());
+    }
     let (before, after) = (side(&p, &e.map)?, side(&q, &Map::Identity)?);
     let forward = compare(&before.outcome, &after.outcome);
     let found = rows(&forward, &before, &after, false);

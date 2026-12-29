@@ -19036,6 +19036,26 @@ A partial or other specialization listed as retained keeps its
 pre-edit placement, as do its members and the instances of a retained
 partial specialization ([temp.spec]). Selecting a specialization to move
 also requires its primary or originating partial specialization to move.
+
+**Exceptions to a namespace move (WP-6903).**
+`DeclIdentityMove::with_stays(ast, sm, rename, moved, stays, retained_specializations)`
+applies the same rule with exceptions. With empty `stays` it is exactly
+`new`. A stay names one namespace-level entity by any redeclaration.
+It keeps its placement, including its nested declarations and its own
+specializations. For example, moving `old::pkg` can leave
+`old::pkg::detail::Keep` and its members behind. An unnamed namespace
+inside `pkg` follows the move, even though it has no selectable path.
+Likewise, retaining `f(char)` leaves `f(int)` and `f(unsigned char)`
+moving. This changes placement only, not which declarations admit keys.
+
+A stay outside a selected namespace or of a class member alone gives
+`InvalidStay`. An unnamed namespace or a declaration inside one gives
+`StayInUnnamedNamespace`. Selecting the same entity to move and stay,
+including through redeclarations, or moving part of a staying namespace
+gives `ConflictingSelection`. Individual specializations belong in
+`retained_specializations` as before (`StayIsSpecialization` if passed
+in `stays`).
+
 `DeclIdentityMove::new` keeps its single-error
 `DeclIdentityMoveError::SpecializationWithoutTemplate(DeclId)` result
 when a selected specialization's placement owner stays behind. To

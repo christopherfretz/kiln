@@ -1,0 +1,12 @@
+move old -> app: pkg
+stay pkg::Keep
+unit unknown
+unknown Unkeyable(InternalLinkage) app::pkg::
+unknown Unkeyable(UnnamedClass) app::pkg::(anonymous union at after.cpp:6:8)
+unknown Unkeyable(UnnamedClass) app::pkg::(anonymous union at after.cpp:6:8)::(anonymous union at after.cpp:6:8)()
+unknown Unkeyable(InternalLinkage) old::pkg::
+unknown Unkeyable(UnnamedClass) old::pkg::(anonymous union at before.cpp:5:8)
+unknown Unkeyable(UnnamedClass) old::pkg::(anonymous union at before.cpp:5:8)::(anonymous union at before.cpp:5:8)()
+unknown NotCovered(enumeration) old::pkg::(unnamed enum at before.cpp:6:1)
+equal old::pkg::use
+equal old::pkg::v::value
