@@ -1314,10 +1314,6 @@ fn a_block_scope_entity_without_an_ordinal_is_unknown() {
             "int f() { struct C { friend struct D; int a; }; C c; c.a = 1; return c.a; }",
             "unknown Unkeyable(Local)",
         ),
-        (
-            "int f() { struct C { union { int a; int b; }; }; C c; c.a = 1; return c.a; }",
-            "unknown Unkeyable(Unsupported)",
-        ),
         ("bool f() { return requires { [] { return 1; }(); }; }", "equal"),
         (
             "unsigned long f() { return sizeof([] { return 1; }); }",
@@ -1466,6 +1462,45 @@ fn same_union_position_after(member: &str) {
     let a = "struct Box { union { int b; } u; }; int f(Box& x) { return x.u.b; }";
     let b = a.replace("union", &format!("{member} union"));
     all_are(&[(a, &b), (&b, a)], RowVerdict::Equal);
+}
+
+#[test]
+fn non_tags_do_not_take_an_unnamed_member_position() {
+    for prefix in
+        ["int : 3;", "int : 0;", "static_assert(true);", "friend void q();", "friend struct Q;"]
+    {
+        same_union_position_after(prefix);
+        let a = "struct Box { union { int b; }; }; int f(Box& x) { return x.b; }";
+        let b = a.replace("union", &format!("{prefix} union"));
+        all_are(&[(a, &b), (&b, a)], RowVerdict::Equal);
+    }
+}
+
+#[test]
+fn anonymous_unions_in_other_scopes_keep_their_owners() {
+    let ns = "static union { int u; long q; }; int f() { return u; }";
+    assert_eq!(verdict_text(verdicts(&[(ns, ns)])[0]), "unknown RefersToUnkeyable(UnnamedClass)");
+    let block = "int f() { union { int p; long q; }; p = 2; return p; }";
+    let local = "int f() { struct C { union { int a; int b; }; }; C c; c.a = 1; return c.a; }";
+    all_are(&[(block, block), (local, local)], RowVerdict::Equal);
+    let changed = local.replace("int b;", "long b;");
+    all_are(&[(local, &changed), (&changed, local)], RowVerdict::Different);
+}
+
+#[test]
+fn a_reader_sees_the_anonymous_records_direct_fields() {
+    let a = "struct Box { union { int x; int y; }; }; int f(Box& v) { return v.x + v.x; }";
+    for b in [
+        a.replace("union", "struct"),
+        a.replace("int y", "long y"),
+        a.replace("int y", "mutable int y"),
+        a.replace("int y", "int z"),
+        a.replace("int y", "int y = 1"),
+        a.replace("union", "union __attribute__((packed))"),
+        a.replace("union", "union { int z; } u; union"),
+    ] {
+        all_are(&[(a, &b), (&b, a)], RowVerdict::Different);
+    }
 }
 
 #[test]

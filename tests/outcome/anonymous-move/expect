@@ -1,0 +1,8 @@
+rename a -> b
+args -std=gnu++23
+unit unknown
+unknown NotCovered(class) a::E
+unknown NotCovered(class) a::E::(anonymous union at before.cpp:3:3)
+equal a::E::E
+equal a::E::get() const
+equal a::f

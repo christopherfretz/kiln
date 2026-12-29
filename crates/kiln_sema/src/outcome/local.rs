@@ -115,6 +115,7 @@ impl Walker<'_, '_> {
             | K::CXXConversion
             | K::VarTemplateSpecialization => self.entity(d),
             K::Field => self.field(d),
+            K::IndirectField => self.indirect_field(d),
             K::EnumConstant => self.enumerator(d),
             K::ParmVar | K::ImplicitParam | K::Binding | K::ContractResultName => {
                 Err(fact("variable of an enclosing function"))
@@ -144,7 +145,6 @@ impl Walker<'_, '_> {
             | K::CXXRecord
             | K::ClassTemplateSpecialization
             | K::ClassTemplatePartialSpecialization
-            | K::IndirectField
             | K::AccessSpec
             | K::Friend
             | K::FriendTemplate
@@ -233,11 +233,50 @@ impl Walker<'_, '_> {
                 self.out.u32(pos as u32);
                 return Ok(());
             }
+            if let Some(record) = anonymous_object(self.ast, d) {
+                return self.anonymous_field(d, record);
+            }
             return Err(UnknownReason::RefersToUnkeyable(d, UnkeyableReason::Unsupported));
         }
         let k = self.key(d)?;
         self.out.byte(tag::FIELD);
         self.out.u128(k);
+        Ok(())
+    }
+
+    // A constructor initializer names the injected declaration. An
+    // ordinary member access already visits each field as a MemberExpr.
+    // Use the same field writer for every link in either representation.
+    fn indirect_field(&mut self, d: DeclId) -> Written {
+        let ast = self.ast;
+        let chain = ast.indirect_field_chain(d);
+        self.out.byte(INDIRECT_FIELD);
+        self.count(ast.lists.len(chain));
+        for field in ast.lists.iter::<DeclId>(chain) {
+            self.field(field)?;
+        }
+        Ok(())
+    }
+
+    // The object key identifies the anonymous subobject. Its fields'
+    // names alone would not distinguish a reordering or a width change.
+    // Write the direct fields in declaration order once per object and
+    // row. Each nested object on the path describes its own fields.
+    fn anonymous_field(&mut self, d: DeclId, record: DeclId) -> Written {
+        let ast = self.ast;
+        let key = self.key(d)?;
+        if !self.first_definition(d, ANONYMOUS_FIELD, key) {
+            return Ok(());
+        }
+        let data = ast.decls.record(record).ok_or(UnknownReason::ErrorNode)?;
+        self.out.byte(data.tag as u8);
+        self.out.u32(u32::from(ast.decls.cold.record_pack.get(record).copied().unwrap_or(0)));
+        self.attrs(record)?;
+        let fields = ast.members(record).filter(|&m| ast.decls.get(m).kind() == K::Field);
+        self.count(fields.clone().count());
+        for member in fields {
+            self.local_field(member)?;
+        }
         Ok(())
     }
 
@@ -277,6 +316,7 @@ impl Walker<'_, '_> {
                 Ok(())
             }
             K::Field => self.local_field(d),
+            K::IndirectField => self.indirect_field(d),
             K::CXXMethod | K::CXXConstructor | K::CXXDestructor | K::CXXConversion => {
                 self.local_method(d)
             }
@@ -305,7 +345,6 @@ impl Walker<'_, '_> {
             | K::EnumConstant
             | K::ClassTemplateSpecialization
             | K::ClassTemplatePartialSpecialization
-            | K::IndirectField
             | K::Friend
             | K::FriendTemplate
             | K::CXXDeductionGuide
@@ -508,6 +547,8 @@ const ENUM: u8 = 114;
 const MEMBER: u8 = 115;
 const SEEN: u8 = 116;
 const CAPTURE_FIELD: u8 = 117;
+const INDIRECT_FIELD: u8 = 118;
+const ANONYMOUS_FIELD: u8 = 119;
 
 /// Writes the closure of a lambda expression.
 pub(super) fn closure(w: &mut Walker<'_, '_>, e: ExprId) -> Written {
@@ -816,6 +857,19 @@ pub(crate) struct Ordinals {
 
 type LocalId = (DeclId, u32, u32);
 
+/// The implicit object of an anonymous union or struct is the only
+/// unnamed field of its type in the declaring class. In particular a
+/// captured object can have the same type in a different context.
+fn anonymous_object(ast: &Ast, d: DeclId) -> Option<DeclId> {
+    let field = ast.decls.get(d);
+    if field.kind() != K::Field || !field.name().is_empty() {
+        return None;
+    }
+    let record = ast.types.as_record(field.ty()?)?;
+    (ast.is_anonymous_record(record) && ast.decls.get(record).ctx() == field.ctx())
+        .then_some(record)
+}
+
 /// Match the class case of the ABI's unnamed-tag discriminator. An
 /// unnamed enum consumes a position too, even with a first enumerator.
 fn unnamed_member_owner(ast: &Ast, d: DeclId) -> Option<DeclId> {
@@ -836,6 +890,9 @@ impl Ordinals {
     /// function's lexical count. Index all classes once in declaration
     /// order so a wide class costs no scan per member.
     pub(crate) fn unnamed_member(&self, ast: &Ast, d: DeclId) -> Option<(DeclId, u32)> {
+        // The unit key also includes the declaration kind. Reuse the
+        // tag's position for its implicit Field without counting it twice.
+        let d = anonymous_object(ast, d).unwrap_or(d);
         let owner = unnamed_member_owner(ast, d)?;
         let table = self.members.get_or_init(|| {
             let mut counts = FxHashMap::default();

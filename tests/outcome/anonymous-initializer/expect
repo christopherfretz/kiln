@@ -1,0 +1,8 @@
+identity
+args -std=gnu++23
+unit different
+unknown NotCovered(class) E
+unknown NotCovered(class) E::(anonymous union at before.cpp:2:3)
+different E::E
+equal E::get() const
+equal f

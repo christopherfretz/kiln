@@ -1,0 +1,11 @@
+identity
+args -std=gnu++23
+unit unknown
+unknown NotCovered(class) A
+unknown NotCovered(declared) A::A
+unknown NotCovered(class) B
+unknown NotCovered(class) E
+unknown NotCovered(class) E::(anonymous union at before.cpp:6:3)
+equal E::E
+equal E::get() const
+equal f
