@@ -1,5 +1,5 @@
-# The same attributes in the same order. An annotation counts only up to the
-# definition. The line markers keep every position the same.
+# The same attributes in the same order. The alignment is the largest one
+# up to the definition. The line markers keep every position the same.
 identity
 unit different
 different f
