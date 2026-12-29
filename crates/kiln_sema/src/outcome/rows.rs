@@ -52,7 +52,7 @@ pub(super) fn unit(
     let options = Options::new(ast);
     let mut functions = FxHashSet::default();
     let mut emitted = Vec::new();
-    let mut named = Vec::new();
+    let mut mentioned = Vec::new();
     for d in ast.decls.ids() {
         if d != ast.first(d) || is_predeclared_tag(ast, d) {
             continue;
@@ -64,7 +64,7 @@ pub(super) fn unit(
             let mut w = Walker::new(ast, &mut names, d);
             match w.function(d, &options) {
                 Ok(()) => {
-                    named.extend_from_slice(&w.refs);
+                    mentioned.extend_from_slice(&w.refs);
                     refs = Some(w.refs);
                     RowState::Digest(core_only(w.out))
                 }
@@ -89,9 +89,9 @@ pub(super) fn unit(
         };
     }
     // What a written stream names and no definition here describes.
-    named.sort_unstable_by_key(|d| d.index());
-    named.dedup();
-    for d in named {
+    mentioned.sort_unstable_by_key(|d| d.index());
+    mentioned.dedup();
+    for d in mentioned {
         if !functions.contains(&d) && row_kind(ast, d).is_none() {
             let kind = RowKind::Declared;
             let state = RowState::Unknown(not_covered(Uncovered::Row(kind)));
