@@ -348,6 +348,23 @@ namespace legacy {{ namespace in {{ {K} }} }}\n{f}\n"
     part(&before, &after).check(false, (1, 1));
 }
 
+/// The using-directive of an inline namespace goes with that one, not with
+/// the namespace around it, which stays.
+#[test]
+fn a_using_directive_of_an_inline_namespace_goes_with_it() {
+    let lib = format!("namespace lib {{ {K} }}\n");
+    let body = "using namespace lib; }";
+    let before = format!(
+        "{lib}namespace legacy {{ namespace in {{\ninline namespace v1 {{ // moves\n{body} }} }}\n{}\n",
+        reader("legacy::in")
+    );
+    let after = format!(
+        "{lib}namespace acme {{ namespace in {{ inline namespace v1 {{ {body} }} }}\n{}\n",
+        reader("acme::in")
+    );
+    part(&before, &after).check(true, (1, 1));
+}
+
 /// What a using-declaration names is joined by another `k` in the move, or
 /// split by it.
 #[test]
