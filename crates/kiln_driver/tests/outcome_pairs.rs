@@ -482,30 +482,27 @@ impl Members<'_> {
     // A bound entry is ignored by the API. The inverse pair would try
     // to find its name in the other namespace even though it never moved.
     fn missing_owner(&self, from: &str, names: &[String], picked: &[DeclId]) -> Option<String> {
-        for name in names {
-            for d in self.matching(from, name) {
-                if DeclIdentityMove::selection_entry(self.ast, d).unwrap().is_some() {
-                    continue;
+        // A listed overload can share its name with a bound friend.
+        let selectable = |d| {
+            if DeclIdentityMove::selection_entry(self.ast, d).unwrap().is_some() {
+                return true;
+            }
+            let mut parent = d;
+            while let Some(owners) = DeclIdentityMove::owners_of(self.ast, parent) {
+                parent = owners[0];
+                if DeclIdentityMove::selection_entry(self.ast, parent)
+                    .unwrap()
+                    .is_some_and(|entry| picked.contains(&entry))
+                {
+                    return true;
                 }
-                let mut parent = d;
-                loop {
-                    let Some(owners) = DeclIdentityMove::owners_of(self.ast, parent) else {
-                        return Some(name.clone());
-                    };
-                    parent = owners[0];
-                    if DeclIdentityMove::selection_entry(self.ast, parent)
-                        .unwrap()
-                        .is_some_and(|entry| picked.contains(&entry))
-                    {
-                        break;
-                    }
-                    if parent == self.ast.tu {
-                        return Some(name.clone());
-                    }
+                if parent == self.ast.tu {
+                    break;
                 }
             }
-        }
-        None
+            false
+        };
+        names.iter().find(|name| !self.matching(from, name).into_iter().any(selectable)).cloned()
     }
 
     /// Select a namespace intact, including its unnamed members. Only a
@@ -5856,7 +5853,7 @@ fn an_overloaded_stay_needs_its_parameters() {
     let dir = scratch::scratch("outcome-ambiguous-stay");
     let p = dir.join("test.cpp");
     std::fs::write(&p, "namespace old { int f(int); int f(char); }").unwrap();
-    let e = parse_expect("move old -> app\nstay f\nunit equal");
+    let e = parse_expect("move old -> app\nstay f\nunit equal", false);
     side(&alone(&p, &[]), &e.map).unwrap();
 }
 
@@ -5870,7 +5867,7 @@ fn retained_arguments_preclude_an_inverse_even_without_a_removed_row() {
         int one() { return old::size(1); }",
     )
     .unwrap();
-    let e = parse_expect("move old -> app: size\nstay size<int>\nunit equal");
+    let e = parse_expect("move old -> app: size\nstay size<int>\nunit equal", false);
     let before = side(&alone(&path, &[]), &e.map).unwrap();
     let same = compare(&before.outcome, &before.outcome);
     assert!(e.map.inverse(&before, &same).is_none());
@@ -5881,7 +5878,7 @@ fn a_pair_can_expect_a_destination_collision_by_variant_name() {
     let dir = scratch::scratch("outcome-refused-name");
     let text = "namespace old { int x; } namespace app { int x; }";
     write_pair(&dir, &[("before.cpp", text), ("after.cpp", text)]);
-    let e = parse_expect("move old -> app: x\nunit refused DestinationCollision");
+    let e = parse_expect("move old -> app: x\nunit refused DestinationCollision", false);
     assert_eq!(pair(&dir, &e).unwrap(), "");
 }
 
@@ -5897,9 +5894,9 @@ fn an_explicit_stay_can_name_the_friends_of_two_classes() {
     }",
     )
     .unwrap();
-    let e = parse_expect("move old -> app\nstay get\nunit different");
+    let e = parse_expect("move old -> app\nstay get\nunit different", false);
     let projected = side(&alone(&path, &[]), &e.map).unwrap();
-    let rename = parse_expect("rename old -> app\nunit unknown");
+    let rename = parse_expect("rename old -> app\nunit unknown", false);
     let all = side(&alone(&path, &[]), &rename.map).unwrap();
     let c = compare(&projected.outcome, &all.outcome);
     assert_eq!(c.rows.iter().filter(|r| r.verdict == RowVerdict::Removed).count(), 2);
@@ -5916,7 +5913,7 @@ fn alias_guides_in_a_namespace_move() {
     std::fs::write(&path, text).unwrap();
     let input = alone(&path, &["-std=c++23"]);
     let select = |entry: &str| {
-        let e = parse_expect(&format!("move old -> app{entry}\nunit unknown"));
+        let e = parse_expect(&format!("move old -> app{entry}\nunit unknown"), false);
         side(&input, &e.map).unwrap().outcome
     };
     assert_eq!(select(": Al, g"), select(""));
@@ -5934,12 +5931,13 @@ fn a_member_list_names_a_bound_follower_without_its_owner() {
         .replace("legacy::f()", "acme::f()");
     write_pair(&dir, &[("before.cpp", text), ("after.cpp", &after)]);
     for name in ["g", "<deduction guide for W>"] {
-        let e = parse_expect(&format!("move legacy -> acme: f, {name}\nunit equal\n"));
+        let e = parse_expect(&format!("move legacy -> acme: f, {name}\nunit equal\n"), false);
         assert_eq!(
             pair(&dir, &e).unwrap(),
             format!("member list names {name} without its owner\n")
         );
-        let with_owner = parse_expect(&format!("move legacy -> acme: W, {name}\nunit equal\n"));
+        let with_owner =
+            parse_expect(&format!("move legacy -> acme: W, {name}\nunit equal\n"), false);
         let (input, _) = inputs(&dir, &with_owner);
         try_side(&input, &with_owner.map).unwrap().unwrap();
     }

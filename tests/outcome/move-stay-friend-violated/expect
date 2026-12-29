@@ -2,8 +2,8 @@
 move legacy -> acme
 stay get
 unit different
-unknown NotCovered(class) legacy::S
-unknown NotCovered(InitListExpr) call
+equal legacy::S
+different call
 removed legacy::get(legacy::S)
 removed legacy::get(legacy::S)::counter
 added acme::get(acme::S)

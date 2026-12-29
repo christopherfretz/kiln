@@ -176,6 +176,11 @@ impl Case<'_> {
             String::new()
         };
         let mut text = String::new();
+        // The opening around the original members remains on keep's side
+        // even when both the class and its friend leave it empty.
+        if self.scope == Scope::Inline && together && keep != class {
+            text.push_str(&self.wrap(keep, ""));
+        }
         if self.form == Form::Declaration {
             text.push_str("struct Tag {}; ");
             text.push_str(&self.wrap(friend, "int g(Tag);"));
@@ -242,7 +247,7 @@ fn keys(fe: &FrontEnd<'_, '_>, plan: Option<&Move<'_>>) -> Keys {
 // Each opening has a key. Splitting the namespace can create or remove
 // openings. Derive exactly the paths still needed by the three pieces
 // from their target sides, including the inline namespace around A and g.
-fn split_scopes(fe: &FrontEnd<'_, '_>, [class, friend, _]: [bool; 3], scope: Scope) -> Vec<Key> {
+fn split_scopes(fe: &FrontEnd<'_, '_>, scope: Scope) -> Vec<Key> {
     let ast = fe.ast;
     let top = lookup(ast, ast.tu, "legacy");
     // Preserve namespaces outside the generated tree, e.g. std.
@@ -263,7 +268,7 @@ fn split_scopes(fe: &FrontEnd<'_, '_>, [class, friend, _]: [bool; 3], scope: Sco
     };
     for side in [false, true] {
         add(top, side);
-        if scope == Scope::Inline && (class == side || friend == side) {
+        if scope == Scope::Inline {
             add(lookup(ast, top, "v"), side);
         }
     }
@@ -296,6 +301,7 @@ struct Counts {
     programs: usize,
     comparisons: usize,
     splits: usize,
+    empty_inline: usize,
     refusals: usize,
 }
 
@@ -359,7 +365,12 @@ fn check(path: &Path, c: Case<'_>, counts: &mut Counts) {
             let plan = plan.unwrap_or_else(|e| panic!("{before} {d:?} {stay} {e:?}"));
             let mut actual = keys(fe, Some(&plan));
             if side != [side[0]; 3] {
-                actual.scopes = split_scopes(fe, side, c.scope);
+                let paths = split_scopes(fe, c.scope);
+                assert!(
+                    actual.scopes.iter().all(|key| paths.contains(key)),
+                    "{before} {d:?} {stay}"
+                );
+                actual.scopes = paths;
             }
             out.push((side, actual, d, stay));
         };
@@ -389,6 +400,8 @@ fn check(path: &Path, c: Case<'_>, counts: &mut Counts) {
         });
         counts.comparisons += 1;
         counts.splits += usize::from(side != [side[0]; 3]);
+        counts.empty_inline +=
+            usize::from(c.scope == Scope::Inline && side[0] == side[1] && side[0] != side[2]);
         if actual != *expected {
             let after = c.program(side);
             panic!(
@@ -461,6 +474,8 @@ fn grid(outer: &str, expected_splits: usize) {
         counts.programs, counts.comparisons, counts.splits, counts.refusals
     );
     assert_eq!(counts.splits, expected_splits);
+    eprintln!("{outer}: {} splits leaving an empty inline namespace", counts.empty_inline);
+    assert_eq!(counts.empty_inline, if outer == "T" { 16 } else { 8 });
 }
 
 #[test]
