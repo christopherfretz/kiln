@@ -16624,9 +16624,10 @@ a kind is exhaustive, without a catch-all, and an arm that returns
 `NotCovered` names what is missing. What was seen, as examples and not as a
 complete list:
 
-- A typedef or a parameter type with a run-time array bound, a reference to a variable of an
-  enclosing function, a structured binding or an anonymous union outside a
-  class and outside a function.
+- A typedef or a parameter type with a run-time array bound, a reference to a
+  variable of an enclosing function, a structured binding or an anonymous
+  union outside a class and outside a function, a block-scope type defined
+  only in an operand whose type or value alone is written (section 9a).
 - `alignof` of an expression, code under a floating-point pragma, a default
   initializer that contains itself, function contracts, annotations, a
   function with a dynamic exception specification, a library function that the
@@ -16784,9 +16785,55 @@ ordinary variables consume no numbers. The per-run index for an owner
 is built on first use, independently of which row makes that use.
 Inserting a type can change later ordinals and hence callers' digests.
 
+**Which entities get an ordinal.** The walk sees expressions, statements
+and the declarations of declaration statements. So a closure has an
+ordinal when its lambda-expression is an expression or an operand of one
+in the body or initializer, and a class or enumeration when a declaration
+statement declares it, by itself or in the decl-specifiers of another
+declaration. Numbering enters expression operands of `sizeof`,
+`__datasizeof` and `typeid`, even when the stream writes only their type.
+At the end of a row of any kind, every numbered type in its body or
+initializer and in the member bodies and field initializers it writes
+must have a definition in that stream. A default argument or default
+member initializer that its uses share is a stream of its own and is
+checked where that ends, with the types of the parameter or field.
+Otherwise the row is `NotCovered(unwritten block-scope definition)`. A
+reference to a type from another row leaves this check to the defining
+row. The requirements of a
+requires-expression do not: only its answer is written, so a closure
+there needs no ordinal. The walk does not enter types,
+and it does not list the declarations an expression, a condition or a
+class body introduces into the enclosing block. An entity that appears
+only there has no ordinal and no key, and what names it is unknown. The
+pattern of an expansion statement is not walked either, only its copies:
+a copy's own types have ordinals, but the key of a member function names
+the member of the pattern it was instantiated from.
+
+Measured examples (`f` compared with itself):
+
+| in the body of `f` | row of `f` |
+|---|---|
+| `decltype([] { return 1; }) x; return x();` | `RefersToUnkeyable(Local)` |
+| `struct C : decltype([] { return 1; }) {}; C c; return c();` | `RefersToUnkeyable(Local)` |
+| `return t<[] { return 1; }>();`, `t` a template with an `auto` parameter | `RefersToUnkeyable(Local)` |
+| `return static_cast<struct Tag *>(p) == 0;` | `RefersToUnkeyable(Local)` |
+| `if (struct T *q = 0) return 1; return 0;` | `RefersToUnkeyable(Local)` |
+| a class with a member function in the body of a `template for`, and a call of it | `RefersToUnkeyable(Local)` |
+| a local class with the member `friend struct D;` | `Unkeyable(Local)` |
+| a local class with an anonymous union member | `Unkeyable(UnnamedClass)` |
+| `return sizeof([] { return 1; });` | `NotCovered(unwritten block-scope definition)` |
+| `return requires { [] { return 1; }(); };` | equal |
+| a lambda-expression or an enumeration in the body of a `template for` | equal |
+
 Local item tags are 112 for a closure, 113 for a class, 114 for an
 enumeration, 115 for a field definition, 116 for an already written
-definition and 117 for a reference to a capture field. A closure holds
+definition and 117 for a reference to a capture field: the closure's key
+and the position of the capture. A member splice can name the field
+directly. In `typeid([:m:])` with a capture of polymorphic class type,
+kiln walks the glvalue and its type names the captured class alone.
+The body of a lambda names the captured variable. A member function of a
+local class or closure is a function item, tag 16, as at namespace scope.
+A closure holds
 the capture default and mutability, then captures in member order with
 their kind (copy, reference, `this`, `*this` or array bound), init-capture
 flag, member type, attributes and binding where present. An init-capture

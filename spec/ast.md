@@ -19141,15 +19141,6 @@ what the name resolved to before an edit, compared with what the
 reference at the same site resolves to after it, under the client's own
 mapping of entities.
 
-**Unit-scope mode (WP-6894).** The outcome walker also keys declarations,
-canonical types and template argument lists under its name map for two
-parses of one translation unit. A zero first byte separates these keys
-from cross-unit keys. A distinct linkage tag admits internal names and
-a distinct path component represents each unnamed namespace. Local
-types use the lexical owner and ordinal described in spec/sema.md
-(“Outcome digest”). Unit-scope keys are never compared between units.
-The cross-unit entries and written-reference keys keep their encoding.
-
 | item | meaning |
 |---|---|
 | `WrittenRefKeys::pool` | `Vec<Box<[u8]>>`: the distinct keys, each once, in the order rows first need them. The indices mean nothing outside the value |
@@ -19184,6 +19175,15 @@ so a shared cache could give a key to an entity that `decl_identity_key`
 fails on, depending on which rows were encoded before. Sharing would make a
 key depend on the order of the rows, which the stability contract below
 excludes.
+
+**Unit-scope mode (WP-6894).** The outcome walker also keys declarations,
+canonical types and template argument lists under its name map for two
+parses of one translation unit. A zero first byte separates these keys
+from cross-unit keys. A distinct linkage tag admits internal names and
+a distinct path component represents each unnamed namespace. Local
+types use the lexical owner and ordinal described in spec/sema.md
+(“Outcome digest”). Unit-scope keys are never compared between units.
+The cross-unit entries and written-reference keys keep their encoding.
 
 **No-key reasons.** `NoKeyReason` has one variant per class. The first
 five describe the row, the three `Target*` ones an alias without a target,

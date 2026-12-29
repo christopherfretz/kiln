@@ -27,6 +27,7 @@ use crate::UnkeyableReason;
 /// The indices given to the declarations of one row.
 #[derive(Debug, Default)]
 pub(super) struct Locals {
+    numbered: FxHashSet<DeclId>,
     defined: FxHashSet<DeclId>,
     index: FxHashMap<DeclId, u32>,
     labels: FxHashMap<DeclId, u32>,
@@ -571,6 +572,31 @@ pub(super) fn closure(w: &mut Walker<'_, '_>, e: ExprId) -> Written {
 }
 
 impl Walker<'_, '_> {
+    /// Include an entire lexical scope, even operands whose result alone
+    /// enters the stream. Looking only at key requests would miss cache
+    /// hits and would charge a caller for types defined by another row.
+    pub(super) fn number_scope(&mut self, owner: DeclId) {
+        let mut cache = self.names.ordinals.owners.borrow_mut();
+        let index = cache.entry(owner).or_insert_with(|| type_declarations(self.ast, owner));
+        self.locals.numbered.extend(index.keys().copied());
+    }
+
+    /// Only commit a digest after all deferred bodies have been written.
+    pub(super) fn check_definitions(&mut self) -> Written {
+        self.number_scope(self.owner);
+        self.check_numbered()
+    }
+
+    /// Whether the stream holds the definition of every type numbered so
+    /// far.
+    pub(super) fn check_numbered(&self) -> Written {
+        if self.locals.numbered.is_subset(&self.locals.defined) {
+            Ok(())
+        } else {
+            Err(fact("unwritten block-scope definition"))
+        }
+    }
+
     fn first_definition(&mut self, d: DeclId, tag: u8, key: u128) -> bool {
         let fresh = self.locals.defined.insert(self.ast.first(d));
         self.out.byte(if fresh { tag } else { SEEN });
@@ -581,6 +607,11 @@ impl Walker<'_, '_> {
     fn capture(&mut self, c: &LambdaCapture) -> Written {
         // Locations and spelling (explicit or implicit, expansion syntax).
         let LambdaCapture { kind, var, field, loc: _, ellipsis: _, implicit: _, init } = *c;
+        // Other bytes separate these cases too: the member's type a copy
+        // from a reference and `this` from `*this`, the variable captured an
+        // init-capture from a plain one. No source attributes the member. Of
+        // the closure's own two, `mutable` is also the `const` of the call
+        // operator's type, and the default shows in the captures it led to.
         self.out.bytes(&[kind as u8, u8::from(init)]);
         let field = field.ok_or(UnknownReason::ErrorNode)?;
         self.opt_ty(self.ast.decls.get(field).ty())?;
@@ -609,6 +640,9 @@ impl Walker<'_, '_> {
     fn local_field(&mut self, d: DeclId) -> Written {
         let data = self.ast.decls.field(d).ok_or(UnknownReason::ErrorNode)?;
         let FieldData { bit_width, init, flags } = *data;
+        if init.is_some() {
+            self.number_scope(d);
+        }
         self.out.byte(MEMBER);
         self.local_name(d);
         self.opt_ty(self.ast.decls.get(d).ty())?;
@@ -629,6 +663,7 @@ impl Walker<'_, '_> {
         if !self.first_definition(d, tag::FUNCTION, key) {
             return Ok(());
         }
+        self.number_scope(d);
         self.out.byte(ast.decls.get(def).kind() as u8);
         // An implicit declaration with no definition can still have a
         // deferred exception specification. Its signature is in the key.

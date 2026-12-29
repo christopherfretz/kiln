@@ -120,14 +120,15 @@ pub(super) const fn core_only(s: &Stream) -> Digest {
 
 /// Writes the row of `d`.
 fn write(w: &mut Walker<'_, '_>, kind: RowKind, d: DeclId, vis: &VisibilityQuery<'_>) -> Written {
-    match kind {
+    let written = match kind {
         RowKind::Function => w.function(d, vis),
         RowKind::Variable => w.variable_row(d, vis),
         RowKind::MemberInit => w.member_init_row(d),
         RowKind::Class => w.class_row(d, vis),
         RowKind::Enumeration => w.enumeration_row(d, vis),
         RowKind::Declared => w.declared_row(d, vis),
-    }
+    };
+    written.and_then(|()| w.check_definitions())
 }
 
 /// The side index of the row `key`, walked again. A row that is not live
