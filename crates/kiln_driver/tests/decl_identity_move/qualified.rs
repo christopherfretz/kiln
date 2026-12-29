@@ -229,7 +229,8 @@ fn a_route_moves_with_the_namespace_that_holds_it() {
 }
 
 /// The edited unit keeps a library at the old path and `f` names that one:
-/// another entity than the one that moved ([basic.def.odr]).
+/// another entity than the one that moved ([basic.def.odr]). Nor does the
+/// edited unit, moved back whole, have the key it started from.
 #[test]
 fn a_name_left_at_the_old_path_is_another_entity() {
     let dir = scratch("wp6908-old-path");
@@ -246,7 +247,13 @@ fn a_name_left_at_the_old_path_is_another_entity() {
             let left = format!("namespace {from} {{ {LIBRARY} {route} }}\n");
             let after = left + &unit(to, &format!("{route} {form}"));
             let new = plain_key(&path, &after, compat, to);
+            let old = plain_key(&path, &before, compat, from);
+            let reverse = NamespaceRename { from: rename.to, to: rename.from };
             for plan in [Plan::Namespace, Plan::Listed] {
+                let back = moved_key(&path, &after, compat, reverse, everything(plan));
+                if back == old {
+                    equal.push((name, plan, compat, to));
+                }
                 let there = moved_key(&path, &before, compat, rename, everything(plan));
                 assert!(there.is_ok() || !route.is_empty(), "{name} {plan:?}: {there:?}");
                 if there == new {
