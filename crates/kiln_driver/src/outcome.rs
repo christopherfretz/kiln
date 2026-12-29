@@ -6,7 +6,8 @@ use std::fmt::{Debug, Write as _};
 
 use kiln_abi::Target;
 use kiln_abi::odr::fnv1a_128;
-use kiln_codegen::{CodegenOptions, CoverageOptions};
+use kiln_ast::sanitize::SanitizerSet;
+use kiln_codegen::{CodegenOptions, CoverageOptions, SanitizeOptions};
 use kiln_oven::Budget;
 use kiln_parse::{ConstexprLimits, ParseOptions};
 
@@ -28,13 +29,16 @@ use crate::toolchain::LangStd;
 ///
 /// No option has to be set for the run
 /// (`FrontEndOptions::default()` is enough). With `-fkiln-builtin-literals`
-/// on the command line `__LINE__` and the like are told from `#` and `##`. A unit with an error, one that
-/// was cut short, one in C, one that imports a module and a map into or out
-/// of `std` give an outcome without rows whose
+/// on the command line `__LINE__` and the like are told from `#` and `##`.
+/// A unit with an error, one that was cut short, one in C, one that imports
+/// a module, one whose command line asks for checks that report or for a
+/// coverage mapping, and a map into or out of `std` give an outcome without
+/// rows whose
 /// [`UnitOutcome::unknown`] is the reason.
 #[must_use]
 pub fn unit_outcome(fe: &FrontEnd<'_, '_>, map: OutcomeMap<'_>) -> UnitOutcome {
-    let config = config(fe);
+    let options = codegen_options(fe);
+    let config = config(fe, &options);
     if let Some(reason) = unknown(fe) {
         // The tree of such a unit is not walked.
         return UnitOutcome {
@@ -48,7 +52,7 @@ pub fn unit_outcome(fe: &FrontEnd<'_, '_>, map: OutcomeMap<'_>) -> UnitOutcome {
             init_order: RowState::Unknown(reason),
         };
     }
-    let mut out = walk(fe.ast, fe.sm, &walker_config(fe), map);
+    let mut out = walk(fe.ast, fe.sm, &walker_config(fe, &options), map);
     out.config = fnv1a_128(&format!("{config:032x}{:032x}", out.config));
     if let RowState::Digest(items) = &mut out.unit {
         items.core = fnv1a_128(&format!("{:032x}{}", items.core, ordered_pragmas(fe)));
@@ -78,7 +82,8 @@ pub fn row_stream(
     if let Some(reason) = unknown(fe) {
         return Err(NoRowStream::Unknown(reason));
     }
-    kiln_sema::outcome::row_stream(fe.ast, fe.sm, &walker_config(fe), map, key)
+    let cfg = walker_config(fe, &codegen_options(fe));
+    kiln_sema::outcome::row_stream(fe.ast, fe.sm, &cfg, map, key)
 }
 
 /// Why no row of the run can be trusted.
@@ -92,8 +97,32 @@ fn unknown(fe: &FrontEnd<'_, '_>) -> Option<UnknownReason> {
     }
 }
 
-const fn walker_config(fe: &FrontEnd<'_, '_>) -> OutcomeConfig {
-    OutcomeConfig { literal_table: fe.args.builtin_literals }
+fn walker_config(fe: &FrontEnd<'_, '_>, options: &CodegenOptions) -> OutcomeConfig {
+    // A check that traps has no data. The other sanitizers write no place.
+    let SanitizeOptions {
+        kinds,
+        trap,
+        recover: _,
+        merge: _,
+        use_after_scope: _,
+        cplusplus: _,
+        cxx20: _,
+        coverage: _,
+    } = options.sanitize;
+    let reports = kinds.intersect(SanitizerSet::TRAPPING_SUPPORTED).without(trap);
+    OutcomeConfig {
+        literal_table: fe.args.builtin_literals,
+        node_places: !reports.is_empty() || options.coverage.mapping,
+    }
+}
+
+/// The options that the compiler driver gives code generation for the
+/// command line of `fe`.
+fn codegen_options(fe: &FrontEnd<'_, '_>) -> CodegenOptions {
+    let tc = crate::quiet_toolchain_of(fe.args);
+    let feats = crate::features::resolve(fe.args, &tc.target).0;
+    // The input's name reaches only fields that are not read.
+    crate::codegen_cmd::unit_codegen_options(fe.args, fe.lang, &tc, &feats, "-")
 }
 
 /// The pragmas whose place among the declarations matters, in order. The
@@ -132,7 +161,7 @@ macro_rules! read {
 /// structures below are taken apart field by field: a new option does not
 /// compile until it is classed. An option that only changes which
 /// declarations or trees sema builds is not read: the rows hold those.
-fn config(fe: &FrontEnd<'_, '_>) -> u128 {
+fn config(fe: &FrontEnd<'_, '_>, options: &CodegenOptions) -> u128 {
     let mut s = Settings::default();
     s.add("build", &crate::version::build_id());
     s.add("ordered pragmas recorded", &fe.parse_options.decl_extents);
@@ -140,11 +169,7 @@ fn config(fe: &FrontEnd<'_, '_>) -> u128 {
     target(&mut s, fe.target);
     parse(&mut s, fe.parse_options);
     evaluator(&mut s, &fe.args.constexpr.limits());
-    let tc = crate::quiet_toolchain_of(fe.args);
-    let feats = crate::features::resolve(fe.args, &tc.target).0;
-    // The input's name reaches only fields that are not read.
-    let options = crate::codegen_cmd::unit_codegen_options(fe.args, fe.lang, &tc, &feats, "-");
-    code_generation(&mut s, &options);
+    code_generation(&mut s, options);
     fnv1a_128(&s.0)
 }
 

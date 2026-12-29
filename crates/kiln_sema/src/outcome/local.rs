@@ -13,6 +13,7 @@ use kiln_ast::expr::ExprKind;
 use kiln_ast::fp::FpOverride;
 use kiln_ast::ids::{RawId as _, StringLitId};
 use kiln_ast::lambda::{CaptureKind, LambdaCapture, LambdaData};
+use kiln_ast::names::OverloadedOperator as O;
 use kiln_ast::roles::{Words, attr_roles, expr_roles};
 use kiln_ast::types::{ExcSpec, TypeKind};
 use kiln_ast::{Ast, AttrId, DeclId, ExprId, QualType, StmtId};
@@ -204,6 +205,18 @@ impl Walker<'_, '_> {
         if let Some(builtin::OPERATOR_NEW | builtin::OPERATOR_DELETE) = self.ast.decls.builtin_id(d)
         {
             return Err(fact("builtin allocation call"));
+        }
+        // The place its call is reported at is that of a node around it.
+        let n = self.ast.decls.get(d);
+        if self.ast.inherited_attr(d, AttrKind::ERROR).is_some()
+            && (n.kind() == K::CXXConstructor
+                || n.kind() == K::CXXDestructor
+                || matches!(
+                    n.name().as_operator(),
+                    Some(O::New | O::ArrayNew | O::Delete | O::ArrayDelete)
+                ))
+        {
+            return Err(fact("implicit call of a function with `error`"));
         }
         self.reach(d);
         self.name_entity(d)
@@ -458,10 +471,16 @@ impl Walker<'_, '_> {
             );
         }
         self.count(list.len());
+        let mut annotated = false;
         for a in list {
+            annotated |= ast.attrs.get(a).kind == AttrKind::ANNOTATE;
             self.attr(a)?;
         }
-        Ok(())
+        // Code generation asks the latest declaration for its place.
+        match decls.last() {
+            Some(&d) if annotated => self.annotated(d),
+            Some(_) | None => Ok(()),
+        }
     }
 
     /// Declaration `d` under an `alignof`: which it is, its type and the

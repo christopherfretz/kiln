@@ -1,0 +1,7 @@
+# `#pragma weak a = b` declares a function that is an alias of `b`. The
+# pragma names an unmangled symbol, which no C++ function has.
+identity
+unit different
+added g
+different changed
+unknown SymbolNameString lost

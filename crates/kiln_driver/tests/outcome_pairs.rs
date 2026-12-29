@@ -1677,6 +1677,39 @@ fn a_weakref_to_another_unit_is_unknown() {
     );
 }
 
+/// `cpu_dispatch` (x86 only) emits a resolver for a function without a body.
+#[test]
+fn a_dispatched_function_without_a_body_has_a_row() {
+    let dir = scratch::scratch("outcome-dispatch");
+    let args = ["--target=x86_64-unknown-linux-gnu"];
+    let unit = |name: &str, cpus: &str| {
+        let p = dir.join(name);
+        let text = format!("__attribute__((cpu_dispatch({cpus}))) void f();\n");
+        std::fs::write(&p, text).unwrap();
+        side(&alone(&p, &args), &Map::Identity).unwrap().outcome
+    };
+    let one = unit("one.cpp", "generic, ivybridge");
+    for (other, verdict) in
+        [("generic, ivybridge", RowVerdict::Equal), ("generic, haswell", RowVerdict::Different)]
+    {
+        let c = compare(&one, &unit("other.cpp", other));
+        assert_eq!(c.rows.iter().map(|r| r.verdict).collect::<Vec<_>>(), [verdict], "{other}");
+    }
+}
+
+/// Code generation writes the place of an annotated field into each function
+/// that accesses it; the row of the class has it.
+#[test]
+fn the_place_of_an_annotated_field_is_in_its_class_row() {
+    let text = "struct S { int x __attribute__((annotate(\"a\"))); }; int f(S &s) { return s.x; }";
+    let wrong = inline_pair(
+        text,
+        &format!("\n{text}"),
+        "identity\nunit equal-in-core\nequal-in-core S position\nequal f",
+    );
+    assert!(wrong.is_empty(), "{wrong}");
+}
+
 /// A unit or a map that the comparison says nothing about, and why.
 #[test]
 fn unit_level_unknowns_have_their_reason() {
@@ -1699,6 +1732,16 @@ fn unit_level_unknowns_have_their_reason() {
     assert_eq!(reason(&cpp, &[], &rename("old", "app")), "MapRejected(RenameCollision)");
     assert_eq!(reason(&cpp, &[], &rename("old", "std")), "ReservedNamespace");
     assert_eq!(reason(&cpp, &[], &rename("std::x", "app")), "ReservedNamespace");
+    assert_eq!(reason(&cpp, &["-fsanitize=undefined"], &Map::Identity), "NodePlaces");
+    let mapping = ["-fprofile-instr-generate", "-fcoverage-mapping"];
+    assert_eq!(reason(&cpp, &mapping, &Map::Identity), "NodePlaces");
+    // Neither a check that traps nor another sanitizer writes a place.
+    for args in
+        [&["-fsanitize=undefined", "-fsanitize-trap=undefined"][..], &["-fsanitize=address"]]
+    {
+        let s = side(&alone(&cpp, args), &Map::Identity).unwrap();
+        assert_eq!(compare(&s.outcome, &s.outcome).unit, UnitVerdict::Equal, "{args:?}");
+    }
     let c = dir.join("a.c");
     std::fs::write(&c, "int f(void) { return 1; }\n").unwrap();
     assert_eq!(reason(&c, &["-x", "c", "-std=c17"], &Map::Identity), "CMode");
@@ -1831,14 +1874,18 @@ fn the_origin_of_a_specialization_changes_its_row() {
     );
 }
 
-/// What `expect` says of two units, in both orders: what is wrong.
+/// What `expect` says of two units, in both orders, without the literal table
+/// and with it: what is wrong.
 fn inline_pair(before: &str, after: &str, expect: &str) -> String {
     let dir = scratch::scratch("outcome-inline");
     std::fs::write(dir.join("before.cpp"), before).unwrap();
     std::fs::write(dir.join("after.cpp"), after).unwrap();
-    let mut e = parse_expect(expect, false);
-    e.args.push("-Wno-everything".to_owned());
-    let wrong = pair(&dir, &e).unwrap();
+    let mut wrong = String::new();
+    for table in [false, true] {
+        let mut e = parse_expect(expect, table);
+        e.args.push("-Wno-everything".to_owned());
+        wrong += &pair(&dir, &e).unwrap();
+    }
     if wrong.is_empty() { wrong } else { format!("{before}\n{after}\n{wrong}\n") }
 }
 
@@ -2007,7 +2054,8 @@ fn outcomes_of_other_settings_are_not_compared() {
     let outcome = |literal_table: bool| {
         let line = ["-fsyntax-only".to_owned(), p.to_str().unwrap().to_owned()];
         run_front_end("kiln++", &line, FrontEndOptions::default(), |fe| {
-            walk(fe.ast, fe.sm, &OutcomeConfig { literal_table }, OutcomeMap::Identity)
+            let cfg = OutcomeConfig { literal_table, node_places: false };
+            walk(fe.ast, fe.sm, &cfg, OutcomeMap::Identity)
         })
         .unwrap()
         .value
