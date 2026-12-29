@@ -135,6 +135,7 @@ pub const ODR_VERIFY_MUTATION: bool = cfg!(feature = "odr-verify-mutation");
 /// The same for the mutation of the held-variable check's test, which
 /// leaves initializers in the tree that a stored file then holds.
 pub const HELD_VERIFY_MUTATION: bool = cfg!(feature = "held-verify-mutation");
+pub mod outcome;
 mod oven_bridge;
 pub mod overload;
 mod packed;

@@ -1,0 +1,7 @@
+# A moved binary `operator&` joins the candidates of a unary `&`.
+move ext -> core: Mode, operator&
+unit unknown
+unknown NotCovered(enumeration) ext::Mode
+unknown NotCovered(class) app::Key
+unknown NotCovered(class) core::Bucket<app::Key, int>
+unknown NotCovered(class) core::Table<app::Key, int>

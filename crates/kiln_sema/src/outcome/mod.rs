@@ -1,0 +1,251 @@
+//! The outcome digest (spec/sema.md "Outcome digest"): per entity of one
+//! finished unit, a digest of what the front end decided about it, under a
+//! name map, and the comparison of two such outcomes.
+//!
+//! A row is equal only if its whole stream was written. Whatever the
+//! walker does not cover makes the row unknown with a reason, never an
+//! equal digest.
+//!
+//! Rules inside this module: no `_ =>` arm, no `..` in a pattern, no
+//! `matches!` with a wildcard; a field that is not hashed is named and
+//! bound to `_` with its class in a comment. The walker instantiates
+//! nothing, looks nothing up and writes nothing to the [`Ast`]. No hash
+//! map order and no arena id reaches a stream.
+
+mod compare;
+mod expr;
+mod local;
+mod names;
+mod rows;
+mod stmt;
+mod stream;
+mod value;
+
+use std::collections::BTreeMap;
+use std::fmt;
+
+use kiln_ast::attr::AttrKind;
+use kiln_ast::decl::DeclKind;
+use kiln_ast::expr::ExprKind;
+use kiln_ast::stmt::StmtKind;
+use kiln_ast::{Ast, DeclId};
+use kiln_source::SourceManager;
+
+use crate::{DeclIdentityMove, NamespaceRename, UnkeyableReason};
+
+pub use compare::{Comparison, Components, RowPair, RowVerdict, UnitVerdict, compare};
+
+/// The name of the stream format. Digests are comparable only between
+/// outcomes of one kiln build with the same scheme.
+pub const SCHEME: &str = "kiln-outcome-1";
+
+/// How the names of one parse correspond to those of the other: the unit
+/// before an edit is digested with the edit's map, the unit after it with
+/// [`OutcomeMap::Identity`].
+#[derive(Clone, Copy, Debug)]
+pub enum OutcomeMap<'a> {
+    /// Every name stands for itself.
+    Identity,
+    /// Every namespace path that starts with one prefix starts with another.
+    Namespace(NamespaceRename<'a>),
+    /// Some declarations of a namespace move to another.
+    Move(&'a DeclIdentityMove<'a>),
+}
+
+/// What a caller sets for one run.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct OutcomeConfig {
+    /// The parse kept the builtin-macro literal table (spec/ast.md §22).
+    /// Not read yet: every literal is hashed by its value.
+    pub literal_table: bool,
+}
+
+/// The digests of one unit under one name map.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UnitOutcome {
+    /// The stream format, [`SCHEME`].
+    pub scheme: &'static str,
+    /// A digest of the settings the outcome depends on.
+    pub config: u128,
+    /// The reason the whole unit has no rows, if it has none.
+    pub unknown: Option<UnknownReason>,
+    /// The unit's items that have no entity (file-scope `asm`).
+    pub unit: RowState,
+    /// The rows by row key: a hash of the row kind and the identity key of
+    /// its entity under the map.
+    pub rows: BTreeMap<u128, Row>,
+    /// The rows of entities that have no key, in declaration order.
+    pub unkeyed: Vec<Row>,
+}
+
+/// One entity's row.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Row {
+    /// What the row describes.
+    pub kind: RowKind,
+    /// The entity's first declaration in this parse, for the caller's own
+    /// reports. Never compared.
+    pub decl: DeclId,
+    /// The unit's emitted code can depend on the row. True for every row
+    /// until reachability is computed.
+    pub live: bool,
+    /// The digest, or why there is none.
+    pub state: RowState,
+}
+
+/// What a row describes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[repr(u8)]
+pub enum RowKind {
+    /// A function definition that is not a pattern.
+    Function = 1,
+    /// A variable definition that is not a pattern.
+    Variable = 2,
+    /// A default member initializer.
+    MemberInit = 3,
+    /// A complete class.
+    Class = 4,
+    /// A complete enumeration.
+    Enumeration = 5,
+    /// An entity that a row refers to and that has no definition here.
+    Declared = 6,
+}
+
+impl fmt::Display for RowKind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Function => "function",
+            Self::Variable => "variable",
+            Self::MemberInit => "member-initializer",
+            Self::Class => "class",
+            Self::Enumeration => "enumeration",
+            Self::Declared => "declared",
+        })
+    }
+}
+
+/// A row's digest, or the reason it has none.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RowState {
+    /// The whole stream was written.
+    Digest(Digest),
+    /// It was not.
+    Unknown(UnknownReason),
+}
+
+/// The four components of a digest. `position`, `name_text` and
+/// `spelled_text` are 0 until their sites are masked; every such site is
+/// hashed into `core`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Digest {
+    /// Everything but the masked sites.
+    pub core: u128,
+    /// The values at source-position sites.
+    pub position: u128,
+    /// The values at sites where a name was made into a string.
+    pub name_text: u128,
+    /// The strings the preprocessor made from written tokens.
+    pub spelled_text: u128,
+}
+
+/// Why a unit or a row has no digest. The list is closed: every path that
+/// cannot continue returns one of these.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum UnknownReason {
+    /// Unit: the parse reported an error (set by the caller that parsed).
+    UnitHasErrors,
+    /// Unit: the run ended before the end of the unit (set by the caller
+    /// that parsed).
+    UnitCutShort,
+    /// Unit: it imports a module or a header unit.
+    UnitImportsModule,
+    /// Unit: it is C.
+    CMode,
+    /// Unit: the map's source or target is `std` or inside it.
+    ReservedNamespace,
+    /// Unit: the key encoder refuses the map.
+    MapRejected(UnkeyableReason),
+    /// Row: the entity has no identity key.
+    Unkeyable(UnkeyableReason),
+    /// Row: the stream names an entity that has no key. For a type, the
+    /// first class or enumeration it names, else the row's own entity.
+    RefersToUnkeyable(DeclId, UnkeyableReason),
+    /// Row: two entities of the unit have the same row key.
+    DuplicateKey,
+    /// Row: the stream meets a reflection.
+    Reflection,
+    /// Row: the stream meets a recovery node, or a dependent node outside
+    /// a pattern.
+    ErrorNode,
+    /// Row: an attribute of the entity holds a symbol name as a string.
+    SymbolNameString,
+    /// Row: its kind, or a construct in it, is not covered yet.
+    NotCovered(Uncovered),
+}
+
+impl fmt::Display for UnknownReason {
+    /// Without the declaration of [`Self::RefersToUnkeyable`], which has
+    /// no meaning outside its parse.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::UnitHasErrors => f.write_str("UnitHasErrors"),
+            Self::UnitCutShort => f.write_str("UnitCutShort"),
+            Self::UnitImportsModule => f.write_str("UnitImportsModule"),
+            Self::CMode => f.write_str("CMode"),
+            Self::ReservedNamespace => f.write_str("ReservedNamespace"),
+            Self::MapRejected(r) => write!(f, "MapRejected({r:?})"),
+            Self::Unkeyable(r) => write!(f, "Unkeyable({r:?})"),
+            Self::RefersToUnkeyable(_, r) => write!(f, "RefersToUnkeyable({r:?})"),
+            Self::DuplicateKey => f.write_str("DuplicateKey"),
+            Self::Reflection => f.write_str("Reflection"),
+            Self::ErrorNode => f.write_str("ErrorNode"),
+            Self::SymbolNameString => f.write_str("SymbolNameString"),
+            Self::NotCovered(k) => write!(f, "NotCovered({k})"),
+        }
+    }
+}
+
+/// What [`UnknownReason::NotCovered`] met.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Uncovered {
+    /// A row of this kind.
+    Row(RowKind),
+    /// An expression of this kind.
+    Expr(ExprKind),
+    /// A statement of this kind.
+    Stmt(StmtKind),
+    /// A declaration of this kind.
+    Decl(DeclKind),
+    /// An attribute of this kind.
+    Attr(AttrKind),
+    /// A stored value, a side record or another fact, by its name.
+    Fact(&'static str),
+}
+
+impl fmt::Display for Uncovered {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Row(k) => write!(f, "{k}"),
+            Self::Expr(k) => write!(f, "{k:?}"),
+            Self::Stmt(k) => write!(f, "{k:?}"),
+            Self::Decl(k) => write!(f, "{k:?}"),
+            Self::Attr(k) => write!(f, "attribute {}", k.0),
+            Self::Fact(s) => f.write_str(s),
+        }
+    }
+}
+
+/// The outcome of the finished unit `ast` under `map`.
+///
+/// The caller answers for what an [`Ast`] does not say: that the parse had
+/// no error and ran to the end of the unit
+/// ([`UnknownReason::UnitHasErrors`], [`UnknownReason::UnitCutShort`]), and
+/// that both sides had the same command line and target.
+pub fn unit_outcome(
+    ast: &Ast,
+    sm: &SourceManager,
+    cfg: &OutcomeConfig,
+    map: OutcomeMap<'_>,
+) -> UnitOutcome {
+    rows::unit(ast, sm, *cfg, map)
+}
