@@ -1573,3 +1573,12 @@ fn an_instantiated_constructor_attribute_names_its_parameter() {
         assert_eq!(verdict_text(row[0]), "unknown NotCovered(StringLiteral)");
     }
 }
+
+#[test]
+fn an_instantiated_anonymous_member_uses_its_specialization() {
+    let a = "template<class T> struct Box { union { T x; int y; }; };
+             int f(Box<int>& x) { return x.x; }";
+    let b = a.replace("T x; int y;", "int y; T x;");
+    all_are(&[(a, a)], RowVerdict::Equal);
+    all_are(&[(a, &b), (&b, a)], RowVerdict::Different);
+}

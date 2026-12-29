@@ -16321,6 +16321,29 @@ A digest has the components `core`, `position`, `name_text` and
 `spelled_text`; the last three are 0 today, and what they will hold is in
 `core`.
 
+**Anonymous member objects (WP-6921).** A unit key identifies an anonymous
+union or struct in a class by its enclosing class and its position among
+unnamed member tags (spec/ast.md §18.12.10). The implicit object shares the
+position and has its own declaration kind. A named field uses its class
+and name. A constructor initializer can name an injected `IndirectField`.
+The stream writes tag 118, the length and each field of its path, from the
+outermost anonymous object through the named field. A member access already
+visits these fields one at a time.
+
+The first occurrence of each anonymous object in a row writes tag 119,
+its key, the record kind, packing and attributes, then the count and
+definitions of its direct fields in declaration order (tag 115, including
+type, flags, attributes, width and initializer). Further occurrences write
+tag 116 and the key. Each nested anonymous object on the path follows
+the same rule.
+
+In `struct E { union { int x; int y; }; E() : x() {} };`, the constructor
+compares equal to itself and different after either exchanging the fields
+or initializing `y`. A function reading `e.x` also distinguishes the
+exchange. For `static union { int u; long q; };` at namespace scope, a
+function reading `u` still gives `RefersToUnkeyable(UnnamedClass)`. Inside
+a function a block-scope anonymous union uses the local variable index.
+
 **Rows.** An entity has one row, at its first declaration, and all its
 declarations decide whether it has one: a variable first declared by a
 block-scope `extern` and defined in a namespace has a row. A template pattern
@@ -16464,12 +16487,11 @@ list:
   member initializers, `new`, `co_await`, statement expressions.
 - Declarations: `LifetimeExtendedTemporary` (`const int &r = 1;`),
   `TemplateParamObject` (a template parameter of class type), `Label` (GNU
-  `__label__`), `IndirectField` (a member of an anonymous union),
-  `ConstevalBlock`.
+  `__label__`), `ConstevalBlock`.
 - Values other than integers and booleans; a constant of an immediate call in
   a default argument.
 - Facts that the node alone does not hold: a typedef or a parameter type with
-  a run-time array bound, an unnamed field, a variable of an enclosing
+  a run-time array bound, a variable of an enclosing
   function, `alignof` of an expression, a call of `__builtin_operator_new` or
   `__builtin_operator_delete`, a floating-point pragma, function contracts,
   annotations, a dynamic exception specification.
@@ -16578,7 +16600,7 @@ Measured examples (`f` compared with itself):
 | `if (struct T *q = 0) return 1; return 0;` | `RefersToUnkeyable(Local)` |
 | a class with a member function in the body of a `template for`, and a call of it | `RefersToUnkeyable(Local)` |
 | a local class with the member `friend struct D;` | `Unkeyable(Local)` |
-| a local class with an anonymous union member (the injected `IndirectField`) | `Unkeyable(Unsupported)` |
+| a local class with an anonymous union member and a read of it | equal |
 | `return sizeof([] { return 1; });` | `NotCovered(unwritten block-scope definition)` |
 | `return requires { [] { return 1; }(); };` | equal |
 | a lambda-expression or an enumeration in the body of a `template for` | equal |

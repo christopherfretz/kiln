@@ -1161,6 +1161,48 @@ mod tests {
     use crate::target::target_of;
 
     #[test]
+    fn an_indirect_field_writes_the_path_and_defines_its_object_once() {
+        use kiln_ast::decl::{DefinitionBits, TagKind};
+        let mut ast = Ast::new(Arc::new(Interner::new()), TypeContext::default());
+        let name = DeclName::ident(ast.symbols().intern("Box"));
+        let h = DeclHead::new(ast.tu, name, Loc::INVALID);
+        let class = ast.builder().record(h, TagKind::Struct, None);
+        let h = DeclHead::new(class, DeclName::EMPTY, Loc::INVALID);
+        let union = ast.builder().record(h, TagKind::Union, None);
+        ast.decls.begin_definition(union);
+        ast.decls.set_definition_bits(union, DefinitionBits::ANONYMOUS);
+        let name = DeclName::ident(ast.symbols().intern("x"));
+        let h = DeclHead::new(union, name, Loc::INVALID);
+        let leaf = ast.builder().field(h, QualType::INT, None, 0);
+        ast.decls.complete_definition(union);
+        let ty = ast.decls.get(union).ty().unwrap();
+        let h = DeclHead::new(class, DeclName::EMPTY, Loc::INVALID);
+        let object = ast.builder().field(h, ty, None, 0);
+        let h = DeclHead::new(class, name, Loc::INVALID);
+        let path = ast.builder().indirect_field(h, QualType::INT, &[object, leaf]);
+        let target = target_of(&ast);
+        let mut names = Names::new(&ast, &target, OutcomeMap::Identity);
+        let mut w = Walker::new(&ast, &mut names, class);
+        w.decl_ref(path).unwrap();
+        w.run().unwrap();
+        let first = w.out.finish();
+        let mut expected = w.out;
+        expected.byte(SEEN);
+        expected.u128(w.key(object).unwrap());
+        w.decl_ref(object).unwrap();
+        w.run().unwrap();
+        assert_eq!(w.out.finish(), expected.finish());
+
+        let mut explicit = Walker::new(&ast, &mut names, class);
+        explicit.out.byte(INDIRECT_FIELD);
+        explicit.count(2);
+        explicit.decl_ref(object).unwrap();
+        explicit.decl_ref(leaf).unwrap();
+        explicit.run().unwrap();
+        assert_eq!(first, explicit.out.finish());
+    }
+
+    #[test]
     fn own_parameters_have_their_body_indices_before_attributes_run() {
         let mut ast = Ast::new(Arc::new(Interner::new()), TypeContext::default());
         let ty = ast.types.function(
