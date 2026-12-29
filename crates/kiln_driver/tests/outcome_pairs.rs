@@ -50,8 +50,6 @@
 //! the map. For stays with template arguments, an unnamed namespace in
 //! the source or a removed row, the member list need not describe the
 //! inverse. Compare those projected outcomes in both orders instead.
-//! An explicit `forward-only` line asks for the same check when the
-//! reverse move needs a rule this comparison lacks.
 //! The other order gives the same verdicts mirrored, unless `reverse`
 //! lines say what it gives. They are then all of its lines, with the names
 //! and the direction of the edit:
@@ -62,7 +60,7 @@
 //! ```
 //!
 //! Of a pair whose unit is equal the LLVM IR is compared too, item by item
-//! at `-O0`. In the names of the first side the map is applied to full
+//! at `-O0`, and then the order of its definitions. In the names of the first side the map is applied to full
 //! paths, and only to what moves: a rename to what is below the namespace, a
 //! move to the declarations that it names, or to all but the ones that stay,
 //! with what is in them. No other name is changed, none of the second side
@@ -147,7 +145,11 @@ impl Map {
                 Self::Move {
                     from: to.clone(),
                     to: from.clone(),
-                    names: names.clone(),
+                    // A listed member that stayed is absent from the source
+                    // of the inverse move.
+                    names: names.as_ref().map(|list| {
+                        list.iter().filter(|name| !stay.contains(name)).cloned().collect()
+                    }),
                     stay: Vec::new(),
                     there: before.target.clone(),
                 }
@@ -171,7 +173,6 @@ struct Expect {
     after_args: Vec<String>,
     unit: String,
     ir_differs: bool,
-    forward_only: bool,
     init_order: String,
     non_live_unequal: usize,
     lines: Vec<Line>,
@@ -186,7 +187,6 @@ impl Expect {
             args: Vec::new(),
             after_args: Vec::new(),
             ir_differs: false,
-            forward_only: false,
             unit: String::new(),
             init_order: "equal".to_owned(),
             non_live_unequal: 0,
@@ -316,10 +316,6 @@ fn parse_expect(text: &str, table: bool) -> Expect {
                 e.map = Map::Move { from, to, names: list, stay: Vec::new(), there: Vec::new() };
             }
             "stay" => staying.extend(names(rest)),
-            "forward-only" => {
-                assert!(rest.is_empty() && !e.forward_only);
-                e.forward_only = true;
-            }
             "args" => e.args.extend(rest.split_whitespace().map(str::to_owned)),
             "after-args" => e.after_args.extend(rest.split_whitespace().map(str::to_owned)),
             "reverse" => {
@@ -939,9 +935,7 @@ fn pair(dir: &Path, e: &Expect) -> Result<String, Lacks> {
         before.outcome.live_unknown(),
         after.outcome.live_unknown()
     );
-    let (first, second) = if !e.forward_only
-        && let Some(inverse) = e.map.inverse(&before, &forward)
-    {
+    let (first, second) = if let Some(inverse) = e.map.inverse(&before, &forward) {
         (side(&q, &inverse)?, side(&p, &Map::Identity)?)
     } else {
         (after, before)
@@ -2241,6 +2235,14 @@ fn a_changed_fact_changes_a_declared_row() {
 /// The unit verdict on pairs of whole programs, in both orders, and what is
 /// wrong with it.
 fn unit_verdicts(args: &[&str], cases: &[(&str, &str)], wanted: UnitVerdict) -> String {
+    check_units(args, cases, |c| c.unit == wanted)
+}
+
+fn check_units(
+    args: &[&str],
+    cases: &[(&str, &str)],
+    accept: impl Fn(&Comparison) -> bool,
+) -> String {
     let dir = scratch::scratch("outcome-units");
     let line = [&["-Wno-everything"], args].concat();
     let write = |name: &str, text: &str| {
@@ -2253,7 +2255,7 @@ fn unit_verdicts(args: &[&str], cases: &[(&str, &str)], wanted: UnitVerdict) -> 
         let (b, a) = (write("before.cpp", before), write("after.cpp", after));
         for (one, two, order) in [(&b, &a, ""), (&a, &b, " in the other order")] {
             let c = compare(&one.outcome, &two.outcome);
-            if c.unit == wanted {
+            if accept(&c) {
                 continue;
             }
             let _ = writeln!(wrong, "{:?}{order}\n    {before}\n    {after}", c.unit);
@@ -2494,12 +2496,7 @@ fn constructor_functions_are_in_the_order_of_initialization() {
         assert_ne!(in_one, in_two, "{f}");
         let c = compare(&one, &two);
         assert_eq!(c.init_order, RowVerdict::Different, "{f}");
-        if f.contains("struct L") {
-            // What is written inside a function is not followed.
-            assert!(matches!(c.unit, UnitVerdict::Unknown(_)), "{f}\n{c:?}");
-        } else {
-            assert!(only_order_differs(&c), "{f}\n{c:?}");
-        }
+        assert!(only_order_differs(&c), "{f}\n{c:?}");
         assert_eq!(compare(&one, &one).unit, UnitVerdict::Equal, "{f}");
     }
     // One of each list: their places are not compared by the unit's code.
@@ -4083,10 +4080,14 @@ fn a_shared_stream_holds_its_definitions_for_every_row() {
 
 /// The live rows of a program and the rows each refers to, by name.
 fn references(text: &str) -> Vec<(String, Vec<String>)> {
+    references_with(&[], text)
+}
+
+fn references_with(args: &[&str], text: &str) -> Vec<(String, Vec<String>)> {
     let dir = scratch::scratch("outcome-references");
     let p = dir.join("unit.cpp");
     std::fs::write(&p, text).unwrap();
-    let input = alone(&p, &["-std=c++23", "-Wno-everything"]);
+    let input = alone(&p, &[&["-std=c++23", "-Wno-everything"], args].concat());
     let report = run_front_end("kiln++", &input.line, FrontEndOptions::default(), |fe| {
         let names = AstNames::for_keys(fe.ast, fe.sm);
         let name = |d: DeclId| name_of(&names, fe.ast, d);
@@ -4133,6 +4134,13 @@ fn a_row_that_names_a_local_type_refers_to_the_rows_that_define_it() {
     refer_to(&pair("block-returned-closure-size/before.cpp"), "f", &["mk"]);
     refer_to(&pair("block-generic-two-templates/before.cpp"), "one<", &["f"]);
     refer_to(&pair("block-generic-two-templates/before.cpp"), "two<", &["f"]);
+    // In a discarded statement `mk` is no reference. The key of its closure
+    // names it, and that key is made for `f1` and found for `f2`.
+    let discarded = "inline auto mk() { return [n = 1] { return n; }; }
+        int f1() { if constexpr (false) return (int)sizeof(mk()); else return 1; }
+        int f2() { if constexpr (false) return (int)sizeof(mk()); else return 1; }";
+    refer_to(discarded, "f1", &["mk"]);
+    refer_to(discarded, "f2", &["mk"]);
 }
 
 const DEFAULT_H: &str = "template<class T> auto h(T t) { return sizeof(t); }
@@ -4224,6 +4232,69 @@ fn a_row_that_holds_a_value_refers_to_its_class() {
         "m<",
         &["S", "M", "D"],
     );
+}
+
+/// So does one whose key has a pointer into a temporary object that a
+/// structured binding keeps: the key has the binding and the type's name.
+#[test]
+fn a_row_that_points_into_a_temporary_refers_to_its_class() {
+    let text = "namespace std { template <class> struct tuple_size;
+          template <__SIZE_TYPE__, class> struct tuple_element; }
+        struct S { int x = 0; int y = 0; }; struct T {};
+        template <> struct std::tuple_size<T> { static constexpr __SIZE_TYPE__ value = 1; };
+        template <> struct std::tuple_element<0, T> { using type = S; };
+        template <__SIZE_TYPE__ I> S get(T) { return S{}; }
+        static auto [a] = T{};
+        template <const int *P> struct B; void h(B<&a.y> *); void g() { h(nullptr); }";
+    refer_to(text, "h(", &["S"]);
+}
+
+/// The class of a value can be one that the compiler predeclares, as
+/// `va_list` on aarch64. It has no row, and a value does not give it one.
+#[test]
+fn a_value_of_a_predeclared_class_makes_no_row() {
+    let text = "template <__builtin_va_list V> int f() { return 1; }
+        int g() { return f<__builtin_va_list{}>(); }";
+    let all = references_with(&["--target=aarch64-unknown-linux-gnu"], text);
+    assert!(all.iter().any(|(row, _)| row.starts_with("f<")), "{all:?}");
+    assert!(!all.iter().any(|(row, _)| row == "std::__va_list"), "{all:?}");
+}
+
+/// Values that only a reflection query makes. A pointer to the first element
+/// of a static array has the array as its object: the row refers to the class
+/// of the elements. The type of an anonymous union's member is the union,
+/// whose facts are in the row of the class around it. Each edit changes a
+/// letter of the symbol name of `h`, as `Li1E` to `Lj1E`.
+#[test]
+fn a_value_from_a_reflection_query_refers_to_its_class() {
+    let support = concat!("-I", env!("CARGO_MANIFEST_DIR"), "/../../tests/support");
+    let array = |member: &str| {
+        format!(
+            "#include \"kiln_meta.h\"
+             struct I {{ {member} x = 1; }};
+             consteval I const *mk() {{ I a[2] = {{}}; return std::define_static_array(a).data(); }}
+             template <const I *P> struct B; void h(B<mk()> *); void g() {{ h(nullptr); }}"
+        )
+    };
+    let union = |member: &str| {
+        format!(
+            "#include \"kiln_meta.h\"
+             struct S {{ union {{ {member} a; int b; }}; }};
+             using U = [: std::meta::type_of(std::meta::nonstatic_data_members_of(
+                 ^^S, std::meta::access_context::unchecked())[0]) :];
+             template <U V> struct B; void h(B<U{{1}}> *); void g() {{ h(nullptr); }}"
+        )
+    };
+    let mut wrong = String::new();
+    for (one, two) in [(array("int"), array("unsigned")), (union("int"), union("unsigned"))] {
+        for target in ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"] {
+            let target = format!("--target={target}");
+            let args = ["-std=c++26", "-freflection", support, target.as_str()];
+            wrong += &unit_verdicts(&args, &[(&one, &two)], UnitVerdict::Different);
+            wrong += &unit_verdicts(&args, &[(&one, &one)], UnitVerdict::Equal);
+        }
+    }
+    assert!(wrong.is_empty(), "\n{wrong}");
 }
 
 /// The key of a pointer or reference to a subobject has the offset, which
@@ -4327,6 +4398,135 @@ fn a_member_no_code_is_emitted_for_needs_no_row() {
     ];
     let cases: Vec<(&str, &str)> = same.iter().map(|s| (&**s, &**s)).collect();
     units_are(&cases, UnitVerdict::Equal);
+}
+
+/// A closure in the initializer of a variable template or in a default
+/// argument of a function template is created twice: once for the template,
+/// for which no code is emitted, and once for the instantiation, whose row
+/// defines it. Only the second is owed.
+#[test]
+fn a_closure_of_a_template_is_owed_for_its_instantiations_alone() {
+    let uses = [
+        "template<class T> inline int x = [] { BODY }(); int f() { return x<int>; }",
+        "template<class T> inline int x = [] { BODY }(); int f() { return x<int> + x<long>; }",
+        "template<class T> auto x = [] { BODY }; int f() { return x<int>(); }",
+        "template<class T> int g(int x = [] { BODY }()) { return x; } int f() { return g<int>(); }",
+        "template<class T> int g(int x = [] { BODY }()) { return x; }
+         int f() { return g<int>() + g<long>(); }",
+        "template<class T> struct S { template<class U> static inline int x = [] { BODY }(); };
+         int f() { return S<int>::x<int> + S<int>::x<long>; }",
+        "template<class T> struct S { template<class U> static int g(int x = [] { BODY }())
+         { return x; } }; int f() { return S<int>::g<int>() + S<long>::g<int>(); }",
+        "template<class T> struct S { static int g(int x = [] { BODY }()) { return x; } };
+         int f() { return S<int>::g(); }",
+        "template<class T> inline int x = [] { return [] { BODY }(); }(); int f() { return x<int>; }",
+    ];
+    let bodies = [
+        ("struct L { int v = 1; }; return L{}.v;", "v = 1", "v = 2"),
+        (
+            "struct L { __attribute__((used)) static int k() { return 1; } }; return 0;",
+            "return 1",
+            "return 2",
+        ),
+        ("struct L { virtual int k() { return 1; } }; L l; return l.k();", "return 1", "return 2"),
+        (
+            "struct L { static int k() { int a[2] = {1}; return a[0]; } }; return L::k();",
+            "{1}",
+            "{2}",
+        ),
+    ];
+    let texts: Vec<(String, String)> = uses
+        .iter()
+        .flat_map(|u| {
+            bodies.iter().map(move |(body, from, to)| {
+                (u.replace("BODY", body), u.replace("BODY", &body.replace(from, to)))
+            })
+        })
+        .collect();
+    // With two instantiations, the order of the retained members is
+    // unknown even for the same program. Their rows must still agree.
+    let (retained, mut same): (Vec<_>, Vec<_>) = texts
+        .iter()
+        .map(|(b, _)| (b.as_str(), b.as_str()))
+        .partition(|(b, _)| b.contains("<long>") && b.contains("__attribute__((used))"));
+    assert_eq!(retained.len(), 4);
+    let plain = "template<class T> int g() { return [] { return 1; }(); }
+                 int f() { return g<int>() + g<long>(); }";
+    same.push((plain, plain));
+    let edited: Vec<(&str, &str)> = texts.iter().map(|(b, a)| (&**b, &**a)).collect();
+    let mut wrong = String::new();
+    for std in ["-std=c++20", "-std=c++23", "-std=c++26"] {
+        wrong += &check_units(&[std], &retained, |c| {
+            let reason = UnknownReason::NotCovered(Uncovered::Fact(
+                "order of retained members of instantiated local classes",
+            ));
+            c.unit == UnitVerdict::Unknown(Some((EditSide::Before, reason)))
+                && c.rows.iter().all(|r| !r.live || r.verdict == RowVerdict::Equal)
+        });
+        wrong += &unit_verdicts(&[std], &same, UnitVerdict::Equal);
+        wrong += &unit_verdicts(&[std], &edited, UnitVerdict::Different);
+    }
+    assert!(wrong.is_empty(), "\n{wrong}");
+}
+
+/// The unit emits a member of a local class in a module purview if it is not
+/// inline, and the vtable of the class. A class that has neither is not owed,
+/// and neither is one for which nothing at all is emitted.
+#[test]
+fn a_local_class_in_a_module_purview_is_owed_for_its_code_alone() {
+    let module = |text: &str| format!("export module m;\n{text}");
+    let same = [
+        "static_assert([] { struct P { int a; }; return P{1}.a == 1; }());
+         export int h() { return 1; }",
+        "export using T = decltype([] { struct L { int v; }; return 0; }());",
+        "export void g(int x = [] { struct L { int v = 1; }; return L{}.v; }()) {}",
+        "export struct S { void g(int x = [] { struct L { int v = 1; }; return L{}.v; }()) {} };",
+    ]
+    .map(module);
+    let mut wrong = String::new();
+    let same: Vec<(&str, &str)> = same.iter().map(|s| (&**s, &**s)).collect();
+    wrong += &unit_verdicts(&["-std=c++23"], &same, UnitVerdict::Equal);
+    // Nothing uses the function around these, and their code is emitted.
+    let emitted = [
+        "int k() { return 1; }",
+        "static int k() { return 1; }",
+        "__attribute__((used)) int k() { return 1; }",
+        "virtual int k() { return 1; }",
+        "constexpr virtual int k() { return 1; }",
+        "inline virtual int k() { return 1; }",
+        "struct M { constexpr virtual int k() { return 1; } };",
+        "operator int() { return 1; }",
+    ];
+    let edited: Vec<(String, String)> = emitted
+        .iter()
+        .flat_map(|m| {
+            [
+                "inline void f() { struct L { @ }; }",
+                "inline int v = [] { struct L { @ }; return 0; }();",
+            ]
+            .map(|around| module(&around.replace('@', m)))
+        })
+        .map(|b| (b.clone(), b.replace("return 1", "return 2")))
+        .collect();
+    let edited: Vec<(&str, &str)> = edited.iter().map(|(b, a)| (&**b, &**a)).collect();
+    wrong += &unit_verdicts(&["-std=c++23"], &edited, UnitVerdict::Different);
+    assert!(wrong.is_empty(), "\n{wrong}");
+}
+
+/// No row writes the default argument of a member function that nothing
+/// calls, but the unit emits the code of a local class in it.
+#[test]
+fn emitted_code_in_an_unused_default_argument_is_unknown() {
+    let cases = ["int k() { return 1; }", "constexpr virtual int k() { return 1; }"].map(|m| {
+        let b = format!(
+            "export module m; export struct S {{ void g(int x = [] {{ struct L {{ {m} }}; return 0; }}()) {{}} }};"
+        );
+        let a = b.replace("return 1", "return 2");
+        (b, a)
+    });
+    let cases: Vec<(&str, &str)> = cases.iter().map(|(b, a)| (&**b, &**a)).collect();
+    let wrong = unit_verdicts(&["-std=c++23"], &cases, UnitVerdict::Unknown(None));
+    assert!(wrong.is_empty(), "\n{wrong}");
 }
 
 /// Kiln accepts a non-static member without an object in an evaluated
@@ -6068,7 +6268,10 @@ fn held(texts: &[String], all: bool) -> Held {
     for (i, (before, one, ir)) in units.iter().enumerate().take(if all { usize::MAX } else { 1 }) {
         for (after, two, other) in &units[i + 1..] {
             let equal = compare(one, two).unit == UnitVerdict::Equal;
-            let d = ir_difference(ir, other, &Map::Identity);
+            let mut d = ir_difference(ir, other, &Map::Identity);
+            if equal {
+                d += &order_difference(ir, other, &Map::Identity);
+            }
             assert!(!equal || !model_objects(one, two), "{before}\n{after}\n{d}");
             out.equal += usize::from(equal);
             if equal && !d.is_empty() {
@@ -6259,6 +6462,7 @@ fn a_move_around_a_function_that_stays_changes_no_order() {
                 let ((one, ir), (two, other)) = (read(&before, &map), read(&after, &Map::Identity));
                 let text = format!("{ext}\n{before}\n{after}");
                 assert_eq!(ir_difference(&ir, &other, &map), "", "{text}");
+                assert_eq!(order_difference(&ir, &other, &map), "", "{text}");
                 assert_eq!(compare(&one, &two).unit, UnitVerdict::Equal, "{text}");
                 assert_eq!(one.order.sequence, two.order.sequence, "{text}");
                 assert!(!model_objects(&one, &two), "{text}");
@@ -6405,7 +6609,7 @@ fn the_order_in_which_implicit_members_are_declared_changes_nothing() {
         all.sort_unstable();
         all.into_iter().map(|(_, key)| key).collect::<Vec<_>>()
     };
-    let check = |i: usize, members: &str, asks: &str, user: &str| -> (usize, usize, usize) {
+    let check = |i: usize, members: &str, asks: &str, user: &str| -> (usize, usize) {
         let part = |spec: &str| {
             format!("struct Part {{ Part() SPEC BODY {members} }};")
                 .replace("BODY", "{ ext(); }")
@@ -6418,7 +6622,7 @@ fn the_order_in_which_implicit_members_are_declared_changes_nothing() {
             let input = alone(&p, &["-Wno-everything"]);
             (side(&input, map).unwrap().outcome, ir_of(&input).unwrap())
         };
-        let (mut pairs, mut declared, mut reordered) = (0, 0, 0);
+        let (mut pairs, mut declared) = (0, 0);
         // Without a specification `nounwind` is read from the bodies that are
         // emitted already, so this alone shows the order of emission.
         let specs = [(0, ""), (1, ""), (2, ""), (2, " noexcept")];
@@ -6434,9 +6638,7 @@ fn the_order_in_which_implicit_members_are_declared_changes_nothing() {
                         let ((one, ir), (two, other)) =
                             (read(&before, &map), read(&after, &Map::Identity));
                         assert_eq!(ir_difference(&ir, &other, &map), "", "{before}");
-                        reordered += usize::from(
-                            defined_in_order(&ir, Some(&map)) != defined_in_order(&other, None),
-                        );
+                        assert_eq!(order_difference(&ir, &other, &map), "", "{before}");
                         assert_eq!(compare(&one, &two).unit, UnitVerdict::Equal, "{before}");
                         assert!(!model_objects(&one, &two), "{before}");
                         pairs += 1;
@@ -6445,7 +6647,7 @@ fn the_order_in_which_implicit_members_are_declared_changes_nothing() {
                 }
             }
         }
-        (pairs, declared, reordered)
+        (pairs, declared)
     };
     let check = &check;
     std::thread::scope(|s| {
@@ -6461,10 +6663,8 @@ fn the_order_in_which_implicit_members_are_declared_changes_nothing() {
             })
             .collect();
         for (what, found) in threads.into_iter().flat_map(|t| t.join().unwrap()) {
-            let (pairs, declared, reordered) = found;
-            println!(
-                "{what}: {pairs} pairs, {declared} with another order of the declarations, {reordered} of the definitions in the IR"
-            );
+            let (pairs, declared) = found;
+            println!("{what}: {pairs} pairs, {declared} with another order of the declarations");
             assert!(declared > 0, "{what}: no member is declared earlier");
         }
     });
@@ -6624,8 +6824,11 @@ fn an_arriving_candidate_that_instantiates_is_equal_only_with_equal_ir() {
                 let ((one, ir), (two, other)) =
                     (read(&text("old"), &map), read(&text("neu"), &Map::Identity));
                 let c = compare(&one, &two);
-                let d = ir_difference(&ir, &other, &map);
                 let equal = c.unit == UnitVerdict::Equal;
+                let mut d = ir_difference(&ir, &other, &map);
+                if equal {
+                    d += &order_difference(&ir, &other, &map);
+                }
                 n[usize::from(!equal) * 2 + usize::from(!d.is_empty())] += 1;
                 same += usize::from(one.order.sequence == two.order.sequence);
                 re[usize::from(!equal)] += usize::from(

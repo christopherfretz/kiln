@@ -1,0 +1,5 @@
+identity
+args -std=c++23 -fno-c++-static-destructors
+unit different
+# With static destruction disabled the two units emit the same code.
+different a

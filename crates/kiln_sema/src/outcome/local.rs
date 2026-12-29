@@ -435,7 +435,6 @@ impl Walker<'_, '_> {
         }
         self.out.byte(tag::VARIABLE);
         if ast.is_static_local(d) {
-            self.defined.push(ast.first(d));
             // That of the function around it is not enough: one that is
             // hidden only as an inline function says nothing of this one.
             self.queries.value_visibility(&[d], &mut self.out);

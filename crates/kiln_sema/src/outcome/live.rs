@@ -6,7 +6,7 @@ use kiln_abi::startup::{
     CtorDtorFunction, ctor_dtor_functions, runs_code_at_start, start_sequence,
 };
 use kiln_ast::consts::{ConstValue, Scalar};
-use kiln_ast::decl::DeclKind as K;
+use kiln_ast::decl::{DeclFlags, DeclKind as K};
 use kiln_ast::stmt::IfKind;
 use kiln_ast::types::TypeView;
 use kiln_ast::{ConstValueId, DeclId, ExprId, QualType, StmtId};
@@ -106,6 +106,22 @@ fn emits_function(queries: &Queries<'_>, d: DeclId) -> bool {
     }
 }
 
+/// Whether the unit emits the vtable of class `d` whether or not something
+/// uses it, or emission leaves that open.
+fn emits_vtable(queries: &Queries<'_>, d: DeclId) -> bool {
+    match queries.emit.class(d) {
+        Emission::Always(_)
+        | Emission::Unknown(
+            Unknown::Invalid
+            | Unknown::NoTemplateLink
+            | Unknown::Attribute
+            | Unknown::Module
+            | Unknown::AnonymousSubobject,
+        ) => true,
+        Emission::OnUse(_) | Emission::Elsewhere(_) | Emission::NoSymbol(_) => false,
+    }
+}
+
 fn is_root(
     queries: &Queries<'_>,
     d: DeclId,
@@ -116,17 +132,7 @@ fn is_root(
     let em = queries.emit;
     match kind {
         RowKind::Function => emits_function(queries, d),
-        RowKind::Class => match em.class(d) {
-            Emission::Always(_)
-            | Emission::Unknown(
-                Unknown::Invalid
-                | Unknown::NoTemplateLink
-                | Unknown::Attribute
-                | Unknown::Module
-                | Unknown::AnonymousSubobject,
-            ) => true,
-            Emission::OnUse(_) | Emission::Elsewhere(_) | Emission::NoSymbol(_) => false,
-        },
+        RowKind::Class => emits_vtable(queries, d),
         // Code generation emits every alias at namespace scope, an unused
         // one with internal linkage too.
         RowKind::Variable if ast.alias_definition(d).is_some() => true,
@@ -158,13 +164,24 @@ fn is_declared_root(queries: &Queries<'_>, d: DeclId) -> bool {
 
 /// Whether `d`, which is written inside another definition, is a function
 /// the unit emits whether or not something uses it, or a class for which code
-/// generation does something before any use: it emits a member, or takes the
-/// symbol name of one.
+/// generation does something before any use: it emits the vtable or, for its
+/// attribute, a member, or it takes the symbol name of one.
 fn is_forced(queries: &Queries<'_>, d: DeclId) -> bool {
     let ast = queries.ast();
-    let EarlyLocalClass { module_members, inline_members } = early_local_class(ast, d);
+    // Of a class in a module purview code generation emits the members that
+    // are not inline and the vtable, which emission answers for one by one.
+    // One that has neither has no code.
+    let EarlyLocalClass { module_members: _, inline_members } = early_local_class(ast, d);
+    // An invalid class has no code. A substitution that fails, or one that
+    // only looks for the packs of an expansion, leaves such a closure behind,
+    // and no row writes it.
+    let is_class = || {
+        let node = ast.decls.get(d);
+        d == ast.first(d) && node.kind() == K::CXXRecord && !node.has(DeclFlags::INVALID)
+    };
     // The definition of the class can be a later declaration.
-    (module_members || inline_members || emits_without_row(queries, d)) && embedded(ast, d)
+    (inline_members || emits_without_row(queries, d) || is_class() && emits_vtable(queries, d))
+        && embedded(ast, d)
 }
 
 fn emits_without_row(queries: &Queries<'_>, d: DeclId) -> bool {

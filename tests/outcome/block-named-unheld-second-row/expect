@@ -1,0 +1,7 @@
+# f alone defines the closure that h<...> names. f loses its digest for the
+# closure of q, and only then does no row hold the one of h<...>.
+identity
+unit unknown
+unknown NotCovered(block-scope definition held by no row) f()
+unknown NotCovered(block-scope definition held by no row) t<&(lambda at before.cpp:1:31)::__invoke()>()
+unknown NotCovered(block-scope definition held by no row) h<(lambda at before.cpp:4:17)>((lambda at before.cpp:4:17))

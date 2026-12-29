@@ -1,0 +1,7 @@
+# The same text. The pointer makes the class live, and a member of it has a
+# closure type that has no key.
+identity
+args -std=c++23
+unit unknown
+unknown RefersToUnkeyable(Local) T
+unknown RefersToUnkeyable(Local) T::l
