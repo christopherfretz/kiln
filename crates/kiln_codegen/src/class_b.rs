@@ -572,22 +572,6 @@ impl Cg<'_> {
         out
     }
 
-    /// The typedef declaration of `q` (clang `getAs<TypedefType>`).
-    fn typedef_of(&self, mut q: kiln_ast::QualType) -> Option<DeclId> {
-        let t = &self.ast.types;
-        for _ in 0..64 {
-            if let kiln_ast::types::TypeView::Typedef { decl, .. } = t.view(q.ty()) {
-                return Some(decl);
-            }
-            let n = t.desugar_once(q);
-            if n == q {
-                return None;
-            }
-            q = n;
-        }
-        None
-    }
-
     /// Whether parameter `i` of declaration `d` itself carries `k` (its
     /// own attributes and those it inherited from the previous
     /// declaration, spec/sema.md §4.5 "Parameter attributes"; clang
@@ -748,10 +732,7 @@ impl Cg<'_> {
             // dependent one is a pattern's.
             let av = self
                 .fn_attr(p, K::ALIGN_VALUE)
-                .or_else(|| {
-                    let td = self.typedef_of(ast.decls.get(p).ty()?)?;
-                    self.fn_attr(td, K::ALIGN_VALUE)
-                })
+                .or_else(|| ast.typedef_align_value(ast.decls.get(p).ty()?))
                 .filter(|n| n.flags & AttrNode::ALIGN_VALUE_DEPENDENT == 0);
             if let Some(n) = av {
                 self.add_param_attr(params, at, Attr::Align(u64::from(n.a)));

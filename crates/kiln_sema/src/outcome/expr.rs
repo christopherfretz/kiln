@@ -1,8 +1,10 @@
 //! Expressions: one arm per kind.
 
+use kiln_abi::emission::EmissionOpts;
+use kiln_abi::{CallSpellingContext, call_spelling_uses_dependent_lookup_in};
 use kiln_ast::ExprId;
 use kiln_ast::expr::{DeclRefExtra, ExprKind as K, ExprNode, TraitKind, TypeidOperand};
-use kiln_ast::roles::{Words, expr_roles};
+use kiln_ast::roles::{ExprFlagRoles, Words, expr_roles};
 
 use super::local::closure;
 use super::stream::{Walker, Work, Written, fact, id, not_covered, tag};
@@ -30,7 +32,7 @@ impl Walker<'_, '_> {
         }
         match n.kind() {
             kinds![
-                IntegerLiteral CharacterLiteral CXXBoolLiteralExpr
+                CharacterLiteral CXXBoolLiteralExpr
                 CXXNullPtrLiteralExpr ImaginaryLiteral GNUNullExpr CXXThisExpr
                 UnaryOperator BinaryOperator ArraySubscriptExpr CallExpr
                 CXXMemberCallExpr CXXOperatorCallExpr ImplicitCastExpr
@@ -44,7 +46,8 @@ impl Walker<'_, '_> {
                 CXXDeleteExpr CXXPseudoDestructorExpr CXXThrowExpr VAArgExpr
                 AtomicExpr ShuffleVectorExpr ConvertVectorExpr
                 ExtVectorElementExpr
-            ] => self.node(&n),
+            ] => self.node(e, &n),
+            K::IntegerLiteral => self.integer_literal(e, &n),
             K::DeclRefExpr => self.decl_ref_expr(e, &n),
             K::MemberExpr => self.member_expr(e, &n),
             kinds![
@@ -66,13 +69,13 @@ impl Walker<'_, '_> {
             }
             K::ArrayInitLoopExpr => self.array_init_loop(e, &n),
             K::OpaqueValueExpr => self.opaque(e),
-            K::CXXNoexceptExpr => self.result(&n, u64::from(x.noexcept_value(e))),
+            K::CXXNoexceptExpr => self.result(e, &n, u64::from(x.noexcept_value(e))),
             K::CXXTypeidExpr => self.typeid(e, &n),
             K::UnaryExprOrTypeTraitExpr => self.unary_trait(e, &n),
             K::TypeTraitExpr | K::ExpressionTraitExpr => {
-                self.result(&n, u64::from(x.type_trait_int(e)))
+                self.result(e, &n, u64::from(x.type_trait_int(e)))
             }
-            K::ArrayTypeTraitExpr => self.result(&n, x.array_trait(e).value),
+            K::ArrayTypeTraitExpr => self.result(e, &n, x.array_trait(e).value),
             K::RequiresExpr | K::ConceptSpecializationExpr => self.satisfaction(e, &n),
             K::LambdaExpr => closure(self, e),
             K::ConstantExpr => self.constant_expr(e, &n),
@@ -116,14 +119,46 @@ impl Walker<'_, '_> {
     }
 
     /// The node's kind, its flags that are not spelling, its type.
-    fn header(&mut self, n: &ExprNode) -> Written {
-        let roles = expr_roles(n.kind()).flag_roles;
-        self.expr_header(n.kind(), n.raw_bits() & (roles.semantic | roles.conditional_abi), n.ty())
+    fn header(&mut self, e: ExprId, n: &ExprNode) -> Written {
+        let ExprFlagRoles { semantic, spelling_only: _, conditional_abi } =
+            expr_roles(n.kind()).flag_roles;
+        let flags = n.raw_bits() & semantic | self.abi_flags(e, n, conditional_abi);
+        self.expr_header(n.kind(), flags, n.ty())
+    }
+
+    /// The flags of `mask`, which mean what an ABI query makes of them
+    /// where `e` stands: the answer is written, not the flag.
+    fn abi_flags(&self, e: ExprId, n: &ExprNode, mask: u8) -> u8 {
+        // `DEPENDENT_CALLEE_LOOKUP`, the one flag of its mask. Only mangling
+        // reads it, and a row's stream holds bodies and initializers, which
+        // are no part of a signature: the types and template arguments that
+        // are go into the keys.
+        if n.kind() == K::CallExpr
+            && !call_spelling_uses_dependent_lookup_in(
+                self.ast,
+                e,
+                CallSpellingContext::NonSignature,
+                EmissionOpts::default().clang_compat,
+            )
+        {
+            return 0;
+        }
+        // `DESIGNATED` of an `InitListExpr` has no query.
+        n.raw_bits() & mask
+    }
+
+    /// An integer literal by its value.
+    fn integer_literal(&mut self, e: ExprId, n: &ExprNode) -> Written {
+        self.header(e, n)?;
+        // Spelling: `aux`, the radix.
+        let roles = expr_roles(n.kind());
+        let words = Words { flags: n.raw_bits(), aux: u16::from(n.aux()), a: n.a(), b: n.b() };
+        self.words(words, &[(&roles.a, n.a()), (&roles.b, n.b())])
     }
 
     /// The header, then every header word by its role.
-    fn node(&mut self, n: &ExprNode) -> Written {
-        self.header(n)?;
+    fn node(&mut self, e: ExprId, n: &ExprNode) -> Written {
+        self.header(e, n)?;
         let roles = expr_roles(n.kind());
         let words = Words { flags: n.raw_bits(), aux: u16::from(n.aux()), a: n.a(), b: n.b() };
         self.words(words, &[(&roles.aux, u32::from(n.aux())), (&roles.a, n.a()), (&roles.b, n.b())])
@@ -131,8 +166,8 @@ impl Walker<'_, '_> {
 
     /// An expression whose operand is not evaluated: what the compiler
     /// computed from it, never the operand.
-    fn result(&mut self, n: &ExprNode, value: u64) -> Written {
-        self.header(n)?;
+    fn result(&mut self, e: ExprId, n: &ExprNode, value: u64) -> Written {
+        self.header(e, n)?;
         self.out.bytes(&[tag::RESULT, n.aux()]);
         self.out.u64(value);
         Ok(())
@@ -141,7 +176,7 @@ impl Walker<'_, '_> {
     fn satisfaction(&mut self, e: ExprId, n: &ExprNode) -> Written {
         match self.ast.exprs.satisfied(e) {
             Some(v) => {
-                self.header(n)?;
+                self.header(e, n)?;
                 self.out.bytes(&[tag::RESULT, u8::from(v)]);
                 Ok(())
             }
@@ -168,7 +203,7 @@ impl Walker<'_, '_> {
             // `operand()` does not take this kind.
             x.get(id(n.a())?).ty()
         };
-        self.result(n, fixed.unwrap_or(0))?;
+        self.result(e, n, fixed.unwrap_or(0))?;
         self.ty(operand)
     }
 
@@ -176,7 +211,7 @@ impl Walker<'_, '_> {
     fn typeid(&mut self, e: ExprId, n: &ExprNode) -> Written {
         let x = &self.ast.exprs;
         let evaluated = x.typeid_potentially_evaluated(e);
-        self.result(n, u64::from(evaluated))?;
+        self.result(e, n, u64::from(evaluated))?;
         match x.typeid_operand(e) {
             TypeidOperand::Type(t) => self.ty(t),
             TypeidOperand::Expr(o) if evaluated => {
@@ -195,7 +230,7 @@ impl Walker<'_, '_> {
             // decides nothing. Lookup provenance: the found declaration.
             let DeclRefExtra { qualifier: _, template_args: _, found_decl: _ } = *extra;
         }
-        self.header(n)?;
+        self.header(e, n)?;
         self.out.byte(n.aux());
         self.decl_ref(x.decl(e))
     }
@@ -209,7 +244,7 @@ impl Walker<'_, '_> {
             let DeclRefExtra { qualifier, template_args: _, found_decl: _ } = *extra;
             qualifier.is_some()
         });
-        self.header(n)?;
+        self.header(e, n)?;
         // A qualified name calls a virtual function without dispatch
         // ([class.virtual]/16): there the qualifier is not only spelling.
         let is_virtual = self.ast.decls.function(d).is_some_and(|f| f.spec.is_virtual());
@@ -223,21 +258,21 @@ impl Walker<'_, '_> {
         if self.ast.exprs.default_immediate_value(e).is_some() {
             return Err(fact("value of an immediate call in a default argument"));
         }
-        self.node(n)
+        self.node(e, n)
     }
 
     /// GNU `a ?: b`: the common operand is written once.
-    fn binary_conditional(&mut self, _: ExprId, n: &ExprNode) -> Written {
+    fn binary_conditional(&mut self, e: ExprId, n: &ExprNode) -> Written {
         if let Some(common) = self.ast.lists.at::<ExprId>(id(n.a())?, 0) {
             self.locals.opaque(common);
         }
-        self.node(n)
+        self.node(e, n)
     }
 
     /// The array being copied is written once.
-    fn array_init_loop(&mut self, _: ExprId, n: &ExprNode) -> Written {
+    fn array_init_loop(&mut self, e: ExprId, n: &ExprNode) -> Written {
         self.locals.opaque(id(n.a())?);
-        self.node(n)
+        self.node(e, n)
     }
 
     /// A value computed once and named by several nodes: walked through at
