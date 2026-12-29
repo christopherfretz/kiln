@@ -1,0 +1,8 @@
+# The code is the same: the symbol does not spell the name. The class row holds
+# it.
+identity
+unit different
+non-live-unequal 2
+different S
+removed S::x
+added S::z
