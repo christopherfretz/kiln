@@ -16310,10 +16310,14 @@ through `kiln_driver::outcome` (spec/driver.md "Outcome entry").
   unit: the strings of file-scope `asm`; for every entity with an `alias` or
   `ifunc` attribute (`Ast::alias_definition`; `#pragma weak alias = target`
   gives one, a `weakref` is none), which makes a symbol without a definition,
-  its key, which of the two it is and the target; the declarations to which
+  its key, which of the two it is, the target and the digest of what the row
+  of a defined function holds before its body (one function, `function_head`,
+  writes both; the `alias` or `ifunc` itself is left out there); the
+  declarations to which
   `#pragma weak` or `#pragma redefine_extname` gave an attribute, with it; and
   the libraries of `#pragma comment(lib)`. An entity without a key makes
-  `unit` unknown (`RefersToUnkeyable`). Ordered pragmas are not in the `Ast`,
+  `unit` unknown (`RefersToUnkeyable`), and so does an alias of a variable
+  (`NotCovered(variable)`), whose facts no row writes yet. Ordered pragmas are not in the `Ast`,
   and the driver's entry adds them when they were recorded
   (`OutcomeConfig::ordered_pragmas`). When they were not, a pragma that left
   no such attribute (`AttrArena::has_silent_pragma`: it named nothing it
@@ -16371,7 +16375,10 @@ names. *Different* means not shown equal.
 
 **The stream.** A digest is the 128-bit FNV-1a hash of the bytes a walk over
 the definition writes. The walk has a work stack of its own and does not
-recurse on the depth of the program. Every item begins with a tag and every
+recurse on the depth of the program. A walk over a type visits each distinct
+type once, not once for every path to it, or stops at a fixed limit (the key
+encoder's budget, spec/ast.md §18.12.10, and the length of a printed name):
+the cost of an outcome follows the size of the unit. Every item begins with a tag and every
 list with its length:
 
 | tag | item | then |
@@ -16396,7 +16403,7 @@ list with its length:
 | 21 | a header word | an enumerator's number, a count, a boolean |
 | 22 | a variable's evaluation state | the state, the stored value |
 | 128 | file-scope `asm`, in `unit` | its string |
-| 129 | an entity with an `alias` or `ifunc` attribute, in `unit` | its key, 1 for `ifunc`, the target |
+| 129 | an entity with an `alias` or `ifunc` attribute, in `unit` | its key, 1 for `ifunc`, the target, the digest of the function's facts before a body |
 | 130 | a library of `#pragma comment(lib)`, in `unit` | its string |
 | 131 | an attribute that a pragma gave a declaration, in `unit` | the key, the attribute's kind, the new name if it has one |
 

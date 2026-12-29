@@ -308,9 +308,23 @@ pub fn unit_outcome(
     cfg: &OutcomeConfig,
     map: OutcomeMap<'_>,
 ) -> UnitOutcome {
-    let mut out = rows::unit(ast, sm, *cfg, map);
+    let (mut out, _) = rows::unit(ast, sm, *cfg, map);
     out.entities = place::entities(ast, sm, &out);
     out
+}
+
+/// How many types the walks of [`unit_outcome`] visit, for a test that
+/// their cost follows the number of types, not of the paths through them.
+/// The key encoder and the name printer are not counted: each stops at a
+/// limit of its own for every key and every name.
+#[doc(hidden)]
+pub fn unit_type_steps(
+    ast: &Ast,
+    sm: &SourceManager,
+    cfg: &OutcomeConfig,
+    map: OutcomeMap<'_>,
+) -> u64 {
+    rows::unit(ast, sm, *cfg, map).1
 }
 
 /// The stream of the row `key` of the unit `ast` under `map`, written

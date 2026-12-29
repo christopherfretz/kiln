@@ -3491,33 +3491,52 @@ line. It writes nothing and instantiates nothing. No option of
 same; otherwise the unit verdict is unknown. It is one digest of
 
 - the kiln build (`version::build_id`) and the walker's scheme;
-- the language and its year, the GNU dialect, and the target description;
-- the options that sema's trees or the constant evaluator depend on by
-  value: exceptions, RTTI, `-fno-builtin` and its list of functions, the
-  floating-point semantics, the target features, `-fclang-compat=`, the
-  allocation functions' options, `-fshort-enums`, `-fchar8_t`, contracts,
-  the evaluator's budget;
-- the options of code generation, as the compiler driver sets them for the
-  same command line (one function, `unit_codegen_options`, serves both);
+- every option of the command line that is not in the list below, by its
+  parsed value;
+- what those become with the toolchain and the machine: the language and its
+  year, the target description, the target features, the evaluator's limits,
+  the back end, and the options of code generation, as the compiler driver
+  sets them for the same command line (one function, `unit_codegen_options`,
+  serves both);
 - whether the run recorded the literal table (`builtin_literals`) and the
   ordered pragmas (`decl_extents`), since each changes what a digest holds.
 
 A unit without rows has the same `config` as one with rows.
 
-Not in it: warnings, recorded tables, debug information, limits whose
-excess is an error, the names of the input and of the output, search
-directories and macros. What those change in the program is in the rows. The
-structures are taken apart field by field, so a new option does not compile
-until it is classed.
+`config` fails closed. The LLVM passes, their flags and the command lines of
+`opt` and `llc` are made from the parsed command line (`Args`) and the
+toolchain alone, and `config` takes `Args` apart field by field: a field is
+read, or it is named in the function `command_line` as not read. A new option
+does not compile until it is one of the two. So
+`-fsanitize-address-use-after-return=`, `-fsanitize-memory-track-origins` or
+`-fprofile-update=atomic`, which only the passes see, make two outcomes not
+comparable. Not read are:
+
+- the words of the command line as given (each option is also a field of its
+  own), and the name and directories of the process;
+- the inputs, search directories, macros, `-include` files, and precompiled
+  header and module files: what they change in the program is in the rows;
+- the output's name and kind, and dependency files;
+- diagnostics, reports and dumps, `-fno-access-control`, and limits whose
+  excess is an error;
+- recorded tables, and checks of kiln itself;
+- debug information, which an outcome says nothing about.
+
+An option that is read and changes nothing for a unit still makes its
+outcomes not comparable: the verdict is then unknown, never wrong.
 
 **`unit`.** One digest of the items that no row describes, each kind in the
 order of the unit: the strings of file-scope `asm` declarations; the symbols
 that an `alias` or `ifunc` attribute, or `#pragma weak alias = target`, makes
-of a declaration, with its key, which of the two it is and the target; the
+of a function declaration, with its key, which of the two it is, the target
+and all that the row of a defined function holds before the body (the type,
+linkage, visibility, weak, the `asm` label, the section and the other
+attributes, wherever a declaration or a pragma gives them); the
 declarations that `#pragma weak` or `#pragma redefine_extname` changed, with
 the key and the new name; the libraries of `#pragma comment(lib, ...)`; and,
 when the run recorded them, the ordered pragmas with their kinds and names.
-No position is in it.
+No position is in it. A variable that an `alias` makes a symbol of has facts
+that nothing writes yet: it makes `unit` unknown (`NotCovered(variable)`).
 
 A pragma that names a symbol can change no declaration: `#pragma weak f`
 where nothing declares `f`, `#pragma redefine_extname` of a function already

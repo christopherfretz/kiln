@@ -363,11 +363,15 @@ impl Walker<'_, '_> {
 
     /// The attributes of one declaration `d`.
     pub(super) fn attrs(&mut self, d: DeclId) -> Written {
-        self.attrs_of(&[d], 0)
+        self.attrs_of(&[d], |_| false)
     }
 
-    /// The attributes of `decls`, without those that have a bit of `skip`.
-    pub(super) fn attrs_of(&mut self, decls: &[DeclId], skip: u8) -> Written {
+    /// The attributes of `decls`, without those that `skip` picks.
+    pub(super) fn attrs_of(
+        &mut self,
+        decls: &[DeclId],
+        skip: impl Fn(&AttrNode) -> bool,
+    ) -> Written {
         let ast = self.ast;
         let mut list = Vec::new();
         for &d in decls {
@@ -378,9 +382,7 @@ impl Walker<'_, '_> {
                 self.defer(&[Work::Expr(e)]);
             }
             list.extend(
-                ast.lists
-                    .iter::<AttrId>(ast.attrs.of_decl(d))
-                    .filter(|&a| ast.attrs.get(a).flags & skip == 0),
+                ast.lists.iter::<AttrId>(ast.attrs.of_decl(d)).filter(|&a| !skip(ast.attrs.get(a))),
             );
         }
         self.count(list.len());

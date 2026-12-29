@@ -27,13 +27,14 @@ use super::{
 };
 use crate::target::target_of;
 
-/// The outcome of one unit.
+/// The outcome of one unit, and how many types the walks over types that
+/// have no budget of their own visited for it.
 pub(super) fn unit(
     ast: &Ast,
     _sm: &SourceManager,
     cfg: OutcomeConfig,
     map: OutcomeMap<'_>,
-) -> UnitOutcome {
+) -> (UnitOutcome, u64) {
     let unknown = unit_unknown(ast, map);
     let mut out = UnitOutcome {
         scheme: SCHEME,
@@ -46,14 +47,14 @@ pub(super) fn unit(
         entities: BTreeMap::new(),
     };
     if out.unknown.is_some() {
-        return out;
+        return (out, 0);
     }
     let target = target_of(ast);
     let mut names = Names::new(ast, &target, map);
-    out.unit = unit_items(ast, &mut names, cfg, map);
     let visibility = VisibilityQuery::new(ast, VisibilityOptions::default());
-    let mut functions = FxHashSet::default();
     let mut refs = Vec::new();
+    out.unit = unit_items(ast, &mut names, &visibility, cfg, map, &mut refs);
+    let mut functions = FxHashSet::default();
     for d in ast.decls.ids() {
         if d != ast.first(d) || is_predeclared_tag(ast, d) {
             continue;
@@ -90,7 +91,8 @@ pub(super) fn unit(
         out.rows.clear();
         out.unkeyed.clear();
     }
-    out
+    let steps = names.type_steps() + visibility.type_steps();
+    (out, steps)
 }
 
 fn add(out: &mut UnitOutcome, names: &mut Names<'_>, mut row: Row) {
@@ -198,11 +200,13 @@ fn unit_unknown(ast: &Ast, map: OutcomeMap<'_>) -> Option<UnknownReason> {
 /// symbols that an attribute gives a declaration, what the pragmas that
 /// name a symbol did, and `#pragma comment(lib)`, each in the order of the
 /// unit.
-fn unit_items(
-    ast: &Ast,
-    names: &mut Names<'_>,
+fn unit_items<'a>(
+    ast: &'a Ast,
+    names: &mut Names<'a>,
+    visibility: &VisibilityQuery<'_>,
     cfg: OutcomeConfig,
     map: OutcomeMap<'_>,
+    refs: &mut Vec<DeclId>,
 ) -> RowState {
     let moves = match map {
         OutcomeMap::Identity => false,
@@ -210,7 +214,9 @@ fn unit_items(
     };
     let mut s = Stream::new();
     for d in ast.decls.ids() {
-        if let Err(r) = unit_item(ast, names, d, moves, &mut s) {
+        let written = unit_item(ast, names, d, &mut s)
+            .and_then(|()| unit_symbol(ast, names, visibility, d, moves, refs, &mut s));
+        if let Err(r) = written {
             return RowState::Unknown(r);
         }
     }
@@ -225,9 +231,49 @@ fn unit_items(
     RowState::Digest(core_only(&s))
 }
 
-/// What the declaration `d` adds to [`unit_items`], under a map that `moves`
-/// something or not.
-fn unit_item(ast: &Ast, names: &mut Names<'_>, d: DeclId, moves: bool, s: &mut Stream) -> Written {
+/// The symbol that an `alias` or `ifunc` makes of the entity `d`: it has no
+/// definition, so no row. A `weakref` makes none. The item holds the target
+/// and what the row of a defined entity holds before the body. `moves`: the
+/// map moves something.
+fn unit_symbol<'a>(
+    ast: &'a Ast,
+    names: &mut Names<'a>,
+    visibility: &VisibilityQuery<'_>,
+    d: DeclId,
+    moves: bool,
+    refs: &mut Vec<DeclId>,
+    s: &mut Stream,
+) -> Written {
+    if d != ast.first(d) {
+        return Ok(());
+    }
+    let Some((is_ifunc, target)) = ast.alias_definition(d) else { return Ok(()) };
+    if is_pattern(ast, d) {
+        return Ok(());
+    }
+    // The mangled name of a moved entity is another one after the edit:
+    // equal strings are then no equal targets.
+    if moves && ast.strings.bytes(target).starts_with(b"_Z") {
+        return Err(UnknownReason::SymbolNameString);
+    }
+    s.byte(tag::UNIT_ALIAS);
+    s.u128(names.decl_key(d).map_err(|r| UnknownReason::RefersToUnkeyable(d, r))?);
+    s.byte(u8::from(is_ifunc));
+    literal(s, ast, target);
+    if ast.decls.function(d).is_none() {
+        // Nothing writes a variable of a namespace or a class yet.
+        return Err(not_covered(Uncovered::Row(RowKind::Variable)));
+    }
+    let mut w = Walker::new(ast, names, d);
+    w.function_head(d, visibility, Head::Symbol)?;
+    s.u128(w.out.finish());
+    refs.append(&mut w.refs);
+    Ok(())
+}
+
+/// What the declaration `d` adds to [`unit_items`] beside a symbol
+/// ([`unit_symbol`]).
+fn unit_item(ast: &Ast, names: &mut Names<'_>, d: DeclId, s: &mut Stream) -> Written {
     let kind = ast.decls.get(d).kind();
     if kind == K::FileScopeAsm {
         let text = ast
@@ -237,25 +283,6 @@ fn unit_item(ast: &Ast, names: &mut Names<'_>, d: DeclId, moves: bool, s: &mut S
         s.byte(tag::UNIT_ASM);
         literal(s, ast, ast.exprs.string_lit(text));
         return Ok(());
-    }
-    let entity = |names: &mut Names<'_>| {
-        names.decl_key(d).map_err(|r| UnknownReason::RefersToUnkeyable(d, r))
-    };
-    // An `alias` or `ifunc` makes a symbol without a definition, so without
-    // a row. A `weakref` makes none.
-    if d == ast.first(d)
-        && let Some((is_ifunc, target)) = ast.alias_definition(d)
-        && !is_pattern(ast, d)
-    {
-        // The mangled name of a moved entity is another one after the edit:
-        // equal strings are then no equal targets.
-        if moves && ast.strings.bytes(target).starts_with(b"_Z") {
-            return Err(UnknownReason::SymbolNameString);
-        }
-        s.byte(tag::UNIT_ALIAS);
-        s.u128(entity(names)?);
-        s.byte(u8::from(is_ifunc));
-        literal(s, ast, target);
     }
     for a in ast.lists.iter::<AttrId>(ast.attrs.of_decl(d)) {
         // Location: the pragma's.
@@ -270,7 +297,7 @@ fn unit_item(ast: &Ast, names: &mut Names<'_>, d: DeclId, moves: bool, s: &mut S
         let label = kind == AttrKind::ASM_LABEL;
         if label || kind == AttrKind::WEAK {
             s.byte(tag::UNIT_PRAGMA);
-            s.u128(entity(names)?);
+            s.u128(names.decl_key(d).map_err(|r| UnknownReason::RefersToUnkeyable(d, r))?);
             s.u32(u32::from(kind.0));
             if label {
                 literal(s, ast, id(a)?);
@@ -391,15 +418,37 @@ fn row_kind(ast: &Ast, d: DeclId) -> Option<RowKind> {
     (!is_pattern(ast, at)).then_some(kind)
 }
 
+/// Whose facts [`Walker::function_head`] writes.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Head {
+    /// A function with a body.
+    Definition,
+    /// A symbol that an `alias` or `ifunc` makes of a function. The
+    /// attribute itself, with its target, is in the item of the unit.
+    Symbol,
+}
+
 impl Walker<'_, '_> {
     /// The row of the function whose first declaration is `d`.
     fn function(&mut self, d: DeclId, visibility: &VisibilityQuery<'_>) -> Written {
+        self.function_head(d, visibility, Head::Definition)?;
+        let def = self.ast.definition(d).unwrap_or(d);
+        self.special_member(d, def)?;
+        let body = self.ast.decls.function(def).and_then(|f| f.body);
+        self.defer(&[Work::OptStmt(body)]);
+        self.run()
+    }
+
+    /// What the declarations of the function whose first one is `d` say of
+    /// it, all that its row holds before the body.
+    fn function_head(&mut self, d: DeclId, visibility: &VisibilityQuery<'_>, of: Head) -> Written {
         let ast = self.ast;
         let def = ast.definition(d).unwrap_or(d);
         let Some(f) = ast.decls.function(def) else { return Err(UnknownReason::ErrorNode) };
         // Identity: the redeclaration link and the template link's target.
-        // How the specialization came to be is written by `origin`.
-        let FunctionData { redecl: _, params, body, spec, templ: _ } = *f;
+        // How the specialization came to be is written by `origin`, the
+        // body by `function`.
+        let FunctionData { redecl: _, params, body: _, spec, templ: _ } = *f;
         let node = ast.decls.get(def);
         self.out.bytes(&[tag::FUNCTION, node.kind() as u8]);
         self.function_type(node.ty())?;
@@ -417,7 +466,10 @@ impl Walker<'_, '_> {
         // copied from an earlier declaration is there too.
         let mut chain: Vec<DeclId> = ast.redecls_of(def).collect();
         chain.reverse();
-        self.attrs_of(&chain, AttrNode::INHERITED)?;
+        self.attrs_of(&chain, |a| {
+            a.flags & AttrNode::INHERITED != 0
+                || (of == Head::Symbol && [AttrKind::ALIAS, AttrKind::IFUNC].contains(&a.kind))
+        })?;
         match chain.iter().find_map(|&r| ast.decls.cold.asm_label.get(r)) {
             Some(&label) => self.string(label),
             None => self.none(),
@@ -426,9 +478,6 @@ impl Walker<'_, '_> {
         for p in ast.lists.iter::<DeclId>(params) {
             self.parameter(p)?;
         }
-        self.run()?;
-        self.special_member(d, def)?;
-        self.defer(&[Work::OptStmt(body)]);
         self.run()
     }
 

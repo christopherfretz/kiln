@@ -23,11 +23,14 @@ pub(super) struct WrittenTypes<'a> {
     layouts: Layouter<'a>,
     /// Per type as written. Qualifiers are in the canonical type.
     memo: FxHashMap<TypeId, Facts>,
+    /// The types that [`Self::facts`] took apart.
+    pub(super) steps: u64,
 }
 
 impl<'a> WrittenTypes<'a> {
     pub(super) fn new(ast: &'a Ast, target: &'a Target) -> Self {
-        Self { ast, layouts: Layouter::new(ast, target), memo: FxHashMap::default() }
+        let layouts = Layouter::new(ast, target);
+        Self { ast, layouts, memo: FxHashMap::default(), steps: 0 }
     }
 
     /// The facts of `q` and of every type it is made of.
@@ -38,6 +41,7 @@ impl<'a> WrittenTypes<'a> {
             if ast.types.is_canonical(t.ty()) || self.memo.contains_key(&t.ty()) {
                 continue;
             }
+            self.steps += 1;
             let Some(parts) = ast.written_parts(t) else {
                 return Err(fact("type as written"));
             };

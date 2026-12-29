@@ -18,6 +18,8 @@ pub use kiln_sema::outcome::{
 };
 use kiln_sema::outcome::{OutcomeConfig, unit_outcome as walk};
 
+use crate::args::{Args, PredefArgs};
+use crate::constexpr_opts::ConstexprOpts;
 use crate::front_end::{FrontEnd, UnitEnd};
 use crate::toolchain::LangStd;
 
@@ -131,17 +133,17 @@ macro_rules! read {
     };
 }
 
-/// One digest of the command line and the target as far as code generation
-/// or the constant evaluator reads them, and of the kiln build. The
-/// structures below are taken apart field by field: a new option does not
-/// compile until it is classed. An option that only changes which
-/// declarations or trees sema builds is not read: the rows hold those.
+/// One digest of the command line, the target and the kiln build. All of the
+/// command line is in it but the options that [`command_line`] names as not
+/// read.
 fn config(fe: &FrontEnd<'_, '_>) -> u128 {
     let mut s = Settings::default();
     s.add("build", &crate::version::build_id());
     let OutcomeConfig { literal_table, ordered_pragmas } = walker_config(fe);
     s.add("ordered pragmas recorded", &ordered_pragmas);
     s.add("literal table", &literal_table);
+    command_line(&mut s, fe.args);
+    // What the settings above become with the toolchain and the machine.
     language(&mut s, fe.lang);
     target(&mut s, fe.target);
     parse(&mut s, fe.parse_options);
@@ -152,6 +154,274 @@ fn config(fe: &FrontEnd<'_, '_>) -> u128 {
     let options = crate::codegen_cmd::unit_codegen_options(fe.args, fe.lang, &tc, &feats, "-");
     code_generation(&mut s, &options);
     fnv1a_128(&s.0)
+}
+
+/// Every option of the command line. The passes, their flags and the
+/// command lines of the LLVM tools are made from [`Args`] and the toolchain
+/// alone, so an option that is read here cannot reach them unnoticed. The
+/// structure is taken apart field by field: a new option does not compile
+/// until it is read or is on the list below of what is not.
+fn command_line(s: &mut Settings, args: &Args) {
+    let Args {
+        mode,
+        host_call_test_handler,
+        host_calls_visible,
+        permissive,
+        range_for_ext_temps,
+        contract_semantic,
+        contract_checks,
+        outline_expansions,
+        std,
+        ansi,
+        macro_prefix_map,
+        new_bound_check,
+        rtti_local_marker,
+        check_new,
+        elide_constructors,
+        llvm_dir,
+        stdlib,
+        experimental_library,
+        target,
+        predef,
+        trigraphs,
+        dollars,
+        reproducible_time,
+        source_path_style,
+        reflection_mangling,
+        backend,
+        hod,
+        constexpr,
+        codegen,
+        fp,
+        sanitize,
+        coverage,
+        link,
+        asm,
+        opt_flag,
+        disable_llvm_passes,
+        sanitize_merge_written,
+        outline_atomics,
+        march,
+        mcpu,
+        fixed_x18,
+        general_regs_only,
+        sve_vector_bits,
+        target_features,
+        x86_feature_flags,
+        omit_frame_pointer,
+        omit_leaf_frame_pointer,
+        strict_aliasing,
+        lax_vector_conversions,
+        auto_var_init,
+        auto_var_init_max_size,
+        visibility,
+        visibility_ms_compat,
+        invalid_visibility,
+        visibility_inlines_hidden,
+        semantic_interposition,
+        direct_access_external_data,
+        no_builtin_names,
+        // The words as given: every option in them is in a field of its own.
+        argv: _,
+        argv0: _,
+        launcher: _,
+        program: _,
+        gcc_ignored_options: _,
+        gcc_ignored_words: _,
+        clang_install_dir_option: _,
+        clang_no_canonical_prefixes: _,
+        clang_driver_mode_option: _,
+        clang_config: _,
+        probe: _,
+        version: _,
+        help: _,
+        verbose: _,
+        print_resource_dir: _,
+        print_commands: _,
+        // Input files, and what the preprocessor makes of them: the text that
+        // comes of it is in the rows.
+        inputs: _,
+        macros: _,
+        dirs: _,
+        frameworks: _,
+        embed_dirs: _,
+        includes: _,
+        imacros: _,
+        iprefix: _,
+        prefixed_dirs: _,
+        nostdinc: _,
+        nostdincxx: _,
+        nostdlibinc: _,
+        nobuiltininc: _,
+        sysroot: _,
+        isysroot: _,
+        resource_dir: _,
+        gcc_toolchain: _,
+        gcc_install_dir: _,
+        pch: _,
+        module_files: _,
+        nameless_module_files: _,
+        prebuilt_module_paths: _,
+        module_header: _,
+        header_unit_main: _,
+        // The output, its kind and its name, and dependency files.
+        output: _,
+        action: _,
+        compile: _,
+        phase_args: _,
+        precompile: _,
+        print: _,
+        deps: _,
+        module_output: _,
+        modules_cache_path: _,
+        module_cache: _,
+        modules_prune_interval: _,
+        modules_prune_after: _,
+        scan_deps: _,
+        bmi_kind: _,
+        bmi_image: _,
+        bmi_image_census: _,
+        bmi_image_census_all: _,
+        // The state of the process. What is read from the environment is
+        // below, resolved.
+        command_directory: _,
+        working_directory: _,
+        work_dir: _,
+        env: _,
+        input_files: _,
+        no_side_outputs: _,
+        // Diagnostics and reports.
+        errors: _,
+        diag_args: _,
+        quiet_unused_arguments: _,
+        no_unused: _,
+        verify: _,
+        time_trace: _,
+        memory_report: _,
+        no_crash_diagnostics: _,
+        crash_diagnostics_dir: _,
+        crash_for_testing: _,
+        cfg_stats: _,
+        cfg_max_elems: _,
+        // Limits whose excess is an error.
+        templ: _,
+        // Tables kept beside the tree, and dumps.
+        dump_ast: _,
+        dump_ast_filter: _,
+        dump_record_layouts: _,
+        dump_vtable_layouts: _,
+        dump_cfg: _,
+        dump_used_but_undefined: _,
+        dump_written_refs: _,
+        dump_written_ref_census: _,
+        dump_selection_coverage: _,
+        dump_written_ref_spellings: _,
+        dump_key_entities: _,
+        dump_deduction_inputs: _,
+        written_refs: _,
+        written_ref_keys: _,
+        written_ref_marks: _,
+        discard_check: _,
+        static_init_facts: _,
+        clause_extents: _,
+        fn_names: _,
+        dump_fn_names: _,
+        odr_uses: _,
+        drain_inst_chains: _,
+        dump_odr_uses: _,
+        odr_uses_off: _,
+        dump_decl_extents: _,
+        dump_expr_extents: _,
+        dump_stmt_extents: _,
+        dump_friend_forms: _,
+        dump_friend_bindings: _,
+        pp_record: _,
+        pp_record_scope: _,
+        pp_record_resolve_skipped: _,
+        dump_pp_record: _,
+        dump_pp_record_source_order: _,
+        dump_pp_record_fates: _,
+        pp_shadow_volatile: _,
+        pp_shadow_havoc: _,
+        pp_shadow_params: _,
+        no_ns_layout: _,
+        // Read by themselves in `walker_config`.
+        builtin_literals: _,
+        decl_extents: _,
+        // Debug information, which an outcome says nothing about.
+        debug: _,
+        // Checks of kiln itself.
+        omit_completion_places: _,
+        verify_subst_failed: _,
+    } = args;
+    read!(s: mode, host_call_test_handler, host_calls_visible, permissive, range_for_ext_temps);
+    read!(s: contract_semantic, contract_checks, outline_expansions, std, ansi);
+    read!(s: macro_prefix_map, new_bound_check, rtti_local_marker, check_new);
+    read!(s: elide_constructors, llvm_dir, stdlib, experimental_library, target, trigraphs);
+    read!(s: dollars, reproducible_time, source_path_style, reflection_mangling, backend, hod);
+    read!(s: codegen, fp, coverage, link, asm, opt_flag, disable_llvm_passes);
+    read!(s: sanitize_merge_written, outline_atomics, march, mcpu, fixed_x18, general_regs_only);
+    read!(s: sve_vector_bits, target_features, x86_feature_flags, omit_frame_pointer);
+    read!(s: omit_leaf_frame_pointer, strict_aliasing, lax_vector_conversions, auto_var_init);
+    read!(s: auto_var_init_max_size, visibility, visibility_ms_compat, invalid_visibility);
+    read!(s: visibility_inlines_hidden, semantic_interposition, direct_access_external_data);
+    read!(s: no_builtin_names);
+    let PredefArgs {
+        opt,
+        ofast,
+        exceptions,
+        rtti,
+        char8_t,
+        char_signed,
+        pic,
+        freestanding,
+        no_builtin,
+        pthread,
+        threadsafe_statics,
+        sized_deallocation,
+        aligned_allocation,
+        new_alignment,
+        short_enums,
+        coro_aligned_allocation,
+        no_inline,
+        gnu89_inline,
+        reflection,
+        contracts,
+        contracts_flag,
+        clang_compat,
+        // Which programs are accepted.
+        access_control: _,
+        // Where `clang_compat` comes from.
+        clang_compat_source: _,
+    } = predef;
+    read!(s: opt, ofast, exceptions, rtti, char8_t, char_signed, pic, freestanding, no_builtin);
+    read!(s: pthread, threadsafe_statics, sized_deallocation, aligned_allocation);
+    read!(s: new_alignment, short_enums, coro_aligned_allocation, no_inline, gnu89_inline);
+    read!(s: reflection, contracts, contracts_flag, clang_compat);
+    let ConstexprOpts {
+        steps,
+        depth,
+        memory,
+        // Reports.
+        backtrace_limit: _,
+        report: _,
+        stats: _,
+        profile: _,
+        profile_limit: _,
+        split: _,
+    } = constexpr;
+    read!(s: steps, depth, memory);
+    s.add("sanitizers", &sanitize.settings());
+    // `-fkiln-backend=` or the environment's.
+    s.add("selected backend", &crate::hod::selected(args));
+}
+
+/// What [`config`] reads of `args` alone.
+#[cfg(test)]
+pub(crate) fn command_line_text(args: &Args) -> String {
+    let mut s = Settings::default();
+    command_line(&mut s, args);
+    s.0
 }
 
 fn language(s: &mut Settings, l: &LangStd) {
