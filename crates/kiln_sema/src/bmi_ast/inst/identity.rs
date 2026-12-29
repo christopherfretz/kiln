@@ -265,11 +265,7 @@ pub fn decl_identity_key_or_reason(
     d: DeclId,
     rename: Option<NamespaceRename<'_>>,
 ) -> Result<Box<[u8]>, UnkeyableReason> {
-    let rename = rename.filter(|r| r.from != r.to);
-    if rename.is_some_and(|r| !valid_rename(r)) {
-        return Err(UnkeyableReason::InvalidRename);
-    }
-    encode(ast, d, rename, None)
+    encode_decl_mapped(ast, d, rename, None)
 }
 
 fn valid_rename(r: NamespaceRename<'_>) -> bool {
@@ -293,6 +289,45 @@ fn encode<'a>(
         return Err(cx.why.unwrap_or(UnkeyableReason::Unsupported));
     }
     Ok(cx.out.into_boxed_slice())
+}
+
+/// The identity of `d` under one name map, of either form: the bytes of
+/// [`decl_identity_key_or_reason`] or of [`DeclIdentityMove`]'s keys.
+pub(crate) fn encode_decl_mapped<'a>(
+    ast: &'a Ast,
+    d: DeclId,
+    rename: Option<NamespaceRename<'a>>,
+    movement: Option<&'a DeclIdentityMove<'a>>,
+) -> Result<Box<[u8]>, UnkeyableReason> {
+    let rename = checked_rename(rename)?;
+    encode(ast, d, rename, movement)
+}
+
+/// The bytes a declaration identity holds for a parameter of type `q`,
+/// under the same maps as [`encode_decl_mapped`].
+pub(crate) fn encode_type_mapped<'a>(
+    ast: &'a Ast,
+    q: QualType,
+    rename: Option<NamespaceRename<'a>>,
+    movement: Option<&'a DeclIdentityMove<'a>>,
+) -> Result<Box<[u8]>, UnkeyableReason> {
+    let mut cx = IdentityCx::new(ast, checked_rename(rename)?, movement);
+    cx.work.push(Work::Ty(q));
+    if cx.run().is_none() {
+        return Err(cx.why.unwrap_or(UnkeyableReason::Unsupported));
+    }
+    Ok(cx.out.into_boxed_slice())
+}
+
+/// `rename` when it changes something, or the refusal of an invalid one.
+fn checked_rename(
+    rename: Option<NamespaceRename<'_>>,
+) -> Result<Option<NamespaceRename<'_>>, UnkeyableReason> {
+    let rename = rename.filter(|r| r.from != r.to);
+    if rename.is_some_and(|r| !valid_rename(r)) {
+        return Err(UnkeyableReason::InvalidRename);
+    }
+    Ok(rename)
 }
 
 fn encode_overload_signature<'a>(

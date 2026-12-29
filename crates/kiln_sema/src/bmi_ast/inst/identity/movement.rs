@@ -296,6 +296,11 @@ impl<'a> DeclIdentityMove<'a> {
         self.ast
     }
 
+    /// The namespace paths of the move.
+    pub(crate) const fn rename(&self) -> NamespaceRename<'a> {
+        self.rename
+    }
+
     /// Encode the target entity. A using-declaration with one target, a
     /// using-shadow, or an alias of a namespace, class or enumeration
     /// follows its target.
