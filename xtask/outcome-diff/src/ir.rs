@@ -15,15 +15,15 @@ use std::fmt::Write as _;
 #[path = "names.rs"]
 mod names;
 
-pub use names::Moved;
+pub use names::{Moved, rest_below};
 
 /// How the symbol and type names of the two texts are compared.
 #[derive(Clone, Debug)]
 pub enum Names {
     /// As they are.
     Same,
-    /// With every substitution of a mangled name written out, and one path
-    /// of this map for the other. All other names are compared as they are.
+    /// With every substitution of a mangled name written out, and each full
+    /// path as this map has it.
     Moved(Moved),
 }
 
