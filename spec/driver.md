@@ -3547,6 +3547,15 @@ whose types another build laid out differently are an `OutcomeBytesError`,
 never an outcome. An outcome of another build whose types are the same is
 read, and its `config` makes it not comparable.
 
+**The touched set (WP-6909).** `ParsedUnit::touched_set` is for the
+differential of the digest (docs/VALIDATION.md "Outcome differential"). It
+takes the outcome of the unit under `OutcomeMap::Identity`, then generates
+code from the same parse, with the options that the outcome was taken for
+and `CodegenOptions::record_touched`, and holds what code generation touched
+against the live rows (`check_touched`, spec/sema.md §9b). `TouchedSet` owns
+its data. It is `None` for a unit with an error or one cut short, and an
+error when no code can be generated.
+
 **First difference.** `row_stream` walks one row again, by its key, and
 keeps the bytes that its digest is the hash of with the node that wrote each
 part. `first_difference` returns the first offset at which two such streams

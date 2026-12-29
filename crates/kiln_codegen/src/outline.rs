@@ -329,7 +329,7 @@ impl Cg<'_> {
         self.f.outlined += 1;
         let ptys = vec![LTy::PTR; args.len()];
         let fty = self.m.types.function(LTy::VOID, &ptys, false);
-        let Ok(f) = self.m.add_function(&name, fty) else {
+        let Ok(f) = self.add_function(self.current_symbol(), &name, fty) else {
             for &s in stmts {
                 self.emit_stmt(s)?;
             }
@@ -667,7 +667,7 @@ impl Cg<'_> {
         let ptys = vec![LTy::PTR; args.len()];
         let rty = if status { LTy::I32 } else { LTy::VOID };
         let fty = self.m.types.function(rty, &ptys, false);
-        let Ok(f) = self.m.add_function(&name, fty) else { return Ok(false) };
+        let Ok(f) = self.add_function(self.current_symbol(), &name, fty) else { return Ok(false) };
         self.f.outlined += 1;
         let pa = self.m.attr_set(&[Attr::Flag(AttrKind::NonNull), Attr::Flag(AttrKind::NoUndef)]);
         {

@@ -289,7 +289,10 @@ impl Cx<'_> {
     /// The bit offsets of the fields of class `r`, in declaration order.
     fn field_offsets(&self, r: DeclId) -> Box<[u64]> {
         match self.ast.layouts.get(self.ast.first(r)) {
-            Some(l) => l.fields.clone(),
+            Some(l) => {
+                super::note_read(self.ast.first(r));
+                l.fields.clone()
+            }
             None => super::record_layout(self.ast, r, self.target).fields,
         }
     }

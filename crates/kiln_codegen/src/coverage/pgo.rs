@@ -21,6 +21,7 @@ use kiln_source::fx::FxHashMap;
 
 use crate::fir::{Blk, V};
 use crate::module::Cg;
+use crate::touched::{Own, Symbol};
 
 /// What a counter is attached to (clang's `const Stmt *` key).
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -513,7 +514,7 @@ impl Cg<'_> {
         }
         let init = self.m.const_bytes(name.as_bytes());
         let ty = self.m.const_type(init);
-        let g = self.m.add_global(&var, ty);
+        let g = self.add_global(Symbol::Own(Own::Coverage), &var, ty);
         let _ = self.m.set_initializer(g, Some(init));
         let gv = self.m.global_mut(g);
         gv.linkage = linkage;
@@ -603,7 +604,7 @@ impl Cg<'_> {
             let name = "__llvm_profile_filename";
             let init = self.m.const_cstring(path.as_bytes());
             let ty = self.m.const_type(init);
-            let g = self.m.add_global(name, ty);
+            let g = self.add_global(Symbol::Own(Own::Coverage), name, ty);
             let _ = self.m.set_initializer(g, Some(init));
             let c = self.m.comdat(name, kiln_llvm::ComdatKind::Any);
             let gv = self.m.global_mut(g);

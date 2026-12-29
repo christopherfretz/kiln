@@ -15,6 +15,15 @@
 //! violation <assertion> <row> <label> <detail>
 //! unequal <label> <verdict and row>...
 //! ```
+//!
+//! With `touched` for the generator it edits nothing. It generates the code
+//! of the file and holds what that touched against the live rows:
+//!
+//! ```text
+//! count <what> <number>
+//! fault <use> <kind and entity> <gap> <reader>
+//! deferred <function>
+//! ```
 #![forbid(unsafe_code)]
 
 mod generate;
@@ -30,10 +39,10 @@ use std::sync::{Arc, Mutex, PoisonError};
 use kiln_abi::mangle::{AnonIds, Structor, mangle_structor};
 use kiln_ast::decl::ConstexprKind;
 use kiln_ast::{Ast, DeclId};
-use kiln_driver::front_end::{FrontEnd, FrontEndOptions, run_front_end};
+use kiln_driver::front_end::{FrontEnd, FrontEndOptions, run_front_end, run_front_end_unit};
 use kiln_driver::outcome::{
-    Comparison, OutcomeMap, RowKind, RowPair, RowVerdict, UnitOutcome, UnitVerdict, compare,
-    unit_outcome,
+    Comparison, OutcomeMap, RowKind, RowPair, RowVerdict, TouchedReport, UnitOutcome, UnitVerdict,
+    compare, unit_outcome,
 };
 use kiln_driver::{DeclIdentityMove, Io, NamespaceRename, SharedWriter};
 
@@ -46,11 +55,18 @@ fn main() -> ExitCode {
         eprintln!("usage: kiln-outcome-diff <generator> <source> <scratch> <argument>...");
         return ExitCode::from(2);
     };
+    if generator == "touched" {
+        return exit(source, touched(Path::new(source), rest));
+    }
     let Some(generator) = Generator::parse(generator) else {
         eprintln!("kiln-outcome-diff: no generator `{generator}`");
         return ExitCode::from(2);
     };
-    match run(generator, Path::new(source), Path::new(scratch), rest) {
+    exit(source, run(generator, Path::new(source), Path::new(scratch), rest))
+}
+
+fn exit(source: &str, r: Result<(), String>) -> ExitCode {
+    match r {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("kiln-outcome-diff: {source}: {e}");
@@ -236,6 +252,84 @@ fn run(generator: Generator, source: &Path, scratch: &Path, args: &[String]) -> 
         }
     }
     Ok(())
+}
+
+/// `name` with the file name alone where it says where a closure or an
+/// unnamed class is written (`(lambda at <path>:<line>:<column>)`), so that
+/// it is the same wherever the headers are.
+fn without_directories(name: &str) -> String {
+    let mut parts = name.split(" at ");
+    let mut out = parts.next().unwrap_or_default().to_owned();
+    for part in parts {
+        let path = part.split(':').next().unwrap_or_default();
+        out.push_str(" at ");
+        out.push_str(&part[path.rfind('/').map_or(0, |i| i + 1)..]);
+    }
+    out
+}
+
+/// The entities that code generation touches in the file as it is, against
+/// the live rows of its outcome.
+fn touched(source: &Path, args: &[String]) -> Result<(), String> {
+    let mut line = vec!["-fsyntax-only".to_owned()];
+    line.extend(args.iter().cloned());
+    line.push(source.display().to_string());
+    let set =
+        run_front_end_unit("kiln++", &line, FrontEndOptions::default(), |mut u| u.touched_set());
+    let set = match set.map_err(|e| format!("{e:?}"))?.value {
+        Some(Ok(Some(set))) => set,
+        Some(Err(why)) => return report(&[&["unit", &format!("no code: {why}")]]),
+        Some(Ok(None)) | None => return report(&[&["unit", "errors"]]),
+    };
+    let mut lines: Vec<Vec<String>> = Vec::new();
+    let mut count = |what: String, n: usize| {
+        lines.push(vec!["count".to_owned(), what, n.to_string()]);
+    };
+    for (what, n) in &set.touched {
+        count(format!("touched {what}"), *n);
+    }
+    for (kind, n) in &set.own {
+        count(format!("symbol of no entity, {kind}"), *n);
+    }
+    let TouchedReport { live, held, shared, unknown_rows, exempt, faults } = &set.report;
+    if let Some(why) = set.unknown {
+        count(format!("unit without rows, {why}"), 1);
+    } else {
+        count("in a live row".to_owned(), *live);
+        count("inside a live row".to_owned(), *held);
+        count("in a live row of two entities".to_owned(), *shared);
+        count("live rows unknown".to_owned(), *unknown_rows);
+    }
+    for (kind, n) in exempt {
+        count(format!("exempt, {kind}"), *n);
+    }
+    for f in faults {
+        lines.push(vec![
+            "fault".to_owned(),
+            f.what.to_string(),
+            // A line of the pinned list cannot end in an empty name.
+            match without_directories(&f.name) {
+                n if n.is_empty() => format!("{} (unnamed)", f.kind),
+                n => format!("{} {n}", f.kind),
+            },
+            f.gap.to_string(),
+            without_directories(f.reader.as_deref().unwrap_or_default()),
+        ]);
+    }
+    for symbol in &set.unaccounted {
+        let kind = "created past the recording".to_owned();
+        lines.push(vec![
+            "fault".to_owned(),
+            "symbol".to_owned(),
+            symbol.clone(),
+            kind,
+            String::new(),
+        ]);
+    }
+    lines.extend(set.deferred_specs.iter().map(|d| vec!["deferred".to_owned(), d.clone()]));
+    let fields: Vec<Vec<&str>> =
+        lines.iter().map(|l| l.iter().map(String::as_str).collect()).collect();
+    report(&fields.iter().map(Vec::as_slice).collect::<Vec<_>>())
 }
 
 /// Prints the lines at once: a later crash loses none.
@@ -448,3 +542,16 @@ fn functions(
 }
 
 static NONE: Vec<&Item> = Vec::new();
+
+#[cfg(test)]
+mod tests {
+    use super::without_directories;
+
+    #[test]
+    fn a_name_has_no_directory() {
+        let long = "f<(lambda at /a/b.h:1:2)>(S::(anonymous union at c/d.h:3:4))::at (int)";
+        let short = "f<(lambda at b.h:1:2)>(S::(anonymous union at d.h:3:4))::at (int)";
+        assert_eq!(without_directories(long), short);
+        assert_eq!(without_directories(short), short);
+    }
+}

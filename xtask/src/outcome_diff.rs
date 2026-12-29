@@ -2,8 +2,10 @@
 //! the conformance corpus (docs/VALIDATION.md "Outcome differential",
 //! docs/design/wp-6891-outcome-digest.md, 5.5). Five generators edit each
 //! file. A worker process per file, `xtask/outcome-diff`, makes the pairs
-//! and holds the digest's verdicts against the IR of both sides; this
-//! module picks the files and judges the findings by two pinned lists.
+//! and holds the digest's verdicts against the IR of both sides. A sixth
+//! pass, `touched`, edits nothing: it holds what code generation touched in
+//! each file against the digest's live rows. This module picks the files and
+//! judges the findings by three pinned lists.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -22,25 +24,32 @@ usage: cargo xtask outcome-diff [options] [paths...]
 
 Edits every test file under [paths...] (default: tests/conformance) that is
 one valid C++ unit, and compares the verdict of the outcome digest on each
-edit with the LLVM IR of both sides (docs/VALIDATION.md \"Outcome
-differential\").
+edit with the LLVM IR of both sides. The pass \"touched\" edits nothing: each
+entity that code generation touched has to be in a live row of the digest
+(docs/VALIDATION.md \"Outcome differential\").
 
 options:
-  --generator <name>     shift, rename, swap, literal or wrap (default: all)
+  --generator <name>     shift, rename, swap, literal, wrap or touched
+                         (default: all)
   --shard K/N            only the files of shard K of N
   --filter <substr>      only the files whose path contains <substr>
   --worker <program>     the worker to run (default: build kiln_outcome_diff)
   --known <file>         the known violations (default: xtask/outcome-diff-known.txt)
   --misses <file>        the shift and rename pairs known not to be equal
                          (default: xtask/outcome-diff-misses.txt)
+  --touched <file>       the touched entities known to be in no live row
+                         (default: xtask/outcome-diff-touched.txt)
   -j, --jobs <n>         files run at once (default: the CPUs)
   -v, --verbose          list every pair
 ";
 
-const GENERATORS: [&str; 5] = ["shift", "rename", "swap", "literal", "wrap"];
+/// The pass that edits nothing.
+const TOUCHED_PASS: &str = "touched";
+const GENERATORS: [&str; 6] = ["shift", "rename", "swap", "literal", "wrap", TOUCHED_PASS];
 const DEFAULT_INPUT: &str = "tests/conformance";
 const KNOWN: &str = "xtask/outcome-diff-known.txt";
 const MISSES: &str = "xtask/outcome-diff-misses.txt";
+const TOUCHED: &str = "xtask/outcome-diff-touched.txt";
 /// In place of a row in the known list: the worker does not end well on the
 /// file, which leaves out the pairs after the one that stopped it.
 const WORKER: &str = "(worker)";
@@ -55,6 +64,7 @@ struct Options {
     worker: Option<PathBuf>,
     known: Option<PathBuf>,
     misses: Option<PathBuf>,
+    touched: Option<PathBuf>,
     jobs: Option<usize>,
     verbose: bool,
     paths: Vec<PathBuf>,
@@ -85,6 +95,7 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Option<Options>,
             "--worker" => o.worker = Some(value()?.into()),
             "--known" => o.known = Some(value()?.into()),
             "--misses" => o.misses = Some(value()?.into()),
+            "--touched" => o.touched = Some(value()?.into()),
             "-j" | "--jobs" => {
                 let v = value()?;
                 let n = v.parse().ok().filter(|&n| n > 0);
@@ -295,8 +306,25 @@ struct Findings {
     /// The pairs whose IR differs in function attributes only: the edit, the
     /// verdict, the attributes.
     attributes: Vec<(String, String, Vec<String>)>,
+    /// What the pass `touched` counted.
+    counts: Vec<(String, usize)>,
+    faults: Vec<Fault>,
+    /// The functions whose exception specification code generation read while
+    /// it was deferred.
+    deferred: Vec<String>,
     /// How the worker ended, when not well.
     ended: Option<String>,
+}
+
+/// An entity that code generation touched and that is in no live row.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Fault {
+    /// What was done with it, its kind and its name.
+    entity: String,
+    /// What is missing for it to be in one.
+    gap: String,
+    /// The function whose code needed it first, or nothing.
+    reader: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -339,6 +367,16 @@ fn parse_findings(text: &str) -> Result<Findings, String> {
             ["unequal", edit, ref rows @ ..] => {
                 out.misses.push((edit.to_owned(), rows.join("; ")));
             }
+            ["count", what, n] => {
+                let n = n.parse().map_err(|_| format!("bad count in `{line}`"))?;
+                out.counts.push((what.to_owned(), n));
+            }
+            ["fault", what, entity, gap, reader] => out.faults.push(Fault {
+                entity: format!("{what} {entity}"),
+                gap: gap.to_owned(),
+                reader: reader.to_owned(),
+            }),
+            ["deferred", function] => out.deferred.push(function.to_owned()),
             _ => return Err(format!("the worker said `{line}`")),
         }
     }
@@ -383,6 +421,11 @@ struct Totals {
     violations: usize,
     known: usize,
     misses: usize,
+    counts: BTreeMap<String, usize>,
+    /// The faults by what is missing, and how many of them are listed.
+    faults: BTreeMap<String, usize>,
+    known_faults: usize,
+    deferred: usize,
     ended: usize,
 }
 
@@ -395,19 +438,28 @@ struct Report {
 /// The verdicts that a pair is skipped with.
 const SKIPPED: [&str; 3] = ["errors", "no-ir", "map-refused"];
 
+/// The pinned lists.
+#[derive(Debug, Default)]
+struct Lists {
+    known: BTreeMap<Key, String>,
+    misses: BTreeMap<Key, String>,
+    touched: BTreeMap<Key, String>,
+}
+
 /// The report on what the workers found, and whether it fails the run: on a
-/// violation or a miss outside the lists, on a listed violation that a file
-/// of the run no longer has, and on a worker that did not end well.
+/// violation, a miss or a touched entity outside the lists, on a listed one
+/// that a file of the run no longer has, and on a worker that did not end
+/// well.
 fn judge(
     results: &[(&str, &str, Findings)],
-    known: &BTreeMap<Key, String>,
-    misses: &BTreeMap<Key, String>,
+    Lists { known, misses, touched }: &Lists,
     verbose: bool,
 ) -> Report {
     let mut totals: BTreeMap<&str, Totals> = BTreeMap::new();
     let (mut bad, mut notes) = (Vec::new(), Vec::new());
     let mut met: BTreeSet<Key> = BTreeSet::new();
     let mut seen: BTreeSet<Key> = BTreeSet::new();
+    let mut unreached: BTreeSet<Key> = BTreeSet::new();
     let mut ran: BTreeSet<(&str, &str)> = BTreeSet::new();
     for (file, generator, f) in results {
         let t = totals.entry(generator).or_default();
@@ -461,6 +513,28 @@ fn judge(
                 bad.push(format!("miss: {file} {generator} {edit} # {rows}"));
             }
         }
+        for (what, n) in &f.counts {
+            *t.counts.entry(what.clone()).or_default() += n;
+        }
+        for Fault { entity, gap, reader } in &f.faults {
+            let key = key(entity);
+            let listed = touched.contains_key(&key);
+            // Two entities of a file can have one name.
+            if !unreached.insert(key) {
+                continue;
+            }
+            *t.faults.entry(gap.clone()).or_default() += 1;
+            t.known_faults += usize::from(listed);
+            if !listed {
+                let reader =
+                    if reader.is_empty() { String::new() } else { format!(", for {reader}") };
+                bad.push(format!("touched: {file} {generator} {entity} # {gap}{reader}"));
+            }
+        }
+        for function in &f.deferred {
+            t.deferred += 1;
+            notes.push(format!("deferred exception specification: {file} {function}"));
+        }
         if let Some(why) = &f.ended {
             t.ended += 1;
             met.insert(key(WORKER));
@@ -480,9 +554,17 @@ fn judge(
     for (file, generator, edit) in misses.keys().filter(|k| in_run(k) && !seen.contains(*k)) {
         bad.push(format!("no longer: {file} {generator} {edit}: remove it from {MISSES}"));
     }
+    for (file, generator, entity) in touched.keys().filter(|k| in_run(k) && !unreached.contains(*k))
+    {
+        bad.push(format!("no longer: {file} {generator} {entity}: remove it from {TOUCHED}"));
+    }
     let mut text = String::new();
     for (generator, t) in &totals {
-        write_totals(&mut text, generator, t);
+        if *generator == TOUCHED_PASS {
+            write_touched(&mut text, t);
+        } else {
+            write_totals(&mut text, generator, t);
+        }
     }
     notes.sort();
     notes.dedup();
@@ -537,6 +619,12 @@ fn write_totals(text: &mut String, generator: &str, t: &Totals) {
             names.join(", ")
         );
     }
+    // What "no false equal" was measured on.
+    let _ = writeln!(
+        text,
+        "{generator}: {} pairs have the verdict equal, and their IR was compared",
+        verdict("equal")
+    );
     if matches!(generator, "shift" | "rename") {
         let compared = t.pairs - skipped;
         // In hundredths of a percent.
@@ -556,9 +644,34 @@ fn write_totals(text: &mut String, generator: &str, t: &Totals) {
     );
 }
 
+fn write_touched(text: &mut String, t: &Totals) {
+    let _ = writeln!(text, "touched: {} files", t.files);
+    for (why, n) in &t.no_pairs {
+        let _ = writeln!(text, "touched: nothing of {n} files: {why}");
+    }
+    for (what, n) in &t.counts {
+        let _ = writeln!(text, "touched: {n} {what}");
+    }
+    for (gap, n) in &t.faults {
+        let _ = writeln!(text, "touched: {n} in no live row: {gap}");
+    }
+    let _ = writeln!(
+        text,
+        "touched: {} in no live row, {} of them known; {} exception specifications read while \
+         deferred; {} files whose worker did not end well",
+        t.faults.values().sum::<usize>(),
+        t.known_faults,
+        t.deferred,
+        t.ended
+    );
+}
+
 fn execute(root: &Path, opts: &Options) -> Result<Report, String> {
-    let known = read_list(root, opts.known.as_ref(), KNOWN)?;
-    let misses = read_list(root, opts.misses.as_ref(), MISSES)?;
+    let lists = Lists {
+        known: read_list(root, opts.known.as_ref(), KNOWN)?,
+        misses: read_list(root, opts.misses.as_ref(), MISSES)?,
+        touched: read_list(root, opts.touched.as_ref(), TOUCHED)?,
+    };
     let inputs: Vec<PathBuf> = if opts.paths.is_empty() {
         vec![root.join(DEFAULT_INPUT)]
     } else {
@@ -621,7 +734,7 @@ fn execute(root: &Path, opts: &Options) -> Result<Report, String> {
             (u.name.as_str(), *g, f.into_inner().unwrap_or_else(PoisonError::into_inner))
         })
         .collect();
-    let mut report = judge(&results, &known, &misses, opts.verbose);
+    let mut report = judge(&results, &lists, opts.verbose);
     let mut head = String::new();
     for (why, n) in left_out {
         let _ = writeln!(head, "left out, {n} files of the corpus: {why}");
@@ -662,9 +775,13 @@ unequal\tM\tunknown NoKey function f
         parse_list("list", text).unwrap()
     }
 
+    fn lists(known: &str, misses: &str, touched: &str) -> Lists {
+        Lists { known: list(known), misses: list(misses), touched: list(touched) }
+    }
+
     fn judged(said: &str, known: &str, misses: &str) -> Report {
         let results = [("a.cpp", "rename", parse_findings(said).unwrap())];
-        judge(&results, &list(known), &list(misses), false)
+        judge(&results, &lists(known, misses, ""), false)
     }
 
     #[test]
@@ -691,16 +808,60 @@ unequal\tM\tunknown NoKey function f
         assert!(!judged("", "b.cpp rename @f # c\na.cpp swap @f # c\n", "").failed);
         // A worker that crashed says nothing about what is gone.
         let ended = Findings { ended: Some("signal 11".to_owned()), ..Findings::default() };
-        let r = judge(&[("a.cpp", "rename", ended)], &list(known), &BTreeMap::new(), false);
+        let r = judge(&[("a.cpp", "rename", ended)], &lists(known, "", ""), false);
         assert!(r.failed && !r.text.contains("no longer"), "{}", r.text);
         assert!(r.text.contains("worker: a.cpp rename (worker) # signal 11"), "{}", r.text);
+    }
+
+    const TOUCHED_SAID: &str = "\
+count\tin a live row\t7
+fault\tlayout\tCXXRecord A\tno live row refers to its class row\tf()
+fault\tlayout\tCXXRecord A\tno live row refers to its class row\t
+fault\tvtable\tCXXRecord B\tno live row refers to its class row\t
+";
+
+    fn judged_touched(said: &str, touched: &str) -> Report {
+        let results = [("a.cpp", TOUCHED_PASS, parse_findings(said).unwrap())];
+        judge(&results, &lists("", "", touched), false)
+    }
+
+    #[test]
+    fn a_touched_entity_outside_the_list_fails() {
+        let one = "a.cpp touched layout CXXRecord A # a cause\n";
+        let two = "a.cpp touched vtable CXXRecord B # another\n";
+        let r = judged_touched(TOUCHED_SAID, &format!("{one}{two}"));
+        assert!(!r.failed, "{}", r.text);
+        assert!(r.text.contains("touched: 7 in a live row"), "{}", r.text);
+        assert!(r.text.contains("touched: 2 in no live row, 2 of them known"), "{}", r.text);
+        let r = judged_touched(TOUCHED_SAID, two);
+        let says = "touched: a.cpp touched layout CXXRecord A # no live row refers to its class \
+                    row, for f()\n";
+        assert!(r.failed && r.text.contains(says), "{}", r.text);
+        // One line of the list is one entity.
+        assert!(r.text.contains("FAILED, 1 problems"), "{}", r.text);
+    }
+
+    #[test]
+    fn a_listed_touched_entity_that_is_gone_fails() {
+        let r = judged_touched("", "a.cpp touched layout CXXRecord A # a cause\n");
+        assert!(r.failed, "{}", r.text);
+        assert!(r.text.contains("no longer: a.cpp touched layout CXXRecord A"), "{}", r.text);
+        assert!(!judged_touched("", "b.cpp touched layout CXXRecord A # c\n").failed);
+    }
+
+    #[test]
+    fn a_deferred_exception_specification_is_printed() {
+        let r = judged_touched("deferred\tS::~S()\n", "");
+        assert!(!r.failed, "{}", r.text);
+        let says = "deferred exception specification: a.cpp S::~S()";
+        assert!(r.text.contains(says), "{}", r.text);
     }
 
     #[test]
     fn a_worker_that_does_not_end_well_can_be_listed() {
         let known = "a.cpp rename (worker) # a crash\n";
         let ended = Findings { ended: Some("signal 11".to_owned()), ..Findings::default() };
-        let r = judge(&[("a.cpp", "rename", ended)], &list(known), &BTreeMap::new(), false);
+        let r = judge(&[("a.cpp", "rename", ended)], &lists(known, "", ""), false);
         assert!(!r.failed && r.text.contains("known a.cpp rename (worker)"), "{}", r.text);
         assert!(judged("", known, "").text.contains("no longer: a.cpp rename (worker)"));
     }
@@ -734,7 +895,7 @@ unequal\tM\tunknown NoKey function f
     #[test]
     fn the_pinned_lists_are_well_formed() {
         let root = crate::util::repo_root();
-        for name in [KNOWN, MISSES] {
+        for name in [KNOWN, MISSES, TOUCHED] {
             let l = read_list(&root, None, name).unwrap();
             for (file, _, _) in l.keys() {
                 assert!(root.join(file).is_file(), "{name}: no file {file}");

@@ -4539,7 +4539,9 @@ impl<'a, 'b> Mangler<'a, 'b> {
         for &step in path {
             let step = self.ast.first(step);
             let (base, der) = if derived { (step, rd) } else { (rd, step) };
-            let l = self.ast.layouts.get(self.ast.first(self.ast.definition(der)?))?;
+            let der = self.ast.first(self.ast.definition(der)?);
+            let l = self.ast.layouts.get(der)?;
+            crate::layout::note_read(der);
             let &(_, off) = l.bases.iter().find(|&&(b, _)| self.ast.first(b) == base)?;
             adj += off;
             rd = step;

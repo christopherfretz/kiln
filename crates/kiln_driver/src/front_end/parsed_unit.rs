@@ -15,6 +15,7 @@ use kiln_source::{FileId, SourceManager};
 
 use super::{Consulted, FrontEnd, StartupRefusal, StaticInitFacts, UnitEnd};
 use crate::args::Args;
+use crate::outcome::{self, FrontEndSettings, OutcomeMap, TouchedSet};
 use crate::toolchain::LangStd;
 
 /// A parsed unit, whole ([`run_front_end_unit`](super::run_front_end_unit)).
@@ -185,6 +186,32 @@ impl<'sm> ParsedUnit<'_, 'sm> {
         let dtors = self.args.codegen.static_destructors;
         Ok(kiln_abi::startup::static_init_facts(Emit::new(ast, opts), dtors))
     }
+
+    /// Generates the code of the unit, as the command line asks for it, and
+    /// holds every function, variable, vtable and class layout it touched
+    /// against the live rows of the unit's outcome (spec/driver.md "Outcome
+    /// entry"). `None` for a unit with an error or one that is cut short,
+    /// for which no code is generated.
+    ///
+    /// The outcome is that of the unit before the call. Code generation adds
+    /// constants, types and class layouts to the tree. No diagnostic of it
+    /// is reported.
+    ///
+    /// # Errors
+    ///
+    /// The message of code generation when it does not support the unit.
+    pub fn touched_set(&mut self) -> Result<Option<TouchedSet>, String> {
+        let fe = self.front_end();
+        if !fe.error_diags.is_empty() || !fe.unit_end.is_complete() {
+            return Ok(None);
+        }
+        let options = outcome::codegen_options(&fe);
+        let config = outcome::walker_config(&fe, &options);
+        let out = outcome::unit_outcome(&fe, OutcomeMap::Identity);
+        let settings =
+            FrontEndSettings { sm: self.sm, target: self.target, main: self.main, options, config };
+        outcome::touched_set(&settings, self.tu, &out).map(Some).map_err(|e| e.msg)
+    }
 }
 
 impl std::fmt::Debug for ParsedUnit<'_, '_> {
@@ -198,6 +225,11 @@ impl std::fmt::Debug for ParsedUnit<'_, '_> {
 
 #[cfg(test)]
 mod tests {
+    use kiln_ast::DeclId;
+    use kiln_ast::decl::DeclKind;
+    use kiln_ast::dump::AstNames;
+    use kiln_sema::outcome::{Gap, RowKind, RowState, Touch, UnknownReason, Use, check_touched};
+
     use super::super::{FrontEndOptions, run_front_end_unit};
     use super::*;
 
@@ -262,5 +294,94 @@ mod tests {
             u.popts = Box::leak(Box::new(popts));
             assert_eq!(u.static_init_facts(), Err(StartupRefusal::Prefix));
         });
+    }
+
+    fn touched(name: &str, src: &str) -> TouchedSet {
+        unit(name, src, false, |mut u| u.touched_set().unwrap().unwrap())
+    }
+
+    #[test]
+    fn a_unit_whose_rows_hold_what_it_touched_has_no_fault() {
+        let set = touched(
+            "touched",
+            "struct A { int a; }; struct B : A { virtual ~B() {} static int s; };\n\
+             int B::s = 1; inline int g() { return B::s; }\n\
+             int f(B *b) { static int n; delete b; return g() + n++; }\n",
+        );
+        assert_eq!(set.report.faults, []);
+        assert_eq!((set.unknown, set.report.unknown_rows), (None, 0));
+        // `n` has no row of its own.
+        assert_eq!(set.report.held, 1);
+        assert_eq!(set.touched[&Use::Vtable], 1);
+        assert_eq!((&set.unaccounted[..], &set.deferred_specs[..]), (&[][..], &[][..]));
+    }
+
+    /// No code is generated for a unit with an error.
+    #[test]
+    fn a_unit_with_an_error_has_no_touched_set() {
+        unit("touched-error", "int f() { return x; }\n", false, |mut u| {
+            assert_eq!(u.touched_set(), Ok(None));
+        });
+    }
+
+    /// Entities that this unit does not need, given as touched ones.
+    #[test]
+    fn a_touched_entity_in_no_live_row_is_a_fault() {
+        let src = "inline int unused() { return 1; } struct Idle { int i; };\n\
+                   int declared(); template <class T> struct P { T t; };\n\
+                   int reader() { return 0; }\n";
+        let faults = unit("untouched", src, false, |u| {
+            let fe = u.front_end();
+            let ast = &u.tu.ast;
+            let names = AstNames::for_keys(ast, u.sm);
+            let named = |n: &str| {
+                let kinds = [DeclKind::Function, DeclKind::CXXRecord];
+                let is = |d: &DeclId| {
+                    kinds.contains(&ast.decls.get(*d).kind()) && names.decl_key(*d).starts_with(n)
+                };
+                ast.decls.ids().find(is).unwrap()
+            };
+            let cfg = outcome::walker_config(&fe, &outcome::codegen_options(&fe));
+            let mut out = outcome::unit_outcome(&fe, OutcomeMap::Identity);
+            let reader = Some(named("reader"));
+            let touch = |what, n: &str, reader| Touch { what, decl: named(n), reader };
+            let touches = [
+                touch(Use::Function, "reader", None),
+                touch(Use::Function, "unused", reader),
+                touch(Use::Layout, "Idle", Some(named("unused"))),
+                touch(Use::Function, "declared", None),
+                touch(Use::Layout, "P", None),
+            ];
+            let known = check_touched(ast, u.sm, &cfg, &out, &touches);
+            assert_eq!(known.live, 1);
+            // The row of `reader` is unknown: both of what it needs and
+            // what that needs.
+            for row in out.rows.values_mut().filter(|r| Some(r.decl) == reader) {
+                row.state = RowState::Unknown(UnknownReason::ErrorNode);
+            }
+            let masked = check_touched(ast, u.sm, &cfg, &out, &touches);
+            [known, masked]
+                .map(|r| r.faults.into_iter().map(|f| (f.name, f.gap)).collect::<Vec<_>>())
+        });
+        let gaps = |gaps: [(&str, Gap); 4]| gaps.map(|(n, g)| (n.to_owned(), g));
+        let unknown = Gap::UserUnknown(UnknownReason::ErrorNode);
+        assert_eq!(
+            faults[0],
+            gaps([
+                ("unused()", Gap::NotReached(RowKind::Function)),
+                ("Idle", Gap::NotReached(RowKind::Class)),
+                ("declared()", Gap::NotDeclared),
+                ("P", Gap::Pattern),
+            ])
+        );
+        assert_eq!(
+            faults[1],
+            gaps([
+                ("declared()", Gap::NotDeclared),
+                ("P", Gap::Pattern),
+                ("unused()", unknown),
+                ("Idle", unknown),
+            ])
+        );
     }
 }

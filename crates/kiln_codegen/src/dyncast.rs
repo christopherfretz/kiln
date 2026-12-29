@@ -14,6 +14,7 @@ use kiln_llvm::{
 
 use crate::fir::{Fir, Op, V};
 use crate::module::{Cg, R, err};
+use crate::touched::{Own, Symbol};
 
 impl Cg<'_> {
     /// The runtime function `name` (`ret(params)`) with function
@@ -29,7 +30,7 @@ impl Cg<'_> {
             return Ok(f);
         }
         let ty = self.m.types.function(ret, params, false);
-        let f = match self.m.add_function(name, ty) {
+        let f = match self.add_function(Symbol::Own(Own::Runtime), name, ty) {
             Ok(f) => f,
             Err(e) => return err(None, format!("cannot declare `{name}`: {e:?}")),
         };

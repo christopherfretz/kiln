@@ -8,7 +8,9 @@
 //! front, through the TU's own Oven (shared bytecode and memo), and the
 //! answers are kept in [`Folds`].
 
-use kiln_abi::Target;
+use std::cell::RefCell;
+
+use kiln_abi::{LayoutReads, Target};
 use kiln_ast::consts::ConstStore;
 use kiln_ast::decl::{DeclFlags, DeclKind, TlsKind, VarStorage};
 use kiln_ast::expr::{BinaryOp, CastKind, ExprFlags, ExprKind, UnaryOp};
@@ -24,7 +26,7 @@ use kiln_source::fx::{FxHashMap, FxHashSet};
 #[derive(Debug, Default)]
 pub(crate) struct Folds {
     /// Expression → value, for every candidate that folded.
-    pub expr: FxHashMap<ExprId, ConstValueId>,
+    expr: FxHashMap<ExprId, ConstValueId>,
     /// The value of a variable's initializer, by first declaration, where
     /// variables share one initializer (the instantiations of a template's
     /// static local or static data member with a non-dependent one) and
@@ -35,16 +37,16 @@ pub(crate) struct Folds {
     /// The values of the immediate invocations inside default arguments,
     /// per use: (invocation, the enclosing default argument use whose
     /// source-location values apply, as [`crate::module`]'s `srcloc`).
-    pub imm: FxHashMap<(ExprId, Option<ExprId>), ConstValueId>,
+    imm: FxHashMap<(ExprId, Option<ExprId>), ConstValueId>,
     /// The variables (first declarations) whose type has a non-trivial
     /// destructor but which have constant destruction ([expr.const]/7):
     /// they need no destructor call (clang `VarDecl::needsDestruction`
     /// is `DK_none` once `evaluateDestruction` succeeded).
-    pub const_destroyed: FxHashSet<DeclId>,
+    const_destroyed: FxHashSet<DeclId>,
     /// WP-808: the object sizes of the `pass_object_size(t)` arguments
     /// that fold (clang `Expr::tryEvaluateObjectSize`), by (argument,
     /// `t`).
-    pub obj_size: FxHashMap<(ExprId, u32), u64>,
+    obj_size: FxHashMap<(ExprId, u32), u64>,
     /// WP-5556: the expressions inside a default argument or default
     /// member initializer that hold a source-location builtin (or a use
     /// with source-location values). `expr` has the value of those that
@@ -53,23 +55,115 @@ pub(crate) struct Folds {
     pub located: FxHashSet<ExprId>,
     /// The values of the `located` candidates per use: (expression, the
     /// use whose source-location values apply).
-    pub uses: FxHashMap<(ExprId, ExprId), ConstValueId>,
+    uses: FxHashMap<(ExprId, ExprId), ConstValueId>,
+    /// The classes whose layout each fold read, while a recording runs
+    /// (`CodegenOptions::record_touched`). The pre-pass folds the bodies
+    /// of functions that are never emitted too, so a read counts only for
+    /// the code that asks for the fold: every answer of this type, `None`
+    /// too, notes them again there.
+    reads: Option<Box<FoldReads>>,
+}
+
+/// What each fold read ([`Folds::reads`]).
+#[derive(Debug, Default)]
+struct FoldReads {
+    /// By the expression folded, all its uses together.
+    expr: FxHashMap<ExprId, Vec<DeclId>>,
+    /// By the variable (first declaration) whose destruction was
+    /// evaluated.
+    destruction: FxHashMap<DeclId, Vec<DeclId>>,
+    /// What was read to decide whether a variable (first declaration)
+    /// needs code, outside of every function. It counts when the module
+    /// has the variable ([`Folds::note_decided`]).
+    decided: RefCell<FxHashMap<DeclId, FxHashSet<DeclId>>>,
+}
+
+impl FoldReads {
+    fn decide(&self, first: DeclId, classes: Option<&Vec<DeclId>>) {
+        self.decided.borrow_mut().entry(first).or_default().extend(classes.into_iter().flatten());
+    }
 }
 
 impl Folds {
     /// The folded value of `e`, if it is a candidate that folded.
     pub fn get(&self, e: ExprId) -> Option<ConstValueId> {
+        self.note(e);
         self.expr.get(&e).copied()
     }
 
-    /// The folded value of `e`, the initializer of variable `d`.
-    pub fn get_var(&self, ast: &Ast, d: DeclId, e: ExprId) -> Option<ConstValueId> {
+    /// The value of the immediate invocation `e` in the default argument
+    /// use `at` (`None`: outside of one).
+    pub fn immediate(&self, e: ExprId, at: Option<ExprId>) -> Option<ConstValueId> {
+        self.note(e);
+        self.imm.get(&(e, at)).copied()
+    }
+
+    /// The object size, of kind `t`, of the `pass_object_size` argument
+    /// `a`, if it folded.
+    pub fn object_size(&self, a: ExprId, t: u32) -> Option<u64> {
+        self.note(a);
+        self.obj_size.get(&(a, t)).copied()
+    }
+
+    /// Whether the variable `first` (its first declaration), whose type
+    /// has a non-trivial destructor, has constant destruction.
+    pub fn is_const_destroyed(&self, first: DeclId) -> bool {
+        if let Some(reads) = &self.reads {
+            let classes = reads.destruction.get(&first);
+            if LayoutReads::reader().is_some() {
+                LayoutReads::note(classes.map_or(&[], Vec::as_slice));
+            } else {
+                reads.decide(first, classes);
+            }
+        }
+        self.const_destroyed.contains(&first)
+    }
+
+    /// Whether the initializer `e` of variable `d` needs code, asked to
+    /// decide whether an unused `d` is emitted at all.
+    pub fn needs_code(&self, ast: &Ast, d: DeclId, e: ExprId) -> bool {
+        if let Some(reads) = &self.reads {
+            reads.decide(ast.first(d), reads.expr.get(&e));
+        }
+        self.var_value(ast, d, e).is_none()
+    }
+
+    /// Notes what was read to decide on the variables that `emitted` says
+    /// the module has.
+    pub fn note_decided(&self, emitted: impl Fn(DeclId) -> bool) {
+        let Some(reads) = &self.reads else { return };
+        for (_, classes) in reads.decided.borrow().iter().filter(|(d, _)| emitted(**d)) {
+            classes.iter().for_each(|&c| LayoutReads::note(&[c]));
+        }
+    }
+
+    fn var_value(&self, ast: &Ast, d: DeclId, e: ExprId) -> Option<ConstValueId> {
         if !self.var.is_empty()
             && let Some(&v) = self.var.get(&ast.first(d))
         {
             return v;
         }
-        self.get(e)
+        self.expr.get(&e).copied()
+    }
+
+    /// The code that asks for the fold of `e` depends on what it read.
+    fn note(&self, e: ExprId) {
+        if let Some(reads) = &self.reads {
+            LayoutReads::note(reads.expr.get(&e).map_or(&[], Vec::as_slice));
+        }
+    }
+
+    /// Files what was read since the last call under expression `e`.
+    fn file(&mut self, b: &Bridge<'_>, oven: &mut Oven, e: ExprId) {
+        if let Some(reads) = &mut self.reads {
+            reads.expr.entry(e).or_default().extend(b.take_reads(oven));
+        }
+    }
+
+    /// The folded value of `e`, the initializer of variable `d`.
+    pub fn get_var(&self, ast: &Ast, d: DeclId, e: ExprId) -> Option<ConstValueId> {
+        self.note(e);
+        self.var_value(ast, d, e)
     }
 
     /// The folded value of `e` in the default argument or default member
@@ -78,7 +172,10 @@ impl Folds {
     /// in the use: its value elsewhere is not the use's.
     pub fn get_in(&self, e: ExprId, at: Option<ExprId>) -> Option<ConstValueId> {
         match at {
-            Some(at) if self.located.contains(&e) => self.uses.get(&(e, at)).copied(),
+            Some(at) if self.located.contains(&e) => {
+                self.note(e);
+                self.uses.get(&(e, at)).copied()
+            }
             _ => self.get(e),
         }
     }
@@ -108,6 +205,21 @@ impl Bridge<'_> {
         let a = kiln_abi::layout::decl_align(self.ast, d, self.abi, alignof);
         self.aligns.insert((d, alignof), a);
         a
+    }
+
+    /// The classes whose layout was read since the last call. The Oven
+    /// keeps the layouts it once asked for, those of semantic analysis
+    /// too, and says which of them it used; such a class is laid out
+    /// again here for the classes inside it.
+    fn take_reads(&self, oven: &mut Oven) -> Vec<DeclId> {
+        let used = oven.take_noted_classes();
+        if !used.is_empty() {
+            let mut layouter = kiln_abi::Layouter::new(self.ast, self.abi);
+            for d in used {
+                let _ = layouter.record(d);
+            }
+        }
+        LayoutReads::take()
     }
 }
 
@@ -197,8 +309,10 @@ impl SemaBridge for Bridge<'_> {
     }
 }
 
-/// Folds every candidate expression of the translation unit.
-pub(crate) fn prepass(ast: &mut Ast, oven: &mut Oven, target: &Target) -> Folds {
+/// Folds every candidate expression of the translation unit. `record`: a
+/// recording of the layout reads runs on this thread, and the reads of the
+/// folds are to be kept for the code that asks for them.
+pub(crate) fn prepass(ast: &mut Ast, oven: &mut Oven, target: &Target, record: bool) -> Folds {
     let (
         cands,
         inits,
@@ -261,7 +375,12 @@ pub(crate) fn prepass(ast: &mut Ast, oven: &mut Oven, target: &Target) -> Folds 
     let objects: FxHashMap<ExprId, ExprId> = fams.iter().map(|&(init, x)| (x, init)).collect();
     let mut b =
         Bridge { ast, abi: target, cxx_year: oven.cxx_year(), aligns: FxHashMap::default() };
-    let mut folds = Folds::default();
+    let mut folds = Folds { reads: record.then(Box::default), ..Folds::default() };
+    // What the walk itself read belongs to no fold and counts in any case.
+    let walk = if record { LayoutReads::take() } else { Vec::new() };
+    if record {
+        oven.note_classes();
+    }
     let mut refolded = FxHashSet::default();
     // [`Folds::var`]'s variables whose value is a fallback fold's.
     let mut var_refolded = FxHashSet::default();
@@ -345,6 +464,7 @@ pub(crate) fn prepass(ast: &mut Ast, oven: &mut Oven, target: &Target) -> Folds 
         if let Some(v) = v {
             folds.expr.insert(e, v);
         }
+        folds.file(&b, oven, e);
     }
     // GNU: a union whose initialized member is a flexible array member
     // (`union { char a[]; int b[]; } u = {.b = {1, 2}};`) holds elements
@@ -361,6 +481,7 @@ pub(crate) fn prepass(ast: &mut Ast, oven: &mut Oven, target: &Target) -> Folds 
         {
             folds.expr.insert(e, v);
         }
+        folds.file(&b, oven, e);
     }
     // GNU: a list whose flexible array member's elements do not fold
     // (`static A s = {1, {i}};`) is a dynamic initialization: the
@@ -376,6 +497,7 @@ pub(crate) fn prepass(ast: &mut Ast, oven: &mut Oven, target: &Target) -> Folds 
                 }
             }
         }
+        folds.file(&b, oven, e);
     }
     array_lists(&mut b, oven, &mut folds, &tried, arr_lists);
     use_folds(&mut b, oven, &mut folds, (&located, &uses), |e| {
@@ -387,6 +509,7 @@ pub(crate) fn prepass(ast: &mut Ast, oven: &mut Oven, target: &Target) -> Folds 
         if let Some(v) = folds.get_var(b.ast, d, init).filter(|_| !again) {
             folds.expr.entry(e).or_insert(v);
         }
+        folds.file(&b, oven, e);
     }
     for key @ (e, at) in imm {
         if folds.imm.contains_key(&key) {
@@ -411,6 +534,7 @@ pub(crate) fn prepass(ast: &mut Ast, oven: &mut Oven, target: &Target) -> Folds 
         if let Some(v) = oven.fold_immediate_in(&mut b, op, at) {
             folds.imm.insert(key, v);
         }
+        folds.file(&b, oven, e);
     }
     // clang `evaluateOrEmitBuiltinObjectSize` of each `pass_object_size`
     // argument (WP-808).
@@ -420,6 +544,7 @@ pub(crate) fn prepass(ast: &mut Ast, oven: &mut Oven, target: &Target) -> Folds 
         {
             folds.obj_size.insert(key, n);
         }
+        folds.file(&b, oven, a);
     }
     // clang `Sema::FinalizeVarWithDestructor`: `evaluateValue`, then
     // `evaluateDestruction` of that value (a `const` variable's object;
@@ -447,7 +572,11 @@ pub(crate) fn prepass(ast: &mut Ast, oven: &mut Oven, target: &Target) -> Folds 
         if oven.has_constant_destruction(&mut b, d, value, const_context) {
             folds.const_destroyed.insert(first);
         }
+        if let Some(reads) = &mut folds.reads {
+            reads.destruction.insert(first, b.take_reads(oven));
+        }
     }
+    LayoutReads::note(&walk);
     folds
 }
 
@@ -587,6 +716,7 @@ fn array_lists(
             continue;
         }
         if !copied_size(b, e) {
+            folds.file(b, oven, e);
             continue;
         }
         if let Some(v) = oven
@@ -595,6 +725,7 @@ fn array_lists(
         {
             folds.expr.insert(e, v);
         }
+        folds.file(b, oven, e);
     }
 }
 
@@ -626,6 +757,7 @@ fn use_folds(
             {
                 folds.uses.insert((e, u.at), v);
             }
+            folds.file(b, oven, e);
         }
     }
 }

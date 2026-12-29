@@ -14,6 +14,7 @@ use kiln_llvm::{
 use crate::fir::{Op, V};
 use crate::func::{Addr, CallArg};
 use crate::module::{Cg, R, err};
+use crate::touched::{Own, Symbol};
 
 /// `void handle_contract_violation(const std::contracts::contract_violation&)`.
 const HANDLER: &str = "_Z25handle_contract_violationRKNSt9contracts18contract_violationE";
@@ -311,7 +312,7 @@ impl Cg<'_> {
             .get(d)
             .ty()
             .and_then(|t| ast.types.proto(t))
-            .is_some_and(|p| ast.types.exc_spec(p).is_nothrow());
+            .is_some_and(|p| self.exc_spec(p).is_nothrow());
         let t = nothrow && self.opts.exceptions;
         if t {
             self.push_terminate();
@@ -534,7 +535,7 @@ impl Cg<'_> {
             if let Some(g) = cg.m.get_global(name) {
                 return g;
             }
-            let g = cg.m.add_global(name, LTy::PTR);
+            let g = cg.add_global(Symbol::Own(Own::Runtime), name, LTy::PTR);
             cg.m.global_mut(g).align = Some(8);
             g
         };
@@ -543,7 +544,9 @@ impl Cg<'_> {
         let fprintf_ty = self.m.types.function(LTy::I32, &[LTy::PTR, LTy::PTR], true);
         let fprintf = match self.m.get_function("fprintf") {
             Some(p) => p,
-            None => self.m.add_function("fprintf", fprintf_ty).map_err(|e| ir_err(&e))?,
+            None => self
+                .add_function(Symbol::Own(Own::Runtime), "fprintf", fprintf_ty)
+                .map_err(|e| ir_err(&e))?,
         };
         let fflush = self.rt_fn("fflush", LTy::I32, &[LTy::PTR], &[]);
         let fflush_ty = self.m.func(fflush).ty();
