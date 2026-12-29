@@ -1,0 +1,6 @@
+# The lines of the outcome digest's walker that `xtask/src/outcome_lint.rs`
+# would refuse and that are not cured yet: `<file> <text of the line> #
+# <why>`. A line stands for one place. A new place is never added here: name
+# what is meant there, or give it the marker that the lint asks for.
+crates/kiln_sema/src/outcome/live.rs Emission::Always(_) | Emission::Unknown(_) => true, # owed by its unit: takes the rest of `Unknown` after `Unknown::Invalid`
+crates/kiln_sema/src/outcome/local.rs todo.extend(children.drain(..).map(Work::Expr)); # owed by its unit: a range, which looks like a pattern

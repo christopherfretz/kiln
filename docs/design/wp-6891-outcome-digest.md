@@ -639,8 +639,13 @@ exist. The walker uses them as data:
 
 **(3) A source lint.** `xtask/src/outcome_lint.rs`, a test-side textual lint
 of the kind of `xtask/src/layout_lint.rs`: in the files of the walker it
-forbids `_ =>`, `..` in a pattern, and `matches!` with a wildcard, outside
-lines that carry an explicit marker with a reason; and it pins, as
+forbids an arm that takes the rest (`_`, `other`, `_other`, `n @ _`, as one
+alternative too, and inside a tuple, a variant or a struct where another arm
+names a variant), a `matches!` that does, and `..` unless an operand beside it
+makes it a range, outside lines that carry an explicit marker with a reason.
+It fails closed: what it cannot tell from an open pattern (`x[..]`, a pattern
+that a macro's call gives) needs the marker. Lines that still owe one are in
+`xtask/outcome-open-patterns.txt`. And it pins, as
 `position_lint.rs` pins its expect sites, the list of places in
 `kiln_codegen` and `kiln_oven` that derive a choice from a *name* or by a
 *lookup* (section 5.4). A new such place is a visible change of the pinned
