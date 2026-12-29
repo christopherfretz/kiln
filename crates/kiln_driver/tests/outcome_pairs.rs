@@ -6911,3 +6911,122 @@ fn alignment_moves_between_variable_redeclarations() {
         }
     }
 }
+
+/// A changed overload can decide the unit even when a reader has no key.
+/// Two rows can display the same reader name, so check the row list here.
+fn changed_lookup(before: &str, after: &str, list: &str, callees: Option<(&str, &str)>) {
+    let dir = scratch::scratch("changed-lookup");
+    write_pair(&dir, &[("before.cpp", before), ("after.cpp", after)]);
+    for target in TARGETS {
+        for table in [false, true] {
+            let e = parse_expect(
+                &format!("move legacy -> acme{list}\nargs {target}\nunit different\n"),
+                table,
+            );
+            let (p, q) = inputs(&dir, &e);
+            let first = side(&p, &e.map).unwrap();
+            let second = side(&q, &Map::Identity).unwrap();
+            let forward = compare(&first.outcome, &second.outcome);
+            let found = rows(&forward, &first, &second, false);
+            assert_eq!(forward.unit, UnitVerdict::Different, "{target} {list} {found:?}");
+            if let Some((removed, added)) = callees {
+                let mut want = [
+                    (removed, "removed"),
+                    (added, "added"),
+                    ("f<int *>(int *)", "added"),
+                    ("f<int *>(int *)", "unknown Unkeyable(UndecidedQualifier)"),
+                    ("main()", "unknown RefersToUnkeyable(UndecidedQualifier)"),
+                ]
+                .map(|(name, state)| (name.to_owned(), state.to_owned(), true));
+                want.sort();
+                assert_eq!(found, want);
+                let inverse = e.map.inverse(&first, &forward).unwrap();
+                let back = side(&q, &inverse).unwrap();
+                let original = side(&p, &Map::Identity).unwrap();
+                assert_eq!(compare(&back.outcome, &original.outcome).unit, UnitVerdict::Different);
+            } else {
+                for reader in ["legacy::f<int *>(int *)", "user::g<int *>(int *)"] {
+                    assert!(
+                        found.iter().any(|(name, state, live)| name == reader
+                            && state == "different"
+                            && *live),
+                        "{target} {before} {found:?}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn changed_lookup_through_using_directives() {
+    let hiding = "namespace w { template<class T> int k(T*) { return 3; } }
+namespace legacy { namespace y { template<class T> int k(T) { return 2; } } }
+namespace acme { namespace y { using namespace w; } }
+namespace u { using namespace legacy::y; using namespace acme::y; }
+template<class T> auto f(T t) -> decltype(u::k(t)) { return u::k(t); }
+int main() { int x = 0; return f(&x); }";
+    let moved = "template<class T> int k(T) { return 2; } ";
+    let after = hiding
+        .replace(moved, "")
+        .replace("using namespace w;", &format!("{moved}using namespace w;"));
+    changed_lookup(
+        hiding,
+        &after,
+        ": y::k",
+        Some(("w::k<int>(int *)", "acme::y::k<int *>(int *)")),
+    );
+
+    let late = "namespace legacy { namespace y {
+template<class T> int k(T*) { return 2; }
+template<class T> int k(T) { return 4; }
+} }
+namespace acme { namespace y { template<class T> int k(T**) { return 3; } } }
+namespace u { using namespace legacy::y; }
+template<class T> auto f(T t) -> decltype(u::k(t)) { return u::k(t); }
+namespace u { using namespace acme::y; }
+int main() { int x = 0; return f(&x); }";
+    let moved = "template<class T> int k(T*) { return 2; }\n";
+    let after = late
+        .replace(moved, "")
+        .replace("template<class T> int k(T**)", &format!("{moved}template<class T> int k(T**)"));
+    changed_lookup(
+        late,
+        &after,
+        ": y::k(type-parameter-0-0 *)",
+        Some(("legacy::y::k<int>(int *)", "legacy::y::k<int *>(int *)")),
+    );
+}
+
+/// Give the tagged overloads default arguments and instantiate both readers.
+/// The destination's pointer overload wins over the source's value overload.
+#[test]
+fn changed_lookup_in_template_signatures() {
+    let value = "template<class T> int k(T, tag<1> = {}) { return 1; }";
+    let pointer = "template<class T> int k(T*, tag<0> = {}) { return 2; }";
+    let direct = format!("namespace in {{ {value} }}");
+    let sibling = format!("namespace lib {{ {value} }} namespace in {{ using namespace lib; }}");
+    let destinations = [
+        format!("namespace in {{ {pointer} }}"),
+        format!("namespace in {{ inline namespace v {{ {pointer} }} }}"),
+        format!("namespace in {{ namespace {{ {pointer} }} }}"),
+        format!("namespace dl {{ {pointer} }} namespace in {{ using namespace dl; }}"),
+        format!("namespace dl {{ {pointer} }} namespace in {{ using dl::k; }}"),
+    ];
+    for (i, destination) in destinations.iter().enumerate() {
+        for (source, list) in [(&direct, ""), (&direct, ": in::k, f"), (&sibling, "")] {
+            // A direct member hides a directive, including the implicit one
+            // for an unnamed namespace. Only the sibling loses its callee there.
+            if matches!(i, 2 | 3) && source == &direct {
+                continue;
+            }
+            let before=format!("template<int> struct tag {{}};
+namespace acme {{ {destination} }}
+namespace legacy {{ {source} }}
+namespace legacy {{ template<class T> auto f(T t) -> decltype(::legacy::in::k(t)) {{ return ::legacy::in::k(t); }} }}
+namespace user {{ template<class T> auto g(T t) -> decltype(::legacy::in::k(t)) {{ return ::legacy::in::k(t); }} }}
+int main() {{ int x = 0; return legacy::f(&x) + user::g(&x); }}");
+            changed_lookup(&before, &before.replace("legacy", "acme"), list, None);
+        }
+    }
+}
