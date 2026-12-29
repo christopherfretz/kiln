@@ -545,6 +545,8 @@ impl Walker<'_, '_> {
             let ast = self.ast;
             let (encoding, stored) = ast.strings.get(lit);
             let own = (stored.len() / encoding.unit_bytes() as usize) as u64 + 1;
+            // A stored pointer cannot reach a longer array today. Keep its
+            // bound if that ever changes, so distinct arrays stay distinct.
             let bound = ast.types.array_size(ast.exprs.get(origin).ty()).filter(|&n| n != own);
             self.runs(lit, origin, bound, &runs)
         } else {

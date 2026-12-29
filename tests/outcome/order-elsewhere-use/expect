@@ -1,0 +1,5 @@
+# The body of an always_inline function that is defined elsewhere is emitted
+# at its first use: m<0> is nounwind when that is before m<0>.
+identity
+unit different
+equal m<0>

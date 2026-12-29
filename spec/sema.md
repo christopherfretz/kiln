@@ -16523,8 +16523,11 @@ names. It does not say whether the functions it calls are emitted before it;
 calls is known not to throw, and for a callee whose type does not say so its
 body does, once it has been emitted. A strong, `weak`, `used`, `constructor` or
 `destructor` function is emitted where it is defined; one that is emitted on
-use comes after all of these, in the order of the first references. So `unit`
-holds, over the functions that have a digest:
+use comes after all of these, in the order of the first references. One under
+an explicit instantiation declaration, or a GNU inline one, is only declared
+at -O0, and its callers read nothing but the declaration. With `always_inline`
+its body is emitted on use, for the inliner. So `unit` holds, over the
+functions that have a digest:
 
 - for each call or other reference between two functions emitted where they are
   defined, whether the one named is defined first. Nothing is written when its
@@ -16974,8 +16977,7 @@ core*, and the comparison names the components.
   nothing there takes the array's size, and the parts give the string's
   length. Everywhere else it is in the core, so a member `char a[9]` that
   `__FILE__` initializes differs from a member `char a[10]` whatever the
-  length of the name. A stored pointer into a string whose array is longer
-  than the string has the bound too.
+  length of the name.
   `__extension__` and a cast that pass the string
   on with that same type, through parentheses and each other, have the marker
   of the string's site in the core in place of their type. A

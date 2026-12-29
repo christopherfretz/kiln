@@ -10,6 +10,8 @@ different Braced::Braced
 different Named::Named
 plain equal-in-core Pointer::Pointer spelled_text
 table equal-in-core Pointer::Pointer position
+# Only the first of the two strings becomes a pointer.
+different Two::Two
 plain equal-in-core aggregate spelled_text
 table equal-in-core aggregate position
 plain equal-in-core heap spelled_text
@@ -38,6 +40,7 @@ equal Same
 different Braced
 different Named
 equal Pointer
+different Two
 equal Pair
 equal v
 equal operator new[]
