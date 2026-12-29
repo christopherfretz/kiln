@@ -6,8 +6,9 @@ use std::cell::{OnceCell, RefCell};
 
 use kiln_ast::attr::{AttrKind, AttrNode};
 use kiln_ast::decl::{
-    BaseSpec, CtorInit, CtorInitKind, DeclFlags, DeclKind as K, EnumData, EnumeratorData,
-    FieldData, FunctionData, ParamData, RecordData, VarData, VarEvalState, VarSpec, builtin,
+    BaseSpec, CtorInit, CtorInitKind, DeclFlags, DeclKind as K, DefinitionBits, EnumData,
+    EnumeratorData, FieldData, FunctionData, ParamData, RecordData, VarData, VarEvalState, VarSpec,
+    builtin,
 };
 use kiln_ast::expr::ExprKind;
 use kiln_ast::fp::FpOverride;
@@ -19,6 +20,7 @@ use kiln_ast::types::{ExcSpec, TypeKind};
 use kiln_ast::{Ast, AttrId, DeclId, ExprId, QualType, StmtId};
 use kiln_source::fx::{FxHashMap, FxHashSet};
 
+use super::class::{fields, is_block_union, named_class};
 use super::rows::row_kind;
 use super::stream::{Walker, Work, Written, fact, id, tag};
 use super::value::Objects;
@@ -833,6 +835,12 @@ fn local_class(w: &mut Walker<'_, '_>, d: DeclId) -> Written {
     // Redeclaration and template links are identity. The member and base
     // lists use their iterators. Closures are written at the expression.
     let RecordData { redecl: _, members: _, bases: _, defn, templ: _, lambda: _, tag } = *data;
+    if ast.is_anonymous_record(def)
+        && is_block_union(ast, named_class(ast, def))
+        && fields(ast, def).any(|f| holds_nontrivial_class(ast, f))
+    {
+        return Err(fact("anonymous union with a member that is not trivial"));
+    }
     w.local_name(def);
     w.out.byte(tag as u8);
     w.out.u64(defn.bits());
@@ -856,6 +864,31 @@ fn local_class(w: &mut Walker<'_, '_>, d: DeclId) -> Written {
     w.count(items.len());
     w.defer(&items);
     Ok(())
+}
+
+/// Whether member `f` of an anonymous union is of a class, or an array of
+/// one, that has a constructor or a destructor that is not trivial.
+fn holds_nontrivial_class(ast: &Ast, f: DeclId) -> bool {
+    // An implicit member function can be not declared yet: the bits say
+    // what it would be.
+    const TRIVIAL: DefinitionBits = DefinitionBits::TRIVIAL_DEFAULT_CTOR
+        .with(DefinitionBits::TRIVIAL_COPY_CTOR)
+        .with(DefinitionBits::TRIVIAL_MOVE_CTOR)
+        .with(DefinitionBits::TRIVIAL_DTOR);
+    let types = &ast.types;
+    let Some(mut q) = ast.decls.get(f).ty() else { return true };
+    while let Some(element) = types.element(q) {
+        q = element;
+    }
+    let Some(class) = types.as_record(q) else { return false };
+    // An anonymous struct is a definition of its own, with its own check.
+    if ast.is_anonymous_record(class) {
+        return false;
+    }
+    let Some(def) = ast.definition(class) else { return true };
+    let bits = ast.decls.record(def).map_or(DefinitionBits::empty(), |r| r.defn);
+    let is_trivial = |c| ast.decls.function(c).is_some_and(|f| f.spec.is_trivial());
+    !bits.contains(TRIVIAL) || !ast.constructors(def).iter().all(is_trivial)
 }
 
 /// Writes an enumeration of the function's body.

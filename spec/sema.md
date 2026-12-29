@@ -16372,9 +16372,12 @@ In `struct E { union { int x; int y; }; E() : x() {} };`, the constructor
 compares equal to itself and different after either exchanging the fields
 or initializing `y`. A function reading `e.x` also distinguishes the
 exchange. If `y` becomes a `long`, both keep their digest and the row of `E`
-is different. For `static union { int u; long q; };` at namespace scope, a
-function reading `u` gives `NotCovered(anonymous union outside a class)`. So
-does an anonymous union in a function body.
+is different. An anonymous union in a function body is a block-scope entity
+(section 9a). One at namespace scope is not covered: its variable, its class
+and its constructor are `Unkeyable(UnnamedClass)`, and for
+`static union { int u; long q; };` a function reading `u` gives
+`NotCovered(anonymous union outside a class)`. A position among the unnamed
+unions of the namespace would name it, but no unit key has one.
 
 **Rows.** An entity has one row, at its first declaration, and all its
 declarations decide whether it has one: a variable first declared by a
@@ -16507,7 +16510,7 @@ list with its length:
 | 64 | class row | its facts |
 | 65, 66 | field, member function in a class row | its facts |
 | 67 | an anonymous struct or union as a type | its qualifiers, its path |
-| 68 | path | the key of the class around it, the ordinals of the fields that lead to the place |
+| 68 | path | the key of the class around it, or of the anonymous union of a function body, the ordinals of the fields that lead to the place (none for that union itself) |
 | 69, 70, 71 | enumeration row, variable row, member-initializer row | its facts |
 | 72 | declared row | the entity's kind, its facts |
 | 73 | a call of `__builtin_operator_new` or `__builtin_operator_delete` | the selected global function, the arguments |
@@ -16746,7 +16749,8 @@ complete list:
 
 - A typedef or a parameter type with a run-time array bound, a reference to a
   variable of an enclosing function, a structured binding outside a function,
-  an anonymous union outside a class, a block-scope type defined only in an
+  an anonymous union at namespace scope, an anonymous union in a function body
+  with a member that is not trivial (section 9a), a block-scope type defined only in an
   operand whose type or value alone is written (section 9a).
 - Code under a floating-point pragma, a default initializer that contains
   itself, function contracts, annotations, `ConstevalBlock`, a function with
@@ -17061,6 +17065,39 @@ Measured examples (`f` compared with itself):
 | `return sizeof([] { return 1; });` | `NotCovered(unwritten block-scope definition)` |
 | `return requires { [] { return 1; }(); };` | equal |
 | a lambda-expression or an enumeration in the body of a `template for` | equal |
+
+**Anonymous unions in a function body (WP-6925).** The union is a local
+class of its function and is written like one, where its declaration
+statement stands: its kind, packing and attributes, then its members in order
+with their types, bit-field widths, attributes and initializers. Its key is
+that of the function and its ordinal, so two unions of one function have two
+keys. The unnamed object is a variable of the function, with an index, and
+its type is written as tag 67 with an empty path from the union. A use of a
+member name is what sema makes of it, a member access on that object: the
+index of the object, then the key of the union and the ordinals of the fields
+that lead to the member. The member's name is only in the definition. In an
+instantiated body the union is that of the specialization, and in a
+`template for` each copy has its own.
+
+A member of a class type, or an array of one, whose default, copy or move
+constructor or destructor is not trivial, or that has any other constructor
+that is not, makes the row
+`NotCovered(anonymous union with a member that is not trivial)`, also inside
+an anonymous struct of the union. A lambda cannot capture a member: that is an
+error, and the function has no digest. An initializer of an init-capture can
+read one.
+
+Measured, the row of `f` for `int f() { union { int i; char c; }; i = 7;
+return i; }` against a change of the union alone:
+
+| the union | row of `f` |
+|---|---|
+| the same, also in a namespace that moves or after a comment | equal |
+| `{ char c; int i; }`, `{ long i; char c; }`, `{ int i; short c; }` | different |
+| `{ int i; char c; char d[32]; }`, `{ int i; alignas(16) char c; }` | different |
+| another anonymous union before it or after it | different |
+| `{ int j; char c; }` and a variable `int i` | different |
+| `{ int i; M m; }` with `struct M { ~M(); };`, C++26 | `NotCovered(anonymous union with a member that is not trivial)` |
 
 Local item tags are 112 for a closure, 113 for a class, 114 for an
 enumeration, 115 for a field definition, 116 for an already written

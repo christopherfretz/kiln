@@ -1,0 +1,6 @@
+rename old -> app
+args -std=c++26
+unit equal
+equal old::first<int>
+equal old::first<long>
+equal old::sum
