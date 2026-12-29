@@ -523,9 +523,9 @@ impl Walker<'_, '_> {
 
     /// String `lit` that literal `origin` made. The core has its encoding,
     /// the type of its elements, what is written of it and a marker where a
-    /// made part is, whose component has the text. The array's bound is
-    /// the length of the whole, which the parts give; another one, of an
-    /// array that the literal initializes, goes with the first made part.
+    /// made part is, whose component has the text. The parts give the length
+    /// of the whole, so an array bound that is just that is not written. Any
+    /// other one is that of an array the literal initializes.
     fn runs(&mut self, lit: StringLitId, origin: ExprId, runs: &[Run]) -> Written {
         let ast = self.ast;
         let (encoding, stored) = ast.strings.get(lit);
@@ -534,21 +534,22 @@ impl Walker<'_, '_> {
         let Some(element) = ast.types.element(ty) else { return Err(UnknownReason::ErrorNode) };
         self.ty(element)?;
         let own = (stored.len() / encoding.unit_bytes() as usize) as u64 + 1;
-        let mut bound = ast.types.array_size(ty).filter(|&n| n != own);
+        match ast.types.array_size(ty).filter(|&n| n != own) {
+            Some(bound) => {
+                self.out.byte(1);
+                self.out.u64(bound);
+            }
+            None => self.none(),
+        }
         self.count(runs.len());
         for Run { site, bytes } in runs {
-            let Some(site) = *site else {
-                self.out.byte(0);
-                self.out.text(bytes);
-                continue;
-            };
-            let bound = bound.take();
-            self.masked(site, |w| {
-                w.out.text(bytes);
-                w.out.byte(u8::from(bound.is_some()));
-                w.out.u64(bound.unwrap_or(0));
-                Ok(())
-            })?;
+            match *site {
+                None => self.out.text(bytes),
+                Some(site) => self.masked(site, |w| {
+                    w.out.text(bytes);
+                    Ok(())
+                })?,
+            }
         }
         Ok(())
     }

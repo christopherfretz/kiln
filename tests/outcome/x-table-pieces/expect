@@ -34,3 +34,5 @@ table different order_table
 plain equal-in-core array spelled_text
 table equal-in-core array position
 different written
+different bound
+unknown NotCovered(class) T

@@ -3,6 +3,7 @@
 #define C2(a, b) a##b
 #define C(a, b) C2(a, b)
 #define ID(x) x
+struct T { char b[8]; };
 #define NOTE(c) return __FILE__ ": " #c;
 #define ETON(c) return #c " in " __FILE__;
 #line 100 "unit.cpp"
@@ -47,3 +48,5 @@ const char* order_table() { return S(__LINE__) S2(100); }
 unsigned long array() { char a[40] = S(__LINE__) "x"; return sizeof a; }
 #line 100 "unit.cpp"
 const char* written() { return __FILE__ "a"; }
+#line 100 "unit.cpp"
+int bound() { T t = {S2(ab)}; return t.b[0]; }
