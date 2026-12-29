@@ -1405,7 +1405,10 @@ fn a_fact_of_another_declaration_changes_the_row() {
             ),
         ],
     );
-    // A declaration that adds no fact.
+}
+
+#[test]
+fn a_declaration_that_adds_no_fact_changes_nothing() {
     units_equal(
         &[],
         &[
@@ -1436,7 +1439,7 @@ fn a_fact_of_another_declaration_changes_the_row() {
 #[test]
 fn a_fact_of_the_linkage_name_alone_changes_the_row() {
     let tag = "__attribute__((abi_tag(\"t\")))";
-    let tagged = |text: &str| (text.replace("@", ""), text.replace("@", tag));
+    let tagged = |text: &str| (text.replace('@', ""), text.replace('@', tag));
     for text in [
         "struct @ S; void f(S *) {}",
         "struct @ S; S *f() { return 0; }",
