@@ -291,6 +291,7 @@ impl Walker<'_, '_> {
         // How the specialization came to be is written by `origin`.
         let FunctionData { redecl: _, params, body, spec, templ: _ } = *f;
         let node = ast.decls.get(def);
+        self.reach_owner(d);
         self.out.bytes(&[tag::FUNCTION, node.kind() as u8]);
         self.function_type(node.ty())?;
         self.out.u32(meaning(spec).bits());

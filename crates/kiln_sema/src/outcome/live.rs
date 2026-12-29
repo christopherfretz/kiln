@@ -1,9 +1,10 @@
 //! Which rows are live: what the unit emits, and what the rows of that
 //! refer to. And the order in which the unit starts its variables.
 
-use kiln_abi::emission::{Emission, EmissionOpts, EmissionQuery, Emit};
+use kiln_abi::emission::{Emission, EmissionOpts, EmissionQuery, Emit, Unknown};
 use kiln_abi::startup::{StaticDestructors, runs_code_at_start, start_sequence};
 use kiln_ast::consts::{ConstValue, Scalar};
+use kiln_ast::decl::DeclKind as K;
 use kiln_ast::stmt::IfKind;
 use kiln_ast::types::TypeView;
 use kiln_ast::{Ast, ConstValueId, DeclId, ExprId, QualType, StmtId};
@@ -72,15 +73,33 @@ impl Live {
     }
 }
 
+/// Whether the unit emits function `d` whether or not something uses it,
+/// or emission leaves that open. An invalid declaration is a candidate that
+/// a failed substitution left: it has no code, and no valid use names it.
+fn emits_function(ast: &Ast, d: DeclId) -> bool {
+    match ast.fn_emission(d, EmissionOpts::default()) {
+        Emission::Always(_)
+        | Emission::Unknown(
+            Unknown::NoTemplateLink
+            | Unknown::Attribute
+            | Unknown::Module
+            | Unknown::AnonymousSubobject,
+        ) => true,
+        Emission::Unknown(Unknown::Invalid)
+        | Emission::OnUse(_)
+        | Emission::Elsewhere(_)
+        | Emission::NoSymbol(_) => false,
+    }
+}
+
 fn is_root(ast: &Ast, d: DeclId, kind: RowKind, handed_over: &FxHashSet<DeclId>) -> bool {
     let opts = EmissionOpts::default();
-    let emitted = |e: Emission| match e {
-        Emission::Always(_) | Emission::Unknown(_) => true,
-        Emission::OnUse(_) | Emission::Elsewhere(_) | Emission::NoSymbol(_) => false,
-    };
     match kind {
-        RowKind::Function => emitted(ast.fn_emission(d, opts)),
-        RowKind::Class => emitted(ast.vtable_emission(d, opts)),
+        RowKind::Function => emits_function(ast, d),
+        RowKind::Class => match ast.vtable_emission(d, opts) {
+            Emission::Always(_) | Emission::Unknown(_) => true,
+            Emission::OnUse(_) | Emission::Elsewhere(_) | Emission::NoSymbol(_) => false,
+        },
         // Code generation emits every alias at namespace scope, an unused
         // one with internal linkage too.
         RowKind::Variable if ast.alias_definition(d).is_some() => true,
@@ -111,10 +130,7 @@ fn is_declared_root(ast: &Ast, d: DeclId) -> bool {
         && row_kind(ast, d).is_none()
         && ast.weakref_target(d).is_none()
         && !kiln_abi::odr::is_templated(ast, d)
-        && match ast.fn_emission(d, EmissionOpts::default()) {
-            Emission::Always(_) | Emission::Unknown(_) => true,
-            Emission::OnUse(_) | Emission::Elsewhere(_) | Emission::NoSymbol(_) => false,
-        }
+        && emits_function(ast, d)
 }
 
 /// The variables that need code at the start of the program, by row key and
@@ -166,6 +182,22 @@ impl Walker<'_, '_> {
             } else if let Some(inner) = types.pointee(q).or_else(|| types.element(q)) {
                 stack.push(types.canonical(inner));
             }
+        }
+    }
+
+    /// The class of the member function `d` is live, unless `d` is static:
+    /// `this` points to an object of it, a constructor and a destructor
+    /// store its vtables, and a virtual call reads one.
+    pub(super) fn reach_owner(&mut self, d: DeclId) {
+        let ast = self.ast;
+        let first = ast.first(d);
+        let node = ast.decls.get(first);
+        let is_member = node.kind().is_function() && node.kind() != K::Function;
+        if !is_member || ast.is_static_member_kind(first) {
+            return;
+        }
+        if let Some(class) = node.ctx().filter(|&c| ast.decls.record(c).is_some()) {
+            self.reach(named_class(ast, class));
         }
     }
 

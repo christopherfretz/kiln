@@ -204,6 +204,7 @@ impl Walker<'_, '_> {
         // Identity: the links. There is no body.
         let FunctionData { redecl: _, params, body: _, spec, templ: _ } = *data;
         let node = ast.decls.get(latest);
+        self.reach_owner(d);
         self.out.bytes(&[node.kind() as u8, visibility.visibility(latest) as u8]);
         self.signature(node.ty(), true)?;
         self.stored_exception(node.ty())?;
