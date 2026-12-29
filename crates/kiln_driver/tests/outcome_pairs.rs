@@ -4338,21 +4338,53 @@ fn a_parameter_bound_is_not_a_default_argument() {
     assert!(wrong.is_empty(), "{wrong}");
 }
 
-/// The number of errors in the unit `text`, and the state of each row.
-fn states(text: &str) -> (u32, Vec<(String, RowState)>) {
+/// The number of errors in the unit `text`, its outcome, and the name of
+/// each row's entity.
+fn lambda_unit(text: &str) -> (u32, UnitOutcome, Vec<(String, DeclId)>) {
     let dir = scratch::scratch("outcome-lambda");
     let path = dir.join("a.cpp");
     std::fs::write(&path, text).unwrap();
-    let line = ["-fsyntax-only", "-std=c++20", "-Wno-everything", path.to_str().unwrap()]
-        .map(str::to_owned);
+    let (off, error) = ("-Wno-everything", "-Werror=non-pod-varargs");
+    let line =
+        ["-fsyntax-only", "-std=c++20", off, error, path.to_str().unwrap()].map(str::to_owned);
     let report = run_front_end("kiln++", &line, FrontEndOptions::default(), |fe| {
-        let outcome = outcome_of(fe, &Map::Identity).unwrap();
+        // The driver returns UnitHasErrors without rows on a diagnostic.
+        // Inspect the recovered nodes in the semantic walk itself.
+        let outcome = kiln_sema::outcome::unit_outcome(
+            fe.ast,
+            fe.sm,
+            &OutcomeConfig::default(),
+            OutcomeMap::Identity,
+        );
         let names = AstNames::for_keys(fe.ast, fe.sm);
         let rows = outcome.rows.values().chain(&outcome.unkeyed);
-        rows.map(|r| (name_of(&names, fe.ast, r.decl), r.state)).collect()
+        let names = rows.map(|r| (name_of(&names, fe.ast, r.decl), r.decl)).collect();
+        (outcome, names)
     })
     .unwrap();
-    (report.errors, report.value.unwrap())
+    let (outcome, names) = report.value.unwrap();
+    (report.errors, outcome, names)
+}
+
+/// The number of errors in the unit `text`, and the state of each row.
+fn states(text: &str) -> (u32, Vec<(String, RowState)>) {
+    let (errors, outcome, names) = lambda_unit(text);
+    let rows = outcome.rows.values().chain(&outcome.unkeyed);
+    (errors, names.into_iter().zip(rows).map(|((name, _), r)| (name, r.state)).collect())
+}
+
+/// The row that holds the body of the one lambda of a unit: that of its
+/// call operator, or that of `owner`, which the lambda is in, when a closure
+/// is a part of its owner's row.
+fn body_row<T: Copy>(rows: &[(String, T)], owner: &str) -> T {
+    let of = |is: &dyn Fn(&str) -> bool| {
+        let mut found = rows.iter().filter(|(name, _)| is(name));
+        let row = found.next().map(|&(_, x)| x);
+        assert!(found.next().is_none(), "more than one row for {owner}");
+        row
+    };
+    let row = of(&|n| n.contains(")::operator()")).or_else(|| of(&|n| is_named(n, owner)));
+    row.unwrap_or_else(|| panic!("no row holds the lambda of {owner}"))
 }
 
 /// The call operators instantiated from one generic lambda share its
@@ -4408,20 +4440,82 @@ fn a_reference_to_an_init_capture_is_no_error_node() {
     assert!(wrong.is_empty(), "\n{wrong}");
 }
 
-/// A node that is an error keeps the row without a digest, also where its
-/// operand names an init-capture.
+/// A node that is an error keeps the row that holds the call operator's
+/// body without a digest, also beside an init-capture. The bodies name no
+/// init-capture in an evaluated operand: the reason of such a row can be
+/// the capture.
 #[test]
 fn an_error_beside_an_init_capture_has_no_digest() {
-    for body in ["return m + x.no;", "return m + x;", "x.no(m); return 1;", "return h(m, x);"] {
+    let state_of = |body: &str| {
         let (errors, rows) = states(&format!(
             "struct S {{}}; int h(int, int);
-             inline auto l = [m = 1](auto x) -> int {{ {body} }};
+             inline auto l = [m = 1](auto x, ...) -> int {{ {body} }};
              int g() {{ return l(S()); }}"
         ));
+        (errors, body_row(&rows, "l"))
+    };
+    // The error is a mark on a node that is written as any other: the
+    // dependence alone refuses it.
+    let va_arg = |ty: &str| {
+        format!(
+            "__builtin_va_list a; __builtin_va_start(a, x);
+             return int(sizeof(m)) + __builtin_va_arg(a, {ty});"
+        )
+    };
+    let (errors, state) = state_of(&va_arg("int"));
+    assert_eq!(errors, 0);
+    assert!(matches!(state, RowState::Digest(_)), "{state:?}");
+    let marked = va_arg("int &");
+    // The error is a node of its own.
+    let recovered = [
+        "return x.no;",
+        "x.no(); return 1;",
+        "return h(x, 1);",
+        "return int(sizeof(m)) + x.no;",
+        "return int(sizeof(m + x));",
+        "int v = x.no; return int(sizeof(m));",
+    ];
+    for body in recovered.into_iter().chain([marked.as_str()]) {
+        let (errors, state) = state_of(body);
         assert_ne!(errors, 0, "{body}");
-        for (name, state) in rows.iter().filter(|(name, _)| name.contains(")::operator()")) {
-            assert!(matches!(state, RowState::Unknown(_)), "{name}: {state:?}: {body}");
-        }
+        assert_eq!(state, RowState::Unknown(UnknownReason::ErrorNode), "{body}");
+    }
+}
+
+/// A call operator that names its init-capture only in an operand that is
+/// not evaluated has a digest, or its owner has, which is compared.
+#[test]
+fn an_init_capture_in_an_unevaluated_operand_is_compared() {
+    let size = |ret: &str| {
+        format!(
+            "inline int f(int n) {{ return [m = n](auto x) {{ return {ret}; }}(1); }}
+             int g() {{ return f(1); }}"
+        )
+    };
+    let throws = |ret: &str| {
+        format!(
+            "struct V {{ int v() const noexcept; int w() const; }};
+             inline int f(V n) {{ return [m = n](auto x) {{ return int({ret}) + x; }}(1); }}
+             int g() {{ return f(V()); }}"
+        )
+    };
+    let (plus, minus) = (size("int(sizeof(m)) + x"), size("int(sizeof(m)) - x"));
+    let (nothrow, may_throw) = (throws("noexcept(m.v())"), throws("noexcept(m.w())"));
+    for (before, after, wanted) in [
+        (&plus, &plus, RowVerdict::Equal),
+        (&plus, &minus, RowVerdict::Different),
+        (&minus, &plus, RowVerdict::Different),
+        (&nothrow, &nothrow, RowVerdict::Equal),
+        (&nothrow, &may_throw, RowVerdict::Different),
+        (&may_throw, &nothrow, RowVerdict::Different),
+    ] {
+        let ((errors, old, names), (new_errors, new, _)) =
+            (lambda_unit(before), lambda_unit(after));
+        assert_eq!(errors + new_errors, 0, "\n{before}\n{after}");
+        let row = body_row(&names, "f");
+        let compared = compare(&old, &new);
+        let pair = compared.rows.iter().find(|r| r.before == Some(row)).expect("a compared row");
+        assert_eq!(pair.verdict, wanted, "\n{before}\n{after}");
     }
 }
 
