@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::collections::btree_map::Entry;
 
 use kiln_abi::emission::{EmissionOpts, EmissionQuery};
-use kiln_ast::attr::{AttrKind, AttrNode};
+use kiln_ast::attr::AttrNode;
 use kiln_ast::decl::{
     CtorInit, CtorInitKind, DeclFlags, DeclKind as K, FieldData, FnSpec, FunctionData,
 };
@@ -13,7 +13,7 @@ use kiln_ast::multiversion::MvKind;
 use kiln_ast::types::ExcSpec;
 use kiln_ast::types::NoexceptValue;
 use kiln_ast::visibility::{VisibilityOptions, VisibilityQuery};
-use kiln_ast::{Ast, AttrId, DeclId, QualType};
+use kiln_ast::{Ast, DeclId, QualType};
 use kiln_source::SourceManager;
 use kiln_source::fx::FxHashSet;
 
@@ -184,21 +184,6 @@ fn is_pattern(ast: &Ast, at: DeclId) -> bool {
     kiln_abi::odr::is_templated(ast, at)
 }
 
-/// The declaration that defines function `d` without a body: with `alias`,
-/// `ifunc` or `cpu_dispatch`.
-fn defined_without_body(ast: &Ast, d: DeclId) -> Option<DeclId> {
-    if ast.alias_definition(d).is_none() && ast.mv_kind(d) != MvKind::CpuDispatch {
-        return None;
-    }
-    let defines = |&r: &DeclId| {
-        ast.lists.iter::<AttrId>(ast.attrs.of_decl(r)).any(|a| {
-            let kind = ast.attrs.get(a).kind;
-            kind == AttrKind::ALIAS || kind == AttrKind::IFUNC || kind == AttrKind::CPU_DISPATCH
-        })
-    };
-    ast.redecls_of(d).find(defines)
-}
-
 /// The kind of the row entity `d` (a first declaration) has: `None` for a
 /// declaration without a definition, a pattern, and what is written inside
 /// another row. All declarations of `d` decide it: the first can be one in
@@ -206,8 +191,10 @@ fn defined_without_body(ast: &Ast, d: DeclId) -> Option<DeclId> {
 fn row_kind(ast: &Ast, d: DeclId) -> Option<RowKind> {
     let (kind, at) = match ast.decls.get(d).kind() {
         K::Function | K::CXXMethod | K::CXXConstructor | K::CXXDestructor | K::CXXConversion => {
-            if let Some(at) = defined_without_body(ast, d) {
-                (RowKind::Function, at)
+            // `alias`, `ifunc` and `cpu_dispatch` define a function without
+            // a body.
+            if ast.alias_definition(d).is_some() || ast.mv_kind(d) == MvKind::CpuDispatch {
+                (RowKind::Function, d)
             } else {
                 let def = ast.definition(d)?;
                 ast.decls.function(def)?.body?;

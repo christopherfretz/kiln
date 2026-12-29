@@ -16597,7 +16597,6 @@ that has the symbol, and the row holds a reference to it and which of the
 symbols of a constructor or destructor it is. A string that is the symbol of
 none, or of more than one, makes the row `SymbolNameString`. A function that
 `alias`, `ifunc` or `cpu_dispatch` defines has a function row without a body.
-The declaration with the attribute decides whether it is a pattern.
 `#pragma weak a = b` declares such a function, an alias of the symbol `b`; no
 C++ function has the symbol its name spells, so that target is
 `SymbolNameString` unless it is `extern "C"`. `#pragma weak f` is an

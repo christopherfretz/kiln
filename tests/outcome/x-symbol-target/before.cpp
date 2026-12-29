@@ -9,4 +9,6 @@ namespace n {
 int target() { return 3; }
 template <class T> int first() { int later(); return later(); }
 int later() __attribute__((alias("_ZN1n6targetEv")));
+template <class T> struct Q { friend int after_friend(); };
+int after_friend() __attribute__((alias("_ZN1n6targetEv")));
 }
