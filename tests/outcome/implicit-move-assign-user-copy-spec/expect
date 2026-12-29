@@ -1,0 +1,11 @@
+# The class gets a copy assignment of its own, and no move assignment.
+identity
+unit different
+different d::Holder
+different d::Holder::step<unsigned long>(unsigned long &, char *, char *, unsigned long)
+different d::State<unsigned long>
+different d::State<unsigned long>::make(const char *, unsigned long)
+added d::State<unsigned long>::operator=(const d::State<unsigned long> &)
+removed d::State<unsigned long>::operator=(d::State<unsigned long> &&)
+added d::State<unsigned long>::State(const d::State<unsigned long> &)
+removed d::State<unsigned long>::State(d::State<unsigned long> &&)

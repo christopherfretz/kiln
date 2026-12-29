@@ -6630,6 +6630,16 @@ specification as written (`TypeNames` prints ` noexcept`,
   `resolve_exc_for_type(f, loc)` resolves the spec before a
   `DeclRefExpr` or a `&C::m` member pointer takes `f`'s type, because
   the spec is part of the type (clang's `DiagnoseUseOfDecl`).
+  Inside a template definition it resolves the lazy spec of a
+  specialization (`exc_resolvable_in_template`, WP-756) and the deferred
+  spec of an implicit or defaulted function of a complete class outside
+  every template (`exc_deferred_outside_template`, WP-6932): all
+  specializations share the non-dependent expression, and with it the
+  type that it took, so `noexcept(s = S())` says the same in a member
+  template as outside one. A function of a class that is not complete at
+  that point, or of a class inside a template, keeps its deferred spec,
+  without an error (tests `except.spec/implicit-spec-in-template*.cpp`,
+  `except.spec/implicit-spec-in-class-template.cpp`).
 - *Lazy dependent specs* ([temp.inst]/14, clang `EST_Uninstantiated`):
   when a member of a class template specialization is instantiated and
   its `noexcept(expr)` is value-dependent, and the member is not in a
