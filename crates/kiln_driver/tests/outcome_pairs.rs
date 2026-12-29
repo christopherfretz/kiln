@@ -1347,6 +1347,105 @@ fn a_changed_fact_changes_a_declared_row() {
     );
 }
 
+/// The unit verdict on pairs of whole programs, in both orders, and what is
+/// wrong with it.
+fn unit_verdicts(args: &[&str], cases: &[(&str, &str)], wanted: UnitVerdict) -> String {
+    let dir = scratch::scratch("outcome-units");
+    let line = [&["-Wno-everything"], args].concat();
+    let write = |name: &str, text: &str| {
+        let p = dir.join(name);
+        std::fs::write(&p, format!("{text}\n")).unwrap();
+        side(&alone(&p, &line), &Map::Identity).unwrap()
+    };
+    let mut wrong = String::new();
+    for (before, after) in cases {
+        let (b, a) = (write("before.cpp", before), write("after.cpp", after));
+        for (one, two, order) in [(&b, &a, ""), (&a, &b, " in the other order")] {
+            let c = compare(&one.outcome, &two.outcome);
+            if c.unit == wanted {
+                continue;
+            }
+            let _ = writeln!(wrong, "{:?}{order}\n    {before}\n    {after}", c.unit);
+            for (name, verdict, live) in rows(&c, one, two, false) {
+                if live && verdict != "equal" {
+                    let _ = writeln!(wrong, "        {verdict} {name}");
+                }
+            }
+        }
+    }
+    wrong
+}
+
+fn units_are(cases: &[(&str, &str)], wanted: UnitVerdict) {
+    let wrong = unit_verdicts(&[], cases, wanted);
+    assert!(wrong.is_empty(), "\n{wrong}");
+}
+
+/// A candidate whose signature cannot be formed is no part of the unit's
+/// code.
+#[test]
+fn a_dropped_candidate_does_not_change_the_unit() {
+    let same = |s: &'static str| (s, s);
+    let detect = "namespace d { template<class T> auto g(int) -> typename T::type;
+                  template<class T> int g(...); } int f() { return sizeof(d::g<int>(0)); }";
+    let call = "struct S { int x; }; int h(S, long) { return 1; }";
+    let use_it = "int f(S s) { return h(s, 0); }";
+    let never = "template<class T> typename T::type h(T, int);";
+    units_are(
+        &[
+            same(detect),
+            (&format!("{call} {use_it}"), &format!("{call} {never} {use_it}")),
+            same("#include <vector>"),
+            same("#include <string>"),
+            same("#include <memory>"),
+            same("#include <vector>\nint f() { return 0; }"),
+        ],
+        UnitVerdict::Equal,
+    );
+}
+
+/// A member function leads to its class: to the layout behind `this`, and
+/// in a constructor or destructor to the vtable.
+#[test]
+fn a_member_function_needs_its_class() {
+    let returns = |text: &str| (text.to_owned(), text.replace("return 1", "return 2"));
+    let wider = |text: &str| (text.to_owned(), text.replace("int a;", "long a;"));
+    let cases = [
+        returns("struct S { S(); virtual int v() { return 1; } }; S::S() {}"),
+        returns("void g(); struct S { ~S(); virtual int v() { return 1; } }; S::~S() { g(); }"),
+        returns("struct S { S(); virtual int v() { return 1; } }; S::S() = default;"),
+        returns(
+            "struct B { virtual int v() { return 0; } };
+             struct S : B { S(); int v() override { return 1; } }; S::S() {}",
+        ),
+        returns(
+            "template<class T> struct S { S(); virtual int v() { return 1; } };
+             template<> S<int>::S() {}",
+        ),
+        wider("struct S { int a; void f(); }; void S::f() {}"),
+        wider("struct S { int a; void f(); }; void g(S &s) { s.f(); }"),
+        wider("struct S { int a; S(); }; S::S() {}"),
+        wider("struct S { int a; operator int(); }; S::operator int() { return 1; }"),
+        wider("struct Q { int a; }; struct S { Q q; void f(); }; void S::f() {}"),
+        wider("struct S { struct { int a; }; void f(); }; void S::f() {}"),
+    ];
+    let cases: Vec<_> = cases.iter().map(|(b, a)| (b.as_str(), a.as_str())).collect();
+    units_are(&cases, UnitVerdict::Different);
+    // A static one has no object.
+    let cases = [
+        wider("struct S { int a; static int f(); }; int S::f() { return 1; }"),
+        wider("struct S { int a; static int f(); }; int g() { return S::f(); }"),
+        returns(
+            "struct S { virtual int v() { return 1; } static int f(); }; int S::f() { return 3; }",
+        ),
+        returns(
+            "inline int k() { return 1; } struct S { void f() { k(); } }; int g() { return 3; }",
+        ),
+    ];
+    let cases: Vec<_> = cases.iter().map(|(b, a)| (b.as_str(), a.as_str())).collect();
+    units_are(&cases, UnitVerdict::Equal);
+}
+
 /// What the row of `x` says when it is not in the unit's code.
 #[test]
 fn a_row_is_live_when_the_unit_can_emit_it_or_refers_to_it() {
