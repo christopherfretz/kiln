@@ -1,0 +1,6 @@
+# The neighbour of `row-template-defined-outside`: outside on both sides, after
+# the use and before it.
+identity
+unit equal
+equal S::v<int>
+equal p

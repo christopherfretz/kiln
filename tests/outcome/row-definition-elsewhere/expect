@@ -1,0 +1,8 @@
+# The value and every specifier stay the same; whether the unit defines the
+# variable does not.
+identity
+unit different
+different S::v
+different M::w<int>
+equal p
+equal g

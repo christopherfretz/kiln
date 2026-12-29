@@ -153,7 +153,7 @@ or an unknown with a reason. The kinds:
 | kind | one row per | what its digest covers |
 |---|---|---|
 | function | function definition that is not a template pattern: written, instantiated, or defined by sema (implicit and defaulted members) | declarator facts, constructor initializers, the body, the closures and local classes inside it |
-| variable | variable definition that is not a pattern, with an initializer or without: namespace scope, static data member, variable template specialization | type, storage facts, the initializer tree, the stored evaluation state and value |
+| variable | variable definition that is not a pattern, with an initializer or without: namespace scope, static data member, variable template specialization | type, storage facts, whether the unit defines it, the initializer tree, the stored evaluation state and value |
 | member initializer | field with a default member initializer in a class that is not a pattern | the initializer tree |
 | class | complete class that is not a pattern | bases, fields, the class's definition bits, the facts of its member functions that class-level code reads, the selected destructor, the override lists |
 | enumeration | complete enumeration, one with a fixed underlying type also where it is only declared | underlying type, enumerators and values |

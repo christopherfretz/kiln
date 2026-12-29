@@ -1,0 +1,7 @@
+# The neighbour of `row-definition-elsewhere`: defined on both sides.
+identity
+unit equal
+equal S::v
+equal M::w<int>
+equal p
+equal g

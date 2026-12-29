@@ -1,0 +1,6 @@
+# Too strict: the use folds the value, so nothing is emitted for the variable
+# and the IR is the same.
+identity
+unit different
+different S::v<int>
+equal g
