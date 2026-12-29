@@ -724,7 +724,20 @@ fn pair(dir: &Path, e: &Expect) -> Result<String, Lacks> {
     let forward = compare(&before.outcome, &after.outcome);
     let found = rows(&forward, &before, &after, false);
     let mut wrong = check(e, forward.unit, &found, &foreign(&before));
-    let (first, second) = if let Some(inverse) = e.map.inverse(&before, &forward) {
+    let inverse = e.map.inverse(&before, &forward);
+    let (first, second) = if dir.ends_with("move-stay-overload") {
+        // Splitting one using-declaration is possible. The inverse makes
+        // two with distinct sets repeat in the enclosing scope. Check the
+        // refusal and still compare the original outcomes in both orders.
+        assert!(matches!(
+            try_side(&q, &inverse.expect("the split has an inverse plan"))?,
+            Err(DeclIdentityMoveError::DestinationCollision {
+                kind: DestinationCollisionKind::DifferentTargets,
+                ..
+            })
+        ));
+        (after, before)
+    } else if let Some(inverse) = inverse {
         (side(&q, &inverse)?, side(&p, &Map::Identity)?)
     } else {
         (after, before)

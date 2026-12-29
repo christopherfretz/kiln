@@ -1,0 +1,6 @@
+# A library macro puts seven using-declarations into both namespaces.
+move legacy -> acme
+unit equal
+equal legacy::f
+equal acme::g
+equal main

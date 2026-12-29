@@ -16332,6 +16332,9 @@ A move can merge a namespace into one that exists (spec/ast.md §18.12.9).
 Measured in `tests/outcome/move-merge-nested`, the keys pair across the
 merge, but the row of `acme::there()` is *different*. Its call to
 `detail::f(2L)` finds one function before the edit and two after it.
+A using-declaration has no row. In `move-merge-repeated-using` a repeated
+using-declaration leaves the callers equal. In `move-merge-lookup`
+lookup selects a different overload and the caller reads different.
 A digest has the components `core`, `position`, `name_text` and
 `spelled_text`; the last three are 0 today, and what they will hold is in
 `core`.
