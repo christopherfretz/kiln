@@ -380,7 +380,9 @@ pub enum OutcomeMap<'a> {
 pub fn unit_outcome(ast: &Ast, sm: &SourceManager, cfg: &OutcomeConfig,
                     map: OutcomeMap<'_>) -> UnitOutcome;
 pub fn compare(before: &UnitOutcome, after: &UnitOutcome) -> Comparison;
-pub fn first_difference(/* both sides: ast, sm, cfg, map, row key */)
+pub fn row_stream(ast: &Ast, sm: &SourceManager, map: OutcomeMap<'_>, key: u128)
+    -> Result<RowStream, NoRowStream>;
+pub fn first_difference(before: &RowStream, after: &RowStream)
     -> Option<StreamDifference>;
 ```
 
@@ -391,6 +393,8 @@ query that reads the final `Ast` of a front-end run):
 ```rust
 // kiln_driver::outcome
 pub fn unit_outcome(fe: &FrontEnd<'_, '_>, map: OutcomeMap<'_>) -> UnitOutcome;
+pub fn row_stream(fe: &FrontEnd<'_, '_>, map: OutcomeMap<'_>, key: u128)
+    -> Result<RowStream, NoRowStream>;
 ```
 
 It is called inside the closure of `kiln_driver::front_end::run_front_end`.
@@ -399,7 +403,10 @@ It reads `fe.ast`, `fe.sm`, `fe.target`, `fe.lang`, `fe.args`,
 and the unit-level unknowns of section 1.5, and calls the walker.
 `UnitOutcome` owns its data and borrows nothing, so it leaves the closure as
 the run's value. The two parses need not be alive at the same time unless
-the client asks for a first difference.
+the client asks for a first difference and follows its node ids: a
+`FrontEnd` cannot be shared with the closure of another run (the evaluator's
+state is not `Sync`), so a first difference is taken from two owned row
+streams, and only the ids in it need the parses.
 
 ### 3.2 The name map
 
@@ -1012,12 +1019,27 @@ tests/outcome/<name>/after.cpp
 tests/outcome/<name>/expect
 ```
 
+or, for a program of several files, two directories with the same layout:
+
+```
+tests/outcome/<name>/before/...
+tests/outcome/<name>/after/...
+tests/outcome/<name>/main       the main file in each, `src/a.cpp`
+tests/outcome/<name>/args       optional: the command line, `-std=c++23 -I ro`
+tests/outcome/<name>/expect
+```
+
+Relative paths are those of the side's directory. A pair whose system
+headers the host lacks is skipped with a printed line.
+
 `expect` holds the map (`rename old -> app`, or `move old -> app: Name,
-Name`, or `identity`), the command-line additions, the expected unit verdict
-and, per named entity, the expected row verdict (`different old::emit<int>`,
-`equal-in-core old::half position name_text`, `added ...`, `removed ...`,
-`unknown NotCovered(class) app::Key`, `not-live ...`; `equal ...` asserts
-that there is such a row).
+Name`, or `move old -> app` for all of the namespace, or `identity`; with a
+move, `stay Name, detail::Name, Name<int>` for the declarations and
+specializations that do not move), the command-line additions, the expected
+unit verdict and, per named entity, the expected row verdict (`different
+old::emit<int>`, `equal-in-core old::half position name_text`, `added ...`,
+`removed ...`, `unknown NotCovered(class) app::Key`, `not-live ...`;
+`equal ...` asserts that there is such a row).
 The harness parses both files through `run_front_end`, computes both
 outcomes, compares, and checks every line of `expect`; an entity that is not
 listed must be equal. For every pair whose expected verdict is equal it also
@@ -1333,7 +1355,8 @@ member's key and its override list). The rows of `call` and `run` are equal.
 ### 9.3 What else the harness checks
 
 - For every pair, both orders: (P, P') and (P', P) with the inverse map give
-  the mirrored verdict.
+  the mirrored verdict. A move that leaves a specialization behind has no
+  inverse that `expect` can state, and is compared in one order.
 - For every `before.cpp`, the pair (P, P) with the identity map is equal, and
   the outcome of two runs is the same bytes. This is the test for anything
   that depends on allocation order or ids.

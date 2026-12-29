@@ -1,12 +1,12 @@
 //! WP-6892: the outcome digest over pairs of programs (spec/sema.md
-//! "Outcome digest"). Each directory of `tests/outcome/` holds a unit
-//! before and after an edit: the files `before.cpp` and `after.cpp`, or
-//! the directories `before/` and `after/` with the same layout, where the
-//! file `main` beside them names the main file in each (`src/a.cpp`) and an
-//! optional file `args` holds the command line (`-std=c++23` without it;
-//! relative paths are those of the side's directory). A pair of
-//! directories may include system headers. It is skipped, with a line
-//! printed, on a host that lacks one.
+//! "Outcome digest"). Each directory of `tests/outcome/`, at the root of
+//! the repository, holds a unit before and after an edit: the files
+//! `before.cpp` and `after.cpp`, or the directories `before/` and `after/`
+//! with the same layout, where the file `main` beside them names the main
+//! file in each (`src/a.cpp`) and an optional file `args` holds the command
+//! line (`-std=c++23` without it; relative paths are those of the side's
+//! directory). A pair of directories may include system headers. It is
+//! skipped, with a line printed, on a host that lacks one.
 //!
 //! The file `expect` says what the comparison must find:
 //!
@@ -14,9 +14,12 @@
 //! # a comment
 //! rename old -> app            the map: this (or `rename old app`), or
 //! move old -> app: Pt, f(int)  these declarations of a namespace, or
+//! move old -> app              all of them, or
 //! identity                     no name changes
-//! stay Pt<int>                 a specialization of a moved template that
-//!                              does not move with it
+//! stay Pt, detail::Q, Box<int> with a move: what does not move. It can be
+//!                              any declaration of the namespace or of one
+//!                              inside it, and a specialization whose
+//!                              template moves
 //! args -std=c++23              more command line
 //! unit unknown                 the unit verdict: equal, equal-in-core,
 //!                              unknown, different
@@ -38,12 +41,17 @@
 //! line after `plain` holds only without the table, one after `table` only
 //! with it (`table equal-in-core old::g position`).
 //!
+//! A pair is also compared from its end to its start, under the inverse of
+//! the map, unless a specialization stayed behind.
+//!
 //! A row that no line names must be equal, or live on neither side and not
 //! compared; an `equal` line says that there is such a live row. In a pair
 //! of directories a row of an entity written outside them, in a system
 //! header, may be unknown. A name is the one before the edit; an added row
 //! has only the one after it.
 #![forbid(unsafe_code)]
+
+mod scratch;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -59,8 +67,6 @@ use kiln_driver::outcome::{
 };
 use kiln_driver::{DeclIdentityMove, NamespaceRename};
 
-mod scratch;
-
 /// The name map of an `expect` file.
 #[derive(Clone, Debug)]
 enum Map {
@@ -69,36 +75,36 @@ enum Map {
         from: String,
         to: String,
     },
-    /// `stay`: the specializations that do not move with their template.
-    /// `held`: what `to` held before the edit, for the way back.
+    /// `names` is `None` for all of the namespace.
     Move {
         from: String,
         to: String,
-        names: Vec<String>,
+        names: Option<Vec<String>>,
         stay: Vec<String>,
-        held: Vec<String>,
+        /// The full names of what does not move because it was in `from`
+        /// before the edit, for the way back.
+        there: Vec<String>,
     },
 }
 
 impl Map {
-    /// The map from the names after the edit to those before it; none when
-    /// a specialization was left behind by its template. `before` is the
-    /// side of the edit's own.
+    /// The map of the reversed edit; `before` is the side of the edit's
+    /// own. What stayed is not in the namespace that moves back, and what
+    /// was there already stays.
     fn inverse(&self, before: &Side) -> Option<Self> {
         Some(match self {
             Self::Identity => Self::Identity,
             Self::Rename { from, to } => Self::Rename { from: to.clone(), to: from.clone() },
-            Self::Move { from, to, names, stay, held: _ } => {
-                if !stay.is_empty() {
+            Self::Move { from, to, names, stay, there: _ } => {
+                if stay.iter().any(|s| s.contains('<')) {
                     return None;
                 }
-                let (from, to) = (to.clone(), from.clone());
                 Self::Move {
-                    from,
-                    to,
+                    from: to.clone(),
+                    to: from.clone(),
                     names: names.clone(),
                     stay: Vec::new(),
-                    held: before.target.clone(),
+                    there: before.target.clone(),
                 }
             }
         })
@@ -227,14 +233,11 @@ fn parse_expect(text: &str, table: bool) -> Expect {
             }
             "move" => {
                 let (from, rest) = arrow(rest);
-                let (to, list) = rest.split_once(": ").expect("the moved declarations");
-                e.map = Map::Move {
-                    from,
-                    to: to.trim().to_owned(),
-                    names: names(list),
-                    stay: Vec::new(),
-                    held: Vec::new(),
+                let (to, list) = match rest.split_once(": ") {
+                    Some((to, list)) => (to.trim().to_owned(), Some(names(list))),
+                    None => (rest, None),
                 };
+                e.map = Map::Move { from, to, names: list, stay: Vec::new(), there: Vec::new() };
             }
             "stay" => staying.extend(names(rest)),
             "args" => e.args.extend(rest.split_whitespace().map(str::to_owned)),
@@ -244,7 +247,7 @@ fn parse_expect(text: &str, table: bool) -> Expect {
             _ => e.lines.push(row_line(word, rest)),
         }
     }
-    if let Map::Move { from: _, to: _, names: _, stay, held: _ } = &mut e.map {
+    if let Map::Move { from: _, to: _, names: _, stay, there: _ } = &mut e.map {
         *stay = staying;
     } else {
         assert!(staying.is_empty(), "`stay` without a move");
@@ -257,7 +260,7 @@ fn parse_expect(text: &str, table: bool) -> Expect {
 struct Side {
     outcome: UnitOutcome,
     names: BTreeMap<u32, String>,
-    /// The members of the namespace a move goes to.
+    /// What the namespace a move goes to holds.
     target: Vec<String>,
     directory: Option<PathBuf>,
 }
@@ -305,46 +308,149 @@ fn is_named(full: &str, text: &str) -> bool {
     rest.is_empty()
 }
 
-/// The first declarations of the entities of namespace `ns`, named: no
-/// specialization, or only specializations.
-fn members(fe: &FrontEnd<'_, '_>, ns: &str, specializations: bool) -> Vec<(DeclId, String)> {
-    let (ast, names) = (fe.ast, AstNames::for_keys(fe.ast, fe.sm));
-    let in_ns = |d: DeclId| {
-        ast.decls.get(d).ctx().is_some_and(|c| {
-            ast.decls.get(c).kind() == DeclKind::Namespace && names.decl_key(c) == ns
-        }) && ast.spec_info(d).is_some() == specializations
-    };
-    ast.decls
-        .ids()
-        .filter(|&d| ast.first(d) == d && in_ns(d))
-        .map(|d| (d, name_of(&names, ast, d)))
-        .collect()
+/// The declarations of a namespace that a move names, by the path of the
+/// namespace.
+struct Members<'a> {
+    ast: &'a Ast,
+    names: AstNames<'a>,
 }
 
-/// The declarations of namespace `from` that `text` names, without those
-/// of `held`.
-fn moved(
-    fe: &FrontEnd<'_, '_>,
-    from: &str,
-    text: &str,
-    specializations: bool,
-    held: &[String],
-) -> Vec<DeclId> {
-    let found: Vec<DeclId> = members(fe, from, specializations)
-        .into_iter()
-        .filter(|(_, full)| {
-            let own = full.strip_prefix(from).and_then(|s| s.strip_prefix("::"));
-            !held.contains(full)
-                && own.is_some_and(|own| {
-                    is_named(own, text)
-                        || !specializations
-                            && own.strip_prefix(text).is_some_and(|r| r.starts_with('<'))
+impl Members<'_> {
+    fn is_namespace(&self, d: DeclId) -> bool {
+        self.ast.decls.get(d).kind() == DeclKind::Namespace
+    }
+
+    fn has_namespace(&self, path: &str) -> bool {
+        self.firsts().any(|d| self.is_namespace(d) && self.names.decl_key(d) == path)
+    }
+
+    /// The path of the namespace that `d` is declared in.
+    fn scope(&self, d: DeclId) -> Option<String> {
+        let mut c = self.ast.decls.get(d).ctx()?;
+        while [DeclKind::LinkageSpec, DeclKind::Export].contains(&self.ast.decls.get(c).kind()) {
+            c = self.ast.decls.get(c).ctx()?;
+        }
+        self.is_namespace(c).then(|| self.names.decl_key(c))
+    }
+
+    /// What the namespace `scope` declares, specializations aside.
+    fn of(&self, scope: &str) -> Vec<DeclId> {
+        self.firsts()
+            .filter(|&d| {
+                let n = self.ast.decls.get(d);
+                let entity = matches!(
+                    n.kind(),
+                    DeclKind::Namespace
+                        | DeclKind::CXXRecord
+                        | DeclKind::Enum
+                        | DeclKind::Function
+                        | DeclKind::Var
+                        | DeclKind::Typedef
+                        | DeclKind::TypeAlias
+                        | DeclKind::ClassTemplate
+                        | DeclKind::FunctionTemplate
+                        | DeclKind::VarTemplate
+                        | DeclKind::TypeAliasTemplate
+                        | DeclKind::Concept
+                );
+                entity
+                    && self.ast.spec_info(d).is_none()
+                    && self.scope(d).is_some_and(|s| s == scope)
+            })
+            .collect()
+    }
+
+    /// What is declared in the namespace `scope` and in those inside it,
+    /// without the namespaces.
+    fn below(&self, scope: &str) -> Vec<DeclId> {
+        let (mut open, mut found) = (self.of(scope), Vec::new());
+        while let Some(d) = open.pop() {
+            if self.is_namespace(d) {
+                open.extend(self.of(&self.names.decl_key(d)));
+            } else {
+                found.push(d);
+            }
+        }
+        found
+    }
+
+    /// The names of [`Self::below`].
+    fn held(&self, scope: &str) -> Vec<String> {
+        let below = self.below(scope);
+        below.into_iter().map(|d| name_of(&self.names, self.ast, d)).collect()
+    }
+
+    fn firsts(&self) -> impl Iterator<Item = DeclId> {
+        self.ast.decls.ids().filter(|&d| self.ast.first(d) == d)
+    }
+
+    /// The declarations that `text` names from inside the namespace
+    /// `from`: also specializations when it has arguments.
+    fn named(&self, from: &str, text: &str) -> Vec<DeclId> {
+        let found: Vec<DeclId> = self
+            .firsts()
+            .filter(|&d| {
+                let in_from = self.scope(d).is_some_and(|s| {
+                    s.strip_prefix(from).is_some_and(|r| r.is_empty() || r.starts_with("::"))
+                });
+                let full = name_of(&self.names, self.ast, d);
+                let own = full.strip_prefix(from).and_then(|s| s.strip_prefix("::"));
+                in_from
+                    && own.is_some_and(|own| {
+                        is_named(own, text)
+                            || self.ast.spec_info(d).is_none()
+                                && own.strip_prefix(text).is_some_and(|r| r.starts_with('<'))
+                    })
+            })
+            .collect();
+        assert!(!found.is_empty(), "{text} in {from}");
+        found
+    }
+
+    /// The selection of a move: `names` of the namespace `from`, or all of
+    /// it, without `stay`; and the specializations that stay. A namespace is
+    /// taken apart when a declaration in it stays, or when `to` has one of
+    /// that name already: a move does not merge two namespaces by itself.
+    fn moved(
+        &self,
+        from: &str,
+        to: &str,
+        names: Option<&[String]>,
+        stay: &[String],
+        there: &[String],
+    ) -> (Vec<DeclId>, Vec<DeclId>) {
+        let stay = stay.iter().flat_map(|n| self.named(from, n));
+        let (retained, mut plain): (Vec<_>, Vec<_>) =
+            stay.partition(|&d| self.ast.spec_info(d).is_some());
+        let mut below = self.below(from);
+        below.retain(|&d| there.contains(&name_of(&self.names, self.ast, d)));
+        plain.append(&mut below);
+        let mut open = names.map_or_else(
+            || self.of(from),
+            |names| names.iter().flat_map(|n| self.named(from, n)).collect(),
+        );
+        let mut picked = Vec::new();
+        while let Some(d) = open.pop() {
+            if plain.contains(&d) {
+                continue;
+            }
+            let path = self.names.decl_key(d);
+            let inside = |&s: &DeclId| {
+                self.scope(s).is_some_and(|s| {
+                    s.strip_prefix(&path).is_some_and(|r| r.is_empty() || r.starts_with("::"))
                 })
-        })
-        .map(|(d, _)| d)
-        .collect();
-    assert!(!found.is_empty(), "{text} in {from}");
-    found
+            };
+            let there = || format!("{to}{}", path.strip_prefix(from).unwrap());
+            if self.is_namespace(d) && (plain.iter().any(inside) || self.has_namespace(&there())) {
+                open.extend(self.of(&path));
+            } else {
+                picked.push(d);
+            }
+        }
+        picked.sort_unstable();
+        picked.dedup();
+        (picked, retained)
+    }
 }
 
 fn outcome_of(fe: &FrontEnd<'_, '_>, map: &Map) -> UnitOutcome {
@@ -358,11 +464,9 @@ fn outcome_of(fe: &FrontEnd<'_, '_>, map: &Map) -> UnitOutcome {
             let rename = NamespaceRename { from: &from, to: &to };
             unit_outcome(fe, OutcomeMap::Namespace(rename))
         }
-        Map::Move { from, to, names, stay, held } => {
-            let pick = |list: &[String], specializations| -> Vec<DeclId> {
-                list.iter().flat_map(|n| moved(fe, from, n, specializations, held)).collect()
-            };
-            let (picked, retained) = (pick(names, false), pick(stay, true));
+        Map::Move { from, to, names, stay, there } => {
+            let members = Members { ast: fe.ast, names: AstNames::for_keys(fe.ast, fe.sm) };
+            let (picked, retained) = members.moved(from, to, names.as_deref(), stay, there);
             let (from, to) = (path(leak(from)), path(leak(to)));
             let rename = NamespaceRename { from: &from, to: &to };
             let m = DeclIdentityMove::new(fe.ast, fe.sm, rename, &picked, &retained)
@@ -378,14 +482,6 @@ fn outcome_of(fe: &FrontEnd<'_, '_>, map: &Map) -> UnitOutcome {
 struct Input {
     line: Vec<String>,
     directory: Option<PathBuf>,
-}
-
-/// The input whose one file is `path`.
-fn file(path: &Path, args: &[&str]) -> Input {
-    let mut line = vec!["-fsyntax-only".to_owned(), "-std=c++20".to_owned()];
-    line.extend(args.iter().map(|&a| a.to_owned()));
-    line.push(path.to_str().unwrap().to_owned());
-    Input { line, directory: None }
 }
 
 /// The two inputs of the pair `dir`, whose `expect` file is `e`.
@@ -408,6 +504,10 @@ fn inputs(dir: &Path, e: &Expect) -> (Input, Input) {
         Input { line, directory }
     };
     (input("before"), input("after"))
+}
+
+fn expect_of(dir: &Path) -> Expect {
+    parse_expect(&std::fs::read_to_string(dir.join("expect")).unwrap(), false)
 }
 
 /// A system header that the host lacks: the pair says nothing here.
@@ -454,8 +554,8 @@ fn side(input: &Input, map: &Map) -> Result<Side, Lacks> {
             .map(|r| (r.decl.index(), name_of(&names, fe.ast, r.decl).replace(&dir, "")))
             .collect();
         let target = match map {
-            Map::Move { from: _, to, names: _, stay: _, held: _ } => {
-                members(fe, to, false).into_iter().map(|(_, name)| name).collect()
+            Map::Move { from: _, to, names: _, stay: _, there: _ } => {
+                Members { ast: fe.ast, names: AstNames::for_keys(fe.ast, fe.sm) }.held(to)
             }
             Map::Identity | Map::Rename { from: _, to: _ } => Vec::new(),
         };
@@ -659,8 +759,21 @@ fn not_yet(root: &Path) -> BTreeSet<String> {
     names
 }
 
+/// Whether a file of `dir` includes a header as `<...>` that is not in it.
+fn needs_the_host(dir: &Path) -> bool {
+    let files = files(dir);
+    let includes = |f: &PathBuf| {
+        std::fs::read_to_string(f).unwrap().lines().any(|l| {
+            let name = l.trim_start().strip_prefix("#include <").and_then(|l| l.split_once('>'));
+            name.is_some_and(|(name, _)| !files.iter().any(|f| f.ends_with(name)))
+        })
+    };
+    files.iter().any(includes)
+}
+
 /// Runs every pair for both targets: what the compiler predeclares is not
-/// the same, and no `expect` file says for which it is.
+/// the same, and no `expect` file says for which it is. The system headers
+/// are the host's, and so is the target of a pair that includes them.
 fn each(run: fn(&Path, &Expect) -> Result<String, Lacks>, check_expect: bool) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/outcome");
     let dirs = pairs(&root);
@@ -696,10 +809,12 @@ fn for_target(
         let name = dir.file_name().unwrap().to_str().unwrap();
         let text = std::fs::read_to_string(dir.join("expect")).unwrap();
         let pending = listed.contains(name);
-        let mut met = true;
+        let (host, mut met) = (needs_the_host(dir), true);
         for (mode, table) in [("plain", false), ("table", true)] {
             let mut e = parse_expect(&text, table);
-            e.args.push(format!("--target={target}"));
+            if !host {
+                e.args.push(format!("--target={target}"));
+            }
             match caught(run, dir, &e) {
                 Ok(w) if w.is_empty() => {}
                 Ok(w) => {
@@ -766,6 +881,82 @@ fn every_unit_equals_itself_and_two_runs_agree() {
     each(itself, false);
 }
 
+/// Writes the files of a pair of directories.
+fn write_pair(dir: &Path, files: &[(&str, &str)]) {
+    for (name, text) in files {
+        let p = dir.join(name);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, text).unwrap();
+    }
+}
+
+/// A pair is skipped for a system header that the host lacks, and for no
+/// other header.
+#[test]
+fn a_pair_without_its_system_header_is_skipped() {
+    let s = scratch::scratch("outcome-pair-lacks");
+    let text = "#include <no-host-has-this.h>\nint f() { return 1; }\n";
+    let expect = "identity\nunit equal\n";
+    let pair_of = |text| {
+        [("main", "a.cpp"), ("expect", expect), ("before/a.cpp", text), ("after/a.cpp", text)]
+    };
+    write_pair(&s, &pair_of(text));
+    assert_eq!(pair(&s, &expect_of(&s)).unwrap_err().0, "no-host-has-this.h");
+    // The pair's own mistake: a header it has, in a place not searched.
+    write_pair(&s, &[("before/ro/no-host-has-this.h", "")]);
+    assert!(std::panic::catch_unwind(|| pair(&s, &expect_of(&s))).is_err());
+    let own = "#include \"no-host-has-this-either.h\"\nint f() { return 1; }\n";
+    write_pair(&s, &pair_of(own));
+    assert!(std::panic::catch_unwind(|| pair(&s, &expect_of(&s))).is_err());
+}
+
+/// A specialization that stays keeps its name under the map, so it has no
+/// partner where the template moved with it.
+#[test]
+fn a_move_can_leave_a_specialization_behind() {
+    let s = scratch::scratch("outcome-pair-stay");
+    let text = "namespace old { template<class T> int size(T v) { return v; } }\n\
+                int one() { return old::size(1); }\nint two() { return old::size('c'); }\n";
+    let after = text.replace("old", "app");
+    let files = [("main", "a.cpp"), ("before/a.cpp", text), ("after/a.cpp", &after)];
+    write_pair(&s, &files);
+    write_pair(&s, &[("expect", "move old -> app: size\nunit equal\n")]);
+    assert_eq!(pair(&s, &expect_of(&s)).unwrap(), "");
+    let expect = "move old -> app: size\nstay size<int>\nunit different\ndifferent one\n\
+                  removed old::size<int>\nadded app::size<int>\n";
+    write_pair(&s, &[("expect", expect)]);
+    assert_eq!(pair(&s, &expect_of(&s)).unwrap(), "");
+}
+
+/// Plain declarations can stay while the rest of their namespace moves,
+/// also one inside a nested namespace.
+#[test]
+fn a_move_can_leave_plain_declarations_behind() {
+    let s = scratch::scratch("outcome-pair-stay-plain");
+    let text = "namespace old {\nstruct Stays { int a; };\nstruct Moves { int b; };\n\
+                int f(Stays s) { return s.a; }\nint f(Moves m) { return m.b; }\n\
+                namespace detail { int g() { return 1; } int h() { return 2; } }\n}\n\
+                int use(old::Stays s, old::Moves m) \
+                { return old::f(s) + old::f(m) + old::detail::g() + old::detail::h(); }\n";
+    let after = "namespace old {\nstruct Stays { int a; };\n\
+                 namespace detail { int g() { return 1; } }\n}\n\
+                 namespace app {\nstruct Moves { int b; };\n\
+                 int f(old::Stays s) { return s.a; }\nint f(Moves m) { return m.b; }\n\
+                 namespace detail { int h() { return 2; } }\n}\n\
+                 int use(old::Stays s, app::Moves m) \
+                 { return app::f(s) + app::f(m) + old::detail::g() + app::detail::h(); }\n";
+    write_pair(&s, &[("main", "a.cpp"), ("before/a.cpp", text), ("after/a.cpp", after)]);
+    let rows = "unit equal\nequal old::Stays\nequal old::Moves\n";
+    for (map, rows) in [
+        ("move old -> app\nstay Stays, detail::g", rows),
+        ("move old -> app: Moves, f, detail::h\nstay Stays", rows),
+        ("move old -> app: Moves, f, detail\nstay detail::g()", rows),
+    ] {
+        write_pair(&s, &[("expect", &format!("{map}\n{rows}"))]);
+        assert_eq!(pair(&s, &expect_of(&s)).unwrap(), "", "{map}");
+    }
+}
+
 const COMMON: &str = "
 struct A { int x; int y; A(int); ~A(); int m(); static int s; };
 struct B { virtual int v(); };
@@ -775,6 +966,12 @@ enum E { e0, e1 = 4 };
 void g(int); void g(long); int h(int); extern int n; extern long l; void *p();
 template<int N> int t() { return N; }
 ";
+
+/// The file `p` as an input, in C++20 unless `args` say otherwise.
+fn alone(p: &Path, args: &[&str]) -> Input {
+    let line = [&["-fsyntax-only", "-std=c++20"], args, &[p.to_str().unwrap()]].concat();
+    Input { line: line.into_iter().map(str::to_owned).collect(), directory: None }
+}
 
 /// The verdict on the row of `f` in two units that share [`COMMON`].
 fn verdicts(cases: &[(&str, &str)]) -> Vec<RowVerdict> {
@@ -787,7 +984,7 @@ fn verdicts_of(entity: &str, cases: &[(&str, &str)]) -> Vec<RowVerdict> {
     let write = |name: &str, text: &str| {
         let p = dir.join(name);
         std::fs::write(&p, format!("{COMMON}{text}\n")).unwrap();
-        side(&file(&p, &["-Wno-everything"]), &Map::Identity).unwrap()
+        side(&alone(&p, &["-Wno-everything"]), &Map::Identity).unwrap()
     };
     cases
         .iter()
@@ -1223,7 +1420,7 @@ fn unit_level_unknowns_have_their_reason() {
     std::fs::write(&cpp, text).unwrap();
     let rename = |from: &str, to: &str| Map::Rename { from: from.into(), to: to.into() };
     let reason = |p: &Path, args: &[&str], map: &Map| {
-        let s = side(&file(p, args), map).unwrap();
+        let s = side(&alone(p, args), map).unwrap();
         let c = compare(&s.outcome, &s.outcome);
         match (s.outcome.unknown, c.unit) {
             (Some(r), UnitVerdict::Unknown(Some(q))) if r == q && c.rows.is_empty() => {

@@ -16295,7 +16295,8 @@ unit still means the same, and which of its functions, variables, classes and
 enumerations do (WP-6892, WP-6896; the design and its reasons are in
 docs/design/wp-6891-outcome-digest.md). It reads a finished `Ast`,
 instantiates nothing, looks nothing up and writes nothing to the `Ast`.
-Nothing in the compiler calls it; it is for a tooling client.
+Nothing in the compiler calls it; it is for a tooling client, which calls it
+through `kiln_driver::outcome` (spec/driver.md "Outcome entry").
 
 **What is computed.** `unit_outcome(ast, sm, cfg, map)` gives a
 `UnitOutcome`:
@@ -16303,23 +16304,30 @@ Nothing in the compiler calls it; it is for a tooling client.
 - `scheme`, the name of the stream format (`"kiln-outcome-1"`), and `config`,
   a digest of `OutcomeConfig` and of the settings the `Ast` holds
   (freestanding, contract semantic). The rest of the command line and the
-  target are not in it: the caller compares only parses with the same ones.
-  Digests are comparable only within one build of kiln and are never stored;
+  target come from the caller, in `OutcomeConfig`; the driver's entry fills
+  it. Digests are comparable only within one build of kiln;
 - `unknown`, a reason that covers the whole unit. Then there are no rows;
-- `unit`, a digest of the items that have no entity: file-scope `asm`, the
-  aliases of `#pragma weak` and `#pragma comment(lib)`, each in the order of
-  the unit. Ordered pragmas are not in the `Ast`, and the caller adds them;
+- `unit`, the items that have no entity: the strings of file-scope `asm`, the
+  aliases that `#pragma weak alias = target` declares and the libraries of
+  `#pragma comment(lib)`, each in the order of the unit. Ordered pragmas are
+  not in the `Ast`, and the driver's entry adds them. A variable that an
+  `alias` attribute defines has no row and is not here: a change of its target
+  is not seen;
 - `rows`, from a row key (the hash of the row's kind and the identity key of
   its entity under `map`, spec/ast.md §18.12.10) to a row, and `unkeyed`, the
   rows of the entities that have no key, the live ones first;
 - `init_order`, the variables that need code at the start of the program, in
   the order the unit starts them (below);
-- `entities`, the printed name and the place of every declaration a row or
-  its reason names. `compare` does not read it.
+- `entities`, for every declaration that a row or a reason names, its printed
+  name and the file and offset of its name, as data that needs no parse.
+  `compare` does not read it.
 
 `to_bytes` and `from_bytes` carry an outcome to another process of the same
-build. `row_stream` writes the `core` of one row again and keeps its bytes with
-the node of each, and `first_difference` finds where two such streams part.
+build. The bytes begin with the scheme and a digest of the layout of the
+types and end with a digest of themselves; bytes with another one of these
+are an error. `row_stream` writes the `core` of one row again and keeps its
+bytes with the node of each, and `first_difference` finds where two such
+streams part.
 
 `map` is the identity, a namespace rename, or a move of some declarations of
 a namespace (`DeclIdentityMove`). The parse before the edit takes the edit's
@@ -16439,7 +16447,9 @@ list with its length:
 | 69, 70, 71 | enumeration row, variable row, member-initializer row | its facts |
 | 72 | declared row | the entity's kind, its facts |
 | 73 | a call of `__builtin_operator_new` or `__builtin_operator_delete` | the selected global function, the arguments |
-| 128, 129, 130 | in `unit` only: file-scope `asm`, an alias, a library | its text; its name and target; its text |
+| 128 | file-scope `asm`, in `unit` | its string |
+| 129 | an alias of `#pragma weak`, in `unit` | its name, its target |
+| 130 | a library of `#pragma comment(lib)`, in `unit` | its string |
 
 - Header words are written by their role in `kiln_ast::roles`: an operand is
   walked, an entity or type is its key, a string its bytes, a location is
@@ -16524,6 +16534,13 @@ list with its length:
 - No arena id and nothing in the iteration order of a hash map is written:
   two runs over one input give the same bytes.
 
+**The side index.** `row_stream` walks one row again and keeps the bytes and,
+for each expression, statement and declaration, the offset where it begins and
+its depth. `first_difference` compares two such streams and gives the first
+offset where they part and the nodes open there on each side, the innermost
+first. No byte of a stream depends on the index, which `unit_outcome` does
+not keep.
+
 **Reasons.** What the walk cannot write makes the row unknown; no failure
 becomes an equal digest, and none is a panic: an accessor of the tree that
 asserts the kind of its node is called in the arm of that kind only, and a
@@ -16582,7 +16599,8 @@ that returns the class's `sizeof` is equal, the class row is different, and so
 is the unit. When a move makes a class template specialization complete for a
 candidate that loses, the unit is equal and that class is added, not live.
 
-Tests: `crates/kiln_driver/tests/outcome_pairs.rs`, over the pairs of
+Tests: `crates/kiln_driver/tests/outcome_entry.rs`, and
+`crates/kiln_driver/tests/outcome_pairs.rs`, over the pairs of
 `tests/outcome/` (each in both orders, and each unit with itself) and over
 single changes of a function, class, enumeration, variable and declaration;
 `outcome::tables` for the policies.
