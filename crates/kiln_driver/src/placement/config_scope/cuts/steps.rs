@@ -3,7 +3,7 @@
 use std::fmt::Write;
 use std::sync::Arc;
 
-use super::{Data, PlacementHazardVariant, PlacementOptions, same_hazard_payload};
+use super::{CutOrder, Data, PlacementHazardVariant, PlacementOptions, Row, same_hazard_payload};
 use crate::front_end::{FrontEnd, FrontEndOptions, run_front_end};
 use kiln_pp::PpRecordScope;
 use kiln_source::Overlay;
@@ -146,6 +146,12 @@ fn command_site_comparisons_stay_bounded() {
             peak = peak.max(COUNTS.get()[Step::Compare as usize]);
         }
         assert_eq!(keys.iter().collect::<std::collections::BTreeSet<_>>().len(), offsets.len());
+        let table = fe.placement_hazard_cut(file, offsets[0], &opts).table;
+        let counts = || {
+            let data = table.data();
+            (data.raw.len(), data.rows.iter().map(|row| row.records.len()).sum::<usize>())
+        };
+        let stored = counts();
         for (&at, &key) in offsets.iter().zip(&keys).rev() {
             COUNTS.set([0; 5]);
             let cut = fe.placement_hazard_cut(file, at, &opts);
@@ -156,6 +162,7 @@ fn command_site_comparisons_stay_bounded() {
             );
             peak = peak.max(COUNTS.get()[Step::Compare as usize]);
         }
+        assert_eq!(counts(), stored);
         eprintln!("maximum record comparisons per cut: {peak}");
         // One representative and, on a repeated site, its exact raw record.
         assert!((1..=2).contains(&peak));
@@ -164,7 +171,7 @@ fn command_site_comparisons_stay_bounded() {
 
 #[test]
 fn source_sites_get_separate_default_records() {
-    use PlacementHazardVariant::Before;
+    use PlacementHazardVariant::{Before, Explicit};
     with_headers(2, 1, false, |fe, _, offsets| {
         let file = fe.main_file.unwrap();
         let opts = PlacementOptions::off().with_observed_unit_scope();
@@ -172,6 +179,7 @@ fn source_sites_get_separate_default_records() {
         assert_eq!(cut.ranges.len(), 1);
         assert_eq!(cut.ranges[0].variant, Before);
         assert_eq!(cut.ranges[0].rows, 0..2);
+        assert!(cut.finding(0, Explicit(0)).is_none());
         let first = cut.finding(0, Before).unwrap();
         let second = cut.finding(1, Before).unwrap();
         assert_ne!(first.raising_site, second.raising_site);
@@ -205,5 +213,26 @@ fn source_sites_get_separate_default_records() {
             assert_eq!(data.rows[original_row].intern((*first).clone()), Before);
             assert_eq!(data.rows[twin_row].intern(h), Before);
         }
+    });
+}
+
+#[test]
+fn the_first_after_record_keeps_its_key() {
+    use PlacementHazardVariant::{After, Before, Explicit};
+    with_headers(1, 1, false, |fe, _, offsets| {
+        let opts = PlacementOptions::off().with_observed_unit_scope();
+        let cut = fe.placement_hazard_cut(fe.main_file.unwrap(), offsets[0], &opts);
+        // Exercise the row directly with two distinct after-cut records.
+        let mut first = (*cut.finding(0, Before).unwrap()).clone();
+        first.observed.as_mut().unwrap().order = CutOrder::After;
+        let mut second = first.clone();
+        second.raising_site.as_mut().unwrap().byte_range = (1, 1);
+        assert_ne!(first.raising_site, second.raising_site);
+
+        let mut row = Row::default();
+        assert_eq!(row.intern(first.clone()), After);
+        assert_eq!(row.intern(second.clone()), Explicit(1));
+        assert_eq!(row.get(After).unwrap().as_ref(), &first);
+        assert_eq!(row.get(Explicit(1)).unwrap().as_ref(), &second);
     });
 }
