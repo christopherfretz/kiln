@@ -3551,6 +3551,11 @@ and the dump goldens under `tests/conformance/cpp.cond/shadow`.
   starts a directive (clang `IsAtPhysicalStartOfLine`). `EMPTY # define`
   is text. Directives inside macro arguments are processed, with the
   clang extension diagnostic.
+- **Macro after a literal.** In C++11 and later, when the lexer reports
+  a reserved suffix as a separate identifier immediately after a string
+  or character literal, `-Wreserved-user-defined-literal` defaults to a
+  warning if the macro is defined there (even in an unused replacement
+  list) and to an error otherwise.
 - **Macro expansion.** Expansion follows [cpp.rescan] as clang implements
   it. This covers:
   - the hide set (disabled macros, and `NO_EXPAND` tokens that stay

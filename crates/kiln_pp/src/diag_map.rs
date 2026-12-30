@@ -1,9 +1,10 @@
 //! Maps lexer diagnostics ([`LexDiag`]) to `kiln_diag` ids with clang's
 //! wording.
 
+use crate::MacroTable;
 use kiln_diag::{Diag, DiagId};
 use kiln_lex::literal::LitDiag;
-use kiln_lex::{Encoding, LexDiag, LexDiagKind, LexOptions, Token};
+use kiln_lex::{Encoding, LexDiag, LexDiagKind, LexOptions, Lexer, Token};
 use kiln_source::{SourceManager, Span};
 
 /// Source text from `d.span.lo` to the end of its line (for arguments
@@ -31,9 +32,23 @@ fn delimited_escape_ext(at: Span, named: bool, opts: &LexOptions) -> Diag {
     Diag::new(DiagId::lex_delimited_escape_ext, at).arg(i32::from(named)).arg(which)
 }
 
+/// Map a diagnostic while the lexer is still just past the token.
+/// A reserved suffix is a separate identifier. Check its definition now,
+/// even in an unused replacement list, without consuming or expanding it.
+pub(crate) fn token_diag(lx: &Lexer<'_>, macros: &MacroTable, d: &LexDiag) -> Option<Diag> {
+    if matches!(d.kind, LexDiagKind::ReservedUdSuffix)
+        && let (Some(name), _, _) = lx.peek_macro_name_readonly(d.span.lo, false)
+        && let Some(sym) = lx.interner().get(&name)
+        && macros.is_defined(sym)
+    {
+        return Some(Diag::new(DiagId::lex_reserved_macro_suffix, d.span));
+    }
+    lex_diag(lx.source_manager(), d, lx.options())
+}
+
 /// The diagnostic for `d`, or `None` for kinds kiln has no id for yet
 /// (they are dropped; see `spec/pp.md`).
-pub(crate) fn lex_diag(sm: &SourceManager, d: &LexDiag, opts: &LexOptions) -> Option<Diag> {
+fn lex_diag(sm: &SourceManager, d: &LexDiag, opts: &LexOptions) -> Option<Diag> {
     use LexDiagKind as K;
     let span = d.span;
     let diag = match d.kind {

@@ -1794,8 +1794,9 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
             if !f.lx.diagnostics().is_empty() {
                 let ds = f.lx.take_diagnostics();
                 if !self.quiet_lex {
+                    let Frame::File(file) = &self.frames[i] else { unreachable!("i is a file") };
                     for d in &ds {
-                        if let Some(diag) = crate::diag_map::lex_diag(self.sm, d, &self.lex_opts) {
+                        if let Some(diag) = crate::diag_map::token_diag(&file.lx, &self.macros, d) {
                             self.emit(diag);
                         }
                     }
