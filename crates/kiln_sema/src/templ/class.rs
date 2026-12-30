@@ -3755,9 +3755,8 @@ impl Sema<'_, '_> {
         true
     }
 
-    /// Whether an odr-use of function `f` instantiates its definition at
-    /// the use (constexpr, or a deduced return type), not at the end of
-    /// the translation unit.
+    /// Whether an odr-use of `f` normally instantiates its definition
+    /// immediately, subject to the holds in `note_used_for_instantiation_inner`.
     fn instantiated_at_use(&self, f: DeclId) -> bool {
         self.ast.decls.function(f).is_some_and(|x| {
             x.spec.constexpr_kind() != kiln_ast::decl::ConstexprKind::None
@@ -3774,11 +3773,27 @@ impl Sema<'_, '_> {
         )
     }
 
-    fn fixed_constexpr_body(&self, f: DeclId) -> bool {
+    /// One trigger for uses in defaults and ordinary references. In
+    /// particular, a complete argument keeps eager template-head checks,
+    /// and a missing pattern keeps the written point of instantiation.
+    fn constexpr_can_wait(&self, f: DeclId) -> bool {
         self.ast.decls.function(f).is_some_and(|x| {
             x.spec.constexpr_kind() == kiln_ast::decl::ConstexprKind::Constexpr
                 && !self.undeduced_function_result(f)
-        })
+        }) && self.incomplete_function_arg(f)
+            && self.ast.instantiated_from(f).is_some_and(|p| self.defined_body(p).is_some())
+    }
+
+    /// A discarded initializer or cast trial can throw away its uses.
+    /// A trait can put back a computation of an exception specification.
+    /// Keep the eager check in all three, including its diagnostic frames.
+    fn can_hold_constexpr_here(&self) -> bool {
+        !self.in_immediate_or_const_eval()
+            && !self.in_unevaluated_constant()
+            && self.inst.eval_loc.is_none()
+            && !self.inst.dependent_cast
+            && !self.default_use_discarded()
+            && self.subst_ledger.borrow().trait_hold.is_none()
     }
 
     /// A fold may need a body even without a manifestly constant evaluation
@@ -3788,7 +3803,7 @@ impl Sema<'_, '_> {
             return Some(loc);
         }
         let (_, uses) = self.inst.default_arg_uses.as_ref()?;
-        if !self.fixed_constexpr_body(f) {
+        if !self.constexpr_can_wait(f) {
             return None;
         }
         uses.iter().find_map(|&(d, at)| (d == f).then_some(at))
@@ -3853,10 +3868,9 @@ impl Sema<'_, '_> {
         None
     }
 
-    /// `f`, a function, was odr-used at `loc` ([temp.inst]/5): a member
-    /// of a class template specialization is instantiated now when it
-    /// is constexpr (constant evaluation may need it), else queued for
-    /// the end of the translation unit ([temp.point]/7).
+    /// `f` was odr-used at `loc` ([temp.inst]/5). A fixed-result constexpr
+    /// body can wait with a default or, for an incomplete class argument,
+    /// until needed for evaluation or the end of the unit ([temp.point]/7).
     pub(crate) fn note_used_for_instantiation(&mut self, f: DeclId, loc: Loc) {
         let f = self.member_redecl_instance(f);
         self.note_used_for_instantiation_inner(f, loc);
@@ -3906,29 +3920,24 @@ impl Sema<'_, '_> {
             // Checking the conversion of a default argument can reference
             // a temporary's destructor. Hold its body with the use, unless
             // the expression itself needs it now ([temp.inst]/11).
-            if self.fixed_constexpr_body(f)
-                && !self.in_immediate_or_const_eval()
-                && !self.in_unevaluated_constant()
-                && self.inst.eval_loc.is_none()
-            {
-                if self.defer_default_use(f, loc) {
-                    return;
-                }
+            if self.can_hold_constexpr_here() {
                 // An ordinary reference does not force an earlier request,
                 // even after the argument's definition has appeared.
                 if self.inst.held_constexpr.contains_key(&f) {
                     return;
                 }
-                if !self.inst.at_end_of_tu
-                    && self.incomplete_function_arg(f)
-                    && let Some(pattern) = self.ast.instantiated_from(f)
-                    && self.defined_body(pattern).is_some()
+                if self.constexpr_can_wait(f)
                     && !self.inst.stack.contains(FrameKind::MemberFunction, f)
                     && !self.inst.stack.contains(FrameKind::FunctionSpec, f)
                 {
-                    self.inst.held_constexpr.insert(f, loc);
-                    self.queue_instantiation(f, loc);
-                    return;
+                    if self.defer_default_use(f, loc) {
+                        return;
+                    }
+                    if !self.inst.at_end_of_tu {
+                        self.inst.held_constexpr.insert(f, loc);
+                        self.queue_instantiation(f, loc);
+                        return;
+                    }
                 }
             }
             // A pattern not yet defined is retried at the end of the TU
@@ -4287,8 +4296,7 @@ impl Sema<'_, '_> {
             }
             // The argument keeps its written use, but the call that
             // first needs a held constexpr body is the request for it.
-            let request =
-                if loc != Loc::INVALID && self.fixed_constexpr_body(f) { loc } else { at };
+            let request = if loc != Loc::INVALID && self.constexpr_can_wait(f) { loc } else { at };
             self.note_used_for_instantiation(f, request);
             self.note_undefined_use(f, at);
         }

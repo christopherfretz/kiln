@@ -2,9 +2,9 @@
 //! spec/sema-templates.md §6.1 step 4, §6.5): `get_function_spec` forms
 //! (and memoizes by canonical arguments) the declaration of `f<args>`
 //! with its substituted signature; its body is instantiated when it is
-//! odr-used (`note_used_for_instantiation`), immediately for constexpr
-//! and deduced-return specializations, else at the end of the
-//! translation unit.
+//! odr-used (`note_used_for_instantiation`). Deduced returns and immediate
+//! functions need their bodies then. For the two holds on fixed-result
+//! constexpr bodies see §6.5.
 
 use kiln_ast::QualType;
 use kiln_ast::decl::{ConstexprKind, DeclFlags, DeclKind, SubstFailedKind};

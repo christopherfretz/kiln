@@ -1766,6 +1766,75 @@ int main() {
         }
     }
 
+    /// [temp.point]/7: both calls precede the definition of P. The first
+    /// body is needed for constant initialization after restore. The other
+    /// has only its original request, drained at the end of the unit.
+    #[test]
+    fn held_constexpr_requests_survive_restore() {
+        let d = scratch("held-constexpr");
+        std::fs::write(
+            d.join("h.h"),
+            r"struct P;
+template<int I, class T> constexpr int size_if_complete() {
+    if constexpr (requires { sizeof(T); }) return I + sizeof(T);
+    return 0;
+}
+int first() { return size_if_complete<10, P>(); }
+int second() { return size_if_complete<20, P>(); }
+",
+        )
+        .unwrap();
+        std::fs::write(
+            d.join("t.cpp"),
+            "struct P { char a[3]; };\nint value = size_if_complete<10, P>();\n",
+        )
+        .unwrap();
+        let flags = ["-std=c++20", "-v"];
+        let run = |rest: &[&str]| ok(&d, &[&flags, rest].concat());
+        let built = run(&["-x", "c++-header", "h.h", "-o", "h.pch"]);
+        assert_eq!(note(&built), "written", "{}", built.stderr);
+        let ir = |inc: &[&str]| run(&[inc, &["-S", "-emit-llvm", "t.cpp", "-o", "-"]].concat());
+        let restored = ir(&["-include-pch", "h.pch"]);
+        assert_eq!(note(&restored), USED, "{}", restored.stderr);
+        assert_eq!(restored.stdout, ir(&["-include", "h.h"]).stdout);
+        let text = restored.stdout;
+        assert!(
+            text.lines().any(|l| l.starts_with("@value =") && l.contains("global i32 13")),
+            "{text}"
+        );
+        assert!(text.contains("ret i32 23"), "{text}");
+    }
+
+    /// A tag can stay incomplete throughout. The two calls to get share
+    /// one definition. The initializer needs initial before the drain.
+    #[test]
+    fn declared_only_tag_has_one_runtime_body_and_static_initialization() {
+        let d = scratch("held-tag");
+        let src = include_str!("../../../tests/conformance/temp.inst/Inputs/held-tag.h");
+        let (header, rest) = src.split_once("static_assert").unwrap();
+        std::fs::write(d.join("h.h"), header).unwrap();
+        std::fs::write(d.join("t.cpp"), format!("static_assert{rest}")).unwrap();
+        for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+            for opt in ["-O0", "-O2"] {
+                let flags = ["-std=c++20", "-v", compat, opt];
+                let run = |rest: &[&str]| ok(&d, &[&flags, rest].concat());
+                let built = run(&["-x", "c++-header", "h.h", "-o", "h.pch"]);
+                assert_eq!(note(&built), "written", "{}", built.stderr);
+                let ir = run(&["-include-pch", "h.pch", "-S", "-emit-llvm", "t.cpp", "-o", "-"]);
+                assert_eq!(note(&ir), USED, "{}", ir.stderr);
+                let text = ir.stdout;
+                assert!(
+                    text.lines().any(|l| l.starts_with("@stored =") && l.contains("global i32 23")),
+                    "{text}"
+                );
+                assert!(!text.contains("@llvm.global_ctors"), "{text}");
+                let defs =
+                    text.lines().filter(|l| l.starts_with("define ") && l.contains("3getEv("));
+                assert_eq!(defs.count(), 1, "{text}");
+            }
+        }
+    }
+
     /// WP-1397 (spec/pch.md "Format versioning"): a PCH from another
     /// snapshot format version, another schema hash, with no snapshot
     /// section (what 1.1.0 wrote), or from another kiln is never misread:
@@ -1801,6 +1870,8 @@ int main() {
         // 362: the last without the candidates of successful calls (WP-5763).
         for (name, edit, why) in [
             other_format(cur + 1),
+            // 417: the last without held constexpr requests (WP-6967).
+            other_format(417),
             other_format(362),
             ("schema.pch".into(), schema, "written by another build (schema hash)".into()),
         ] {
