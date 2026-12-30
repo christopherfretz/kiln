@@ -61,6 +61,7 @@ mod position;
 mod reason_name;
 mod scopes;
 mod signature;
+pub mod spelling;
 mod split;
 mod split_reopen;
 mod template_id;

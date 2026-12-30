@@ -102,6 +102,8 @@ pub use designator::{
 mod requal;
 #[doc(hidden)]
 pub use requal::CHECK_SIG_EXPR_ADMITTED_KINDS;
+pub use requal::spelling;
+pub use requal::spelling::*;
 pub use requal::{
     AddedUsingDirective, AdlScope, Before, BoundarySide, DependentLost, DependentRespellCert,
     DependentRespellRefusal, DependentRespellSpelling, DependentRow, DependentSiteRefusal,

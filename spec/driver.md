@@ -3450,6 +3450,185 @@ lookup on the edited program `P'`:
   `crates/kiln_driver/tests/exact_path_wrap_diff.rs`,
   `crates/kiln_driver/tests/exact_path_matrix.rs`.
 
+### Spelling query
+
+A tooling client can ask which namespace prefixes would let a written name
+find a declaration in the parsed unit. The query runs in the callback of
+`run_front_end`. Its types are exported from `kiln_driver::spelling` and
+from `kiln_driver`.
+
+`SpellingSession::new(fe)` needs a complete C++ unit with `written_refs`,
+`written_ref_marks`, `ns_layout`, `decl_extents` and `pp_record` enabled.
+A missing table, a declined layout, a cut-short unit or module imports
+give `UnitNotUsable`. Ordinary errors are allowed. In that case every
+list carries `unit_has_errors`. Recovery can leave gaps in the tables.
+
+`denotable(name)` lists the entries for a `DeclName` in namespace and
+class lookup tables, ordered by declaration id. Each `Denoted` gives
+the first declaration through any using-shadow (`entity`), the actual
+entry (`found`), its `context`, and the flags `in_class` and `adl_only`.
+The index includes namespace aliases, internal linkage and unnamed
+namespaces. It does not require an identity key.
+
+`spellings_at(&Site { range, role }, wanted)` takes the terminal token
+range of a written-reference row and an optional role to distinguish
+rows. The wanted declaration belongs to this parse. Redeclarations and
+using-shadows can name the same entity. In `a::I::size`, with `I` a
+class, ask at `I`. A query at `size` gives `NotLeader` with the range of
+`I`. A namespace can be terminal in a using-directive or namespace alias.
+
+The result is a nonempty `SpellingList` or a `SpellingRefusal` with a
+stable `word()`. The site facts identify the row, role, plain name or
+call, original rootedness and component count, calibration and macro
+argument status. The candidate's `text` replaces all `replaced` namespace
+components and any leading `::` with the indicated `rooted` flag and
+`components`, leaving the terminal untouched.
+
+1. Generate the bare name, suffixes of the enclosing namespace path and
+   the full path rooted with `::`. Omit unnamed namespaces. Try paths
+   with inline namespaces omitted and with them written. Order by length
+   counting the root as one, preferring omission on ties. Remove duplicates.
+   If the written spelling is absent, try it first. This retains a written
+   alias without introducing one. Mark the original with `as_written`.
+   For an injected name of a class template or its specialization,
+   keep only the original. In `template<class T> struct Box { Box *p; };`
+   qualifying the second `Box` would lose the current specialization.
+2. Replay lookup at the written position in the unmodified unit.
+   Expressions, types, templates and concepts use ordinary lookup, bases
+   use type lookup, qualifier leaders use nested lookup, and namespace
+   nominations use namespace lookup. An elaborated tag use is an exception.
+   The parser's tag mark or the class-key or `enum` before the prefix
+   selects tag lookup, including during calibration. Check a hit with
+   elaborated lookup too. In `struct S {}; int S; struct S s;` the variable
+   does not hide the tag. In `namespace n { using S=int; struct ::S s; }`
+   the typedef blocks the shorter spelling. Unscoped enumerators can be found
+   where their enum is declared. A function or function template needs
+   membership in the set, including the primary for a specialization.
+   Other names need the one entity of the appropriate kind. At a template
+   name that supplies a type, a variable or function template gives
+   `NoCandidate` with `WrongKind` disproofs.
+3. Calibrate against the row's own entity, independently of the wanted
+   declaration. Agreement gives `Agrees`. A mismatch gives
+   `Undecided/ReplayDisagrees`. An unanswerable replay gives `Blocked`.
+   A row flagged unresolved gets `Skipped(Unresolved)` even if lookup
+   finds a nonempty set. A row selected by argument-dependent lookup alone
+   gets `Skipped(FoundByAdl)`. Neither skip nor a block discards candidates.
+4. Keep each `Binds` result and each `Undecided(LocalScope | View)` in
+   order. Drop misses, other entities and ambiguities. The query records
+   direct lookup, a using-declaration or a using-directive in `via`.
+   An undecided entry uses `Direct` as a placeholder. Functions and calls
+   give `LookupSetOnly`, leaving overload selection to a confirming parse.
+   Other names give `Entity`. A call changing from bare to qualified gets
+   `adl: Ends`, the converse gets `Starts`, and all others get `Same`.
+   This flag describes syntax. `several_scopes` is `NotComputed`.
+5. When rootedness changes, check the preceding token. A leading `::`
+   after a type identifier can join it into the qualifier. Such a candidate
+   remains listed with `glues: Yes`. Missing boundary evidence gives
+   `NotChecked`. A macro argument uses its expansion position, sets
+   `in_macro_argument` and always reports `NotChecked`. Only this landing
+   is queried. A replacement-list name gives `MacroBody`.
+
+Before replaying a changed spelling without a leading `::`, check the
+first component, or the terminal for a bare name. The query indexes
+every named declaration with a position. It searches the full declaration
+around the site, including the template head, up to the site. It takes
+the innermost namespace or class member as written in the source.
+A linkage specification is not a member. At any depth the search passes
+through it to the declarations inside. The search looks out through
+local classes to the enclosing function, including when a friend belongs
+to a namespace. A matching declaration in that range gives
+`Undecided(LocalScope)` regardless of its recorded owner. The same
+answer applies when there is no such extent, when a macro declaration
+in it cannot be ordered after the site, or when the site is a macro
+argument. A replacement list can open a scope around the argument.
+Rooted spellings and the written spelling still use the usual replay.
+
+For example, in `long v; using F = void(int v, decltype(::v));` the
+first parameter blocks a proof for bare `v`. An earlier enumerator in
+`enum class E { v = 1, w = ::v };` does too. This check can also block
+a name in a sibling scope. A confirming parse can settle such a spelling.
+
+In the following declaration, the friend is written inside the default
+argument of `g`. Its bare `v` would name the parameter of `g`, so the
+query reports `Undecided(LocalScope)` for that spelling.
+
+```cpp
+long v;
+void g(char v, int w = [] {
+  void f(int (&)[1]);
+  struct L { friend void f(int (&)[sizeof(::v) > 0]); };
+  return 0;
+}());
+```
+
+In `extern "C" { int v; int get(void) { return ::v; } }` the declaration
+of `v` lies outside the definition of `get`. Bare `v` gives `Binds` and
+still names the same variable when written back.
+
+A qualifier after `.` or `->`, including after an intervening `template`,
+gives `MemberAccess` at its leader. Block-scope declarations such as a
+local class, typedef, enumerator or function give `Unnameable/Local`
+at their own use. The enumeration determines the refusal even when a
+block-scope `using enum` or `using m::E::a;` leaves no entry in the
+namespace or class lookup table. An enumerator of a namespace-scope
+scoped enumeration gives `Later/ScopedEnumerator`. An enumerator of a
+class member enumeration gives `Later/ClassMember`.
+
+Member access, special names such as constructors, operator expressions
+without a written function name and dependent lookups have specific
+refusals. `Later` names a deferred case such as a class member, a
+using-declaration, a declarator, a friend, a base initializer or a closed
+qualified dependent call. None of the supported sites defers selection
+to instantiation. If lookup disproves every spelling, the query reports
+a specific cause where known, such as `DeclaredLater`, `HiddenInOwnScope`
+or `Ambiguous`. Otherwise `NoCandidate` carries the disproofs.
+`crates/kiln_driver/tests/spelling_query.rs` pins the report words and
+checks spellings by writing them back and parsing the result.
+
+#### Measured limits of spelling replay
+
+In `long v; struct S { friend int f() { return ::v; } };` both `::v`
+and `v` bind the global variable. An enclosing class can change that
+result. In each of the following programs the query lists the spelling
+without the leading `::` as `Binds`, with `Agrees` calibration and
+`glues: No`. The comments identify what a fresh parse finds after the
+edit. Each program is a separate translation unit.
+
+```cpp
+long v;
+struct S { static char v; struct In; };
+struct S::In { friend void f(int (&)[sizeof(::v) > 0]); }; // v binds S::v
+```
+
+```cpp
+long v;
+struct S { static char v; void f(); };
+void S::f() {
+  void g(int (&)[1]);
+  struct L { friend void g(int (&)[sizeof(::v) > 0]); }; // v binds S::v
+}
+```
+
+```cpp
+struct I {};
+struct S { using I = int; struct In; };
+struct S::In { friend void f(::I*); }; // I binds S::I
+```
+
+```cpp
+namespace a { long v; }
+struct S { struct a { static char v; }; struct In; };
+struct S::In { friend void f(int (&)[sizeof(::a::v)]); }; // a::v binds S::a::v
+```
+
+Here replay starts in the friend's namespace and the written member
+extent omits the declaration in `S`. The shorter spelling should be
+`Undecided(LocalScope)`. A client confirms the binding by parsing the
+edited source and checking the declaration it names.
+
+Inside `export { ... }` in a module interface unit, a sibling declaration
+of the same name can leave the bare spelling `Undecided(LocalScope)`.
+
 ### Outcome entry (WP-6895)
 
 `kiln_driver::outcome` (`crates/kiln_driver/src/outcome.rs`) gives the

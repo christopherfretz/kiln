@@ -542,6 +542,12 @@ symbol markings.
 |---|---|---|
 | A C declaration first seen in another namespace, a stay inside an inline namespace, incompatible thread storage, and same-signature functions brought together by a using-declaration | The first two moves succeed with differing keys in the edited unit. The storage conflict gives `OneEntity(Variable)` despite an error in the edit. The using cases give `Clash` for edits that parse. | Parse the edited source. For an accepted plan compare the projected keys with the edited keys as the outcome digest does (spec/sema.md, “Outcome digest”). |
 
+## Measured limits of spelling replay
+
+| Site | Measured answer | Advice |
+|---|---|---|
+| A friend in an out-of-line member class or in a local class inside an out-of-line member function (spec/driver.md, “Measured limits of spelling replay”) | Removing the leading `::` is listed as `Binds`, but the edited names in `spelling_query::known_limit_friend_replay_misses_the_enclosing_class` bind `S::v`, `S::I` or `S::a::v`. | Parse the edit and check which declaration the name denotes. |
+
 ## Unit equal although the emitted code differs
 
 ### Measured differences
