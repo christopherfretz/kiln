@@ -67,7 +67,10 @@ pub fn unit_outcome(fe: &FrontEnd<'_, '_>, map: OutcomeMap<'_>) -> UnitOutcome {
     // What the walker's holds is in this one.
     out.config = config;
     if let RowState::Digest(items) = &mut out.unit {
-        items.core = fnv1a_128(&format!("{:032x}{}", items.core, ordered_pragmas(fe)));
+        match ordered_pragmas(fe, map) {
+            Ok(text) => items.core = fnv1a_128(&format!("{:032x}{text}", items.core)),
+            Err(reason) => out.unit = RowState::Unknown(reason),
+        }
     }
     out
 }
@@ -230,13 +233,19 @@ pub(crate) fn codegen_options(fe: &FrontEnd<'_, '_>) -> CodegenOptions {
 /// What they did to the tree is in the walker's part of the unit's digest
 /// in both cases, and one that did nothing to it makes that part unknown
 /// when it is not here.
-fn ordered_pragmas(fe: &FrontEnd<'_, '_>) -> String {
+fn ordered_pragmas(fe: &FrontEnd<'_, '_>, map: OutcomeMap<'_>) -> Result<String, UnknownReason> {
     let mut s = String::new();
     for kiln_sema::OrderedPragmaEvent { loc: _, kind, targets } in fe.ordered_pragmas {
+        // Even a pragma that attached no attribute contributes these names.
+        if *kind == kiln_sema::OrderedPragmaKind::Weak {
+            for name in targets {
+                map.check_symbol_text(name.as_bytes())?;
+            }
+        }
         // The location is a position, not a fact of the unit.
         let _ = write!(s, "{}{targets:?}", kind.as_str());
     }
-    s
+    Ok(s)
 }
 
 /// The settings that reach code generation or the constant evaluator, as

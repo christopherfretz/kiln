@@ -193,6 +193,10 @@ pub(super) const fn core_only(s: &Stream) -> Digest {
 
 /// Writes the row of `d`.
 fn write(w: &mut Walker<'_, '_>, kind: RowKind, d: DeclId) -> Written {
+    let k = w.ast.decls.get(d).kind();
+    if k.is_function() || matches!(k, K::Var | K::VarTemplateSpecialization) {
+        w.names.check_identifier(d)?;
+    }
     let written = match kind {
         RowKind::Function => w.function(d),
         RowKind::Variable => w.variable_row(d),
@@ -330,6 +334,7 @@ fn unit_item(queries: &Queries<'_>, names: &mut Names<'_>, d: DeclId, s: &mut St
         return Ok(());
     }
     let entity = |names: &mut Names<'_>| {
+        names.check_identifier(d)?;
         names.decl_key(d).map_err(|r| UnknownReason::RefersToUnkeyable(d, r))
     };
     // An `alias` or `ifunc` makes a symbol without a definition. The row of
@@ -361,6 +366,8 @@ fn unit_item(queries: &Queries<'_>, names: &mut Names<'_>, d: DeclId, s: &mut St
         // to what follows them, as if written there.
         let label = kind == AttrKind::ASM_LABEL;
         if label || kind == AttrKind::WEAK {
+            // For `weak alias = target` the declaration names the alias.
+            // Its ALIAS attribute holds the target.
             s.byte(tag::UNIT_PRAGMA);
             s.u128(entity(names)?);
             s.u32(u32::from(kind.0));

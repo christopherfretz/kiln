@@ -1,0 +1,3 @@
+# Only the pragma writes this name. No row needs the declaration.
+move legacy -> acme
+unit unknown

@@ -2,3 +2,4 @@
 move legacy -> acme
 unit unknown
 unknown SymbolNameString a()
+unknown SymbolNameString legacy::_Z6legacy()

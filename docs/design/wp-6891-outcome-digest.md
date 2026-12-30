@@ -666,10 +666,19 @@ typedef-name with written facts (section 2) keeps its type in `core`.
   to `_ZN6legacy1gEv` without its definition. In `asm-name-destination`,
   the reference to `_ZN4acme1gEv` gains one. Both give `SymbolNameString`
   on the row of `ref` on the mapped side.
-- The walker checks a declaration's `asm` label, a `#pragma redefine_extname`
-  label, file-scope assembly and an assembly statement's template, clobbers
-  and symbolic operand names where it writes them. Constraints keep their
-  text and goto labels their declaration references.
+- The walker checks an `asm` label that kiln applies to a declaration,
+  a `#pragma redefine_extname` label, file-scope assembly and an assembly
+  statement's template, clobbers and symbolic operand names where it
+  writes them. Constraints keep their text and goto labels their
+  declaration references. In `asm-name-specialization` (an explicit
+  specialization at namespace scope) and `asm-name-friend` (a friend
+  declaration), kiln does not apply the label. Both moves read equal.
+- A function or variable identifier itself can name the old symbol.
+  In `asm-name-identifier`, the weak C name `_ZN6legacy1gEv` loses its
+  definition when `legacy::g` moves. The same check covers the identifiers
+  of functions and variables where the walker writes their declarations,
+  irrespective of scope and linkage, and both names in `#pragma weak`.
+  The driver checks recorded names even when the pragma changed nothing.
 - Under a move or rename, the row or unit item is unknown if the text
   contains `_Z` and spells every component of either the source path or
   the destination path. Each component is its decimal byte length followed
@@ -1654,8 +1663,9 @@ finding. The digest compares everything *modulo* the map and does not check
 that the new names are what the client intended, that a linker script
 was updated, or that the symbol's linkage or visibility suits its new
 namespace. The entity's own declaration facts (linkage, visibility
-attributes, `inline`) are in its row and are compared. For assembly text
-and labels, section 4.5 checks the mangling prefix and the components
+attributes, `inline`) are in its row and are compared. For assembly text,
+labels that kiln applies, function and variable identifiers and names in
+`#pragma weak`, section 4.5 checks the mangling prefix and the components
 of either path. The walker does not parse assembly or follow references
 in it.
 

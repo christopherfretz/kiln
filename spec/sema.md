@@ -17098,10 +17098,15 @@ core*, and the comparison names the components.
   of four components, each written to its own stream at the use.
 
 **Strings that name symbols.** Under a namespace rename or move, kiln checks
-a declaration's `asm` label, a label given by `#pragma redefine_extname`,
-file-scope assembly and the template, clobbers and symbolic operand names
-of an assembly statement. Constraints keep their text. The row or unit
-item writing the string reads unknown (`SymbolNameString`) if the bytes
+an `asm` label that kiln applies to a declaration, a label given by
+`#pragma redefine_extname`, file-scope assembly and the template, clobbers
+and symbolic operand names of an assembly statement. Constraints keep
+their text. Kiln also checks each function or variable identifier where
+it writes the declaration, regardless of scope or linkage, and both
+operands of `#pragma weak`. A weak C declaration named `_ZN6legacy1gEv`
+can lose its definition just as a labelled reference can.
+The row or unit item writing the name or string reads unknown
+(`SymbolNameString`) if the bytes
 contain `_Z` and every component of either the source path or the destination
 path. Each component is sought anywhere in the string as its decimal byte
 length followed by its name. For an empty path, a component `std` or a
@@ -17112,7 +17117,10 @@ unit verdict. File-scope assembly and pragma labels are unit items even
 without a live row. Measured in `asm-name-weak` and `asm-name-destination`,
 moving `legacy::g` to `acme` makes a weak reference labelled
 `_ZN6legacy1gEv` lose its definition and one labelled `_ZN4acme1gEv` gain
-one. Both read unknown.
+one. Both read unknown. In `asm-name-specialization` and `asm-name-friend`,
+kiln does not apply the labels on the explicit specialization at namespace
+scope and on the friend declaration. Both moves give equal IR under the map
+and read equal.
 
 For `alias`, `ifunc` and `weakref`, `kiln_abi::unit_symbols` gives the
 function or variable of the unit that has the symbol. The row holds a

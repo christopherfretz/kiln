@@ -403,6 +403,7 @@ impl Walker<'_, '_> {
 
     /// A parameter of the row's function.
     pub(super) fn parameter(&mut self, d: DeclId) -> Written {
+        self.names.check_identifier(d)?;
         let ast = self.ast;
         self.out.byte(tag::PARAMETER);
         let i = self.locals.declare(d);
@@ -425,6 +426,7 @@ impl Walker<'_, '_> {
     /// A variable of the function's body, or that of a compound literal: its
     /// facts, then its initializer, then what its structured bindings hold.
     pub(super) fn variable(&mut self, d: DeclId) -> Written {
+        self.names.check_identifier(d)?;
         let ast = self.ast;
         let Some(v) = ast.decls.var(d) else { return Err(UnknownReason::ErrorNode) };
         // Identity: the redeclaration and template links, the index among
@@ -834,6 +836,7 @@ impl Walker<'_, '_> {
 
     /// Schedule the body rather than re-entering the row's work loop.
     fn local_method(&mut self, d: DeclId) -> Written {
+        self.names.check_identifier(d)?;
         let ast = self.ast;
         let def = ast.definition(d).unwrap_or(d);
         let first = ast.first(d);

@@ -3037,7 +3037,27 @@ fn a_weakref_to_another_unit_is_unknown() {
 #[test]
 fn assembly_names_are_unknown_on_the_mapped_side() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/outcome");
-    for name in ["weak", "statement", "file", "pragma", "pragma-unused"] {
+    let rows = [
+        "weak",
+        "statement",
+        "template-extern",
+        "template-static",
+        "identifier",
+        "identifier-block",
+        "identifier-c-var",
+        "identifier-var",
+    ];
+    let items = [
+        "file",
+        "pragma",
+        "pragma-unused",
+        "block-alias",
+        "identifier-alias",
+        "identifier-weak",
+        "identifier-weak-alias",
+        "identifier-weak-unused",
+    ];
+    for name in rows.into_iter().chain(items) {
         let dir = root.join(format!("asm-name-{name}"));
         let e = expect_of(&dir);
         let (p, q) = inputs(&dir, &e);
@@ -3045,7 +3065,7 @@ fn assembly_names_are_unknown_on_the_mapped_side() {
         let after = side(&q, &Map::Identity).unwrap();
         let c = compare(&before.outcome, &after.outcome);
         let reason = UnknownReason::SymbolNameString;
-        if matches!(name, "weak" | "statement") {
+        if rows.contains(&name) {
             let unknown = RowVerdict::Unknown(EditSide::Before, reason);
             assert!(c.rows.iter().any(|r| r.live && r.verdict == unknown), "{name}");
         } else {

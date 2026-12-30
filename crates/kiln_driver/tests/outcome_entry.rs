@@ -74,6 +74,32 @@ fn of_text(s: &Scratch, text: &str, args: &[&str]) -> UnitOutcome {
 
 const OLD_TO_APP: NamespaceRename<'static> = NamespaceRename { from: &["old"], to: &["app"] };
 
+/// No declaration matches these pragmas. Only the recorded targets can
+/// distinguish the two spellings of the alias and its target.
+#[test]
+fn recorded_weak_pragma_checks_each_name_under_the_map() {
+    let s = Scratch::new("recorded-weak");
+    for (names, hit) in [
+        ("_ZN3old1fEv", true),
+        ("_ZN3old1fEv = missing", true),
+        ("alias_name = _ZN3app1fEv", true),
+        ("alias_name = _ZN5other1fEv", false),
+    ] {
+        let path =
+            s.write("weak.cpp", &format!("namespace old {{ int f(); }}\n#pragma weak {names}\n"));
+        on(&["-std=c++20", "-fkiln-decl-extents", &path], FrontEndOptions::default(), |fe| {
+            assert_eq!(fe.ordered_pragmas.len(), 1);
+            let mapped = unit_outcome(fe, OutcomeMap::Namespace(OLD_TO_APP));
+            assert_eq!(
+                mapped.unit.unknown(),
+                hit.then_some(UnknownReason::SymbolNameString),
+                "{names}"
+            );
+            assert_eq!(unit_outcome(fe, OutcomeMap::Identity).unit.unknown(), None);
+        });
+    }
+}
+
 /// The unit is unknown for `reason`, has no row, and is unknown against
 /// itself.
 #[track_caller]

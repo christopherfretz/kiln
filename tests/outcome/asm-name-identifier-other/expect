@@ -1,0 +1,3 @@
+# The move leaves both the C identifier and its definition in place.
+move other -> acme
+unit equal

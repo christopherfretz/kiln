@@ -1,0 +1,4 @@
+# Check the unit item as well as the row in assembly_names_are_unknown_on_the_mapped_side.
+move legacy -> acme
+unit unknown
+unknown SymbolNameString main()::q
