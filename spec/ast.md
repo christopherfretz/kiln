@@ -5390,8 +5390,10 @@ The position must satisfy each step in order.
    its half-open `rows` in ascending order with its single `variant`.
    `Before` and `After` name the row's default records in those orders.
    `Explicit(i)` selects another record, for example one enclosing the cut
-   or carrying a different waiver or reported site. Within a table, equal (row, variant)
-   pairs mean equal findings in every field. Any cut of that table can
+   or carrying a different waiver or reported site. For a row that reports
+   the cut as its site, the table holds one record per distinct cut site,
+   with a new variant for each such site. Within a table, equal (row,
+   variant) pairs mean equal findings in every field. Any cut of that table can
    read a pair returned by any other cut with `finding(row, variant)`.
    A caller may cache text under `(cut.table(), row, variant)`. Table
    identities are process-local and assignments of row numbers and explicit

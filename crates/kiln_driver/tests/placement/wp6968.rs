@@ -1,6 +1,7 @@
 //! Compare both paths on the units built by the placement tests. Include
-//! refused cuts, both ends of declaration extents, and user headers even
-//! when the original test asks only about the main file.
+//! refused cuts, both ends of declaration extents and user headers even
+//! when the original test asks only about the main file. Also check every
+//! line start on this module's fixtures.
 
 use std::collections::BTreeSet;
 
@@ -22,7 +23,12 @@ pub(super) fn front(fe: &FrontEnd<'_, '_>) {
     }
 }
 
-fn candidates(ast: &Ast, sm: &SourceManager, pp: &PpRecord) -> BTreeSet<(FileId, u32)> {
+fn candidates(
+    ast: &Ast,
+    sm: &SourceManager,
+    pp: &PpRecord,
+    lines: bool,
+) -> BTreeSet<(FileId, u32)> {
     let mut cuts = BTreeSet::new();
     // Test the entered location, not the underlying buffer. A resolved
     // but skipped header may have an identity without any source text.
@@ -41,6 +47,15 @@ fn candidates(ast: &Ast, sm: &SourceManager, pp: &PpRecord) -> BTreeSet<(FileId,
         if sm.is_loaded(file) && !sm.file_name(file).starts_with('<') {
             cuts.insert((file, 0));
             cuts.insert((file, sm.file_len(file).unwrap()));
+            if !lines {
+                continue;
+            }
+            let bytes = sm.text(file).as_bytes();
+            for (i, &b) in bytes.iter().enumerate() {
+                if b == b'\n' || (b == b'\r' && bytes.get(i + 1) != Some(&b'\n')) {
+                    cuts.insert((file, off32(i + 1)));
+                }
+            }
         }
     }
     for (_, extent) in ast.decl_extents.iter() {
@@ -56,7 +71,15 @@ fn candidates(ast: &Ast, sm: &SourceManager, pp: &PpRecord) -> BTreeSet<(FileId,
 }
 
 pub(super) fn compare(ast: &Ast, sm: &SourceManager, pp: &PpRecord) {
-    let cuts = candidates(ast, sm, pp);
+    compare_cuts(ast, sm, pp, false);
+}
+
+fn lines(fe: &FrontEnd<'_, '_>) {
+    compare_cuts(fe.ast, fe.sm, fe.pp.record().unwrap(), true);
+}
+
+fn compare_cuts(ast: &Ast, sm: &SourceManager, pp: &PpRecord, lines: bool) {
+    let cuts = candidates(ast, sm, pp, lines);
     for a5 in [PlacementOptions::off(), PlacementOptions::with_a5_discover_all()] {
         for a6 in [false, true] {
             let opts = a5.clone().with_a6_observed_configurations(a6);
@@ -78,7 +101,7 @@ pub(super) fn policy(unit: &super::Unit<'_>, opts: &PlacementOptions) {
             && opts.a5 != PlacementOptions::with_a5_discover_all().a5)
         || matches!(opts.a7, kiln_driver::A7PasteProductPolicy::Allowlist(_))
     {
-        for (file, at) in candidates(unit.ast, unit.sm, unit.pp) {
+        for (file, at) in candidates(unit.ast, unit.sm, unit.pp, false) {
             check(unit.ast, unit.sm, unit.pp, file, at, opts);
             check(unit.ast, unit.sm, unit.pp, file, at, &opts.clone().with_observed_unit_scope());
         }
@@ -115,6 +138,7 @@ fn sessions_and_direct_queries_share_stable_keys_in_either_order() {
     let offsets = ["int a", "int b", "int c"].map(|m| off32(src.find(m).unwrap()));
     for reverse in [false, true] {
         run("placement-shared", "-fclang-compat=22", &[], src, &[], false, |fe| {
+            lines(fe);
             let file = fe.main_file.unwrap();
             let opts = a8();
             let mut order = offsets;
@@ -173,6 +197,7 @@ fn cancellation_retry_and_two_instances_with_a_command_line_prefix() {
         &[("prefix.h", prefix), ("again.h", twice)],
         false,
         |fe| {
+            lines(fe);
             let file = fe.main_file.unwrap();
             for opts in [a8(), PlacementOptions::with_a6().with_observed_unit_scope()] {
                 let at = |marker: &str| {
@@ -212,6 +237,7 @@ fn cancellation_retry_and_two_instances_with_a_command_line_prefix() {
 fn unterminated_chain_with_the_cut_in_its_live_arm() {
     let src = "#ifndef MISSING\nint x();\nint y();\n";
     run("placement-open", "-fclang-compat=22", &[], src, &[], true, |fe| {
+        lines(fe);
         let at = off32(src.find("int y").unwrap());
         let file = fe.main_file.unwrap();
         let cut = fe.placement_hazard_cut(file, at, &a8());
@@ -224,6 +250,7 @@ fn unterminated_chain_with_the_cut_in_its_live_arm() {
 fn retry_choice_is_local_to_a_cut() {
     let src = "int early();\n#if ALT\nnamespace unseen {\n#endif\nint late();\n";
     run("placement-retry", "-fclang-compat=22", &[], src, &[], false, |fe| {
+        lines(fe);
         let main = fe.main_file.unwrap();
         let early = off32(src.find("int early").unwrap());
         let late = off32(src.find("int late").unwrap());
@@ -245,6 +272,7 @@ fn a_precheck_without_a_witness_has_a_record_for_each_reported_site() {
 
     let src = "#define CHECK defined(X)\nint a();\nint b();\n";
     run("placement-sites", "-fclang-compat=22", &[], src, &[], false, |fe| {
+        lines(fe);
         let file = fe.main_file.unwrap();
         let query = |at| {
             let cut = fe.placement_hazard_cut(file, at, &a8());
@@ -265,5 +293,28 @@ fn a_precheck_without_a_witness_has_a_record_for_each_reported_site() {
             b.materialize().hazards.first()
         );
         assert!(a.finding(first, Explicit(usize::MAX)).is_none());
+    });
+}
+
+#[test]
+fn paired_macros_cancel_between_cuts() {
+    let src = "#if PAIR\n#define O PAIR namespace a5 {\n#define C PAIR }\n#else\n#define O\n#define C\n#endif\nO\nint q();\nC\n#define G ALT\nint r();\n";
+    // The fixture checks the forward order. Replay with the cached prefix
+    // past the closer, then revisit the declaration inside the pair.
+    run("placement-a5-pair", "-fclang-compat=22", &[], src, &[], false, |fe| {
+        lines(fe);
+        let main = fe.main_file.unwrap();
+        for opts in [a8(), PlacementOptions::with_a5_discover_all().with_observed_unit_scope()] {
+            for marker in ["int r", "int q", "int r"] {
+                check(
+                    fe.ast,
+                    fe.sm,
+                    fe.pp.record().unwrap(),
+                    main,
+                    off32(src.find(marker).unwrap()),
+                    &opts,
+                );
+            }
+        }
     });
 }
