@@ -63,7 +63,7 @@ pub(super) fn unit(
     }
     let queries = Queries::new(ast, cfg);
     let mut names = Names::new(ast, &queries, map, Sites::new(ast, sm, cfg));
-    let items = unit_items(&queries, &mut names, cfg, map);
+    let items = unit_items(&queries, &mut names, cfg);
     let mut emitted = Vec::new();
     // What the keys of the items name is no row's, but their symbol names
     // follow from the entities it depends on.
@@ -193,6 +193,10 @@ pub(super) const fn core_only(s: &Stream) -> Digest {
 
 /// Writes the row of `d`.
 fn write(w: &mut Walker<'_, '_>, kind: RowKind, d: DeclId) -> Written {
+    let k = w.ast.decls.get(d).kind();
+    if k.is_function() || matches!(k, K::Var | K::VarTemplateSpecialization) {
+        w.names.check_identifier(d)?;
+    }
     let written = match kind {
         RowKind::Function => w.function(d),
         RowKind::Variable => w.variable_row(d),
@@ -298,16 +302,11 @@ fn unit_items(
     queries: &Queries<'_>,
     names: &mut Names<'_>,
     cfg: OutcomeConfig,
-    map: OutcomeMap<'_>,
 ) -> Result<Stream, UnknownReason> {
     let ast = queries.ast();
-    let moves = match map {
-        OutcomeMap::Identity => false,
-        OutcomeMap::Namespace(_) | OutcomeMap::Move(_) => true,
-    };
     let mut s = Stream::new();
     for d in ast.decls.ids() {
-        unit_item(queries, names, d, moves, &mut s)?;
+        unit_item(queries, names, d, &mut s)?;
     }
     for &lib in &ast.dependent_libraries {
         s.byte(tag::UNIT_LIBRARY);
@@ -319,15 +318,8 @@ fn unit_items(
     Ok(s)
 }
 
-/// What the declaration `d` adds to [`unit_items`], under a map that `moves`
-/// something or not.
-fn unit_item(
-    queries: &Queries<'_>,
-    names: &mut Names<'_>,
-    d: DeclId,
-    moves: bool,
-    s: &mut Stream,
-) -> Written {
+/// What the declaration `d` adds to [`unit_items`].
+fn unit_item(queries: &Queries<'_>, names: &mut Names<'_>, d: DeclId, s: &mut Stream) -> Written {
     let ast = queries.ast();
     let kind = ast.decls.get(d).kind();
     if kind == K::FileScopeAsm {
@@ -336,10 +328,13 @@ fn unit_item(
             .filter(|&e| ast.exprs.get(e).kind() == ExprKind::StringLiteral)
             .ok_or(UnknownReason::ErrorNode)?;
         s.byte(tag::UNIT_ASM);
-        literal(s, ast, ast.exprs.string_lit(text));
+        let lit = ast.exprs.string_lit(text);
+        names.check_asm_text(ast.strings.bytes(lit))?;
+        literal(s, ast, lit);
         return Ok(());
     }
     let entity = |names: &mut Names<'_>| {
+        names.check_identifier(d)?;
         names.decl_key(d).map_err(|r| UnknownReason::RefersToUnkeyable(d, r))
     };
     // An `alias` or `ifunc` makes a symbol without a definition. The row of
@@ -351,9 +346,7 @@ fn unit_item(
     {
         // The mangled name of a moved entity is another one after the edit:
         // equal strings are then no equal targets.
-        if moves && ast.strings.bytes(target).starts_with(b"_Z") {
-            return Err(UnknownReason::SymbolNameString);
-        }
+        names.check_asm_text(ast.strings.bytes(target))?;
         s.byte(tag::UNIT_ALIAS);
         s.u128(entity(names)?);
         s.byte(u8::from(is_ifunc));
@@ -373,11 +366,15 @@ fn unit_item(
         // to what follows them, as if written there.
         let label = kind == AttrKind::ASM_LABEL;
         if label || kind == AttrKind::WEAK {
+            // For `weak alias = target` the declaration names the alias.
+            // Its ALIAS attribute holds the target.
             s.byte(tag::UNIT_PRAGMA);
             s.u128(entity(names)?);
             s.u32(u32::from(kind.0));
             if label {
-                literal(s, ast, id(a)?);
+                let text = id(a)?;
+                names.check_asm_text(ast.strings.bytes(text))?;
+                literal(s, ast, text);
             }
         }
     }
@@ -670,7 +667,7 @@ impl Walker<'_, '_> {
         }
         // Sema keeps the label at the first declaration, whichever has it.
         match ast.decls.cold.asm_label.get(first) {
-            Some(&label) => self.string(label),
+            Some(&label) => self.asm_string(label)?,
             None => self.none(),
         }
         Ok(())

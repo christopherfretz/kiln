@@ -110,7 +110,7 @@ impl Walker<'_, '_> {
     pub(super) fn labels_and_attributes(&mut self, chain: &[DeclId]) -> Written {
         self.attrs_of(chain, AttrNode::INHERITED)?;
         match chain.iter().find_map(|&r| self.ast.decls.cold.asm_label.get(r)) {
-            Some(&label) => self.string(label),
+            Some(&label) => self.asm_string(label)?,
             None => self.none(),
         }
         self.run()

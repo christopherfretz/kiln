@@ -1,0 +1,4 @@
+# A block-scope alias has a unit item as well as the declaration row.
+move legacy -> acme
+unit unknown
+unknown SymbolNameString main()::_ZN6legacy1vE

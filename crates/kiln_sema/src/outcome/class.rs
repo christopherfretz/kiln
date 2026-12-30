@@ -252,6 +252,7 @@ impl Walker<'_, '_> {
         if node.has(DeclFlags::IMPLICIT) && !spec.is_virtual() {
             return Ok(());
         }
+        self.names.check_identifier(d)?;
         self.out.bytes(&[tag::MEMBER_FUNCTION, node.kind() as u8]);
         self.name_entity(d)?;
         if !spec.is_virtual() {

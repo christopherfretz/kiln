@@ -1,0 +1,5 @@
+# The weak C name loses its definition when legacy::g moves.
+move legacy -> acme
+unit unknown
+unknown SymbolNameString _ZN6legacy1gEv()
+ir differs

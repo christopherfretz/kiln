@@ -16899,7 +16899,7 @@ header word that must hold an id and holds none is an `ErrorNode`.
 | `DuplicateKey` | two entities of the unit have one row key |
 | `Reflection` | a reflection expression or value |
 | `ErrorNode` | a recovery node, or a dependent one outside a pattern. A reference that has only the mark `ExprDeps::LOCAL` in an instantiated body is one, but for a reference to an init-capture: the call operators instantiated from one generic lambda share its variable with the pattern, so in `[m = n](auto x) { return m + x; }`, `[&m = n](auto x) { return m + x; }` and `[...m = a](auto x) { return (m + ... + x); }` the reference to `m` keeps the mark, and it is no dependent node (WP-6919). A limit: a call of a friend of a class template specialization that a block-scope declaration declared first keeps a dependence flag, so the row of its caller is unknown too |
-| `SymbolNameString` | the string of an `alias`, `ifunc` or `weakref` attribute is the symbol of no function or variable of the unit, or of more than one |
+| `SymbolNameString` | a symbol string has no unique target in the unit, or the map meets a spelling covered by the rules under **Strings that name symbols** |
 | `NotCovered(what)` | a construct the walk has no rule for, see below |
 
 **The order of initialization.** `init_order` lists the row keys of the
@@ -17097,25 +17097,42 @@ core*, and the comparison names the components.
 - A default argument or member initializer that its uses share has a digest
   of four components, each written to its own stream at the use.
 
-**Strings that name symbols.** The `asm` label of a declaration is its symbol
-and is written raw. The string of `alias`, `ifunc` and `weakref` is not
-written: `kiln_abi::unit_symbols` gives the function or variable of the unit
-that has the symbol, and the row holds a reference to it and which of the
-symbols of a constructor or destructor it is. A string that is the symbol of
-none, or of more than one, makes the row `SymbolNameString`. A function that
-`alias` or `ifunc` defines has a function row without a body; one with
-`cpu_dispatch` has a declared row and is a root.
-`#pragma weak a = b` declares such a function, an alias of the symbol `b`; no
-C++ function has the symbol its name spells, so that target is
-`SymbolNameString` unless it is `extern "C"`. `#pragma weak f` is an
-attribute and `#pragma redefine_extname` an `asm` label of the declaration
-they apply to. On a declaration without a definition they are facts of its
-`declared` row, which only a function row that names it calls for. A
-declaration that only a variable's initializer names has no such row, and its
-attributes and label are then not in the outcome although the object file has
-the symbol: for `#pragma weak u`, `extern "C" void u();` and
-`void (*gp)() = &u;` kiln writes `declare extern_weak void @u()`, and
-`declare void @u()` without the pragma.
+**Strings that name symbols.** Under a namespace rename or move, kiln checks
+an `asm` label that kiln applies to a declaration, a label given by
+`#pragma redefine_extname`, file-scope assembly and the template, clobbers
+and symbolic operand names of an assembly statement. Constraints keep
+their text. Kiln also checks each function or variable identifier where
+it writes the declaration, regardless of scope or linkage, and both
+operands of `#pragma weak`. A weak C declaration named `_ZN6legacy1gEv`
+can lose its definition just as a labelled reference can.
+The row or unit item writing the name or string reads unknown
+(`SymbolNameString`) if the bytes
+contain `_Z` and every component of either the source path or the destination
+path. Each component is sought anywhere in the string as its decimal byte
+length followed by its name. For an empty path, a component `std` or a
+non-ASCII component on either side, `_Z` alone suffices. The map rejects
+empty paths today. With the identity map or when the check finds no match,
+the assembly strings are written raw. Only live rows count towards the
+unit verdict. File-scope assembly and pragma labels are unit items even
+without a live row. Measured in `asm-name-weak` and `asm-name-destination`,
+moving `legacy::g` to `acme` makes a weak reference labelled
+`_ZN6legacy1gEv` lose its definition and one labelled `_ZN4acme1gEv` gain
+one. Both read unknown. In `asm-name-specialization` and `asm-name-friend`,
+kiln does not apply the labels on the explicit specialization at namespace
+scope and on the friend declaration. Both moves give equal IR under the map
+and read equal.
+
+For `alias`, `ifunc` and `weakref`, `kiln_abi::unit_symbols` gives the
+function or variable of the unit that has the symbol. The row holds a
+reference to it and which of the symbols of a constructor or destructor it
+is. A string that is the symbol of none, or of more than one, makes the row
+`SymbolNameString`. A function that `alias` or `ifunc` defines has a
+function row without a body. One with `cpu_dispatch` has a declared row
+and is a root. `#pragma weak f` gives an attribute and `#pragma weak a = b`
+declares an alias. The assembly text check applies to the target of that
+pragma alias and to that of an `alias` or `ifunc` written as a unit item.
+A variable initializer alone can make a function's declared row live.
+In `asm-name-init`, `int (*p)() = &r;` makes the label of `r` count.
 
 Measured: a function with an assertion macro that moves into a namespace and
 down two lines is equal in core with `position` and `name_text` (with the

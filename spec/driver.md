@@ -3535,6 +3535,10 @@ attributes, wherever a declaration or a pragma gives them); the
 declarations that `#pragma weak` or `#pragma redefine_extname` changed, with
 the key and the new name; the libraries of `#pragma comment(lib, ...)`; and,
 when the run recorded them, the ordered pragmas with their kinds and names.
+For a recorded `#pragma weak`, the driver applies
+`OutcomeMap::check_symbol_text` (spec/sema.md "Strings that name symbols")
+to each operand even if the pragma changed no declaration. A match makes
+the unit item unknown with `SymbolNameString`.
 No position is in it. A variable that an `alias` makes a symbol of has facts
 that nothing writes yet: it makes `unit` unknown (`NotCovered(variable)`).
 

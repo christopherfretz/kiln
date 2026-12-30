@@ -1,0 +1,3 @@
+# Even a separate comment in the same assembly string can supply the component.
+move legacy -> acme
+unit unknown
