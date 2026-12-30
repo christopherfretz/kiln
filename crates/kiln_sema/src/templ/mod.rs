@@ -903,6 +903,10 @@ pub struct InstState {
     pub(crate) selecting: Vec<DeclId>,
     /// The members already queued in `pending` (no duplicates).
     pub(crate) queued: kiln_source::fx::FxHashSet<DeclId>,
+    /// First requests for constexpr bodies held because a class argument
+    /// was incomplete. Unlike a missing pattern, these can be instantiated
+    /// by a fold even without a manifestly constant evaluation location.
+    pub(crate) held_constexpr: kiln_source::fx::FxHashMap<DeclId, Loc>,
     /// While the end-of-TU drain instantiates one pending definition:
     /// the stack depth it started at, and the last frame popped back to
     /// that depth (the definition's own), which the drain keeps active

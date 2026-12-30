@@ -2247,17 +2247,23 @@ impl Sema<'_, '_> {
         let escalated = self.fn_spec(g).escalated()
             || (self.escalation_class(g) == EscClass::Tolerate
                 && self.imm.reasons.contains_key(&g));
-        if !escalated
-            || self.ast.described_template(first).is_some()
-            || !self.undefined_used_seen.contains(&first)
-            || !self.undefined_use_tracked(first)
-        {
+        if !escalated || self.ast.described_template(first).is_some() {
             return;
         }
-        self.undefined_used_seen.remove(&first);
-        let Some(&(_, use_loc)) = self.undefined_used.iter().find(|&&(d, _)| d == first) else {
-            return;
+        // A held specialization may have no undefined-use diagnostic
+        // (for example, gnu_inline). Its earlier call still needs a check.
+        let use_loc = if let Some(&at) = self.inst.held_constexpr.get(&g) {
+            at
+        } else {
+            if !self.undefined_used_seen.contains(&first) || !self.undefined_use_tracked(first) {
+                return;
+            }
+            let Some(&(_, at)) = self.undefined_used.iter().find(|&&(d, _)| d == first) else {
+                return;
+            };
+            at
         };
+        self.undefined_used_seen.remove(&first);
         let name = self.unqualified_decl_name(g);
         let def_loc = self.ast.decls.get(g).loc();
         let mut msg = self

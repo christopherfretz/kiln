@@ -781,7 +781,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
         oven: &mut Oven,
         verdict: bool,
     ) -> Option<StmtId> {
-        let Some(poi) = self.inst.eval_loc else {
+        let Some(poi) = self.held_constexpr_request(f).or(self.inst.eval_loc) else {
             return if verdict { self.instantiate_for_verdict(f, oven) } else { None };
         };
         let pattern = self.ast.instantiated_from(f)?;

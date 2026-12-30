@@ -3781,6 +3781,67 @@ impl Sema<'_, '_> {
         })
     }
 
+    /// A fold may need a body even without a manifestly constant evaluation
+    /// location. This includes narrowing checks while building a default.
+    pub(crate) fn held_constexpr_request(&self, f: DeclId) -> Option<Loc> {
+        if let Some(&loc) = self.inst.held_constexpr.get(&f) {
+            return Some(loc);
+        }
+        let (_, uses) = self.inst.default_arg_uses.as_ref()?;
+        if !self.fixed_constexpr_body(f) {
+            return None;
+        }
+        uses.iter().find_map(|&(d, at)| (d == f).then_some(at))
+    }
+
+    /// Is the definition unavailable, rather than merely uninstantiated?
+    /// Asking for completion or matching partial specializations here could
+    /// itself instantiate a body. Consult only the primary for a template-id.
+    fn unavailable_class_definition(&self, q: QualType) -> bool {
+        let Some(r) = self.ast.types.as_record(q) else { return false };
+        if self.is_complete(q) {
+            return false;
+        }
+        let first = self.ast.first(r);
+        if let Some((_, info)) = self.ast.spec_info(first) {
+            return info.kind == SpecKind::ExplicitSpecialization
+                || self
+                    .pattern_of(self.inst_template(info.template))
+                    .and_then(|pattern| self.ast.definition(pattern))
+                    .is_none();
+        }
+        if let Some((_, info)) = self.ast.member_spec_info(first) {
+            return info.kind == SpecKind::ExplicitSpecialization
+                || self.ast.definition(info.instantiated_from).is_none();
+        }
+        true
+    }
+
+    /// A type argument itself (possibly an array), including one element
+    /// of an argument pack. Do not descend into a pointer or another
+    /// specialization's arguments.
+    fn incomplete_class_arg(&self, args: ArgListId) -> bool {
+        self.ast.types.args(args).iter().any(|a| match a.view() {
+            ArgView::Type(q) => self.unavailable_class_definition(self.base_element(q)),
+            ArgView::Pack(pack) => self.incomplete_class_arg(pack),
+            _ => false,
+        })
+    }
+
+    fn incomplete_function_arg(&self, f: DeclId) -> bool {
+        let mut decl = Some(f);
+        while let Some(d) = decl {
+            if (d == f || self.kind_of(d).payload() == PayloadClass::Record)
+                && let Some((_, info)) = self.ast.spec_info(d)
+                && self.incomplete_class_arg(info.args)
+            {
+                return true;
+            }
+            decl = self.ast.decls.get(d).ctx();
+        }
+        false
+    }
+
     pub(crate) fn inst_owner(&self, f: DeclId) -> Option<DeclId> {
         let mut c = self.ast.decls.lexical_ctx(f).or_else(|| self.ast.decls.get(f).ctx());
         while let Some(x) = c {
@@ -3845,18 +3906,34 @@ impl Sema<'_, '_> {
             // Checking the conversion of a default argument can reference
             // a temporary's destructor. Hold its body with the use, unless
             // the expression itself needs it now ([temp.inst]/11).
-            if self.in_default_arg_uses()
-                && self.fixed_constexpr_body(f)
+            if self.fixed_constexpr_body(f)
                 && !self.in_immediate_or_const_eval()
                 && !self.in_unevaluated_constant()
+                && self.inst.eval_loc.is_none()
             {
-                self.defer_default_use(f, loc);
-                return;
+                if self.defer_default_use(f, loc) {
+                    return;
+                }
+                // An ordinary reference does not force an earlier request,
+                // even after the argument's definition has appeared.
+                if self.inst.held_constexpr.contains_key(&f) {
+                    return;
+                }
+                if !self.inst.at_end_of_tu
+                    && self.incomplete_function_arg(f)
+                    && let Some(pattern) = self.ast.instantiated_from(f)
+                    && self.defined_body(pattern).is_some()
+                    && !self.inst.stack.contains(FrameKind::MemberFunction, f)
+                    && !self.inst.stack.contains(FrameKind::FunctionSpec, f)
+                {
+                    self.inst.held_constexpr.insert(f, loc);
+                    self.queue_instantiation(f, loc);
+                    return;
+                }
             }
-            // Instantiated now, so the evaluator never has to (clang's
-            // `MarkFunctionReferenced`); if its pattern is not defined
-            // yet, it is retried at end of TU (and stays undefined for
-            // constant evaluation, spec/sema-templates.md §4.11).
+            // A pattern not yet defined is retried at the end of the TU
+            // (spec/sema-templates.md §4.11).
+            let loc = self.inst.held_constexpr.get(&f).copied().unwrap_or(loc);
             self.key_scopes.constexpr_eval_instantiations += 1;
             self.instantiate_function_definition(f, loc);
             self.key_scopes.constexpr_eval_instantiations -= 1;
