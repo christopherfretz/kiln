@@ -3,8 +3,8 @@
 //! (and memoizes by canonical arguments) the declaration of `f<args>`
 //! with its substituted signature; its body is instantiated when it is
 //! odr-used (`note_used_for_instantiation`). Deduced returns and immediate
-//! functions need their bodies then. For the two holds on fixed-result
-//! constexpr bodies see §6.5.
+//! functions need their bodies then. For the completeness check in a
+//! fixed-result constexpr body see §6.5.
 
 use kiln_ast::QualType;
 use kiln_ast::decl::{ConstexprKind, DeclFlags, DeclKind, SubstFailedKind};

@@ -1,0 +1,153 @@
+//! A limited second point of instantiation for completeness assertions.
+//! Inspect syntax only. Substitution, overload resolution and completion
+//! here would themselves change which definitions are made first.
+
+use kiln_ast::decl::{ConstexprKind, DeclKind};
+use kiln_ast::expr::{ExprKind, TraitKind};
+use kiln_ast::stmt::StmtKind;
+use kiln_ast::templates::SpecKind;
+use kiln_ast::types::{ArgView, TypeView};
+use kiln_ast::{DeclId, ExprId, QualType, StmtId};
+
+use super::args::ArgLookup;
+use crate::Sema;
+
+impl Sema<'_, '_> {
+    /// Called for an instantiated function without a definition. Match
+    /// the pattern and levels used by instantiate_function_definition_inner.
+    pub(super) fn constexpr_can_wait(&mut self, f: DeclId) -> bool {
+        if !matches!(self.kind_of(f), DeclKind::Function | DeclKind::CXXMethod)
+            || self.instantiation_has_stopped()
+            || !self.ast.decls.function(f).is_some_and(|x| {
+                x.spec.constexpr_kind() == ConstexprKind::Constexpr && !x.spec.return_deduced()
+            })
+            || self.undeduced_function_result(f)
+            || self
+                .ast
+                .spec_info(f)
+                .is_some_and(|(_, i)| i.kind == SpecKind::ExplicitSpecialization)
+            || self
+                .ast
+                .member_spec_info(f)
+                .is_some_and(|(_, i)| i.kind == SpecKind::ExplicitSpecialization)
+        {
+            return false;
+        }
+        let Some(pattern) = self.ast.instantiated_from(f) else { return false };
+        let Some(body) = self.defined_body(pattern) else { return false };
+        if !self.inst.completeness_params.contains_key(&body) {
+            let params = self.completeness_assert_params(body);
+            self.inst.completeness_params.insert(body, params);
+        }
+        let params = &self.inst.completeness_params[&body];
+        if params.is_empty() || self.suppressed_by_explicit_inst_declaration(f, pattern) {
+            return false;
+        }
+        let owner = if self.is_function_spec(f) { Some(f) } else { self.inst_owner(f) };
+        let Some((_, args)) = owner.and_then(|d| self.spec_args(d)) else { return false };
+        params.iter().any(|&(depth, index)| {
+            let ArgLookup::Arg(arg) =
+                args.lookup(depth, index, |list, i| self.ast.types.args(list).get(i).copied())
+            else {
+                return false;
+            };
+            matches!(arg.view(), ArgView::Type(q) if self.unavailable_class_definition(q))
+        })
+    }
+
+    fn unavailable_class_definition(&self, q: QualType) -> bool {
+        let Some(r) = self.ast.types.as_record(q) else { return false };
+        if self.is_complete(q) || self.ast.definition(r).is_some() {
+            return false;
+        }
+        let first = self.ast.first(r);
+        if let Some((_, info)) = self.ast.spec_info(first) {
+            let tmpl = self.inst_template(info.template);
+            return info.kind == SpecKind::ExplicitSpecialization
+                || (self.ast.templates.partials_of(self.ast.first(tmpl)).is_empty()
+                    && self.pattern_of(tmpl).and_then(|p| self.ast.definition(p)).is_none());
+        }
+        if let Some((_, info)) = self.ast.member_spec_info(first) {
+            return info.kind == SpecKind::ExplicitSpecialization
+                || self.ast.definition(info.instantiated_from).is_none();
+        }
+        true
+    }
+
+    /// Each qualifying assertion suffices independently. Other assertions
+    /// (for example, a separate check for void) need no interpretation.
+    fn completeness_assert_params(&self, body: StmtId) -> Vec<(u16, u16)> {
+        let st = &self.ast.stmts;
+        if st.get(body).kind() != StmtKind::CompoundStmt {
+            return Vec::new();
+        }
+        let mut params = Vec::new();
+        for item in self.ast.lists.iter::<StmtId>(st.compound_body(body)) {
+            match st.get(item).kind() {
+                StmtKind::NullStmt => {}
+                StmtKind::ExprStmt if self.deletes_parameter(st.expr_stmt_expr(item)) => {}
+                StmtKind::DeclStmt => {
+                    for d in self.ast.lists.iter::<DeclId>(st.decl_stmt_decls(item)) {
+                        let Some(assertion) = self.ast.decls.static_assert(d) else {
+                            return Vec::new();
+                        };
+                        let prior = params.len();
+                        if !self.assertion_operands(assertion.cond, &mut params) {
+                            params.truncate(prior);
+                        }
+                    }
+                }
+                _ => return Vec::new(),
+            }
+        }
+        params
+    }
+
+    fn assertion_operands(&self, cond: ExprId, params: &mut Vec<(u16, u16)>) -> bool {
+        let ex = &self.ast.exprs;
+        let mut stack = vec![cond];
+        while let Some(e) = stack.pop() {
+            match ex.get(e).kind() {
+                ExprKind::UnaryExprOrTypeTraitExpr if ex.trait_kind(e) == TraitKind::SizeOf => {
+                    let Some(ty) = ex.trait_type_arg(e) else { return false };
+                    let TypeView::TemplateTypeParm(d) = self.ast.types.view(ty.ty()) else {
+                        return false;
+                    };
+                    let Some(p) = self.ast.template_parm(d) else { return false };
+                    if p.pack {
+                        return false;
+                    }
+                    params.push((p.depth, p.index));
+                }
+                ExprKind::IntegerLiteral
+                | ExprKind::CXXBoolLiteralExpr
+                | ExprKind::CharacterLiteral
+                | ExprKind::FloatingLiteral
+                | ExprKind::CXXNullPtrLiteralExpr => {}
+                ExprKind::ParenExpr
+                | ExprKind::ImplicitCastExpr
+                | ExprKind::UnaryOperator
+                | ExprKind::BinaryOperator
+                | ExprKind::ConditionalOperator => {
+                    ex.children_into(e, &self.ast.lists, &mut stack);
+                }
+                _ => return false,
+            }
+        }
+        true
+    }
+
+    fn deletes_parameter(&self, e: ExprId) -> bool {
+        let ex = &self.ast.exprs;
+        if ex.get(e).kind() != ExprKind::CXXDeleteExpr {
+            return false;
+        }
+        let mut operand = ex.delete_operand(e);
+        while matches!(ex.get(operand).kind(), ExprKind::ParenExpr | ExprKind::ImplicitCastExpr) {
+            operand = ex.operand(operand);
+        }
+        ex.get(operand).kind() == ExprKind::DeclRefExpr
+            && self.kind_of(ex.decl(operand)) == DeclKind::ParmVar
+            && self.ast.types.is_pointer(ex.get(operand).ty())
+    }
+}

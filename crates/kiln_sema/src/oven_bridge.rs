@@ -772,8 +772,8 @@ impl<'a, 'sm> Sema<'a, 'sm> {
     /// undefined). A pattern still undefined here keeps "undefined
     /// function 'f' cannot be used in a constant expression"; a queued
     /// non-constexpr function stays queued. A fold without an evaluation
-    /// location can force a held constexpr body at its original request
-    /// (including a narrowing check in a default). A static variable's
+    /// location can force a held completeness check at its first request.
+    /// A static variable's
     /// initializer (`verdict`) is one, but it instantiates what clang has
     /// by then: [`Sema::instantiate_for_verdict`].
     fn instantiate_for_oven(

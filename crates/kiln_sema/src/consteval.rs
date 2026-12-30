@@ -712,7 +712,7 @@ impl Sema<'_, '_> {
     pub(crate) fn note_default_use(&mut self, e: ExprId, decl: DeclId, loc: Loc) {
         self.probe_default_part_extent(decl);
         self.note_default_needs(decl, loc);
-        self.queue_default_arg_uses_at(decl, loc);
+        self.queue_default_arg_uses(decl);
         // A default argument's temporaries belong to the full-expression
         // of the call (clang `CheckCXXDefaultArgExpr`'s
         // `setExprNeedsCleanups`; [intro.execution]/5).
@@ -2247,23 +2247,17 @@ impl Sema<'_, '_> {
         let escalated = self.fn_spec(g).escalated()
             || (self.escalation_class(g) == EscClass::Tolerate
                 && self.imm.reasons.contains_key(&g));
-        if !escalated || self.ast.described_template(first).is_some() {
+        if !escalated
+            || self.ast.described_template(first).is_some()
+            || !self.undefined_used_seen.contains(&first)
+            || !self.undefined_use_tracked(first)
+        {
             return;
         }
-        // A held specialization may have no undefined-use diagnostic
-        // (for example, gnu_inline). Its earlier call still needs a check.
-        let use_loc = if let Some(&at) = self.inst.held_constexpr.get(&g) {
-            at
-        } else {
-            if !self.undefined_used_seen.contains(&first) || !self.undefined_use_tracked(first) {
-                return;
-            }
-            let Some(&(_, at)) = self.undefined_used.iter().find(|&&(d, _)| d == first) else {
-                return;
-            };
-            at
-        };
         self.undefined_used_seen.remove(&first);
+        let Some(&(_, use_loc)) = self.undefined_used.iter().find(|&&(d, _)| d == first) else {
+            return;
+        };
         let name = self.unqualified_decl_name(g);
         let def_loc = self.ast.decls.get(g).loc();
         let mut msg = self
