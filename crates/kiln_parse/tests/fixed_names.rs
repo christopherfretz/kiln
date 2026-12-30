@@ -387,6 +387,8 @@ fn non_lookup(site: &str, name: &str) -> bool {
         | ("kiln_sema/src/builtins.rs", "__builtin_va_list")
         // Reconstructs the recorded candidate route for a role.
         | ("kiln_sema/src/written_refs_tokenless.rs", "begin" | "end" | "get" | "address")
+        // A namespace path component with an abbreviated Itanium spelling.
+        | ("kiln_sema/src/outcome/names.rs", "std")
         // Target feature map, not a symbol interner.
         | ("kiln_codegen/src/module.rs", "sve")
         // The fmv switch and dispatch on already identified x86 builtins.

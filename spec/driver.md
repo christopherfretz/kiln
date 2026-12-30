@@ -3585,6 +3585,50 @@ or `Ambiguous`. Otherwise `NoCandidate` carries the disproofs.
 `crates/kiln_driver/tests/spelling_query.rs` pins the report words and
 checks spellings by writing them back and parsing the result.
 
+#### Measured limits of spelling replay
+
+In `long v; struct S { friend int f() { return ::v; } };` both `::v`
+and `v` bind the global variable. An enclosing class can change that
+result. In each of the following programs the query lists the spelling
+without the leading `::` as `Binds`, with `Agrees` calibration and
+`glues: No`. The comments identify what a fresh parse finds after the
+edit. Each program is a separate translation unit.
+
+```cpp
+long v;
+struct S { static char v; struct In; };
+struct S::In { friend void f(int (&)[sizeof(::v) > 0]); }; // v binds S::v
+```
+
+```cpp
+long v;
+struct S { static char v; void f(); };
+void S::f() {
+  void g(int (&)[1]);
+  struct L { friend void g(int (&)[sizeof(::v) > 0]); }; // v binds S::v
+}
+```
+
+```cpp
+struct I {};
+struct S { using I = int; struct In; };
+struct S::In { friend void f(::I*); }; // I binds S::I
+```
+
+```cpp
+namespace a { long v; }
+struct S { struct a { static char v; }; struct In; };
+struct S::In { friend void f(int (&)[sizeof(::a::v)]); }; // a::v binds S::a::v
+```
+
+Here replay starts in the friend's namespace and the written member
+extent omits the declaration in `S`. The shorter spelling should be
+`Undecided(LocalScope)`. A client confirms the binding by parsing the
+edited source and checking the declaration it names.
+
+Inside `export { ... }` in a module interface unit, a sibling declaration
+of the same name can leave the bare spelling `Undecided(LocalScope)`.
+
 ### Outcome entry (WP-6895)
 
 `kiln_driver::outcome` (`crates/kiln_driver/src/outcome.rs`) gives the
@@ -3670,6 +3714,10 @@ attributes, wherever a declaration or a pragma gives them); the
 declarations that `#pragma weak` or `#pragma redefine_extname` changed, with
 the key and the new name; the libraries of `#pragma comment(lib, ...)`; and,
 when the run recorded them, the ordered pragmas with their kinds and names.
+For a recorded `#pragma weak`, the driver applies
+`OutcomeMap::check_symbol_text` (spec/sema.md "Strings that name symbols")
+to each operand even if the pragma changed no declaration. A match makes
+the unit item unknown with `SymbolNameString`.
 No position is in it. A variable that an `alias` makes a symbol of has facts
 that nothing writes yet: it makes `unit` unknown (`NotCovered(variable)`).
 

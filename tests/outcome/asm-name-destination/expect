@@ -1,0 +1,5 @@
+# The edited unit supplies the definition for the formerly weak declaration.
+move legacy -> acme
+unit unknown
+unknown SymbolNameString ref()
+ir differs

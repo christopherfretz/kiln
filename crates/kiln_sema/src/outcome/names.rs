@@ -58,7 +58,57 @@ pub(super) struct Names<'a> {
     pub(super) rejected: Option<UnkeyableReason>,
 }
 
+impl OutcomeMap<'_> {
+    /// A move can lose the old symbol or supply a new one. In an Itanium
+    /// name the first spelling of each namespace component includes its
+    /// byte length. Check the whole text, without parsing assembly or
+    /// resolving names that could belong to another unit.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`UnknownReason::SymbolNameString`] when the text can
+    /// contain a mangled name affected by this map.
+    pub fn check_symbol_text(self, bytes: &[u8]) -> Result<(), UnknownReason> {
+        let rename = match self {
+            OutcomeMap::Identity => return Ok(()),
+            OutcomeMap::Namespace(r) => r,
+            OutcomeMap::Move(m) => m.rename(),
+        };
+        if !bytes.windows(2).any(|part| part == b"_Z") {
+            return Ok(());
+        }
+        for path in [rename.from, rename.to] {
+            // `std` can be abbreviated as `St`. Assume no particular
+            // spelling for non-ASCII identifiers or the global namespace.
+            if path.is_empty()
+                || path.iter().any(|&name| name == "std" || !name.is_ascii())
+                || path.iter().all(|name| {
+                    let encoded = format!("{}{name}", name.len());
+                    bytes.windows(encoded.len()).any(|part| part == encoded.as_bytes())
+                })
+            {
+                return Err(UnknownReason::SymbolNameString);
+            }
+        }
+        Ok(())
+    }
+}
+
 impl<'a> Names<'a> {
+    /// Even with no asm label, a C-linkage identifier can spell the
+    /// symbol of another declaration. Apply the same check at every
+    /// function and variable definition or declaration we write.
+    pub(super) fn check_identifier(&self, d: DeclId) -> Result<(), UnknownReason> {
+        if let Some(name) = self.ast.decls.get(d).name().as_ident() {
+            self.check_asm_text(self.ast.symbols().as_str(name).as_bytes())?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn check_asm_text(&self, bytes: &[u8]) -> Result<(), UnknownReason> {
+        self.map.check_symbol_text(bytes)
+    }
+
     pub(super) fn new(
         ast: &'a Ast,
         queries: &'a Queries<'a>,

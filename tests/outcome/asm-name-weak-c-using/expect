@@ -1,0 +1,5 @@
+# The alias has its own row. Its target keeps C linkage but spells the source component.
+move legacy -> acme
+unit unknown
+unknown SymbolNameString a()
+unknown SymbolNameString legacy::_Z6legacy()

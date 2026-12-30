@@ -1,0 +1,4 @@
+# A component named std can be abbreviated. Fall back to _Z alone.
+rename legacy::std -> acme::local
+unit unknown
+unknown SymbolNameString ref()

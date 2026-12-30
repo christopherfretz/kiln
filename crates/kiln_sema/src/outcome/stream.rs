@@ -406,6 +406,12 @@ impl<'a, 'n> Walker<'a, 'n> {
         }
     }
 
+    pub(super) fn asm_string(&mut self, s: StringLitId) -> Written {
+        self.names.check_asm_text(self.ast.strings.bytes(s))?;
+        self.string(s);
+        Ok(())
+    }
+
     pub(super) fn string(&mut self, s: StringLitId) {
         let (encoding, bytes) = self.ast.strings.get(s);
         self.out.byte(encoding as u8);

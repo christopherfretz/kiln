@@ -693,6 +693,56 @@ fn friends_of_a_namespace_scope_class_keep_their_spelling_lists() {
     }
 }
 
+/// Known limit: the candidate should be Undecided/LocalScope. Replay can
+/// miss S between the friend's namespace and the member as written.
+/// Pin both the report and the different entity found by a fresh parse.
+#[test]
+fn known_limit_friend_replay_misses_the_enclosing_class() {
+    // ^ marks the root to remove. @ marks the terminal in both parses.
+    for (program, expected, rebound) in [
+        (
+            "long v; struct S { static char v; struct In; }; struct S::In { friend void f(int (&)[sizeof(^::@v) > 0]); };",
+            V_BINDS,
+            "S::v",
+        ),
+        (
+            "long v; struct S { static char v; void f(); }; void S::f() { void g(int (&)[1]); struct L { friend void g(int (&)[sizeof(^::@v) > 0]); }; }",
+            V_BINDS,
+            "S::v",
+        ),
+        (
+            "struct I {}; struct S { using I = int; struct In; }; struct S::In { friend void f(^::@I*); };",
+            "Type Plain Agrees ::0 | _ Binds Entity Direct Same No | ::_* Binds Entity Direct Same No",
+            "S::I",
+        ),
+        (
+            "namespace a { long v; } struct S { struct a { static char v; }; struct In; }; struct S::In { friend void f(int (&)[sizeof(^::a::@v)]); };",
+            "Expr Plain Agrees ::1 | a::_ Binds Entity Direct Same No | ::a::_* Binds Entity Direct Same No",
+            "S::a::v",
+        ),
+    ] {
+        check(&program.replace('^', ""), expected);
+        let edited = program.replace("^::", "");
+        let offset = edited.find('@').unwrap();
+        parse(&edited.replace('@', ""), |fe| {
+            let (id, _) = at(fe, offset);
+            let row = fe.ast.written_refs.get(id);
+            assert_eq!(row.flags & kiln_ast::written_refs::REF_UNRESOLVED, 0, "{edited}");
+            let mut entity = fe.ast.strip_shadow(row.entity.unwrap());
+            for component in rebound.rsplit("::") {
+                let decl = fe.ast.decls.get(entity);
+                assert_eq!(
+                    decl.name().as_ident().unwrap().as_str(fe.ast.symbols()),
+                    component,
+                    "{edited}"
+                );
+                entity = decl.ctx().unwrap();
+            }
+            assert_eq!(entity, fe.ast.tu, "{edited}");
+        });
+    }
+}
+
 #[test]
 fn a_linkage_specification_is_transparent_at_every_depth() {
     for program in [

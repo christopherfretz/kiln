@@ -1,0 +1,3 @@
+# Equal by the live rule. No use needs the declaration, so it has no row and emits nothing.
+move legacy -> acme
+unit equal

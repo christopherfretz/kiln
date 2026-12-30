@@ -1,0 +1,3 @@
+# The assembler directive still names the old symbol.
+move legacy -> acme
+unit unknown

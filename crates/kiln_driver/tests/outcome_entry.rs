@@ -74,6 +74,32 @@ fn of_text(s: &Scratch, text: &str, args: &[&str]) -> UnitOutcome {
 
 const OLD_TO_APP: NamespaceRename<'static> = NamespaceRename { from: &["old"], to: &["app"] };
 
+/// No declaration matches these pragmas. Only the recorded targets can
+/// distinguish the two spellings of the alias and its target.
+#[test]
+fn recorded_weak_pragma_checks_each_name_under_the_map() {
+    let s = Scratch::new("recorded-weak");
+    for (names, hit) in [
+        ("_ZN3old1fEv", true),
+        ("_ZN3old1fEv = missing", true),
+        ("alias_name = _ZN3app1fEv", true),
+        ("alias_name = _ZN5other1fEv", false),
+    ] {
+        let path =
+            s.write("weak.cpp", &format!("namespace old {{ int f(); }}\n#pragma weak {names}\n"));
+        on(&["-std=c++20", "-fkiln-decl-extents", &path], FrontEndOptions::default(), |fe| {
+            assert_eq!(fe.ordered_pragmas.len(), 1);
+            let mapped = unit_outcome(fe, OutcomeMap::Namespace(OLD_TO_APP));
+            assert_eq!(
+                mapped.unit.unknown(),
+                hit.then_some(UnknownReason::SymbolNameString),
+                "{names}"
+            );
+            assert_eq!(unit_outcome(fe, OutcomeMap::Identity).unit.unknown(), None);
+        });
+    }
+}
+
 /// The unit is unknown for `reason`, has no row, and is unknown against
 /// itself.
 #[track_caller]
@@ -929,6 +955,44 @@ fn the_first_difference_names_the_call_on_both_sides() {
             assert!(matches!((node, kind), (StreamNode::Decl(_), NodeKind::Decl(_))));
         }
     });
+}
+
+/// The per-row walk can finish before the complete walk discovers that
+/// no row holds the emitted local method in the unused default argument.
+fn check_lost_stream(text: &str, name: &str) {
+    let s = Scratch::new("outcome-lost-stream");
+    let main = s.write("a.cpp", text);
+    on(&["-std=c++20", &main], FrontEndOptions::default(), |fe| {
+        let map = OutcomeMap::Identity;
+        let unit = unit_outcome(fe, map);
+        let (&key, row) = unit
+            .rows
+            .iter()
+            .find(|(_, r)| unit.entity(r.decl).unwrap().name == name)
+            .unwrap_or_else(|| panic!("missing row for {name}"));
+        let reason = UnknownReason::NotCovered(Uncovered::Fact(
+            "emitted block-scope definition held by no row",
+        ));
+        assert_eq!(row.state, RowState::Unknown(reason), "{name}");
+        assert_eq!(row_stream(fe, map, key).err(), Some(NoRowStream::Unknown(reason)), "{name}");
+    });
+}
+
+const DEFAULT_WITH_USED_METHOD: &str =
+    "sizeof([] { struct L { __attribute__((used)) static int k() { return 1; } }; return 0; }())";
+
+#[test]
+fn row_stream_refuses_a_function_that_lost_its_digest() {
+    check_lost_stream(&format!("void g(int x = {DEFAULT_WITH_USED_METHOD}) {{}}"), "g(int)");
+}
+
+#[test]
+fn row_stream_refuses_a_method_that_lost_its_digest() {
+    let text = format!(
+        "struct S {{ int m(int x = {DEFAULT_WITH_USED_METHOD}) {{ return x; }} }};
+         int f() {{ return S().m(1); }}"
+    );
+    check_lost_stream(&text, "S::m(int)");
 }
 
 /// A row stream is owned data: the two parses can follow one another.

@@ -1,0 +1,5 @@
+# The global function stays. Its first parameter spells the path and its second uses a substitution.
+move legacy -> acme
+unit unknown
+unknown SymbolNameString ref
+ir differs
