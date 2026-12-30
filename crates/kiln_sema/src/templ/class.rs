@@ -3935,6 +3935,8 @@ impl Sema<'_, '_> {
                     }
                     if !self.inst.at_end_of_tu {
                         self.inst.held_constexpr.insert(f, loc);
+                        #[cfg(debug_assertions)]
+                        self.trace_held_constexpr(f, "queued");
                         self.queue_instantiation(f, loc);
                         return;
                     }
