@@ -238,3 +238,32 @@ fn retry_choice_is_local_to_a_cut() {
         }
     });
 }
+
+#[test]
+fn a_precheck_without_a_witness_has_a_record_for_each_reported_site() {
+    use kiln_driver::PlacementHazardVariant::Explicit;
+
+    let src = "#define CHECK defined(X)\nint a();\nint b();\n";
+    run("placement-sites", "-fclang-compat=22", &[], src, &[], false, |fe| {
+        let file = fe.main_file.unwrap();
+        let query = |at| {
+            let cut = fe.placement_hazard_cut(file, at, &a8());
+            assert!(cut.verdict.is_ok());
+            assert_eq!(cut.materialize(), fe.placement_hazards(file, at, &a8()));
+            assert!(matches!(cut.ranges[0].variant, Explicit(_)));
+            cut
+        };
+        let a = query(off32(src.find("int a").unwrap()));
+        let b = query(off32(src.find("int b").unwrap()));
+        assert_eq!(a.table(), b.table());
+        assert_eq!(a.ranges[0].rows, b.ranges[0].rows);
+        assert_ne!(a.ranges[0].variant, b.ranges[0].variant);
+        assert_eq!(a.ranges, query(off32(src.find("int a").unwrap())).ranges);
+        let first = a.ranges[0].rows.start;
+        assert_eq!(
+            a.finding(first, b.ranges[0].variant).as_deref(),
+            b.materialize().hazards.first()
+        );
+        assert!(a.finding(first, Explicit(usize::MAX)).is_none());
+    });
+}

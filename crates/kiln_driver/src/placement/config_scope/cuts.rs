@@ -2,6 +2,9 @@
 //! classes (two occurrences can have different raising sites) and from
 //! completed records (the same occurrence can change order at a later cut).
 
+#[cfg(test)]
+pub(super) mod steps;
+
 use std::ops::Range;
 use std::sync::{
     Arc, Mutex, MutexGuard, OnceLock,
@@ -154,6 +157,9 @@ struct Row(Vec<(PlacementHazardVariant, Arc<PlacementHazard>)>);
 
 impl Row {
     fn get(&self, id: PlacementHazardVariant) -> Option<&Arc<PlacementHazard>> {
+        if let PlacementHazardVariant::Explicit(i) = id {
+            return self.0.get(i).filter(|(v, _)| *v == id).map(|(_, h)| h);
+        }
         self.0.iter().find(|(v, _)| *v == id).map(|(_, h)| h)
     }
 
@@ -238,7 +244,10 @@ impl Data {
             if old.h == h {
                 return id;
             }
-            if old.h.raising_site == h.raising_site
+            // A command-wide precheck with no witness reports the cut's
+            // location. Keep its distinct sites as explicit records of
+            // the same row. A source finding keeps its own raising site.
+            if (origin == HazardOrigin::NONE || old.h.raising_site == h.raising_site)
                 && old.h.chain_opener == h.chain_opener
                 && old.h.reason == h.reason
                 && old.h.include_operand == h.include_operand
@@ -442,6 +451,8 @@ pub(super) fn expand(
         child.batch.unwrap().capture.unwrap()
     });
     for &event in events {
+        #[cfg(test)]
+        steps::count(steps::Step::Replay);
         match event {
             Event::Child(b) => expand(sink, cs, b, options),
             Event::Leaf(id) => {
@@ -556,6 +567,8 @@ impl Data {
             && last.window.contains(base, at)
             && last.input.matches(&input)
         {
+            #[cfg(test)]
+            steps::count(steps::Step::Reuse);
             return last.ranges.clone();
         }
         let mut cut = records::Cut::new(sm, pp, index, cs, base, at);
@@ -563,6 +576,8 @@ impl Data {
         let mut ranges = Vec::new();
         let mut seen = FxHashSet::default();
         for id in input.ordered() {
+            #[cfg(test)]
+            steps::count(steps::Step::Visit);
             if !seen.insert(self.class(id, &cut)) {
                 continue;
             }

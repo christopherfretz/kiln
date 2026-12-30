@@ -9496,6 +9496,8 @@ fn expand_child_body(
     child: &InstanceScan,
     options: &PlacementOptions,
 ) {
+    #[cfg(test)]
+    cuts::steps::count(cuts::steps::Step::Expand);
     let sm = sink.sm;
     let pp = sink.pp;
     let slice = child.hazards.as_slice();

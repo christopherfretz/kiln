@@ -206,7 +206,7 @@ impl<'a> Cut<'a> {
         (self.raising_base(origin), self.chain_base(origin))
     }
 
-    /// Fills `observed` on every finding and demotes the blocking ones.
+    /// Record the interval on which this finding keeps the same observation.
     pub(super) fn observe_one(
         &mut self,
         h: &mut PlacementHazard,
@@ -218,6 +218,7 @@ impl<'a> Cut<'a> {
         self.window.take().unwrap()
     }
 
+    /// Fills `observed` on every finding and demotes the blocking ones.
     pub(super) fn observe(&mut self, hazards: &mut [PlacementHazard], origins: &[HazardOrigin]) {
         for (h, origin) in hazards.iter_mut().zip(origins.iter().copied()) {
             let demoted = h.waived_by.is_empty();
