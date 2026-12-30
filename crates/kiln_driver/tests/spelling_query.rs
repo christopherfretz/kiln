@@ -592,6 +592,165 @@ fn an_unshadowed_name_survives_write_back() {
     }
 }
 
+const V_MAY_BE_HIDDEN: &str = "Expr Plain Agrees ::0 | _ Undecided(LocalScope) Entity Direct Same No | ::_* Binds Entity Direct Same No";
+const V_BINDS: &str =
+    "Expr Plain Agrees ::0 | _ Binds Entity Direct Same No | ::_* Binds Entity Direct Same No";
+
+#[test]
+fn a_local_friend_sees_the_parameter_or_enumerator_outside_the_lambda() {
+    // The function f has the namespace as its semantic context. Dropping
+    // the root in its parameter type would change the operand of sizeof.
+    let call = "[] { void f(int (&)[1]); struct L { friend void f(int (&)[sizeof(::@v) > 0]); }; return 0; }()";
+    for program in [
+        "long v; void g(char v, int w = CALL);",
+        "long v; auto fn = [](char v, int w = CALL) {};",
+        "long v; struct C { void g(char v, int w = CALL); };",
+        "long v; void g(char v) noexcept(CALL);",
+        "long v; auto g(char v) -> decltype(CALL);",
+        "constexpr long v = 5; enum class E { v = 1, w = CALL };",
+    ] {
+        check(&program.replace("CALL", call), V_MAY_BE_HIDDEN);
+    }
+    check(
+        &format!("struct I {{ long l; }}; void g(int I, int w = {});", call.replace("@v", "@I")),
+        "Type Plain Agrees ::0 | _ Undecided(LocalScope) Entity Direct Same No | ::_* Binds Entity Direct Same No",
+    );
+}
+
+#[test]
+fn local_declarations_do_not_cut_off_the_enclosing_function() {
+    for program in [
+        "long v; void g(char v) { void f(int (&)[1]); struct L { friend void f(int (&)[sizeof(::@v) > 0]); }; }",
+        "long v; template<unsigned long> class Box; void g(char v) { struct L { friend class Box<sizeof(::@v)>; }; }",
+        "long v; template<unsigned long> class Box; void g(char v, int w = [] { struct L { friend class Box<sizeof(::@v)>; }; return 0; }());",
+        "long v; void g(char v) { void f(int (&)[sizeof(::@v) > 0]); }",
+        "long v; void g(char v) { extern int x[sizeof(::@v)]; }",
+        "long v; void g(char v) { struct L { void m(){ (void)::@v; } }; }",
+        "long v; void g(char v) { struct L { struct In { int x[sizeof(::@v)]; }; }; }",
+        "long v; void g(char v) { struct L { struct In; }; struct L::In { int x[sizeof(::@v)]; }; }",
+        "long v; void g(char v) { struct L { void m() { struct In { void f() { (void)::@v; } }; } }; }",
+        "long v; void g(char v) { [] { (void)sizeof(::@v); }(); }",
+        "long v; void g(char v) { typedef int A[sizeof(::@v)]; }",
+        "long v; void g(char v) { int a[] = {1, 2}; auto [x, y] = (sizeof(::@v), a); }",
+    ] {
+        check(program, V_MAY_BE_HIDDEN);
+    }
+}
+
+#[test]
+fn a_hider_in_an_out_of_line_definition_still_counts() {
+    for program in [
+        "long v; struct S { void f(char v); }; void S::f(char v) { (void)::@v; }",
+        "long v; namespace n { void f(char v); } void n::f(char v) { (void)::@v; }",
+        "long v; struct S { static long x; }; long S::x = [](int v) { return ::@v; }(0);",
+        "long v; namespace n { enum class E; } enum class n::E { v = 0, a = sizeof(::@v) };",
+    ] {
+        check(program, V_MAY_BE_HIDDEN);
+    }
+}
+
+#[test]
+fn qualified_definitions_and_instantiations_use_the_written_member() {
+    for program in [
+        "long v; struct S { void f(); }; void S::f() { (void)::@v; }",
+        "long v; struct S { S(); }; S::S() { (void)::@v; }",
+        "long v; struct S { static int x; }; int S::x = ::@v;",
+        "long v; namespace n { void f(); } void n::f() { (void)::@v; }",
+        "long v; namespace n { extern int x; } int n::x = ::@v;",
+        "long v; namespace n { struct S; } struct n::S { int q = ::@v; };",
+        "long v; inline namespace i { namespace n {} } namespace n { int f() { return ::@v; } }",
+        "long v; template<class T> struct S { static long x; }; template<class T> long S<T>::x = ::@v; long y = S<int>::x;",
+        "long v; template<class T> struct S { void f(); }; template<class T> void S<T>::f() { (void)::@v; }",
+        "long v; namespace n { template<class> int f(); } template<> int n::f<int>() { return ::@v; }",
+        "long v; namespace n { template<class> struct S; } template<> struct n::S<int> { int q = ::@v; };",
+        "long v; namespace n { template<class> int i; } template<> int n::i<int> = ::@v;",
+        "long v; namespace n { template<class> struct S; } template<class T> struct n::S<T*> { int q = ::@v; };",
+        "long v; namespace n { template<class> int t; } template<class T> int n::t<T*> = ::@v;",
+        "long v; namespace n { template<int> struct S {}; } template struct n::S<sizeof(::@v)>;",
+        "long v; namespace n { template<int> int x; } template int n::x<sizeof(::@v)>;",
+        "long v; namespace n { template<int> void f() {} } template void n::f<sizeof(::@v)>();",
+        "long v; template<class> struct S { S(int); }; S(decltype(::@v)) -> S<int>;",
+    ] {
+        check(program, V_BINDS);
+        confirm(&program.replace("::@", "[::]"));
+    }
+}
+
+#[test]
+fn friends_of_a_namespace_scope_class_keep_their_spelling_lists() {
+    // Replay of the bare name in this friend template head was already
+    // inconclusive. The written rooted name still binds.
+    check("long v; struct S { template<decltype(::@v)> friend class Box; };", V_MAY_BE_HIDDEN);
+    for program in [
+        "long v; struct S { friend int f() { return ::@v; } };",
+        "long v; struct S { template<class T> friend int f(T) { return ::@v; } };",
+        "long v; namespace n { template<long> class Box; } struct S { template<decltype(::@v)> friend class n::Box; };",
+        "long v; namespace n { template<int> class Box; } struct S { friend class n::Box<sizeof(::@v)>; };",
+        "long v; struct S { template<class T> friend void f(T, decltype(::@v)); };",
+    ] {
+        check(program, V_BINDS);
+        confirm(&program.replace("::@", "[::]"));
+    }
+}
+
+#[test]
+fn a_linkage_specification_is_transparent_at_every_depth() {
+    for program in [
+        r#"extern "C" { int v; int get(void) { return ::@v; } }"#,
+        r#"long v; extern "C++" { void g(int v); int q = sizeof(::@v); }"#,
+        r#"extern "C" { extern "C++" { int v; int get(void) { return ::@v; } } }"#,
+        r#"long v; extern "C" int get(void); extern "C" int get(void) { return ::@v; }"#,
+        r#"long v; extern "C" auto get(void) -> decltype(::@v);"#,
+        r#"long v; namespace n { extern "C" { void g(int v); int get(void) { return ::@v; } } }"#,
+    ] {
+        check(program, V_BINDS);
+        confirm(&program.replace("::@", "[::]"));
+    }
+    check(r#"extern "C" { int v; int get(int v) { return ::@v; } }"#, V_MAY_BE_HIDDEN);
+}
+
+#[test]
+fn a_block_using_declaration_keeps_the_scope_of_the_enumerator() {
+    let src = "enum class E { a, b }; int f() { using enum E; return (int)b; }";
+    parse(src, |fe| {
+        let q = SpellingSession::new(fe).unwrap();
+        let (_, site) = at(fe, src.rfind('b').unwrap());
+        assert_eq!(q.spellings_at(&site, named(fe, "a")).unwrap_err().word(), "NotDenoted");
+    });
+    for program in [
+        "namespace m { enum class E { a, b }; } int f(m::E e) { switch (e) { using enum m::E; case @a: return 1; default: return 0; } }",
+        "namespace m { enum class E { a }; } void f() { using enum m::E; int q = (int)@a; }",
+        "namespace m { enum class E { a }; } void f() { [] { using enum m::E; int q = (int)@a; }(); }",
+        "namespace m { enum class E { a }; } void f() { using m::E::a; int q = (int)@a; }",
+    ] {
+        check(program, "Later/ScopedEnumerator");
+    }
+    check(
+        "struct C { enum class E { a }; }; void f() { using enum C::E; int q = (int)@a; }",
+        "Later/ClassMember",
+    );
+    check(
+        "struct C { enum E { a }; }; void f() { using enum C::E; int q = (int)@a; }",
+        "Later/ClassMember",
+    );
+}
+
+#[test]
+fn other_namespace_members_imported_in_a_block_still_have_candidates() {
+    check(
+        "namespace m { struct I {}; } void f() { using m::I; @I x; }",
+        "Type Plain Blocked 0 | _* Undecided(LocalScope) Entity Direct Same No | m::_ Binds Entity Direct Same No | ::m::_ Binds Entity Direct Same No",
+    );
+    check(
+        "namespace m { void g(); } void f() { using m::g; @g(); }",
+        "Expr Call Blocked 0 | _* Undecided(LocalScope) LookupSetOnly Direct Same No | m::_ Binds LookupSetOnly Direct Ends No | ::m::_ Binds LookupSetOnly Direct Ends No",
+    );
+    check(
+        "namespace m { int x; } int f() { using m::x; return @x; }",
+        "Expr Plain Blocked 0 | _* Undecided(LocalScope) Entity Direct Same No | m::_ Binds Entity Direct Same No | ::m::_ Binds Entity Direct Same No",
+    );
+}
+
 #[test]
 fn a_replacement_list_can_open_a_scope_around_an_argument() {
     check(

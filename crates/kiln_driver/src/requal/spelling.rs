@@ -242,19 +242,22 @@ impl std::fmt::Debug for SpellingSession<'_> {
     }
 }
 
-// A member of a local class can see declarations in the containing
-// function. Stop only at a namespace or a chain of non-local classes.
+// A friend can belong to a namespace but be written in a local class.
+// Follow the source nesting out to the enclosing function in that case.
+// Linkage specifications group declarations without introducing a scope.
 fn member_boundary(ast: &Ast, d: DeclId) -> bool {
-    let mut parent = ast.decls.get(d).ctx();
+    if matches!(ast.decls.get(d).kind(), DeclKind::Namespace | DeclKind::LinkageSpec) {
+        return false;
+    }
+    let mut parent = ast.decls.lexical_ctx(d);
     while let Some(c) = parent {
-        let node = ast.decls.get(c);
-        if c == ast.tu || node.kind() == DeclKind::Namespace {
-            return true;
+        match ast.decls.get(c).kind() {
+            DeclKind::TranslationUnit | DeclKind::Namespace => return true,
+            DeclKind::LinkageSpec => {}
+            kind if kind.payload() == PayloadClass::Record && ast.closure_lambda(c).is_none() => {}
+            _ => return false,
         }
-        if node.kind().payload() != PayloadClass::Record || ast.closure_lambda(c).is_some() {
-            return false;
-        }
-        parent = node.ctx();
+        parent = ast.decls.lexical_ctx(c);
     }
     false
 }
@@ -326,9 +329,7 @@ impl<'a> SpellingSession<'a> {
             ast.decl_extents
                 .iter()
                 .filter(|&(d, e)| {
-                    e.end != kiln_ast::decl_extents::DeclEnd::Other
-                        && ast.decls.get(d).kind() != DeclKind::Namespace
-                        && member_boundary(ast, d)
+                    e.end != kiln_ast::decl_extents::DeclEnd::Other && member_boundary(ast, d)
                 })
                 .map(|(_, e)| (e.full, ())),
         );
@@ -768,6 +769,24 @@ impl SpellingSession<'_> {
         if decl.name().is_empty() {
             return Err(R::Unnameable(Unnameable::Unnamed));
         }
+        // A block-scope using-declaration need not add a namespace or
+        // class lookup entry. The enumeration itself tells us the scope.
+        if decl.name() == p.name
+            && decl.kind() == DeclKind::EnumConstant
+            && let Some(e) = decl.ctx()
+        {
+            if !ast.is_transparent(e) && in_place::namespace_parent(ast, e, false).is_some() {
+                return Err(R::Later(Later::ScopedEnumerator));
+            }
+            if ast
+                .decls
+                .get(e)
+                .ctx()
+                .is_some_and(|c| ast.decls.get(c).kind().payload() == PayloadClass::Record)
+            {
+                return Err(R::Later(Later::ClassMember));
+            }
+        }
         let entries = self.names.get(&p.name).map_or(&[][..], Vec::as_slice);
         let mut matches =
             entries.iter().filter(|e| canonical_shadow_target(ast, e.entity) == wanted);
@@ -784,16 +803,7 @@ impl SpellingSession<'_> {
                 },
             );
         };
-        if decl.kind() == DeclKind::EnumConstant
-            && decl.ctx().is_some_and(|e| {
-                !ast.is_transparent(e) && in_place::namespace_parent(ast, e, false).is_some()
-            })
-        {
-            return Err(R::Later(Later::ScopedEnumerator));
-        }
-        if decl.ctx().is_some_and(|c| ast.decls.get(c).kind().payload() == PayloadClass::Record)
-            || self.session.is_non_namespace_enum_constant(wanted)
-        {
+        if decl.ctx().is_some_and(|c| ast.decls.get(c).kind().payload() == PayloadClass::Record) {
             return Err(R::Later(Later::ClassMember));
         }
         // A successful ordinary lookup can still give a non-type at

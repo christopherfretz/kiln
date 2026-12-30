@@ -3532,9 +3532,12 @@ Before replaying a changed spelling without a leading `::`, check the
 first component, or the terminal for a bare name. The query indexes
 every named declaration with a position. It searches the full declaration
 around the site, including the template head, up to the site. It takes
-the innermost namespace or class member, looking out through local
-classes to the enclosing function. A matching declaration in that range
-gives `Undecided(LocalScope)` regardless of its recorded owner. The same
+the innermost namespace or class member as written in the source.
+A linkage specification is not a member. At any depth the search passes
+through it to the declarations inside. The search looks out through
+local classes to the enclosing function, including when a friend belongs
+to a namespace. A matching declaration in that range gives
+`Undecided(LocalScope)` regardless of its recorded owner. The same
 answer applies when there is no such extent, when a macro declaration
 in it cannot be ordered after the site, or when the site is a macro
 argument. A replacement list can open a scope around the argument.
@@ -3545,11 +3548,31 @@ first parameter blocks a proof for bare `v`. An earlier enumerator in
 `enum class E { v = 1, w = ::v };` does too. This check can also block
 a name in a sibling scope. A confirming parse can settle such a spelling.
 
+In the following declaration, the friend is written inside the default
+argument of `g`. Its bare `v` would name the parameter of `g`, so the
+query reports `Undecided(LocalScope)` for that spelling.
+
+```cpp
+long v;
+void g(char v, int w = [] {
+  void f(int (&)[1]);
+  struct L { friend void f(int (&)[sizeof(::v) > 0]); };
+  return 0;
+}());
+```
+
+In `extern "C" { int v; int get(void) { return ::v; } }` the declaration
+of `v` lies outside the definition of `get`. Bare `v` gives `Binds` and
+still names the same variable when written back.
+
 A qualifier after `.` or `->`, including after an intervening `template`,
 gives `MemberAccess` at its leader. Block-scope declarations such as a
 local class, typedef, enumerator or function give `Unnameable/Local`
-at their own use. A namespace-scope scoped enumerator reached through
-`using enum` gives `Later/ScopedEnumerator`.
+at their own use. The enumeration determines the refusal even when a
+block-scope `using enum` or `using m::E::a;` leaves no entry in the
+namespace or class lookup table. An enumerator of a namespace-scope
+scoped enumeration gives `Later/ScopedEnumerator`. An enumerator of a
+class member enumeration gives `Later/ClassMember`.
 
 Member access, special names such as constructors, operator expressions
 without a written function name and dependent lookups have specific
