@@ -957,6 +957,44 @@ fn the_first_difference_names_the_call_on_both_sides() {
     });
 }
 
+/// The per-row walk can finish before the complete walk discovers that
+/// no row holds the emitted local method in the unused default argument.
+fn check_lost_stream(text: &str, name: &str) {
+    let s = Scratch::new("outcome-lost-stream");
+    let main = s.write("a.cpp", text);
+    on(&["-std=c++20", &main], FrontEndOptions::default(), |fe| {
+        let map = OutcomeMap::Identity;
+        let unit = unit_outcome(fe, map);
+        let (&key, row) = unit
+            .rows
+            .iter()
+            .find(|(_, r)| unit.entity(r.decl).unwrap().name == name)
+            .unwrap_or_else(|| panic!("missing row for {name}"));
+        let reason = UnknownReason::NotCovered(Uncovered::Fact(
+            "emitted block-scope definition held by no row",
+        ));
+        assert_eq!(row.state, RowState::Unknown(reason), "{name}");
+        assert_eq!(row_stream(fe, map, key).err(), Some(NoRowStream::Unknown(reason)), "{name}");
+    });
+}
+
+const DEFAULT_WITH_USED_METHOD: &str =
+    "sizeof([] { struct L { __attribute__((used)) static int k() { return 1; } }; return 0; }())";
+
+#[test]
+fn row_stream_refuses_a_function_that_lost_its_digest() {
+    check_lost_stream(&format!("void g(int x = {DEFAULT_WITH_USED_METHOD}) {{}}"), "g(int)");
+}
+
+#[test]
+fn row_stream_refuses_a_method_that_lost_its_digest() {
+    let text = format!(
+        "struct S {{ int m(int x = {DEFAULT_WITH_USED_METHOD}) {{ return x; }} }};
+         int f() {{ return S().m(1); }}"
+    );
+    check_lost_stream(&text, "S::m(int)");
+}
+
 /// A row stream is owned data: the two parses can follow one another.
 #[test]
 fn row_streams_outlive_their_parses() {
