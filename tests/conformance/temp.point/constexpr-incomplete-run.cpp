@@ -19,4 +19,26 @@ int nested() { return W<P>::Nested::read(); }
 int array_size() { return sum<char, const P[2]>(); }
 struct P { char bytes[3]; };
 static_assert(W<P>::size() == 3);
-int main() { return early() + nested() + array_size() != 13; }
+
+// The container's argument has a defined primary. Only the element
+// destructor waits for Item, even when reached through the container.
+struct Item;
+template<class T> struct Ptr {
+  constexpr ~Ptr() { (void)sizeof(T); }
+};
+template<class E> struct Container {
+  E *p = nullptr;
+  constexpr ~Container() { if (p) p->~E(); }
+};
+struct Set {
+  Container<Ptr<Item>> elements;
+  Set() {}
+  virtual ~Set();
+};
+struct Item {};
+Set::~Set() = default;
+
+int main() {
+  Set s;
+  return early() + nested() + array_size() != 13;
+}

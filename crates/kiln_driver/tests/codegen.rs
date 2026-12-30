@@ -3677,6 +3677,50 @@ fn debug_template_name_bound() {
     }
 }
 
+/// A real library owner needs just one body for ~unique_ptr<Owner::Impl>.
+/// The second unit uses the same conversion only in unused defaults.
+#[test]
+fn libstdcxx_constexpr_owner_waits_for_the_pointee() {
+    let d = scratch("constexpr-owner");
+    let owner =
+        include_str!("../../../tests/conformance/temp.point/Inputs/constexpr-incomplete-owner.cpp");
+    let unused =
+        include_str!("../../../tests/conformance/temp.inst/Inputs/constexpr-unused-owner.cpp");
+    for (file, source) in [("owner.cpp", owner), ("unused.cpp", unused)] {
+        std::fs::write(d.join(file), source).unwrap();
+        for compat in ["-fclang-compat=22", "-fclang-compat=19"] {
+            let o = kiln_in(
+                &d,
+                &[
+                    "-std=gnu++23",
+                    "-stdlib=libstdc++",
+                    compat,
+                    "-O0",
+                    "-S",
+                    "-emit-llvm",
+                    "-o",
+                    "-",
+                    file,
+                ],
+            );
+            assert!(
+                o.status.success() && o.stderr.is_empty(),
+                "{file} {compat}: {}",
+                text(&o.stderr)
+            );
+            if file == "owner.cpp" {
+                let ir = text(&o.stdout);
+                let bodies = ir.lines().filter(|l| {
+                    l.starts_with("define ")
+                        && l.contains("10unique_ptrIN5Owner4ImplE")
+                        && l.contains("D2Ev(")
+                });
+                assert_eq!(bodies.count(), 1, "{file} {compat}");
+            }
+        }
+    }
+}
+
 /// WP-4864, WP-4887: in libstdc++ `std::_Rb_tree::_M_get_insert_hint_unique_pos`,
 /// non-dependent `_Res(0, _M_rightmost())` / `_Res(0, ...)` direct-inits must
 /// call the non-template `std::pair(const T1&, const T2&)` constructor rather

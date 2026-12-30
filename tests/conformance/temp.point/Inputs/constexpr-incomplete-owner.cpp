@@ -2,10 +2,6 @@
 // defaulted destructor and reset all precede the pointee's definition.
 // In the vector case the direct argument has a defined primary. The
 // hold happens in the element destructor. Reduced from public code.
-//@ expect: compile-ok
-//@ std: c++23
-//@ args: -std=gnu++23
-//@ skip(clang): clang 19 and 22 instantiate the deleter before completion
 #include <memory>
 #include <vector>
 struct Owner {
