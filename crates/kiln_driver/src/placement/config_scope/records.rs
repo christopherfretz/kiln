@@ -7,6 +7,7 @@
 //! site, its order relative to the cut and the narrowest obligation kiln can
 //! state from what this command observed. Nothing here changes a verdict.
 
+use std::cell::Cell;
 use std::cmp::Ordering;
 
 use super::{
@@ -20,12 +21,43 @@ use crate::placement::unit_scope::{
     instance_key, unentered_key,
 };
 
+/// For a fixed cut instance, only the last path coordinate varies. Each
+/// comparison used below tests *strictly earlier*. The same branches are
+/// therefore taken throughout the intersection of their half-open intervals.
+#[derive(Clone, Copy)]
+pub(super) struct Window {
+    base: Loc,
+    after: Option<Loc>,
+    through: Option<Loc>,
+}
+
+impl Window {
+    pub(super) fn new(base: Loc) -> Self {
+        Self { base, after: None, through: None }
+    }
+
+    pub(super) fn contains(self, base: Loc, at: Loc) -> bool {
+        self.base == base
+            && self.after.is_none_or(|p| p < at)
+            && self.through.is_none_or(|p| at <= p)
+    }
+
+    pub(super) fn intersect(&mut self, other: Self) {
+        debug_assert_eq!(self.base, other.base);
+        self.after = self.after.max(other.after);
+        if let Some(end) = other.through {
+            self.through = Some(self.through.map_or(end, |p| p.min(end)));
+        }
+    }
+}
+
 /// The cut of an A8 hazard report, with what ordering and keying need.
 pub(super) struct Cut<'a> {
     sm: &'a SourceManager,
     pp: &'a PpRecord,
     index: &'a PlacementIndex,
     cs: &'a ConfigScopeIndex,
+    window: Cell<Option<Window>>,
     counts: InstanceCounts<'a>,
     /// Root-to-leaf translation-unit path of the cut.
     path: Vec<(Loc, Loc)>,
@@ -66,6 +98,7 @@ impl<'a> Cut<'a> {
             pp,
             index,
             cs,
+            window: Cell::new(None),
             counts: InstanceCounts::new(sm, index),
             path,
             entering,
@@ -79,7 +112,19 @@ impl<'a> Cut<'a> {
     }
 
     fn cmp_cut(&self, base: Loc, loc: Loc) -> Ordering {
-        tu_cmp_paths(self.cs, &tu_path(self.sm, self.index, base, loc), &self.path)
+        let event = tu_path(self.sm, self.index, base, loc);
+        if let Some(mut w) = self.window.get()
+            && let Some(&(b, p)) = event.get(self.path.len() - 1)
+            && b == w.base
+        {
+            if p < self.path[self.path.len() - 1].1 {
+                w.after = w.after.max(Some(p));
+            } else {
+                w.through = Some(w.through.map_or(p, |q| q.min(p)));
+            }
+            self.window.set(Some(w));
+        }
+        tu_cmp_paths(self.cs, &event, &self.path)
     }
 
     /// The order of the event at `loc` in instance `base`. A directive that
@@ -162,6 +207,17 @@ impl<'a> Cut<'a> {
     }
 
     /// Fills `observed` on every finding and demotes the blocking ones.
+    pub(super) fn observe_one(
+        &mut self,
+        h: &mut PlacementHazard,
+        origin: HazardOrigin,
+        base: Loc,
+    ) -> Window {
+        self.window.set(Some(Window::new(base)));
+        self.observe(std::slice::from_mut(h), &[origin]);
+        self.window.take().unwrap()
+    }
+
     pub(super) fn observe(&mut self, hazards: &mut [PlacementHazard], origins: &[HazardOrigin]) {
         for (h, origin) in hazards.iter_mut().zip(origins.iter().copied()) {
             let demoted = h.waived_by.is_empty();

@@ -459,6 +459,19 @@ impl<'a, 'c> RequalSession<'a, 'c> {
             .map_or(&ASSUMED_OBSERVED_ARMS_NONE, |s| &s.directive_observed_arms)
     }
 
+    /// The range form of [`Self::placement_hazards`] with this session's options.
+    #[must_use]
+    pub fn placement_hazard_cut(&self, file: FileId, offset: u32) -> crate::PlacementHazardCut {
+        crate::placement_hazard_cut(
+            self.ast,
+            self.sm,
+            self.pp,
+            file,
+            offset,
+            self.placement_options(),
+        )
+    }
+
     /// Diagnostic-only multi-hazard query for a TU-wide placement cut using
     /// this session's configured [`PlacementOptions`] (spec/ast.md §4.3.1,
     /// WP-5294).

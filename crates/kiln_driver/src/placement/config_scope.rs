@@ -11,6 +11,7 @@ mod annotation_uses;
 pub use a7::{macro_name_status, paste_closure};
 mod body_builtin_call;
 mod compiler_call;
+pub(super) mod cuts;
 mod defined_pieces;
 mod deprecated_annotation;
 mod enum_alias;
@@ -8325,6 +8326,7 @@ struct HazardSink<'a> {
     first_unknown_a5: Option<A5UnknownContributor>,
     /// Entered child instances already expanded into `hazards` in this pass.
     visited_children: FxHashSet<Loc>,
+    batch: Option<cuts::Collector>,
     /// Where each entry of `hazards` was raised, index for index. Only the
     /// A8 records read it (WP-5416).
     origins: Vec<HazardOrigin>,
@@ -8332,7 +8334,7 @@ struct HazardSink<'a> {
 
 /// Where a diagnostic hazard was raised, kept beside the public hazard for
 /// the A8 records (WP-5416). A fleet-scope report never reads it.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 struct HazardOrigin {
     /// The raising location in the main source manager.
     at: Option<Loc>,
@@ -8383,6 +8385,7 @@ impl<'a> HazardSink<'a> {
             first_refusal: None,
             first_unknown_a5: None,
             visited_children: FxHashSet::default(),
+            batch: None,
             origins: Vec::new(),
         }
     }
@@ -8411,7 +8414,7 @@ impl<'a> HazardSink<'a> {
         }
     }
 
-    fn push_hazard(&mut self, h: PlacementHazard, origin: HazardOrigin) {
+    fn note_unknown(&mut self, h: &PlacementHazard) {
         if self.first_unknown_a5.is_none() && matches!(h.a5_macros, AssumedExternalMacros::Unknown)
         {
             self.first_unknown_a5 = Some(A5UnknownContributor {
@@ -8420,6 +8423,14 @@ impl<'a> HazardSink<'a> {
                 chain_opener: h.chain_opener.clone(),
                 raising_site: h.raising_site.clone(),
             });
+        }
+    }
+
+    fn push_hazard(&mut self, h: PlacementHazard, origin: HazardOrigin) {
+        self.note_unknown(&h);
+        if let Some(batch) = &mut self.batch {
+            batch.push(h, origin);
+            return;
         }
         self.hazards.push(h);
         self.origins.push(origin);
@@ -8505,6 +8516,46 @@ pub(crate) fn check_config_scope_with_exemptions(
     )
 }
 
+#[allow(clippy::too_many_arguments)]
+fn walk_report<'a>(
+    ast: &Ast,
+    sm: &'a SourceManager,
+    pp: &'a PpRecord,
+    index: &PlacementIndex,
+    placement: Placement,
+    at_gap_lo: Loc,
+    base: Loc,
+    at: Loc,
+    outer_first: Option<DeclId>,
+    exempt_pairs: &[(Loc, &str, &str)],
+    options: &PlacementOptions,
+    sink: &mut HazardSink<'a>,
+) -> Step7Evidence {
+    check_config_scope(
+        ast,
+        sm,
+        pp,
+        index,
+        placement.opening,
+        at_gap_lo,
+        base,
+        at,
+        outer_first,
+        exempt_pairs,
+        options,
+        true,
+        Some(sink),
+    )
+    .unwrap_or_else(|(reason, _)| {
+        // Preserve verdict equality for any refusal without its own row.
+        sink.push_blocking(
+            simple_hazard(reason, PlacementHazardRule::R3LiveDirectiveOrText, site_of_loc(sm, at)),
+            HazardOrigin::NONE,
+        );
+        Step7Evidence::default()
+    })
+}
+
 /// Diagnostic-only single-pass collector for step 7 (spec/ast.md §4.3.1,
 /// WP-5294).
 ///
@@ -8527,29 +8578,20 @@ pub(crate) fn collect_config_scope_hazards(
     options: &PlacementOptions,
 ) -> PlacementHazardReport {
     let mut sink = HazardSink::new(sm, pp);
-    let ev = check_config_scope(
+    let ev = walk_report(
         ast,
         sm,
         pp,
         index,
-        placement.opening,
+        placement,
         at_gap_lo,
         base,
         at,
         outer_first,
         exempt_pairs,
         options,
-        true,
-        Some(&mut sink),
-    )
-    .unwrap_or_else(|(reason, _)| {
-        // Preserve verdict equality for any refusal without its own row.
-        sink.push_blocking(
-            simple_hazard(reason, PlacementHazardRule::R3LiveDirectiveOrText, site_of_loc(sm, at)),
-            HazardOrigin::NONE,
-        );
-        Step7Evidence::default()
-    });
+        &mut sink,
+    );
     sink.origins.resize(sink.hazards.len(), HazardOrigin::NONE);
     if options.scope == super::ScopeClaim::ObservedUnit {
         // A8 (WP-5416): the same findings, kept apart per instance, each
@@ -8629,7 +8671,9 @@ fn check_config_scope<'a>(
         && !pp.stopped_early()
     {
         if let Some(s) = sink.as_deref_mut() {
+            let batch = s.batch.take().map(cuts::Collector::retry);
             *s = HazardSink::new(sm, pp);
+            s.batch = batch;
         }
         check(true, sink)
     } else {
@@ -8879,6 +8923,28 @@ fn check_index(
         return Ok(evidence);
     }
 
+    if let Some(target) = sink.as_deref_mut()
+        && target.batch.as_ref().is_some_and(|b| !b.is_primary())
+    {
+        cuts::tail(target, ast, index, cs, base, options)?;
+    } else {
+        collect_tail(ast, sm, pp, index, cs, base, options, sink, &mut evidence)?;
+    }
+    Ok(evidence)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn collect_tail(
+    ast: &Ast,
+    sm: &SourceManager,
+    pp: &PpRecord,
+    index: &PlacementIndex,
+    cs: &ConfigScopeIndex,
+    base: Loc,
+    options: &PlacementOptions,
+    mut sink: Option<&mut HazardSink<'_>>,
+    evidence: &mut Step7Evidence,
+) -> Result<(), (PlacementReason, HazardCause)> {
     // Rule E (entry uniqueness) for every file on `at`'s includer path.
     evidence.merge(&check_rule_e_on_includer_path(
         sm,
@@ -8948,6 +9014,18 @@ fn check_index(
         cur_base = parent_base;
     }
 
+    collect_prefixes(sm, pp, cs, cur_base, options, sink, evidence)
+}
+
+fn collect_prefixes(
+    sm: &SourceManager,
+    pp: &PpRecord,
+    cs: &ConfigScopeIndex,
+    cur_base: Loc,
+    options: &PlacementOptions,
+    mut sink: Option<&mut HazardSink<'_>>,
+    evidence: &mut Step7Evidence,
+) -> Result<(), (PlacementReason, HazardCause)> {
     // Check prior main files replaced by `enter_next_main_file` (PCH snapshot
     // prefix files) and `-include`/`-imacros` command-line forced headers
     // entered before the current root file.
@@ -9026,7 +9104,7 @@ fn check_index(
         )?);
     }
 
-    Ok(evidence)
+    Ok(())
 }
 
 /// Builds a [`PlacementSite`] from a file `Loc` (with zero-length byte range).
@@ -9399,12 +9477,25 @@ fn expand_child_instance_hazards(
     child_base: Loc,
     options: &PlacementOptions,
 ) {
+    if sink.batch.is_some() {
+        cuts::expand(sink, cs, child_base, options);
+        return;
+    }
     if !sink.visited_children.insert(child_base) {
         return;
     }
     let Some(child) = expandable_child(cs, child_base) else {
         return;
     };
+    expand_child_body(sink, cs, child, options);
+}
+
+fn expand_child_body(
+    sink: &mut HazardSink<'_>,
+    cs: &ConfigScopeIndex,
+    child: &InstanceScan,
+    options: &PlacementOptions,
+) {
     let sm = sink.sm;
     let pp = sink.pp;
     let slice = child.hazards.as_slice();
@@ -10471,7 +10562,6 @@ fn check_instance_before(
     check_instance_in_span_exempt(cs, base, None, at, &[], options, sink)
 }
 
-#[allow(clippy::too_many_lines)]
 fn check_instance_in_span_exempt(
     cs: &ConfigScopeIndex,
     base: Loc,
@@ -10558,6 +10648,36 @@ fn check_instance_in_span_exempt(
         return Ok(Step7Evidence::default());
     }
 
+    let mut extra = if sink.batch.as_ref().is_some_and(cuts::Collector::is_primary)
+        && lo == base
+        && exempt_locs.is_empty()
+        && sink.visited_children.is_empty()
+    {
+        cuts::primary(sink, cs, inst, base, at, options);
+        Step7Evidence::default()
+    } else {
+        collect_span(sink, cs, inst, lo, at, exempt_locs, options)
+    };
+    if sink.batch.is_none() {
+        extra.insert_assumptions(inst.assumptions_in(lo, at));
+        let ft_a6 = inst.observed_ft_a6_in(lo, at);
+        if !ft_a6.is_none() {
+            extra.record_a6(&ft_a6);
+        }
+    }
+    cs.a7.record(base, lo..at, options, &mut extra, Some(sink), cs.skipped_sources.as_deref())?;
+    Ok(extra)
+}
+
+fn collect_span(
+    sink: &mut HazardSink<'_>,
+    cs: &ConfigScopeIndex,
+    inst: &InstanceScan,
+    lo: Loc,
+    at: Loc,
+    exempt_locs: &[Loc],
+    options: &PlacementOptions,
+) -> Step7Evidence {
     let sm = sink.sm;
     let pp = sink.pp;
     let mut extra = Step7Evidence::default();
@@ -10593,87 +10713,16 @@ fn check_instance_in_span_exempt(
                     oi += 1;
                 }
                 let batch = &ord_slice[batch_start..oi];
-                // Step A: evaluate the parent summary batch identically to
-                // `FirstRefusal` so `extra` and `sink.first_refusal` match the
-                // normal path bit-for-bit.
-                let mut first_batch_refusal: Option<(&Hazard, PlacementReason)> = None;
-                for entry in batch {
-                    if !InstanceScan::try_waive_hazard(entry, at, exempt_locs, options, &mut extra)
-                    {
-                        let reason = if entry.cause == HazardCause::SystemIncludesUserText {
-                            PlacementReason::SystemIncludesUserText
-                        } else {
-                            reason_for(entry.witness)
-                        };
-                        sink.record_refusal(reason);
-                        if first_batch_refusal.is_none() {
-                            first_batch_refusal = Some((entry, reason));
-                        }
-                    }
-                }
-                // Step B: emit per-chain child diagnostics (and first-leaf
-                // `A5Deps::Unknown` attribution) without cross-chain summary
-                // merging.
-                let any_active = batch.iter().any(|entry| {
-                    !exempt_locs.contains(&entry.at)
-                        && entry.cancelled_after.is_none_or(|until| until >= at)
-                });
-                if any_active {
-                    let start_len = sink.hazards.len();
-                    if expandable_child(cs, child_base).is_some() {
-                        expand_child_instance_hazards(sink, cs, child_base, options);
-                        // If this entered header's summary batch refused, ensure
-                        // the first blocking hazard in this child's slice has
-                        // exact `reason == summary_reason`. When per-chain
-                        // expansion already yields that exact witness first, keep
-                        // only the clean per-chain entries; otherwise prepend the
-                        // refusing summary hazard right before the per-chain
-                        // entries so `first_blocking.reason == verdict_err` holds
-                        // unconditionally under every policy.
-                        if let Some((refusing_entry, summary_reason)) = first_batch_refusal {
-                            let first_child_blocking = sink.hazards[start_len..]
-                                .iter()
-                                .find(|h| h.waived_by.is_empty())
-                                .map(|h| h.reason);
-                            if first_child_blocking != Some(summary_reason) {
-                                let mut scratch = Step7Evidence::default();
-                                if let Some(mut summary_diag) = evaluate_instance_hazard(
-                                    sm,
-                                    pp,
-                                    cs,
-                                    refusing_entry,
-                                    false,
-                                    Some(at),
-                                    exempt_locs,
-                                    options,
-                                    &mut scratch,
-                                ) {
-                                    summary_diag.waived_by = PlacementAssumptions::NONE;
-                                    sink.hazards.insert(start_len, summary_diag);
-                                    sink.origins
-                                        .insert(start_len, HazardOrigin::of(refusing_entry));
-                                }
-                            }
-                        }
-                    } else {
-                        for entry in batch {
-                            let mut scratch = Step7Evidence::default();
-                            if let Some(diag) = evaluate_instance_hazard(
-                                sm,
-                                pp,
-                                cs,
-                                entry,
-                                false,
-                                Some(at),
-                                exempt_locs,
-                                options,
-                                &mut scratch,
-                            ) {
-                                sink.push_hazard(diag, HazardOrigin::of(entry));
-                            }
-                        }
-                    }
-                }
+                collect_child_batch(
+                    sink,
+                    cs,
+                    child_base,
+                    batch,
+                    at,
+                    exempt_locs,
+                    options,
+                    &mut extra,
+                );
                 continue;
             }
             if exempt_locs.contains(&h.at) {
@@ -10720,13 +10769,108 @@ fn check_instance_in_span_exempt(
         }
     }
 
-    extra.insert_assumptions(inst.assumptions_in(lo, at));
-    let ft_a6 = inst.observed_ft_a6_in(lo, at);
-    if !ft_a6.is_none() {
-        extra.record_a6(&ft_a6);
+    extra
+}
+
+#[allow(clippy::too_many_arguments)]
+fn collect_child_batch(
+    sink: &mut HazardSink<'_>,
+    cs: &ConfigScopeIndex,
+    child_base: Loc,
+    batch: &[Hazard],
+    at: Loc,
+    exempt_locs: &[Loc],
+    options: &PlacementOptions,
+    extra: &mut Step7Evidence,
+) {
+    let sm = sink.sm;
+    let pp = sink.pp;
+    // Step A: evaluate the parent summary batch identically to
+    // `FirstRefusal` so `extra` and `sink.first_refusal` match the
+    // normal path bit-for-bit.
+    let mut first_batch_refusal: Option<(&Hazard, PlacementReason)> = None;
+    for entry in batch {
+        if !InstanceScan::try_waive_hazard(entry, at, exempt_locs, options, extra) {
+            let reason = if entry.cause == HazardCause::SystemIncludesUserText {
+                PlacementReason::SystemIncludesUserText
+            } else {
+                reason_for(entry.witness)
+            };
+            sink.record_refusal(reason);
+            if first_batch_refusal.is_none() {
+                first_batch_refusal = Some((entry, reason));
+            }
+        }
     }
-    cs.a7.record(base, lo..at, options, &mut extra, Some(sink), cs.skipped_sources.as_deref())?;
-    Ok(extra)
+    // Step B: emit per-chain child diagnostics (and first-leaf
+    // `A5Deps::Unknown` attribution) without cross-chain summary
+    // merging.
+    let any_active = batch.iter().any(|entry| {
+        !exempt_locs.contains(&entry.at) && entry.cancelled_after.is_none_or(|until| until >= at)
+    });
+    if any_active {
+        let start_len = sink.batch.as_ref().map_or(sink.hazards.len(), cuts::Collector::len);
+        if expandable_child(cs, child_base).is_some() {
+            expand_child_instance_hazards(sink, cs, child_base, options);
+            // If this entered header's summary batch refused, ensure
+            // the first blocking hazard in this child's slice has
+            // exact `reason == summary_reason`. When per-chain
+            // expansion already yields that exact witness first, keep
+            // only the clean per-chain entries; otherwise prepend the
+            // refusing summary hazard right before the per-chain
+            // entries so `first_blocking.reason == verdict_err` holds
+            // unconditionally under every policy.
+            if let Some((refusing_entry, summary_reason)) = first_batch_refusal {
+                let first_child_blocking = match &sink.batch {
+                    Some(b) => b.blocking(start_len),
+                    None => sink.hazards[start_len..]
+                        .iter()
+                        .find(|h| h.waived_by.is_empty())
+                        .map(|h| h.reason),
+                };
+                if first_child_blocking != Some(summary_reason) {
+                    let mut scratch = Step7Evidence::default();
+                    if let Some(mut summary_diag) = evaluate_instance_hazard(
+                        sm,
+                        pp,
+                        cs,
+                        refusing_entry,
+                        false,
+                        Some(at),
+                        exempt_locs,
+                        options,
+                        &mut scratch,
+                    ) {
+                        summary_diag.waived_by = PlacementAssumptions::NONE;
+                        let origin = HazardOrigin::of(refusing_entry);
+                        if let Some(b) = &mut sink.batch {
+                            b.insert(start_len, summary_diag, origin);
+                        } else {
+                            sink.hazards.insert(start_len, summary_diag);
+                            sink.origins.insert(start_len, origin);
+                        }
+                    }
+                }
+            }
+        } else {
+            for entry in batch {
+                let mut scratch = Step7Evidence::default();
+                if let Some(diag) = evaluate_instance_hazard(
+                    sm,
+                    pp,
+                    cs,
+                    entry,
+                    false,
+                    Some(at),
+                    exempt_locs,
+                    options,
+                    &mut scratch,
+                ) {
+                    sink.push_hazard(diag, HazardOrigin::of(entry));
+                }
+            }
+        }
+    }
 }
 
 /// Computes the start `g_lo` of R4's gap `G` preceding namespace opening `decl`

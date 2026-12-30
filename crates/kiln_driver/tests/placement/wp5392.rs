@@ -622,6 +622,7 @@ int moved();
                 .map(str::to_owned)
                 .collect();
         let res = kiln_driver::front_end::run_front_end("kiln++", &argv, opts, |fe| {
+            super::wp6968::front(fe);
             let u = Unit {
                 ast: fe.ast,
                 sm: fe.sm,

@@ -68,8 +68,11 @@ pub(super) fn run<T: Send>(
     ];
     command.extend(args.iter().map(|a| (*a).to_owned()));
     command.push("unit.cpp".into());
-    let res =
-        run_front_end("kiln++", &command, opts, |fe| (fe.unit_end.clone(), inspect(fe))).unwrap();
+    let res = run_front_end("kiln++", &command, opts, |fe| {
+        super::wp6968::front(fe);
+        (fe.unit_end.clone(), inspect(fe))
+    })
+    .unwrap();
     if !errors_ok {
         assert_eq!(res.errors, 0, "{name} {compat} {args:?}: errors");
     }
@@ -685,6 +688,7 @@ fn missing_record_fails_closed() {
     opts.decl_extents = true;
     let argv = ["-std=c++20", "-fsyntax-only", "check.cpp"].map(str::to_owned);
     let result = run_front_end("kiln++", &argv, opts, |fe| {
+        super::wp6968::front(fe);
         let main = fe.main_file.unwrap();
         (
             fe.placement_admissible_with_options(main, 14, &a8()),

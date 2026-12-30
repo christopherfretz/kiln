@@ -106,6 +106,7 @@ fn wp5319_never_waive_a_directive_in_an_unterminated_arm_after_the_cut() {
                         "unit.cpp".into(),
                     ];
                     let result = run_front_end("kiln++", &args, options, |fe| {
+                        super::wp6968::front(fe);
                         let u = Unit {
                             ast: fe.ast,
                             sm: fe.sm,
@@ -155,6 +156,7 @@ fn error_unit(
     }
     args.push("unit.cpp".into());
     let result = run_front_end("kiln++", &args, options, |fe| {
+        super::wp6968::front(fe);
         let pp = fe.pp.record().unwrap();
         assert!(pp.has_preprocessing_error(), "{args:?} {scope:?} {src}");
         check(Unit { ast: fe.ast, sm: fe.sm, pp, main: fe.main_file.unwrap() });
