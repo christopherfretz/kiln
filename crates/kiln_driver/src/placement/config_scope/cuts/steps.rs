@@ -192,17 +192,18 @@ fn source_sites_get_separate_default_records() {
         assert!(same_hazard_payload(&raw.h, &twin));
         for other in [raw.origin, original.raw[1].origin] {
             let mut data = Data::default();
-            let a = data.intern(false, raw.h.clone(), raw.origin);
-            let b = data.intern(false, twin.clone(), other);
-            let (i, j) = (data.raw[a].row, data.raw[b].row);
-            assert_ne!(i, j);
+            let original_id = data.intern(false, raw.h.clone(), raw.origin);
+            let twin_id = data.intern(false, twin.clone(), other);
+            let original_row = data.raw[original_id].row;
+            let twin_row = data.raw[twin_id].row;
+            assert_ne!(original_row, twin_row);
             let mut h = (*first).clone();
             h.raising_site.clone_from(&twin.raising_site);
             assert!(same_hazard_payload(&first, &h));
             h.observed =
                 if other == raw.origin { first.observed.clone() } else { second.observed.clone() };
-            assert_eq!(data.rows[i].intern((*first).clone()), Before);
-            assert_eq!(data.rows[j].intern(h), Before);
+            assert_eq!(data.rows[original_row].intern((*first).clone()), Before);
+            assert_eq!(data.rows[twin_row].intern(h), Before);
         }
     });
 }
