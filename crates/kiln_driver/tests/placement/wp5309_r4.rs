@@ -54,6 +54,7 @@ fn with_resolution(
     options.decl_extents = true;
     let args = ["-std=c++20", compat, "-fsyntax-only", "unit.cpp"].map(str::to_owned);
     let result = run_front_end("kiln++", &args, options, |fe| {
+        super::wp6968::front(fe);
         let pp = fe.pp.record().unwrap();
         let [site] = pp.skipped_inclusions() else { panic!("expected one skipped include") };
         let kiln_pp::SkippedIncResolution::Found(file) = site.resolution else {
@@ -971,6 +972,7 @@ fn wp5309_vfs_receipts_are_in_entered_files() {
         opts.decl_extents = true;
         opts.pp_record_resolve_skipped = true;
         let report = run_front_end("kiln++", &command, opts, |fe| {
+            super::wp6968::front(fe);
             let pp = fe.pp.record().unwrap();
             let query = || {
                 external_macro_neutrality_with_options(

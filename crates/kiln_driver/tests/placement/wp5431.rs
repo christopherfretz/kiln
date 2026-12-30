@@ -187,7 +187,11 @@ impl<'a> Case<'a> {
         ];
         command.extend(args.iter().map(|a| (*a).to_owned()));
         command.push("unit.cpp".into());
-        let res = run_front_end("kiln++", &command, opts, summary).unwrap();
+        let res = run_front_end("kiln++", &command, opts, |fe| {
+            super::wp6968::front(fe);
+            summary(fe)
+        })
+        .unwrap();
         assert_eq!((res.errors, res.driver_errors), (0, 0), "{} {compat} {args:?}", self.label);
         res.value.unwrap()
     }

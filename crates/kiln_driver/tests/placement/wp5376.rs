@@ -59,6 +59,7 @@ fn inspect_result(
     args.extend(["-I.", "Signals.cpp"]);
     let command = args.iter().map(ToString::to_string).collect::<Vec<_>>();
     let r = run_front_end("kiln++", &command, opts, |fe| {
+        super::wp6968::front(fe);
         let u = super::Unit {
             ast: fe.ast,
             sm: fe.sm,

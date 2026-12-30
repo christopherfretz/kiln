@@ -155,6 +155,7 @@ fn run(
         argv.push("unit.cpp".into());
         let ctx = format!("{name} {compat}");
         let res = kiln_driver::front_end::run_front_end("kiln++", &argv, fe_opts, |fe| {
+            super::wp6968::front(fe);
             let main = fe.main_file.unwrap();
             let pp = fe.pp.record().unwrap();
             let u = super::Unit { ast: fe.ast, sm: fe.sm, pp, main };

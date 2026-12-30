@@ -37,7 +37,11 @@ fn run_fixture<R: Send>(
         "-fsyntax-only".to_string(),
         file.to_owned(),
     ];
-    kiln_driver::front_end::run_front_end("kiln++", &argv, fe, check).unwrap()
+    kiln_driver::front_end::run_front_end("kiln++", &argv, fe, |fe| {
+        super::wp6968::front(fe);
+        check(fe)
+    })
+    .unwrap()
 }
 
 fn inspect(

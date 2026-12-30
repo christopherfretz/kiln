@@ -2,6 +2,10 @@
 //! (spec/ast.md §4.3.1, WP-4046).
 
 mod config_scope;
+pub use config_scope::cuts::{
+    PlacementHazardCut, PlacementHazardRange, PlacementHazardTableId, PlacementHazardVariant,
+    placement_hazard_cut,
+};
 pub use config_scope::{macro_name_status, paste_closure};
 mod paste;
 pub use paste::*;
@@ -1570,6 +1574,18 @@ pub(crate) fn observe_lexical_cut(
     unit_scope::observe(ast, sm, pp, index, file, offset, base, opening, ast.tu)
 }
 
+fn observed_evidence(placement: Placement, observed: ObservedPlacement) -> PlacementEvidence {
+    let receipts = config_scope::Step7Evidence::default();
+    PlacementEvidence {
+        placement,
+        assumptions: PlacementAssumptions::A8_OBSERVED_UNIT,
+        assumed_external_macros: receipts.assumed_external_macros,
+        assumed_observed_arms: receipts.assumed_observed_arms,
+        assumed_paste_products: receipts.assumed_paste_products,
+        observed: Some(observed),
+    }
+}
+
 fn placement_admissible_in_with_evidence_and_base(
     ast: &Ast,
     sm: &SourceManager,
@@ -1589,17 +1605,7 @@ fn placement_admissible_in_with_evidence_and_base(
         // run, so `a5`, `a6` and `a7` cannot change the verdict.
         let observed =
             unit_scope::observe(ast, sm, pp, index, file, offset, base, placement.opening, outer)?;
-        return Ok((
-            PlacementEvidence {
-                placement,
-                assumptions: PlacementAssumptions::A8_OBSERVED_UNIT,
-                assumed_external_macros: AssumedExternalMacros::None,
-                assumed_observed_arms: AssumedObservedArms::None,
-                assumed_paste_products: AssumedPasteProducts::None,
-                observed: Some(observed),
-            },
-            base,
-        ));
+        return Ok((observed_evidence(placement, observed), base));
     }
     let step7 = config_scope::check_config_scope_with_exemptions(
         ast,
@@ -1971,6 +1977,20 @@ impl crate::front_end::FrontEnd<'_, '_> {
         match self.pp.record() {
             Some(pp) => file_entry_liveness(self.ast, self.sm, pp, path, content),
             None => FileEntryLiveness::Unknown(FileEntryUnknown::NoRecord),
+        }
+    }
+
+    /// The range form of [`Self::placement_hazards`]. See [`placement_hazard_cut`].
+    #[must_use]
+    pub fn placement_hazard_cut(
+        &self,
+        file: FileId,
+        offset: u32,
+        options: &PlacementOptions,
+    ) -> PlacementHazardCut {
+        match self.pp.record() {
+            Some(pp) => placement_hazard_cut(self.ast, self.sm, pp, file, offset, options),
+            None => PlacementHazardCut::detached(self.placement_hazards(file, offset, options)),
         }
     }
 

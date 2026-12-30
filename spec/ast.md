@@ -3255,6 +3255,9 @@ query over a full preprocessing record (WP-5278, WP-5282).
 multi-hazard report (`PlacementHazardReport`, WP-5294) that collects every
 step-7 hazard on a cut in a single pass without altering verdicts or adding
 overhead to the normal early-exit path.
+For many TU-wide cuts in a finished unit, `placement_hazard_cut` and the
+corresponding `FrontEnd` and `RequalSession` methods return ranges into a
+finding table (see *Many cuts of a finished unit* below).
 The caller supplies a newline on each side of the paste, checks that the
 opening is an opening of the destination, and checks any placement floor.
 
@@ -5360,6 +5363,40 @@ The position must satisfy each step in order.
    directive or comment. Nothing is transferred between commands.
    `placement_hazards` under A8 reports the A8 verdict and keeps the step-7
    findings as records waived by `A8-observed-unit`.
+
+   *Many cuts of a finished unit (WP-6968).* The TU-wide query
+   `placement_hazard_cut(ast, sm, pp, file, offset, &options)` returns a
+   `PlacementHazardCut`. The corresponding `FrontEnd` method takes
+   `(file, offset, &options)`. The `RequalSession` method takes
+   `(file, offset)` and uses the session's placement options. At every
+   cut, `materialize()` equals `placement_hazards` with those arguments,
+   including finding order, the observed records, the verdict and
+   `first_unknown_a5`. The cut exposes the last two directly.
+   `has_blocking` says whether any finding has an empty waiver.
+
+   For admitted observed-unit cuts, the placement index shares a table
+   across all three queries for equal options, including the command tag.
+   It expands each entered child on demand once per walk mode (strict or
+   observed configurations). The two modes have distinct rows. The cut
+   selects its mode and splices the active rows in evaluation order.
+   The first occurrence of each diagnostic payload in its raising and
+   chain instances wins, before provenance completion and A8 demotion.
+   An ordinary and an A5 cancellation can change this list at different
+   positions. Within an unchanged list, the position can still change
+   the raising site's order and the chain observation. A fleet query
+   or a refusal uses the ordinary report and a fresh, detached table.
+
+   Read `ranges` in list order. For each `PlacementHazardRange`, visit
+   its half-open `rows` in ascending order with its single `variant`.
+   `Before` and `After` name the row's default records in those orders.
+   `Explicit(i)` selects another record, for example one enclosing the cut
+   or carrying a different waiver or reported site. Within a table, equal (row, variant)
+   pairs mean equal findings in every field. Any cut of that table can
+   read a pair returned by any other cut with `finding(row, variant)`.
+   A caller may cache text under `(cut.table(), row, variant)`. Table
+   identities are process-local and assignments of row numbers and explicit
+   variants can depend on query order. Never persist these keys. Query
+   order does not affect the materialized report.
 
    *Records (WP-5416).* On an admitted A8 cut the report runs the fleet
    step-7 walk with the caller's A5, A6 and A7 policies and gives every

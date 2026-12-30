@@ -229,6 +229,7 @@ fn with_resolved(src: &str, inspect: impl Fn(&Unit<'_>) + Sync) {
             path.to_string_lossy().into_owned(),
         ];
         let report = run_front_end("kiln++", &args, opts, |fe| {
+            super::wp6968::front(fe);
             let pp = fe.pp.record().unwrap();
             assert_eq!(pp.skipped_inclusions().len(), 1);
             assert!(matches!(

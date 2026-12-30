@@ -354,7 +354,11 @@ fn run_tree_with(
     opts.pp_record_scope = PpRecordScope::Full;
     opts.decl_extents = true;
     let argv = ["-std=c++20", compat, "-fsyntax-only", "unit.cpp"].map(str::to_owned);
-    let res = run_front_end("kiln++", &argv, opts, inspect).unwrap();
+    let res = run_front_end("kiln++", &argv, opts, |fe| {
+        super::wp6968::front(fe);
+        inspect(fe);
+    })
+    .unwrap();
     assert_eq!(res.errors, 0, "{name} {compat}");
     res.value.unwrap();
 }

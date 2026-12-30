@@ -72,6 +72,8 @@ mod wp5430;
 mod wp5431;
 #[path = "placement/wp5434.rs"]
 mod wp5434;
+#[path = "placement/wp6968.rs"]
+mod wp6968;
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -165,6 +167,7 @@ impl Unit<'_> {
     }
 
     fn hazards(&self, at: usize, options: &PlacementOptions) -> PlacementHazardReport {
+        wp6968::policy(self, options);
         placement_hazards(
             self.ast,
             self.sm,
@@ -181,6 +184,7 @@ impl Unit<'_> {
         outer: DeclId,
         options: &PlacementOptions,
     ) -> PlacementHazardReport {
+        wp6968::policy(self, options);
         placement_hazards_in(
             self.ast,
             self.sm,
@@ -198,6 +202,7 @@ impl Unit<'_> {
         at: usize,
         options: &PlacementOptions,
     ) -> Result<PlacementEvidence, R> {
+        wp6968::policy(self, options);
         let off = u32::try_from(at).unwrap();
         let res = placement_admissible_with_options(self.ast, self.sm, self.pp, file, off, options);
         let report = placement_hazards(self.ast, self.sm, self.pp, file, off, options);
@@ -212,6 +217,7 @@ impl Unit<'_> {
         outer: DeclId,
         options: &PlacementOptions,
     ) -> Result<PlacementEvidence, R> {
+        wp6968::policy(self, options);
         let off = u32::try_from(at).unwrap();
         let res = placement_admissible_in_with_options(
             self.ast, self.sm, self.pp, file, off, outer, options,
@@ -315,6 +321,7 @@ fn with_source_unit_opts(
         ConstexprLimits::default(),
     );
     assert_eq!(engine.error_count(), 0, "{code}: {:?}", sink.take());
+    wp6968::compare(&tu.ast, sm, pp.record().unwrap());
     inspect(Unit { ast: &tu.ast, sm, pp: pp.record().unwrap(), main });
 }
 
@@ -761,6 +768,7 @@ fn missing_unit_text_and_records_fail_closed() {
     opts.working_directory = Some(dir.to_path_buf());
     let argv = ["-std=c++20", "-fsyntax-only", "check.cpp"].map(str::to_owned);
     let result = kiln_driver::front_end::run_front_end("kiln++", &argv, opts, |fe| {
+        wp6968::front(fe);
         fe.placement_admissible(fe.main_file.unwrap(), 0)
     })
     .unwrap();
@@ -1253,6 +1261,7 @@ fn with_front_end(
     argv.extend(extra_args.iter().map(|s| (*s).to_owned()));
     argv.push("unit.cpp".into());
     let res = kiln_driver::front_end::run_front_end("kiln++", &argv, opts, |fe| {
+        wp6968::front(fe);
         let main = fe.main_file.unwrap();
         let pp = fe.pp.record().unwrap();
         inspect(Unit { ast: fe.ast, sm: fe.sm, pp, main });
@@ -2830,6 +2839,7 @@ int h2();
     opts.decl_extents = true;
     let argv = ["-std=c++20", "-fsyntax-only", "check.cpp"].map(str::to_owned);
     let result = kiln_driver::front_end::run_front_end("kiln++", &argv, opts, |fe| {
+        wp6968::front(fe);
         let legacy = fe.ast.namespace_defs().next().unwrap().decl;
         fe.placement_admissible_in(fe.main_file.unwrap(), 20, legacy)
     })
@@ -3096,6 +3106,7 @@ PCH_END_V
                 "main.cpp".into(),
             ];
             let res = kiln_driver::front_end::run_front_end("kiln++", &cons_argv, opts, |fe| {
+                wp6968::front(fe);
                 let main = fe.main_file.unwrap();
                 let consumer = find_ns(fe.ast, "consumer");
                 let live_macro_ns = find_ns(fe.ast, "live_macro_ns");
@@ -13137,6 +13148,7 @@ fn wp5290_external_macro_neutrality_requires_a_full_record() {
         opts.working_directory = Some(dir.to_path_buf());
         let args = ["-std=c++17", compat, "-fsyntax-only", "unit.cpp"].map(str::to_owned);
         let report = kiln_driver::front_end::run_front_end("kiln++", &args, opts, |fe| {
+            wp6968::front(fe);
             assert!(fe.pp.record().is_none());
             fe.external_macro_neutrality("SAFE_ALTERNATE_CALL")
         })
@@ -15023,6 +15035,7 @@ fn wp5306_query(
         path.to_str().unwrap().to_owned(),
     ];
     let result = kiln_driver::front_end::run_front_end("kiln", &args, opts, |fe| {
+        wp6968::front(fe);
         fe.external_macro_neutrality_with_options("TERMINAL", &PlacementOptions::with_a6())
     })
     .unwrap();
@@ -22474,6 +22487,7 @@ int moved(void);
         ];
         let cut = u32::try_from(before(c_src, "int moved(void);")).unwrap();
         let res = kiln_driver::front_end::run_front_end("kiln", &argv, opts, |fe| {
+            wp6968::front(fe);
             let main = fe.main_file.unwrap();
             let pp = fe.pp.record().unwrap();
             let allow_min_a6 = PlacementOptions::with_a5_allowlist(["LIMIT_MIN"])
@@ -24217,6 +24231,7 @@ int moved(void);
             path.to_str().unwrap().to_owned(),
         ];
         let res = kiln_driver::front_end::run_front_end("kiln", &args, opts, |fe| {
+            wp6968::front(fe);
             let main = fe.main_file.unwrap();
             let pp = fe.pp.record().unwrap();
             assert!(
@@ -25640,6 +25655,7 @@ int moved(void);
             c17_path.to_str().unwrap().to_owned(),
         ];
         let res = kiln_driver::front_end::run_front_end("kiln", &args, opts, |fe| {
+            wp6968::front(fe);
             let pp = fe.pp.record().unwrap();
             let ev = external_macro_neutrality_with_options(
                 fe.ast,
@@ -27724,6 +27740,7 @@ int moved(void);
             c17_path.to_str().unwrap().to_owned(),
         ];
         let res = kiln_driver::front_end::run_front_end("kiln", &args, opts, |fe| {
+            wp6968::front(fe);
             let pp = fe.pp.record().unwrap();
             assert!(
                 matches!(
@@ -28350,6 +28367,7 @@ int moved(void);
             c17_path.to_str().unwrap().to_owned(),
         ];
         let res = kiln_driver::front_end::run_front_end("kiln", &args, opts, |fe| {
+            wp6968::front(fe);
             let pp = fe.pp.record().unwrap();
             assert!(
                 matches!(
@@ -28710,6 +28728,7 @@ namespace legacy { int moved(); }
             trivial_c.to_str().unwrap().to_owned(),
         ];
         let res = kiln_driver::front_end::run_front_end("kiln", &args, opts, |fe| {
+            wp6968::front(fe);
             let pp = fe.pp.record().unwrap();
             assert!(
                 pp.defs().iter().any(|d| {

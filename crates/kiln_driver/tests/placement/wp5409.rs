@@ -116,6 +116,7 @@ fn with_unit(
         "unit.cpp".into(),
     ];
     let res = kiln_driver::front_end::run_front_end("kiln++", &argv, opts, |fe| {
+        super::wp6968::front(fe);
         let main = fe.main_file.unwrap();
         let pp = fe.pp.record().unwrap();
         inspect(Unit { ast: fe.ast, sm: fe.sm, pp, main });
