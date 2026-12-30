@@ -3677,7 +3677,7 @@ fn debug_template_name_bound() {
     }
 }
 
-/// A real library owner needs just one body for ~unique_ptr<Owner::Impl>.
+/// The unit defines the destructor of `std::unique_ptr<Owner::Impl>` once.
 /// The second unit uses the same conversion only in unused defaults.
 #[test]
 fn libstdcxx_constexpr_owner_waits_for_the_pointee() {
