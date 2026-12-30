@@ -3761,12 +3761,23 @@ impl Sema<'_, '_> {
     fn instantiated_at_use(&self, f: DeclId) -> bool {
         self.ast.decls.function(f).is_some_and(|x| {
             x.spec.constexpr_kind() != kiln_ast::decl::ConstexprKind::None
-                || self.is_undeduced_auto(
-                    self.ast
-                        .types
-                        .proto(self.ast.decls.get(f).ty().unwrap_or(QualType::ERROR))
-                        .map_or(QualType::ERROR, kiln_ast::types::FuncProto::ret),
-                )
+                || self.undeduced_function_result(f)
+        })
+    }
+
+    fn undeduced_function_result(&self, f: DeclId) -> bool {
+        self.is_undeduced_auto(
+            self.ast
+                .types
+                .proto(self.ast.decls.get(f).ty().unwrap_or(QualType::ERROR))
+                .map_or(QualType::ERROR, kiln_ast::types::FuncProto::ret),
+        )
+    }
+
+    fn fixed_constexpr_body(&self, f: DeclId) -> bool {
+        self.ast.decls.function(f).is_some_and(|x| {
+            x.spec.constexpr_kind() == kiln_ast::decl::ConstexprKind::Constexpr
+                && !self.undeduced_function_result(f)
         })
     }
 
@@ -3831,6 +3842,17 @@ impl Sema<'_, '_> {
             return;
         }
         if self.instantiated_at_use(f) {
+            // Checking the conversion of a default argument can reference
+            // a temporary's destructor. Hold its body with the use, unless
+            // the expression itself needs it now ([temp.inst]/11).
+            if self.in_default_arg_uses()
+                && self.fixed_constexpr_body(f)
+                && !self.in_immediate_or_const_eval()
+                && !self.in_unevaluated_constant()
+            {
+                self.defer_default_use(f, loc);
+                return;
+            }
             // Instantiated now, so the evaluator never has to (clang's
             // `MarkFunctionReferenced`); if its pattern is not defined
             // yet, it is retried at end of TU (and stays undefined for
@@ -4148,6 +4170,10 @@ impl Sema<'_, '_> {
     /// A call uses parameter `p`'s default argument. Outside a dependent
     /// declaration context, queue the instantiations deferred while building it.
     pub(crate) fn queue_default_arg_uses(&mut self, p: DeclId) {
+        self.queue_default_arg_uses_at(p, Loc::INVALID);
+    }
+
+    pub(crate) fn queue_default_arg_uses_at(&mut self, p: DeclId, loc: Loc) {
         if !self.default_use_discarded() {
             self.define_default_constant_vars(p);
         }
@@ -4182,7 +4208,11 @@ impl Sema<'_, '_> {
             if self.kind_of(f) == DeclKind::Var {
                 self.note_var_reference(f, at, true, false);
             }
-            self.note_used_for_instantiation(f, at);
+            // The argument keeps its written use, but the call that
+            // first needs a held constexpr body is the request for it.
+            let request =
+                if loc != Loc::INVALID && self.fixed_constexpr_body(f) { loc } else { at };
+            self.note_used_for_instantiation(f, request);
             self.note_undefined_use(f, at);
         }
         self.inst.default_arg_uses = saved;
