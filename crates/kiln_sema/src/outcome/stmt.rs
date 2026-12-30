@@ -2,7 +2,7 @@
 //! every field.
 
 use kiln_ast::fp::FpOverride;
-use kiln_ast::ids::{ListId, StringLitId};
+use kiln_ast::ids::StringLitId;
 use kiln_ast::roles::{Words, stmt_roles};
 use kiln_ast::stmt::{
     AsmData, AsmOperand, CaseData, ContractSite, CoroutineBodyData, ExpansionData, IfData,
@@ -247,10 +247,13 @@ impl Walker<'_, '_> {
             }
             Ok(())
         })?;
-        self.string(string);
+        self.asm_string(string)?;
         self.out.u32(num_outputs);
         self.out.u32(num_inputs);
-        self.strings(clobbers);
+        self.count(ast.lists.len(clobbers));
+        for text in ast.lists.iter::<StringLitId>(clobbers) {
+            self.asm_string(text)?;
+        }
         self.count(ast.lists.len(labels));
         for l in ast.lists.iter::<DeclId>(labels) {
             self.decl_ref(l)?;
@@ -262,7 +265,10 @@ impl Walker<'_, '_> {
             // Location: the constraint's.
             let AsmOperand { name, constraint, constraint_loc: _, expr } = *o;
             match name {
-                Some(name) => self.symbol(name),
+                Some(name) => {
+                    self.names.check_asm_text(ast.symbols().as_str(name).as_bytes())?;
+                    self.symbol(name);
+                }
                 None => self.none(),
             }
             self.string(constraint);
@@ -270,13 +276,6 @@ impl Walker<'_, '_> {
         }
         self.defer(&parts);
         Ok(())
-    }
-
-    fn strings(&mut self, list: ListId) {
-        self.count(self.ast.lists.len(list));
-        for s in self.ast.lists.iter::<StringLitId>(list) {
-            self.string(s);
-        }
     }
 
     fn contract_assert(&mut self, s: StmtId, n: &StmtNode) -> Written {

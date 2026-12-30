@@ -343,7 +343,7 @@ Row level:
 | `DuplicateKey` | two entities of one unit have the same row key |
 | `Reflection` | the stream meets a reflection node, a reflection value or a string made by a reflection query (section 6.1) |
 | `ErrorNode` | the stream meets a recovery node or a dependent-only node kind outside a pattern |
-| `SymbolNameString` | the entity, or an entity in `unit`, has an attribute whose string names a symbol (`alias`, `ifunc`, `weakref`) and the string does not resolve (section 4.5) |
+| `SymbolNameString` | a symbol string does not resolve uniquely, or a move or rename makes a symbol spelling unsafe to compare (section 4.5) |
 | `NotCovered(kind)` | the row's kind or a construct in it is not implemented yet; the first units use this for everything they leave out. For `unit`: a pragma that names a symbol changed no declaration and was not recorded |
 
 A new reason is a change of this table. No code path turns a failure into an
@@ -661,9 +661,42 @@ typedef-name with written facts (section 2) keeps its type in `core`.
 
 ### 4.5 Strings that name symbols
 
-- An `asm("name")` label on a declaration (`ColdDeclData::asm_label`) *is*
-  the entity's symbol name. The string is in `core` of the declaration facts,
-  unmasked: the same string is the same symbol.
+- A namespace move or rename can take away a definition or supply one.
+  In `asm-name-weak`, moving `legacy::g` to `acme` leaves the weak reference
+  to `_ZN6legacy1gEv` without its definition. In `asm-name-destination`,
+  the reference to `_ZN4acme1gEv` gains one. Both give `SymbolNameString`
+  on the row of `ref` on the mapped side.
+- The walker checks an `asm` label that kiln applies to a declaration,
+  a `#pragma redefine_extname` label, file-scope assembly and an assembly
+  statement's template, clobbers and symbolic operand names where it
+  writes them. Constraints keep their text and goto labels their
+  declaration references. In `asm-name-specialization` (an explicit
+  specialization at namespace scope) and `asm-name-friend` (a friend
+  declaration), kiln does not apply the label. Both moves read equal.
+- A function or variable identifier itself can name the old symbol.
+  In `asm-name-identifier`, the weak C name `_ZN6legacy1gEv` loses its
+  definition when `legacy::g` moves. The same check covers the identifiers
+  of functions and variables where the walker writes their declarations,
+  irrespective of scope and linkage, and both names in `#pragma weak`.
+  The driver checks recorded names even when the pragma changed nothing.
+- Under a move or rename, the row or unit item is unknown if the text
+  contains `_Z` and spells every component of either the source path or
+  the destination path. Each component is its decimal byte length followed
+  by the identifier. An Itanium substitution refers back to an earlier
+  spelling, including when a parameter type brings in the namespace
+  (`asm-name-signature`). The walker searches the whole string for each
+  component independently. Even a comment can supply one. If either path
+  is empty, contains `std` (which can be abbreviated as `St`) or has a
+  non-ASCII component, `_Z` alone suffices. The map currently rejects empty
+  paths. The earlier refusal for a path starting in `std` still applies.
+  With the identity map or no match the text keeps its ordinary encoding.
+  In `order-iostream`, the file-scope assembly
+  `.globl _ZSt21ios_base_library_initv` spells neither `3old` nor `3app`.
+  Renaming `old` to `app` still reads equal.
+- The live rule still applies. An unused extern without a row and an
+  unused inline function with assembly in its body read equal in
+  `asm-name-unused-extern` and `asm-name-unused-inline`. A pragma label
+  is a unit item even if the declaration is unused.
 - `alias("name")`, `ifunc("name")` and `weakref("name")` name *another*
   entity by its symbol. Code generation finds the target by that string in
   the module (`crates/kiln_codegen/src/alias.rs`). If the edit moves the
@@ -675,10 +708,9 @@ typedef-name with written facts (section 2) keeps its type in `core`.
   entity that has no body and no initializer: it has a function or variable
   row all the same, and is a root.
   `cpu_dispatch` emits a resolver: the declared row is a root. `#pragma weak
-  a = b` declares an alias, which has a function row. `unit` holds an alias
-  only when its entity has no row.
-- The text of an `asm` statement and of file-scope `asm` is in `core` raw. A
-  symbol named inside assembly text is not followed (section 10.4).
+  a = b` declares an alias of a function or variable. The same assembly
+  text check applies to its target and to the target of an `alias` or
+  `ifunc` written in `unit` when its entity has no row.
 
 ## 5. The closed-set proof
 
@@ -1628,11 +1660,14 @@ so that a shifted counter is a difference and not a mask.
 name, another type-info name and, through them, other symbols for its
 vtable, guard variables and thread-local wrappers. That is the edit, not a
 finding. The digest compares everything *modulo* the map and does not check
-that the new names are what the client intended, that an `asm` statement or a
-linker script that spells an old name was updated, or that the symbol's
-linkage or visibility suits its new namespace. The entity's own declaration
-facts (linkage, visibility attributes, `inline`) are in its row and are
-compared.
+that the new names are what the client intended, that a linker script
+was updated, or that the symbol's linkage or visibility suits its new
+namespace. The entity's own declaration facts (linkage, visibility
+attributes, `inline`) are in its row and are compared. For assembly text,
+labels that kiln applies, function and variable identifiers and names in
+`#pragma weak`, section 4.5 checks the mangling prefix and the components
+of either path. The walker does not parse assembly or follow references
+in it.
 
 **10.5 Other translation units.** The outcome is of one unit. A header edit
 is checked by computing the outcome of every unit that includes the header.

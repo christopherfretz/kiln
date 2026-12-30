@@ -1,0 +1,4 @@
+# An operand constraint keeps its raw text. The suffix after # is ignored by constraint validation.
+move old -> lib
+unit equal
+equal h

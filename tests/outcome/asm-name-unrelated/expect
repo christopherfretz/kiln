@@ -1,0 +1,4 @@
+# The label names legacy. Neither 5other nor 4acme occurs in it.
+move other -> acme
+unit equal
+equal ref()

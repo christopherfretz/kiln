@@ -1,0 +1,4 @@
+# The symbolic operand name is written as text.
+move legacy -> acme
+unit unknown
+unknown SymbolNameString h(int)

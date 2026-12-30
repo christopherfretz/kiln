@@ -1,0 +1,3 @@
+# An ordinary string literal is not assembly text.
+move legacy -> acme
+unit equal

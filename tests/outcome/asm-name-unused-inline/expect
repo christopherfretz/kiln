@@ -1,0 +1,4 @@
+# Equal by the live rule. The function is not live and emits nothing.
+move legacy -> acme
+unit equal
+not-live f()

@@ -1,0 +1,4 @@
+# The text check also covers a parameter with no external symbol.
+move legacy -> acme
+unit unknown
+unknown SymbolNameString f(int)

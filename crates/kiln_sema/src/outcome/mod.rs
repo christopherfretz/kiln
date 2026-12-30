@@ -292,7 +292,8 @@ pub enum UnknownReason {
     /// Row: the stream meets a recovery node, or a dependent node outside
     /// a pattern.
     ErrorNode,
-    /// Row: an attribute of the entity holds a symbol name as a string.
+    /// Row or unit item: a symbol name in an attribute or assembly text
+    /// cannot be accounted for under the name map.
     SymbolNameString,
     /// Row: its kind, or a construct in it, is not covered yet.
     NotCovered(Uncovered),

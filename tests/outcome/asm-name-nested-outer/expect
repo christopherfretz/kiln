@@ -1,0 +1,4 @@
+# The outer component alone is insufficient. The label lacks 5inner.
+move legacy::inner -> acme::inner
+unit equal
+equal ref()
