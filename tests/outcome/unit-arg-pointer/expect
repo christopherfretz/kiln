@@ -1,0 +1,5 @@
+# A pointer to the same object follows the move.
+move legacy -> acme
+args -std=c++23
+unit equal
+equal legacy::width<&legacy::sem>

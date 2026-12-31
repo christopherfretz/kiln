@@ -1,0 +1,10 @@
+# The same spelling now finds the object in the unnamed namespace.
+move legacy -> acme
+args -std=c++23
+unit different
+removed legacy::get<legacy::half>
+added acme::get<acme::(anonymous namespace)::half>
+different legacy::(anonymous namespace)::read
+live-on-one-side legacy::half
+live-on-one-side legacy::(anonymous namespace)::half
+ir differs
