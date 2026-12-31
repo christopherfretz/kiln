@@ -1,0 +1,6 @@
+# The two closures give distinct keys to early names. Reduced from real code.
+move lib -> app
+args -std=c++23
+unit equal
+equal lib::get<lib::half>
+equal lib::get<lib::full>

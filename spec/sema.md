@@ -16360,6 +16360,18 @@ map and the parse after it the identity. The comparison pairs rows
 by the resulting keys. A row has a kind, its declaration in this parse
 (to report, never compared), a `live` flag, and a digest, a reason, or
 neither when it is not live.
+
+A template argument that refers to an internal-linkage object by pointer,
+reference or declaration reflection uses the unit key of that object
+(spec/ast.md §18.12.10). The row that uses the key also refers to the
+object's row, which holds its type and initializer. In
+`tests/outcome/unit-arg-reference`, moving `legacy` to `acme` carries
+`static constexpr Sem sem = {8};` and `width<sem>()` together. The unit
+reads equal. Changing the initializer to `{9}` in the same move makes
+the row of `sem` different. In `unit-arg-early-names` the two objects
+`half` and `full` distinguish the specializations of `get` and thus the
+closures passed to `std::move`. The unit reads equal under the move.
+
 A move can merge a namespace into one that exists (spec/ast.md §18.12.9).
 Measured in `tests/outcome/move-merge-nested`, the keys pair across the
 merge. The row of `acme::there()` stays *equal*, though its call to

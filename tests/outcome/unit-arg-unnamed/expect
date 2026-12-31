@@ -1,0 +1,5 @@
+# The path to the argument passes through an unnamed namespace.
+move legacy -> acme
+args -std=c++23
+unit equal
+equal legacy::width<legacy::(anonymous namespace)::sem>

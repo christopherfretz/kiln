@@ -1,0 +1,7 @@
+# The specialization occurs only as a type in the signature.
+move legacy -> acme
+args -std=c++23
+unit equal
+equal legacy::Box<legacy::sem>
+equal legacy::use
+equal legacy::sem

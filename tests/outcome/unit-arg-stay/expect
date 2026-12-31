@@ -1,0 +1,7 @@
+# The specialization moves and its argument stays.
+move old -> app
+stay half
+args -std=c++23
+unit equal
+equal old::half
+equal old::get<old::half>

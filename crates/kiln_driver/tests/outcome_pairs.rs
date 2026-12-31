@@ -4219,6 +4219,43 @@ fn every_user_of_a_default_argument_defines_its_closures() {
     refer_to(nested, "h<", &["f1", "f2"]);
 }
 
+/// [temp.arg.nontype]. The specialization key identifies the object.
+/// Its row must still contribute its initializer and type, even for a
+/// reflection or a parameter type where the function never reads it.
+#[test]
+fn an_internal_object_in_a_template_argument_keeps_its_row_live() {
+    let mut wrong = String::new();
+    for target in TARGETS {
+        for (param, prefix) in [("const auto &", ""), ("const auto *", "&"), ("auto", "^^")] {
+            let before = format!(
+                "namespace old {{
+                   static constexpr int x = 8;
+                   template<{param} V> struct Box {{}};
+                   void take(Box<{prefix}x>) {{}}
+                   void use() {{ take({{}}); }}
+                 }}"
+            );
+            let moved = before.replace("old", "app");
+            let mut expect = format!(
+                "move old -> app\nargs -std=c++26 -freflection {target}\nunit different\ndifferent old::x"
+            );
+            wrong += &inline_pair(&before, &moved.replace("= 8", "= 9"), &expect);
+
+            // The deduced pointer or reference type changes with x.
+            // The type of the reflection stays the same.
+            if prefix != "^^" {
+                let _ = write!(
+                    expect,
+                    "\nremoved old::Box<{prefix}old::x>\nadded app::Box<{prefix}app::x>\n\
+                     removed old::take\nadded app::take\ndifferent old::use"
+                );
+            }
+            wrong += &inline_pair(&before, &moved.replace("int x", "unsigned x"), &expect);
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong}");
+}
+
 /// A row whose key or stream has a value in a template argument refers to
 /// what the symbol name of the value follows from and its key does not say:
 /// the class of an object, the declaration a pointer or reference is to, and

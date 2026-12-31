@@ -19528,6 +19528,15 @@ types use the lexical owner and ordinal described in spec/sema.md
 (“Outcome digest”). Unit-scope keys are never compared between units.
 The cross-unit entries and written-reference keys keep their encoding.
 
+For a pointer or reference template argument naming an object of internal
+linkage, or a reflection of its declaration, the unit key includes the
+object's own key under the same map ([temp.arg.nontype], [basic.link]).
+This applies also inside a type such as the parameter of `void take(Box<sem>)`.
+Even where the declaration of `static constexpr int sem = 8;` has a
+cross-unit key (§18.12.9), its address identifies a particular unit's
+object. For such an argument the cross-unit writer refuses the enclosing
+key with `InternalLinkage`, including the key of `take`.
+
 In unit-scope mode an unnamed class or enumeration declared directly in
 a class, without a typedef name for linkage, has a distinct tag, its kind,
 the enclosing class's mapped key and a zero-based ordinal. The ordinal
@@ -19571,7 +19580,7 @@ class of an unnamed namespace is `UnnamedNamespace`):
 | `FormedNoClass` | formed only: the canonical type is no class or enumeration (`template <class T> using P = T*;`, `__type_pack_element<0, int>`) |
 | `FormedFailed` | formed only: forming the type failed (diagnosed) |
 | `Local` | a block-scope entity, a function parameter, a member of a local class ([basic.scope.block]) |
-| `InternalLinkage` | an internal-linkage declaration outside an unnamed namespace (a `static` function, a non-`const` `static` variable) |
+| `InternalLinkage` | an internal-linkage declaration outside an unnamed namespace (a `static` function, a non-`const` `static` variable), or an internal object named by a pointer, reference or reflection template argument |
 | `UnnamedNamespace` | a declaration in an unnamed namespace ([namespace.unnamed]) |
 | `UnnumberedLambda` | a closure type without an ABI lambda number, such as a lambda in a non-inline function body |
 | `UnnamedClass` | an unnamed class or enumeration with no name for linkage ([dcl.typedef]/9, [dcl.enum]) |

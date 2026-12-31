@@ -102,7 +102,9 @@ pub enum UnkeyableReason {
     Local,
     /// An internal-linkage declaration outside an unnamed namespace
     /// ([basic.link]/3): a `static` function, a non-`const` `static`
-    /// variable, a variable template with internal linkage.
+    /// variable, a variable template with internal linkage. Also a
+    /// pointer, reference or reflection argument naming an internal
+    /// object, including one in an unnamed namespace.
     InternalLinkage,
     /// A declaration of an unnamed namespace, or of a class or function
     /// declared in one ([namespace.unnamed]).
@@ -1577,6 +1579,21 @@ impl<'a> IdentityCx<'a> {
         Some(())
     }
 
+    // An address or reflection identifies the particular object, even when
+    // its declaration alone has a cross-unit key under [basic.def.odr].
+    fn push_argument_decl(&mut self, d: DeclId) -> Option<()> {
+        if let Some(unit) = self.unit_scope {
+            // The key names the declaration. Its row holds its type and value.
+            unit.depend(self.ast, d);
+        } else if self.ast.formal_linkage(d) == Linkage::Internal
+            && self.ast.language_linkage(d) != LanguageLinkage::C
+        {
+            return self.fail(UnkeyableReason::InternalLinkage);
+        }
+        self.work.push(Work::Ent { d, moved: None });
+        Some(())
+    }
+
     fn step_ptr_base(&mut self, base: PtrBase) -> Option<()> {
         let ast = self.ast;
         let store = &ast.consts;
@@ -1585,15 +1602,16 @@ impl<'a> IdentityCx<'a> {
         // conversion or a path to a subobject.
         if let Some(unit) = self.unit_scope {
             match base {
-                PtrBase::Decl(x) if ast.templates.param_object_value(x).is_some() => {}
-                PtrBase::Decl(x) | PtrBase::Function(x) => unit.depend(ast, x),
+                PtrBase::Function(x) => unit.depend(ast, x),
                 PtrBase::Temporary(t) => {
                     if let Some(ty) = ast.decls.get(t).ty() {
                         unit.depend_on_class(ast, ty);
                     }
                 }
-                // The key has the type of a constant and its value.
-                PtrBase::Const(_)
+                // Handle declarations below after checking for a parameter
+                // object. The key has the type of a constant and its value.
+                PtrBase::Decl(_)
+                | PtrBase::Const(_)
                 | PtrBase::TypeInfo(_)
                 | PtrBase::StringLit { .. }
                 | PtrBase::Label { .. }
@@ -1608,13 +1626,8 @@ impl<'a> IdentityCx<'a> {
                     self.work.push(Work::Ty(store.ty(pv)));
                     self.work.push(Work::Value(pv));
                 } else {
-                    if ast.formal_linkage(x) == Linkage::Internal
-                        && ast.language_linkage(x) != LanguageLinkage::C
-                    {
-                        return None;
-                    }
                     self.out.push(BASE_DECL);
-                    self.work.push(Work::Ent { d: x, moved: None });
+                    self.push_argument_decl(x)?;
                 }
             }
             PtrBase::Function(x) => {
@@ -1692,15 +1705,10 @@ impl<'a> IdentityCx<'a> {
                     self.work.push(Work::Ty(q));
                 }
             },
-            Reflectee::Decl(x) => {
-                if ast.formal_linkage(x) == Linkage::Internal
-                    && ast.language_linkage(x) != LanguageLinkage::C
-                {
-                    return None;
-                }
-                self.work.push(Work::Ent { d: x, moved: None });
+            Reflectee::Decl(x) if ast.formal_linkage(x) == Linkage::Internal => {
+                self.push_argument_decl(x)?;
             }
-            Reflectee::Namespace(x) | Reflectee::NamespaceAlias(x) => {
+            Reflectee::Decl(x) | Reflectee::Namespace(x) | Reflectee::NamespaceAlias(x) => {
                 self.work.push(Work::Ent { d: x, moved: None });
             }
             Reflectee::Template(n) => {

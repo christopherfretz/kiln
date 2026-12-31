@@ -1,0 +1,10 @@
+# Same value, distinct objects.
+move legacy -> acme
+args -std=c++23
+unit different
+removed legacy::get<legacy::half>
+added acme::get<acme::full>
+different legacy::use
+live-on-one-side legacy::half
+live-on-one-side legacy::full
+ir differs
