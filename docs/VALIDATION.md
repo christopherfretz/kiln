@@ -966,7 +966,9 @@ stringizing `9` and then `10` can change the result of
 and edit, with a cause. A missing or stale entry fails the run. A listed
 pair still has to pass the ownership check.
 
-With `--plain` only ownership is checked. In this mode `spelled_text`
+With `--plain` the driver does not add the table. A file that requests
+it in its own arguments keeps it and gets the same checks as above.
+Without a table only ownership is checked. In that case `spelled_text`
 also covers values made by builtin macros or pasted tokens. Measured
 with `#define JOIN(a,b) a##b`, editing `JOIN(1,2)` to `JOIN(2,2)`
 changes `ret i32 12` to `ret i32 22` and gives `equal-in-core` with
@@ -988,7 +990,7 @@ finding in the form of the lists. `-v` lists every pair, and `differ in function
 attributes only` counts the pairs whose IR differs in nothing else.
 
 ```
-cargo xtask outcome-diff --plain tests/outcome           # without the literal table
+cargo xtask outcome-diff --plain tests/outcome           # keep each file’s choice of literal table
 cargo xtask outcome-diff --shard 3/8                      # one shard, all generators
 cargo xtask outcome-diff --generator swap --filter dcl.asm # some files, one generator
 cargo xtask outcome-diff --generator touched              # the touched set of every file

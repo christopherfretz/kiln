@@ -34,7 +34,7 @@ options:
   --shard K/N            only the files of shard K of N
   --filter <substr>      only the files whose path contains <substr>
   --worker <program>     the worker to run (default: build kiln_outcome_diff)
-  --plain                run without the builtin literal table
+  --plain                do not add the builtin literal table to the file's options
   --computed <file>      pairs with a value computed from text
                          (default: xtask/outcome-diff-computed.txt)
   --known <file>         the known violations (default: xtask/outcome-diff-known.txt)
@@ -762,13 +762,27 @@ fn write_touched(text: &mut String, t: &Totals) {
     );
 }
 
+/// Plain mode leaves the file's own choice of literal table intact. The
+/// computed list is exact only for files that run with the table.
+fn configure(units: &mut [Unit], plain: bool, computed: &mut BTreeMap<Key, String>) {
+    const TABLE: &str = "-fkiln-builtin-literals";
+    let mut with_table = BTreeSet::new();
+    for unit in units {
+        unit.args.push("-fkiln-reproducible-time".to_owned());
+        let requested = unit.args.iter().any(|arg| arg == TABLE);
+        if !requested && !plain {
+            unit.args.push(TABLE.to_owned());
+        }
+        if requested || !plain {
+            with_table.insert(unit.name.as_str());
+        }
+    }
+    computed.retain(|(file, _, _), _| with_table.contains(file.as_str()));
+}
+
 fn execute(root: &Path, opts: &Options) -> Result<Report, String> {
-    let lists = Lists {
-        computed: if opts.plain {
-            BTreeMap::new()
-        } else {
-            read_list(root, opts.computed.as_ref(), COMPUTED)?
-        },
+    let mut lists = Lists {
+        computed: read_list(root, opts.computed.as_ref(), COMPUTED)?,
         known: read_list(root, opts.known.as_ref(), KNOWN)?,
         misses: read_list(root, opts.misses.as_ref(), MISSES)?,
         touched: read_list(root, opts.touched.as_ref(), TOUCHED)?,
@@ -779,13 +793,6 @@ fn execute(root: &Path, opts: &Options) -> Result<Report, String> {
         opts.paths.iter().map(|p| root.join(p)).collect()
     };
     let (mut units, left_out) = units(root, &inputs)?;
-    for unit in &mut units {
-        unit.args.retain(|a| a != "-fkiln-builtin-literals");
-        unit.args.push("-fkiln-reproducible-time".to_owned());
-        if !opts.plain {
-            unit.args.push("-fkiln-builtin-literals".to_owned());
-        }
-    }
     if let Some(f) = &opts.filter {
         units.retain(|u| u.name.contains(f.as_str()));
     }
@@ -795,6 +802,7 @@ fn execute(root: &Path, opts: &Options) -> Result<Report, String> {
     if units.is_empty() {
         return Err("no file to edit".to_owned());
     }
+    configure(&mut units, opts.plain, &mut lists.computed);
     let worker = match &opts.worker {
         // A relative path is the caller's; the worker runs in the root.
         Some(w) => std::path::absolute(w).map_err(|e| format!("{}: {e}", w.display()))?,
@@ -895,6 +903,23 @@ unequal\tM\tunknown NoKey function f
     fn judged(said: &str, known: &str, misses: &str) -> Report {
         let results = [("a.cpp", "rename", parse_findings(said).unwrap())];
         judge(&results, &lists(known, misses, ""), false)
+    }
+
+    #[test]
+    fn plain_respects_the_literal_table_in_the_files_own_arguments() {
+        let table = "-fkiln-builtin-literals".to_owned();
+        for plain in [true, false] {
+            let mut units = [
+                Unit { name: "a.cpp".into(), args: vec![table.clone()] },
+                Unit { name: "b.cpp".into(), args: vec![] },
+            ];
+            let mut computed = list("a.cpp literal A # length\nb.cpp literal B # length\n");
+            configure(&mut units, plain, &mut computed);
+            assert_eq!(units[0].args.iter().filter(|&a| a == &table).count(), 1);
+            assert_eq!(units[1].args.contains(&table), !plain);
+            assert!(computed.keys().any(|k| k.0 == "a.cpp"));
+            assert_eq!(computed.keys().any(|k| k.0 == "b.cpp"), !plain);
+        }
     }
 
     #[test]
