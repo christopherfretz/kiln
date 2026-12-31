@@ -1,0 +1,7 @@
+# Reduced from real code. Both sides declare the same extern_weak target in IR.
+move legacy -> acme
+args -std=gnu++23
+unit equal
+equal __gthrw___pthread_key_create
+equal active
+equal legacy::proj::run

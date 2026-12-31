@@ -1,7 +1,7 @@
 //! Masks: the values at sites that a record of the compiler identifies as
 //! made from a source position, from a name or from written tokens go to a
 //! component of their own, and `core` holds a marker of the site. Also the
-//! strings that name a symbol, which are resolved to its entity.
+//! strings that name a symbol, resolved to its entity when present.
 
 use kiln_abi::mangle::Structor;
 use kiln_abi::unit_symbols::{Compiler, Role, Subject, unit_symbols};
@@ -306,10 +306,10 @@ impl<'a> Sites<'a> {
         self.sm.offset_of(self.sm.expansion_loc(loc)).map(|(_, at)| at)
     }
 
-    /// The entity of the unit whose symbol is `name`.
-    fn symbol(&mut self, name: &[u8]) -> Option<Symbol> {
+    /// A missing key means an absent symbol. A key with no value is ambiguous.
+    fn symbols(&mut self) -> &FxHashMap<Box<[u8]>, Option<Symbol>> {
         let ast = self.ast;
-        *self.symbols.get_or_insert_with(|| symbols(ast)).get(name)?
+        self.symbols.get_or_insert_with(|| symbols(ast))
     }
 }
 
@@ -592,12 +592,19 @@ impl Walker<'_, '_> {
         Ok(())
     }
 
-    /// The entity whose symbol an attribute names. The string is not
-    /// written: under the edit's map the same entity has another symbol.
-    pub(super) fn symbol_name(&mut self, name: StringLitId) -> Written {
+    /// Write the entity when the unit names one: its symbol can change
+    /// under the edit. Only a weak reference can stand for an absent target.
+    pub(super) fn symbol_name(&mut self, name: StringLitId, weakref: bool) -> Written {
         let (_, bytes) = self.ast.strings.get(name);
-        let Some(Symbol { decl, variant }) = self.names.sites.symbol(bytes) else {
-            return Err(UnknownReason::SymbolNameString);
+        let Symbol { decl, variant } = match self.names.sites.symbols().get(bytes) {
+            Some(Some(symbol)) => *symbol,
+            None if weakref => {
+                self.names.check_asm_text(bytes)?;
+                self.out.byte(4);
+                self.out.text(bytes);
+                return Ok(());
+            }
+            Some(None) | None => return Err(UnknownReason::SymbolNameString),
         };
         self.out.byte(match variant {
             None => 0,
