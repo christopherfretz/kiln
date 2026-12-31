@@ -1205,6 +1205,10 @@ translation unit that fails costs about what it costs clang:
   templates. Class template specializations do the same. The body of an
   ambiguous explicit or partial class specialization is checked as an
   invalid recovery class that belongs to neither primary template.
+  Kiln diagnoses an ambiguous unqualified template name with candidate
+  notes in a base clause, a mem-initializer or an elaborated type specifier
+  (type-only lookup), and in a template template argument, its default or
+  a deduced class type (ordinary lookup, WP-6998).
   In expression position (`Parser::template_id_expr`, WP-4809, WP-4901), an
   ambiguous variable-template-id, function-template-id, or concept-id
   lookup (`[basic.lookup.general]/1`, `[namespace.udir]/6`,

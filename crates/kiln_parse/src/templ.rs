@@ -2778,6 +2778,20 @@ impl Parser<'_, '_> {
         }
     }
 
+    /// The committed unqualified class-name of a base, mem-initializer
+    /// or elaborated type ([class.derived.general], [class.base.init],
+    /// [basic.lookup.elab]). Use type-only lookup for both selection and
+    /// diagnosis. Injected names of one template denote it [temp.local]/4.
+    pub(crate) fn class_template_name(&mut self, name: Symbol, loc: Loc) -> NameClass {
+        let class = self.s.classify_base_class_name(name, None);
+        if matches!(class, NameClass::TypeTemplate(_))
+            && self.s.ambiguous_injected_class(name).is_none()
+        {
+            self.s.diagnose_base_class_ambiguity(name, None, loc);
+        }
+        class
+    }
+
     /// A type-name spelled with a template-id or a dependent qualifier in
     /// a decl-specifier-seq: `X<args>`, `N::X<args>::Y`, `T::type`. A
     /// dependent qualified name without `typename` is a type only where
@@ -2801,7 +2815,11 @@ impl Parser<'_, '_> {
                 };
                 let name_span = self.bump().span;
                 let name_loc = name_span.lo;
-                let class = self.s.classify_name(name, None);
+                let class = if self.base_type_name {
+                    self.class_template_name(name, name_loc)
+                } else {
+                    self.s.classify_name(name, None)
+                };
                 let cap = self.s.capture_template_id_from_class(class, None, None);
                 if let (Some(via), NameClass::TypeTemplate(d)) = (friend_via, class) {
                     *via = self.s.friend_type_name_via(name, None, d);

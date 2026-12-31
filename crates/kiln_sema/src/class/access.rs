@@ -1020,6 +1020,11 @@ impl Sema<'_, '_> {
         d: DeclId,
         loc: Loc,
     ) {
+        // The argument and its default commit to a template name here,
+        // after lookahead has classified it for recovery.
+        if qualifier.is_none() && self.diagnose_ambiguous_template_name(name, loc) {
+            return;
+        }
         self.check_name_access_as(name, qualifier, d, loc, LookupKind::Ordinary);
     }
 

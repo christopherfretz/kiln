@@ -2252,6 +2252,8 @@ impl Parser<'_, '_> {
             } else {
                 ds.invalid = true;
             }
+        } else if let Some(name) = name {
+            self.s.diagnose_ambiguous_template_name(name, name_loc);
         }
         while self.pos() < end {
             self.bump();
@@ -3443,7 +3445,10 @@ impl Parser<'_, '_> {
             && !qual_failed
             && self.at(Punct::Less)
             && let Some((n, nloc)) = name
-            && let NameClass::TypeTemplate(t) = self.s.classify_name(n, qualifier)
+            && let NameClass::TypeTemplate(t) = match qualifier {
+                None => self.class_template_name(n, nloc),
+                Some(_) => self.s.classify_name(n, qualifier),
+            }
             && self.s.ast.decls.get(t).kind() == kiln_ast::decl::DeclKind::ClassTemplate
         {
             if ds.friend.is_some() {
