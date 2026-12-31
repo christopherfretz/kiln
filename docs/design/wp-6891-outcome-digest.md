@@ -343,7 +343,7 @@ Row level:
 | `DuplicateKey` | two entities of one unit have the same row key |
 | `Reflection` | the stream meets a reflection node, a reflection value or a string made by a reflection query (section 6.1) |
 | `ErrorNode` | the stream meets a recovery node or a dependent-only node kind outside a pattern |
-| `SymbolNameString` | a symbol is ambiguous, an `alias` or `ifunc` target is missing, or a move or rename makes a symbol spelling unsafe to compare (section 4.5) |
+| `SymbolNameString` | a symbol cannot be resolved or compared by spelling, or a namespace edit makes a spelling unsafe (section 4.5) |
 | `NotCovered(kind)` | the row's kind or a construct in it is not implemented yet; the first units use this for everything they leave out. For `unit`: a pragma that names a symbol changed no declaration and was not recorded |
 
 A new reason is a change of this table. No code path turns a failure into an
@@ -700,12 +700,15 @@ typedef-name with written facts (section 2) keeps its type in `core`.
 - `alias("name")`, `ifunc("name")` and `weakref("name")` name *another*
   entity by its symbol. If an edit moves that entity, the same string can
   refer to a different target. The walker writes a reference to the entity
-  that `kiln_abi::unit_symbols` finds for the symbol. When the symbol is absent,
-  a `weakref` target that passes the assembly text check contributes its
-  bytes to the core under a separate tag. Ambiguous symbols and all other
-  unresolved targets give `SymbolNameString`. `alias` and `ifunc` define an
-  entity that has no body and no initializer: it has a function or variable
-  row all the same, and is a root.
+  that `kiln_abi::unit_symbols` finds for the symbol. For a missing entry,
+  only a `weakref` can contribute its target bytes under a separate tag.
+  The target must be an ASCII identifier outside the `_Z` prefix, pass the
+  assembly text check and match no function or variable identifier or
+  assembly label. This keeps a reference to an alias such as `T` in
+  `weakref-alias-c` unknown even though the table omits it. Ambiguous
+  symbols and all other unresolved targets give `SymbolNameString`.
+  The entity defined by `alias` or `ifunc` has no body or initializer.
+  It has a function or variable row and is a root.
   `cpu_dispatch` emits a resolver: the declared row is a root. `#pragma weak
   a = b` declares an alias of a function or variable. The same assembly
   text check applies to its target and to the target of an `alias` or

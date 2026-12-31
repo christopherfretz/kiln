@@ -16869,10 +16869,10 @@ list with its length:
   writes but the evaluation and the initializer; of a class the attributes;
   of an enumeration what its row writes but the enumerators.
 - `alias` and `ifunc` define a function without a body and `alias` a variable
-  that is only declared: they have a function or variable row. When an
-  `alias`, `ifunc` or `weakref` names a symbol of the unit, the row refers
-  to its entity, since the edit can change the symbol. See **Strings that
-  name symbols** for a weak reference to an absent target.
+  that is only declared. They have a function or variable row. When
+  `kiln_abi::unit_symbols` identifies the entity named by an `alias`,
+  `ifunc` or `weakref`, the row refers to that entity. See **Strings that
+  name symbols** for a target the table does not resolve.
 - `__builtin_operator_new` and `__builtin_operator_delete` call a global
   allocation function that no node names. `Ast::builtin_allocation_function`
   selects it for code generation and for the walk.
@@ -16910,7 +16910,7 @@ header word that must hold an id and holds none is an `ErrorNode`.
 | `DuplicateKey` | two entities of the unit have one row key |
 | `Reflection` | a reflection expression or value |
 | `ErrorNode` | a recovery node, or a dependent one outside a pattern. A reference that has only the mark `ExprDeps::LOCAL` in an instantiated body is one, but for a reference to an init-capture: the call operators instantiated from one generic lambda share its variable with the pattern, so in `[m = n](auto x) { return m + x; }`, `[&m = n](auto x) { return m + x; }` and `[...m = a](auto x) { return (m + ... + x); }` the reference to `m` keeps the mark, and it is no dependent node (WP-6919). A limit: a call of a friend of a class template specialization that a block-scope declaration declared first keeps a dependence flag, so the row of its caller is unknown too |
-| `SymbolNameString` | a symbol is ambiguous, an `alias` or `ifunc` target is missing, or the map meets a spelling covered by the rules under **Strings that name symbols** |
+| `SymbolNameString` | a symbol cannot be resolved or compared by spelling under **Strings that name symbols**, or the map meets an unsafe spelling there |
 | `NotCovered(what)` | a construct the walk has no rule for, see below |
 
 **The order of initialization.** `init_order` lists the row keys of the
@@ -17133,16 +17133,21 @@ kiln does not apply the labels on the explicit specialization at namespace
 scope and on the friend declaration. Both moves give equal IR under the map
 and read equal.
 
-For `alias`, `ifunc` and `weakref`, `kiln_abi::unit_symbols` gives the
-function or variable of the unit that has the symbol. The row holds a
-reference to it and which of the symbols of a constructor or destructor it
-is. If the symbol is absent, only a `weakref` target that passes the assembly
-text check goes into the core as bytes, with a tag distinct from every
-entity reference. An ambiguous symbol or any other unresolved target gives
-`SymbolNameString`. For example, in `weakref-absent-move` a live weak
-reference to `__pthread_key_create` has no declaration of its target in
-either unit. Moving `legacy` to `acme` reads equal. Changing just the
-target spelling in `weakref-absent-changed` reads different.
+For `alias`, `ifunc` and `weakref`, a unique function or variable in
+`kiln_abi::unit_symbols` gives a reference to the entity and, for a
+constructor or destructor, the variant. The table can omit a definition.
+For a missing entry, kiln writes the target bytes in the core under a
+separate tag only for a `weakref` to a plain ASCII identifier that does
+not start with `_Z`, passes the assembly text check and matches neither
+the identifier nor the assembly label of any function or variable in
+the unit. Ambiguous entries and all other unresolved targets give
+`SymbolNameString`.
+
+In `weakref-absent-move`, moving `legacy` to `acme` reads equal when
+neither side declares `__pthread_key_create`. Changing the spelling in
+`weakref-absent-changed` reads different. In `weakref-alias-c` the weak
+target `T` names an alias. In `weakref-local` it names a static local by
+its mangled name. Both read unknown.
 
 A function that `alias` or `ifunc` defines has a
 function row without a body. One with `cpu_dispatch` has a declared row

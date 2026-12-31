@@ -1,0 +1,5 @@
+# The symbol table resolves this unused inline definition on both sides.
+identity
+args -std=gnu++23
+unit equal
+equal w
