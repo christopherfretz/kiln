@@ -1,0 +1,323 @@
+xtask outcome-diff: building the worker (kiln_outcome_diff)
+literal: 1138 files, 1589 pairs made, 47 skipped (47 with errors, 0 without IR, 0 whose map is refused), 94 equal, 15 equal in core, 1327 different, 106 unknown
+literal: no pair of 106 files: errors
+literal: no pair of 2 files: no IR
+literal: no pair of 212 files: nothing to edit
+literal: unknown 2: NotCovered(anonymous union outside a class)
+literal: unknown 12: NotCovered(anonymous union with a member that is not trivial)
+literal: unknown 6: NotCovered(block-scope definition held by no row)
+literal: unknown 38: NotCovered(emitted block-scope definition held by no row)
+literal: unknown 2: NotCovered(implicit call of a function with `error`)
+literal: unknown 4: NotCovered(order of an instantiation without a known place)
+literal: unknown 2: NotCovered(order of declarations changed)
+literal: unknown 4: NotCovered(unwritten block-scope definition)
+literal: unknown 8: NotCovered(variable of an enclosing function)
+literal: unknown 2: NotCovered(visibility)
+literal: unknown 10: RefersToUnkeyable(Local)
+literal: unknown 18: RefersToUnkeyable(UnnamedClass)
+literal: unknown 6: RefersToUnkeyable(Unsupported)
+literal: unknown 2: Unkeyable(Local)
+literal: unknown 20: Unkeyable(UnnamedClass)
+literal: unknown 10: Unkeyable(Unsupported)
+literal: the IR of 1363 pairs differs; 5777 functions with an equal row compared, 103 left out beside a row that is not equal
+literal: 2 pairs that are unknown differ in function attributes only: nounwind 2
+literal: 94 pairs have the verdict equal, and their IR was compared
+literal: 2 violations, 0 of them known; 0 files whose worker did not end well
+rename: 1138 files, 446 pairs made, 0 skipped (0 with errors, 0 without IR, 0 whose map is refused), 411 equal, 11 equal in core, 4 different, 20 unknown
+rename: no pair of 118 files: errors
+rename: no pair of 679 files: nothing to edit
+rename: unknown 2: NotCovered(anonymous union outside a class)
+rename: unknown 2: NotCovered(variable of an enclosing function)
+rename: unknown 6: NotCovered(visibility)
+rename: unknown 10: RefersToUnkeyable(UnnamedClass)
+rename: unknown 2: SymbolNameString
+rename: unknown 12: Unkeyable(UnnamedClass)
+rename: the IR of 2 pairs differs; 1686 functions with an equal row compared, 0 left out beside a row that is not equal
+rename: 411 pairs have the verdict equal, and their IR was compared
+rename: 24 of 446 pairs are not equal (5.38%)
+rename: 0 violations, 0 of them known; 0 files whose worker did not end well
+shift: 1138 files, 1014 pairs made, 0 skipped (0 with errors, 0 without IR, 0 whose map is refused), 898 equal, 20 equal in core, 4 different, 92 unknown
+shift: no pair of 118 files: errors
+shift: no pair of 6 files: no IR
+shift: unknown 2: NotCovered(anonymous union outside a class)
+shift: unknown 8: NotCovered(anonymous union with a member that is not trivial)
+shift: unknown 4: NotCovered(block-scope definition held by no row)
+shift: unknown 34: NotCovered(emitted block-scope definition held by no row)
+shift: unknown 2: NotCovered(implicit call of a function with `error`)
+shift: unknown 2: NotCovered(order of an instantiation without a known place)
+shift: unknown 4: NotCovered(order of retained members of instantiated local classes)
+shift: unknown 1: NotCovered(pragma that changed no declaration)
+shift: unknown 2: NotCovered(unwritten block-scope definition)
+shift: unknown 4: NotCovered(variable of an enclosing function)
+shift: unknown 6: NotCovered(visibility)
+shift: unknown 10: RefersToUnkeyable(Local)
+shift: unknown 10: RefersToUnkeyable(UnnamedClass)
+shift: unknown 2: RefersToUnkeyable(Unsupported)
+shift: unknown 4: Reflection
+shift: unknown 1: SymbolNameString
+shift: unknown 2: Unkeyable(Local)
+shift: unknown 10: Unkeyable(UnnamedClass)
+shift: unknown 4: Unkeyable(Unsupported)
+shift: the IR of 26 pairs differs; 3331 functions with an equal row compared, 0 left out beside a row that is not equal
+shift: 898 pairs have the verdict equal, and their IR was compared
+shift: 96 of 1014 pairs are not equal (9.46%)
+shift: 0 violations, 0 of them known; 0 files whose worker did not end well
+swap: 1138 files, 1915 pairs made, 976 skipped (976 with errors, 0 without IR, 0 whose map is refused), 221 equal, 2 equal in core, 40 different, 676 unknown
+swap: no pair of 118 files: errors
+swap: no pair of 6 files: no IR
+swap: no pair of 123 files: nothing to edit
+swap: unknown 6: NotCovered(block-scope definition held by no row)
+swap: unknown 656: NotCovered(order of declarations changed)
+swap: unknown 4: NotCovered(order of retained members of instantiated local classes)
+swap: unknown 2: NotCovered(pragma that changed no declaration)
+swap: unknown 2: NotCovered(visibility)
+swap: unknown 4: RefersToUnkeyable(Local)
+swap: unknown 2: RefersToUnkeyable(UnnamedClass)
+swap: unknown 2: Unkeyable(UnnamedClass)
+swap: unknown 2: Unkeyable(Unsupported)
+swap: the IR of 120 pairs differs; 4699 functions with an equal row compared, 1 left out beside a row that is not equal
+swap: 18 pairs that are unknown differ in function attributes only: nounwind 18
+swap: 221 pairs have the verdict equal, and their IR was compared
+swap: 19 violations, 0 of them known; 2 files whose worker did not end well
+touched: 1138 files
+touched: nothing of 118 files: errors
+touched: 2 exempt, template parameter object
+touched: 5001 in a live row
+touched: 0 in a live row of two entities
+touched: 4 in no live row, needed by an unknown one, NotCovered(anonymous union outside a class)
+touched: 8 in no live row, needed by an unknown one, NotCovered(anonymous union with a member that is not trivial)
+touched: 4 in no live row, needed by an unknown one, NotCovered(implicit call of a function with `error`)
+touched: 4 in no live row, needed by an unknown one, NotCovered(variable of an enclosing function)
+touched: 2 in no live row, needed by an unknown one, RefersToUnkeyable(UnnamedClass)
+touched: 6 in no live row, needed by an unknown one, Unkeyable(UnnamedClass)
+touched: 461 inside a live row
+touched: 168 live rows unknown
+touched: 6 symbol of no entity, Annotation
+touched: 433 symbol of no entity, Constant
+touched: 253 symbol of no entity, Intrinsic
+touched: 8 symbol of no entity, LibraryBuiltin
+touched: 176 symbol of no entity, Runtime
+touched: 64 symbol of no entity, Startup
+touched: 101 symbol of no entity, SymbolList
+touched: 2 symbol of no entity, TemplateParameterObject
+touched: 130 symbol of no entity, TypeInformation
+touched: 40 symbol of no entity, Vtable
+touched: 4012 touched function
+touched: 1053 touched layout
+touched: 397 touched variable
+touched: 44 touched vtable
+touched: 2 faults: it is a pattern, which has no row
+touched: 12 faults: no live row refers to its variable row
+touched: 14 faults, 0 of them known; 0 exception specifications read while deferred; 0 files whose worker did not end well
+wrap: 1138 files, 890 pairs made, 38 skipped (27 with errors, 7 without IR, 4 whose map is refused), 729 equal, 21 equal in core, 29 different, 73 unknown
+wrap: no pair of 118 files: errors
+wrap: no pair of 2 files: no IR
+wrap: no pair of 574 files: nothing to edit
+wrap: unknown 2: NotCovered(anonymous union outside a class)
+wrap: unknown 6: NotCovered(variable of an enclosing function)
+wrap: unknown 18: RefersToUnkeyable(UnnamedClass)
+wrap: unknown 53: SymbolNameString
+wrap: unknown 20: Unkeyable(UnnamedClass)
+wrap: the IR of 78 pairs differs; 4774 functions with an equal row compared, 12 left out beside a row that is not equal
+wrap: 729 pairs have the verdict equal, and their IR was compared
+wrap: 0 violations, 0 of them known; 0 files whose worker did not end well
+miss: tests/outcome/anonymous-block-copy-constructor/after.cpp shift lines # unknown NotCovered(anonymous union with a member that is not trivial) function f()
+miss: tests/outcome/anonymous-block-copy-constructor/before.cpp shift lines # unknown NotCovered(anonymous union with a member that is not trivial) function f()
+miss: tests/outcome/anonymous-block-destructor/after.cpp shift lines # unknown NotCovered(anonymous union with a member that is not trivial) function f()
+miss: tests/outcome/anonymous-block-destructor/before.cpp shift lines # unknown NotCovered(anonymous union with a member that is not trivial) function f()
+miss: tests/outcome/anonymous-block-move-constructor/after.cpp shift lines # unknown NotCovered(anonymous union with a member that is not trivial) function f()
+miss: tests/outcome/anonymous-block-move-constructor/before.cpp shift lines # unknown NotCovered(anonymous union with a member that is not trivial) function f()
+miss: tests/outcome/anonymous-block-no-default-constructor/after.cpp shift lines # unknown NotCovered(anonymous union with a member that is not trivial) function f()
+miss: tests/outcome/anonymous-block-no-default-constructor/before.cpp shift lines # unknown NotCovered(anonymous union with a member that is not trivial) function f()
+miss: tests/outcome/asm-name-block-alias/after.cpp rename acme # unknown SymbolNameString declared main()::q
+miss: tests/outcome/asm-name-block-alias/after.cpp shift lines # unknown SymbolNameString declared main()::q
+miss: tests/outcome/asm-name-unicode/before.cpp rename café # unknown SymbolNameString declared ref()
+miss: tests/outcome/block-failed-substitution-edit/after.cpp shift lines # unknown RefersToUnkeyable(Local) function u(); unknown Unkeyable(Unsupported) function k<S>(int); unknown Unkeyable(Unsupported) function k<S>(int)
+miss: tests/outcome/block-failed-substitution-edit/before.cpp shift lines # unknown RefersToUnkeyable(Local) function u(); unknown Unkeyable(Unsupported) function k<S>(int); unknown Unkeyable(Unsupported) function k<S>(int)
+miss: tests/outcome/block-forced-alias/after.cpp shift lines # unknown NotCovered(emitted block-scope definition held by no row) class (lambda at after.cpp:1:20)::operator()() const::L; unknown NotCovered(emitted block-scope definition held by no row) class (lambda at after.cpp:4:20)::operator()() const::L; unknown NotCovered(emitted block-scope definition held by no row) function (lambda at after.cpp:1:20)::operator()() const::L::k()
+miss: tests/outcome/block-forced-alias/before.cpp shift lines # unknown NotCovered(emitted block-scope definition held by no row) class (lambda at before.cpp:1:20)::operator()() const::L; unknown NotCovered(emitted block-scope definition held by no row) class (lambda at before.cpp:4:20)::operator()() const::L; unknown NotCovered(emitted block-scope definition held by no row) function (lambda at before.cpp:1:20)::operator()() const::L::k()
+miss: tests/outcome/block-forced-array-bound/after.cpp shift lines # unknown NotCovered(emitted block-scope definition held by no row) class (lambda at after.cpp:1:15)::operator()() const::L; unknown NotCovered(emitted block-scope definition held by no row) class (lambda at after.cpp:4:15)::operator()() const::L; unknown NotCovered(emitted block-scope definition held by no row) function (lambda at after.cpp:1:15)::operator()() const::L::k()
+miss: tests/outcome/block-forced-array-bound/before.cpp shift lines # unknown NotCovered(emitted block-scope definition held by no row) class (lambda at before.cpp:1:15)::operator()() const::L; unknown NotCovered(emitted block-scope definition held by no row) class (lambda at before.cpp:4:15)::operator()() const::L; unknown NotCovered(emitted block-scope definition held by no row) function (lambda at before.cpp:1:15)::operator()() const::L::k()
+miss: tests/outcome/block-forced-base/after.cpp shift lines # unknown RefersToUnkeyable(Local) class D
+miss: tests/outcome/block-forced-base/before.cpp shift lines # unknown RefersToUnkeyable(Local) class D
+miss: tests/outcome/block-forced-bit-field/after.cpp shift lines # unknown NotCovered(emitted block-scope definition held by no row) class B::(lambda at after.cpp:1:20)::operator()() const::L; unknown NotCovered(emitted block-scope definition held by no row) class B::(lambda at after.cpp:4:20)::operator()() const::L; unknown NotCovered(emitted block-scope definition held by no row) function B::(lambda at after.cpp:1:20)::operator()() const::L::k()
+miss: tests/outcome/block-forced-bit-field/before.cpp shift lines # unknown NotCovered(emitted block-scope definition held by no row) class B::(lambda at before.cpp:1:20)::operator()() const::L; unknown NotCovered(emitted block-scope definition held by no row) class B::(lambda at before.cpp:4:20)::operator()() const::L; unknown NotCovered(emitted block-scope definition held by no row) function B::(lambda at before.cpp:1:20)::operator()() const::L::k()
+miss: tests/outcome/block-forced-declared-default/after.cpp shift lines # unknown NotCovered(emitted block-scope definition held by no row) class (lambda at after.cpp:1:16)::operator()() const::L; unknown NotCovered(emitted block-scope definition held by no row) class (lambda at after.cpp:4:16)::operator()() const::L; unknown NotCovered(emitted block-scope definition held by no row) function (lambda at after.cpp:1:16)::operator()() const::L::k()
+miss: tests/outcome/block-forced-declared-default/before.cpp shift lines # unknown NotCovered(emitted block-scope definition held by no row) class (lambda at before.cpp:1:16)::operator()() const::L; unknown NotCovered(emitted block-scope definition held by no row) class (lambda at before.cpp:4:16)::operator()() const::L; unknown NotCovered(emitted block-scope definition held by no row) function (lambda at before.cpp:1:16)::operator()() const::L::k()
+miss: tests/outcome/block-forced-default-argument/after.cpp shift lines # unknown NotCovered(emitted block-scope definition held by no row) class (lambda at after.cpp:1:16)::operator()() const::L; unknown NotCovered(emitted block-scope definition held by no row) class (lambda at after.cpp:4:16)::operator()() const::L; unknown NotCovered(emitted block-scope definition held by no row) function (lambda at after.cpp:1:16)::operator()() const::L::k()
+miss: tests/outcome/block-forced-default-argument/before.cpp shift lines # unknown NotCovered(emitted block-scope definition held by no row) class (lambda at before.cpp:1:16)::operator()() const::L; unknown NotCovered(emitted block-scope definition held by no row) class (lambda at before.cpp:4:16)::operator()() const::L; unknown NotCovered(emitted block-scope definition held by no row) function (lambda at before.cpp:1:16)::operator()() const::L::k()
+miss: tests/outcome/block-forced-enumerator/after.cpp shift lines # unknown NotCovered(emitted block-scope definition held by no row) class (lambda at after.cpp:1:14)::operator()() const::L; unknown NotCovered(emitted block-scope definition held by no row) class (lambda at after.cpp:4:14)::operator()() const::L; unknown NotCovered(emitted block-scope definition held by no row) enumeration E
+miss: tests/outcome/block-forced-enumerator/before.cpp shift lines # unknown NotCovered(emitted block-scope definition held by no row) class (lambda at before.cpp:1:14)::operator()() const::L; unknown NotCovered(emitted block-scope definition held by no row) class (lambda at before.cpp:4:14)::operator()() const::L; unknown NotCovered(emitted block-scope definition held by no row) enumeration E
+miss: tests/outcome/block-forced-later-default/after.cpp shift lines # unknown NotCovered(emitted block-scope definition held by no row) class (lambda at after.cpp:2:16)::operator()() const::L; unknown NotCovered(emitted block-scope definition held by no row) class (lambda at after.cpp:5:16)::operator()() const::L; unknown NotCovered(emitted block-scope definition held by no row) function (lambda at after.cpp:2:16)::operator()() const::L::k()
+miss: tests/outcome/block-forced-later-default/before.cpp shift lines # unknown NotCovered(emitted block-scope definition held by no row) class (lambda at before.cpp:2:16)::operator()() const::L; unknown NotCovered(emitted block-scope definition held by no row) class (lambda at before.cpp:5:16)::operator()() const::L; unknown NotCovered(emitted block-scope definition held by no row) function (lambda at before.cpp:2:16)::operator()() const::L::k()
+miss: tests/outcome/block-forced-noexcept-value/after.cpp shift lines # unknown NotCovered(emitted block-scope definition held by no row) class (lambda at after.cpp:1:19)::operator()() const::L; unknown NotCovered(emitted block-scope definition held by no row) class (lambda at after.cpp:4:19)::operator()() const::L; unknown NotCovered(emitted block-scope definition held by no row) function (lambda at after.cpp:1:19)::operator()() const::L::k()
+miss: tests/outcome/block-forced-noexcept-value/before.cpp shift lines # unknown NotCovered(emitted block-scope definition held by no row) class (lambda at before.cpp:1:19)::operator()() const::L; unknown NotCovered(emitted block-scope definition held by no row) class (lambda at before.cpp:4:19)::operator()() const::L; unknown NotCovered(emitted block-scope definition held by no row) function (lambda at before.cpp:1:19)::operator()() const::L::k()
+miss: tests/outcome/block-forced-noexcept/after.cpp shift lines # unknown NotCovered(emitted block-scope definition held by no row) class (lambda at after.cpp:1:28)::operator()() const::L; unknown NotCovered(emitted block-scope definition held by no row) class (lambda at after.cpp:4:28)::operator()() const::L; unknown NotCovered(emitted block-scope definition held by no row) function (lambda at after.cpp:1:28)::operator()() const::L::k()
+miss: tests/outcome/block-forced-noexcept/before.cpp shift lines # unknown NotCovered(emitted block-scope definition held by no row) class (lambda at before.cpp:1:28)::operator()() const::L; unknown NotCovered(emitted block-scope definition held by no row) class (lambda at before.cpp:4:28)::operator()() const::L; unknown NotCovered(emitted block-scope definition held by no row) function (lambda at before.cpp:1:28)::operator()() const::L::k()
+miss: tests/outcome/block-forced-requires/after.cpp shift lines # unknown NotCovered(emitted block-scope definition held by no row) class (lambda at after.cpp:2:26)::operator()() const::L; unknown NotCovered(emitted block-scope definition held by no row) class (lambda at after.cpp:5:26)::operator()() const::L; unknown NotCovered(emitted block-scope definition held by no row) function (lambda at after.cpp:2:26)::operator()() const::L::k()
+miss: tests/outcome/block-forced-requires/before.cpp shift lines # unknown NotCovered(emitted block-scope definition held by no row) class (lambda at before.cpp:2:26)::operator()() const::L; unknown NotCovered(emitted block-scope definition held by no row) class (lambda at before.cpp:5:26)::operator()() const::L; unknown NotCovered(emitted block-scope definition held by no row) function (lambda at before.cpp:2:26)::operator()() const::L::k()
+miss: tests/outcome/block-forced-return-type/after.cpp shift lines # unknown NotCovered(emitted block-scope definition held by no row) class (lambda at after.cpp:1:22)::operator()() const::L; unknown NotCovered(emitted block-scope definition held by no row) class (lambda at after.cpp:4:22)::operator()() const::L; unknown NotCovered(emitted block-scope definition held by no row) function (lambda at after.cpp:1:22)::operator()() const::L::k()
+miss: tests/outcome/block-forced-return-type/before.cpp shift lines # unknown NotCovered(emitted block-scope definition held by no row) class (lambda at before.cpp:1:22)::operator()() const::L; unknown NotCovered(emitted block-scope definition held by no row) class (lambda at before.cpp:4:22)::operator()() const::L; unknown NotCovered(emitted block-scope definition held by no row) function (lambda at before.cpp:1:22)::operator()() const::L::k()
+miss: tests/outcome/block-forced-sizeof/after.cpp shift lines # unknown NotCovered(unwritten block-scope definition) function f()
+miss: tests/outcome/block-forced-sizeof/before.cpp shift lines # unknown NotCovered(unwritten block-scope definition) function f()
+miss: tests/outcome/block-forced-specialization-argument/after.cpp shift lines # unknown NotCovered(emitted block-scope definition held by no row) class (lambda at after.cpp:2:13)::operator()() const::L; unknown NotCovered(emitted block-scope definition held by no row) class (lambda at after.cpp:5:13)::operator()() const::L; unknown NotCovered(emitted block-scope definition held by no row) function (lambda at after.cpp:2:13)::operator()() const::L::k()
+miss: tests/outcome/block-forced-specialization-argument/before.cpp shift lines # unknown NotCovered(emitted block-scope definition held by no row) class (lambda at before.cpp:2:13)::operator()() const::L; unknown NotCovered(emitted block-scope definition held by no row) class (lambda at before.cpp:5:13)::operator()() const::L; unknown NotCovered(emitted block-scope definition held by no row) function (lambda at before.cpp:2:13)::operator()() const::L::k()
+miss: tests/outcome/block-forced-static-assert/after.cpp shift lines # unknown NotCovered(emitted block-scope definition held by no row) class (lambda at after.cpp:1:15)::operator()() const::L; unknown NotCovered(emitted block-scope definition held by no row) class (lambda at after.cpp:4:15)::operator()() const::L; unknown NotCovered(emitted block-scope definition held by no row) function (lambda at after.cpp:1:15)::operator()() const::L::k()
+miss: tests/outcome/block-forced-static-assert/before.cpp shift lines # unknown NotCovered(emitted block-scope definition held by no row) class (lambda at before.cpp:1:15)::operator()() const::L; unknown NotCovered(emitted block-scope definition held by no row) class (lambda at before.cpp:4:15)::operator()() const::L; unknown NotCovered(emitted block-scope definition held by no row) function (lambda at before.cpp:1:15)::operator()() const::L::k()
+miss: tests/outcome/block-forced-template-argument-function/after.cpp shift lines # unknown NotCovered(emitted block-scope definition held by no row) class (lambda at after.cpp:1:29)::operator()() const::L; unknown NotCovered(emitted block-scope definition held by no row) class (lambda at after.cpp:4:29)::operator()() const::L; unknown NotCovered(emitted block-scope definition held by no row) function (lambda at after.cpp:1:29)::operator()() const::L::k()
+miss: tests/outcome/block-forced-template-argument-function/before.cpp shift lines # unknown NotCovered(emitted block-scope definition held by no row) class (lambda at before.cpp:1:29)::operator()() const::L; unknown NotCovered(emitted block-scope definition held by no row) class (lambda at before.cpp:4:29)::operator()() const::L; unknown NotCovered(emitted block-scope definition held by no row) function (lambda at before.cpp:1:29)::operator()() const::L::k()
+miss: tests/outcome/block-forced-template-argument-value/after.cpp shift lines # unknown NotCovered(emitted block-scope definition held by no row) class (lambda at after.cpp:1:18)::operator()() const::L; unknown NotCovered(emitted block-scope definition held by no row) class (lambda at after.cpp:4:18)::operator()() const::L; unknown NotCovered(emitted block-scope definition held by no row) function (lambda at after.cpp:1:18)::operator()() const::L::k()
+miss: tests/outcome/block-forced-template-argument-value/before.cpp shift lines # unknown NotCovered(emitted block-scope definition held by no row) class (lambda at before.cpp:1:18)::operator()() const::L; unknown NotCovered(emitted block-scope definition held by no row) class (lambda at before.cpp:4:18)::operator()() const::L; unknown NotCovered(emitted block-scope definition held by no row) function (lambda at before.cpp:1:18)::operator()() const::L::k()
+miss: tests/outcome/block-forced-template-argument/after.cpp shift lines # unknown NotCovered(emitted block-scope definition held by no row) class (lambda at after.cpp:1:29)::operator()() const::L; unknown NotCovered(emitted block-scope definition held by no row) class (lambda at after.cpp:4:29)::operator()() const::L; unknown NotCovered(emitted block-scope definition held by no row) function (lambda at after.cpp:1:29)::operator()() const::L::k()
+miss: tests/outcome/block-forced-template-argument/before.cpp shift lines # unknown NotCovered(emitted block-scope definition held by no row) class (lambda at before.cpp:1:29)::operator()() const::L; unknown NotCovered(emitted block-scope definition held by no row) class (lambda at before.cpp:4:29)::operator()() const::L; unknown NotCovered(emitted block-scope definition held by no row) function (lambda at before.cpp:1:29)::operator()() const::L::k()
+miss: tests/outcome/block-named-unheld-second-row/after.cpp shift lines # unknown NotCovered(block-scope definition held by no row) function f(); unknown NotCovered(block-scope definition held by no row) function h<(lambda at after.cpp:4:17)>((lambda at after.cpp:4:17)); unknown NotCovered(block-scope definition held by no row) function t<&(lambda at after.cpp:1:31)::__invoke()>()
+miss: tests/outcome/block-named-unheld-second-row/before.cpp shift lines # unknown NotCovered(block-scope definition held by no row) function f(); unknown NotCovered(block-scope definition held by no row) function h<(lambda at before.cpp:4:17)>((lambda at before.cpp:4:17)); unknown NotCovered(block-scope definition held by no row) function t<&(lambda at before.cpp:1:31)::__invoke()>()
+miss: tests/outcome/block-named-unheld/after.cpp shift lines # unknown NotCovered(block-scope definition held by no row) function f(); unknown NotCovered(block-scope definition held by no row) function t<&(lambda at after.cpp:1:31)::__invoke()>()
+miss: tests/outcome/block-named-unheld/before.cpp shift lines # unknown NotCovered(block-scope definition held by no row) function f(); unknown NotCovered(block-scope definition held by no row) function t<&(lambda at before.cpp:1:31)::__invoke()>()
+miss: tests/outcome/block-static-of-another/after.cpp shift lines # unknown NotCovered(variable of an enclosing function) variable r
+miss: tests/outcome/block-static-of-another/before.cpp shift lines # unknown NotCovered(variable of an enclosing function) variable r
+miss: tests/outcome/block-unnamed-class-ids/after.cpp shift lines # unknown RefersToUnkeyable(UnnamedClass) function f(); unknown Unkeyable(UnnamedClass) class (unnamed struct at after.cpp:1:1); unknown Unkeyable(UnnamedClass) class (unnamed struct at after.cpp:4:1)
+miss: tests/outcome/block-unnamed-class-ids/before.cpp shift lines # unknown RefersToUnkeyable(UnnamedClass) function f(); unknown Unkeyable(UnnamedClass) class (unnamed struct at before.cpp:2:1); unknown Unkeyable(UnnamedClass) class (unnamed struct at before.cpp:5:1)
+miss: tests/outcome/block-used-closure-default/after.cpp shift lines # unknown NotCovered(emitted block-scope definition held by no row) function (lambda at after.cpp:1:16)::operator()() const; unknown NotCovered(emitted block-scope definition held by no row) function (lambda at after.cpp:4:16)::operator()() const; unknown NotCovered(emitted block-scope definition held by no row) function g(int)
+miss: tests/outcome/block-used-closure-default/before.cpp shift lines # unknown NotCovered(emitted block-scope definition held by no row) function (lambda at before.cpp:1:16)::operator()() const; unknown NotCovered(emitted block-scope definition held by no row) function (lambda at before.cpp:4:16)::operator()() const; unknown NotCovered(emitted block-scope definition held by no row) function g(int)
+miss: tests/outcome/move-binding-list/after.cpp rename acme # unknown NotCovered(variable of an enclosing function) function use(); unknown Unkeyable(UnnamedClass) variable acme::; unknown Unkeyable(UnnamedClass) variable qqqq::
+miss: tests/outcome/move-binding-list/after.cpp shift lines # unknown NotCovered(variable of an enclosing function) function use(); unknown Unkeyable(UnnamedClass) variable acme::; unknown Unkeyable(UnnamedClass) variable acme::
+miss: tests/outcome/move-binding-list/before.cpp rename legacy # unknown NotCovered(variable of an enclosing function) function use(); unknown Unkeyable(UnnamedClass) variable legacy::; unknown Unkeyable(UnnamedClass) variable qqqqqq::
+miss: tests/outcome/move-binding-list/before.cpp shift lines # unknown NotCovered(variable of an enclosing function) function use(); unknown Unkeyable(UnnamedClass) variable legacy::; unknown Unkeyable(UnnamedClass) variable legacy::
+miss: tests/outcome/move-stay-binding/after.cpp rename acme # unknown Unkeyable(UnnamedClass) variable legacy::; unknown Unkeyable(UnnamedClass) variable legacy::
+miss: tests/outcome/move-stay-binding/after.cpp rename legacy # unknown Unkeyable(UnnamedClass) variable legacy::; unknown Unkeyable(UnnamedClass) variable qqqqqq::
+miss: tests/outcome/move-stay-binding/after.cpp shift lines # unknown Unkeyable(UnnamedClass) variable legacy::; unknown Unkeyable(UnnamedClass) variable legacy::
+miss: tests/outcome/move-stay-binding/before.cpp rename acme # unknown Unkeyable(UnnamedClass) variable legacy::; unknown Unkeyable(UnnamedClass) variable legacy::
+miss: tests/outcome/move-stay-binding/before.cpp rename legacy # unknown Unkeyable(UnnamedClass) variable legacy::; unknown Unkeyable(UnnamedClass) variable qqqqqq::
+miss: tests/outcome/move-stay-binding/before.cpp shift lines # unknown Unkeyable(UnnamedClass) variable legacy::; unknown Unkeyable(UnnamedClass) variable legacy::
+miss: tests/outcome/move-stay-tuple/after.cpp rename acme # unknown RefersToUnkeyable(UnnamedClass) variable legacy::m; unknown Unkeyable(UnnamedClass) variable legacy::; unknown Unkeyable(UnnamedClass) variable legacy::
+miss: tests/outcome/move-stay-tuple/after.cpp rename legacy # unknown RefersToUnkeyable(UnnamedClass) variable legacy::m; unknown Unkeyable(UnnamedClass) variable legacy::; unknown Unkeyable(UnnamedClass) variable qqqqqq::
+miss: tests/outcome/move-stay-tuple/after.cpp shift lines # unknown RefersToUnkeyable(UnnamedClass) variable legacy::m; unknown Unkeyable(UnnamedClass) variable legacy::; unknown Unkeyable(UnnamedClass) variable legacy::
+miss: tests/outcome/move-stay-tuple/before.cpp rename acme # unknown RefersToUnkeyable(UnnamedClass) variable legacy::m; unknown Unkeyable(UnnamedClass) variable legacy::; unknown Unkeyable(UnnamedClass) variable legacy::
+miss: tests/outcome/move-stay-tuple/before.cpp rename legacy # unknown RefersToUnkeyable(UnnamedClass) variable legacy::m; unknown Unkeyable(UnnamedClass) variable legacy::; unknown Unkeyable(UnnamedClass) variable qqqqqq::
+miss: tests/outcome/move-stay-tuple/before.cpp shift lines # unknown RefersToUnkeyable(UnnamedClass) variable legacy::m; unknown Unkeyable(UnnamedClass) variable legacy::; unknown Unkeyable(UnnamedClass) variable legacy::
+miss: tests/outcome/move-union-list/after.cpp rename acme # unknown NotCovered(anonymous union outside a class) function use(); unknown Unkeyable(UnnamedClass) class acme::(anonymous union at after.cpp:2:8); unknown Unkeyable(UnnamedClass) class qqqq::(anonymous union at after.cpp:2:8)
+miss: tests/outcome/move-union-list/after.cpp shift lines # unknown NotCovered(anonymous union outside a class) function use(); unknown Unkeyable(UnnamedClass) class acme::(anonymous union at after.cpp:2:8); unknown Unkeyable(UnnamedClass) class acme::(anonymous union at after.cpp:5:8)
+miss: tests/outcome/move-union-list/before.cpp rename legacy # unknown NotCovered(anonymous union outside a class) function use(); unknown Unkeyable(UnnamedClass) class legacy::(anonymous union at before.cpp:2:8); unknown Unkeyable(UnnamedClass) class qqqqqq::(anonymous union at before.cpp:2:8)
+miss: tests/outcome/move-union-list/before.cpp shift lines # unknown NotCovered(anonymous union outside a class) function use(); unknown Unkeyable(UnnamedClass) class legacy::(anonymous union at before.cpp:2:8); unknown Unkeyable(UnnamedClass) class legacy::(anonymous union at before.cpp:5:8)
+miss: tests/outcome/order-local-class-constructor/after.cpp shift lines # init order Unknown(Before, NotCovered(Fact("constructor or destructor function not emitted at its definition")))
+miss: tests/outcome/order-local-class-constructor/before.cpp shift lines # init order Unknown(Before, NotCovered(Fact("constructor or destructor function not emitted at its definition")))
+miss: tests/outcome/order-local-class-used/after.cpp shift lines # init order Equal
+miss: tests/outcome/order-local-class-used/before.cpp shift lines # init order Equal
+miss: tests/outcome/value-class-closure-member/after.cpp shift lines # unknown RefersToUnkeyable(Local) class S; unknown RefersToUnkeyable(Local) member-initializer S::l
+miss: tests/outcome/value-class-closure-member/before.cpp shift lines # unknown RefersToUnkeyable(Local) class S; unknown RefersToUnkeyable(Local) member-initializer S::l
+miss: tests/outcome/value-class-constraint/after.cpp shift lines # unknown RefersToUnkeyable(Unsupported) function g(); unknown Unkeyable(Unsupported) function f<int>(int); unknown Unkeyable(Unsupported) function f<int>(int)
+miss: tests/outcome/value-class-constraint/before.cpp shift lines # unknown RefersToUnkeyable(Unsupported) function g(); unknown Unkeyable(Unsupported) function f<int>(int); unknown Unkeyable(Unsupported) function f<int>(int)
+miss: tests/outcome/value-pointer-class-closure-member/after.cpp shift lines # unknown RefersToUnkeyable(Local) class T; unknown RefersToUnkeyable(Local) member-initializer T::l
+miss: tests/outcome/value-pointer-class-closure-member/before.cpp shift lines # unknown RefersToUnkeyable(Local) class T; unknown RefersToUnkeyable(Local) member-initializer T::l
+miss: tests/outcome/visibility-redeclared-after-use-variable/after.cpp rename N # unknown NotCovered(visibility) declared N::v
+miss: tests/outcome/visibility-redeclared-after-use-variable/after.cpp shift lines # unknown NotCovered(visibility) declared N::v
+miss: tests/outcome/visibility-redeclared-after-use-variable/before.cpp rename N # unknown NotCovered(visibility) declared N::v
+miss: tests/outcome/visibility-redeclared-after-use-variable/before.cpp shift lines # unknown NotCovered(visibility) declared N::v
+miss: tests/outcome/visibility-redeclared-after-use/after.cpp rename N # unknown NotCovered(visibility) declared N::f()
+miss: tests/outcome/visibility-redeclared-after-use/after.cpp shift lines # unknown NotCovered(visibility) declared N::f()
+miss: tests/outcome/visibility-redeclared-after-use/before.cpp rename N # unknown NotCovered(visibility) declared N::f()
+miss: tests/outcome/visibility-redeclared-after-use/before.cpp shift lines # unknown NotCovered(visibility) declared N::f()
+miss: tests/outcome/visibility-redeclared-gnu-inline/after.cpp rename N # unknown NotCovered(visibility) function N::f()
+miss: tests/outcome/visibility-redeclared-gnu-inline/after.cpp shift lines # unknown NotCovered(visibility) function N::f()
+miss: tests/outcome/visibility-redeclared-gnu-inline/before.cpp rename N # unknown NotCovered(visibility) function N::f()
+miss: tests/outcome/visibility-redeclared-gnu-inline/before.cpp shift lines # unknown NotCovered(visibility) function N::f()
+miss: tests/outcome/x-call-place/after.cpp shift lines # unknown NotCovered(implicit call of a function with `error`) function allocation(); unknown NotCovered(implicit call of a function with `error`) function constructor(); unknown NotCovered(implicit call of a function with `error`) function destructor()
+miss: tests/outcome/x-call-place/before.cpp shift lines # unknown NotCovered(implicit call of a function with `error`) function allocation(); unknown NotCovered(implicit call of a function with `error`) function constructor(); unknown NotCovered(implicit call of a function with `error`) function destructor()
+miss: tests/outcome/x-default-argument-references/after.cpp shift lines # unknown Reflection function first()
+miss: tests/outcome/x-default-argument-references/before.cpp shift lines # unknown Reflection function first()
+miss: tests/outcome/x-immediate-value-located/after.cpp shift lines # different function use()
+miss: tests/outcome/x-immediate-value-located/before.cpp shift lines # different function use()
+miss: tests/outcome/x-immediate-value/after.cpp shift lines # different function located()
+miss: tests/outcome/x-immediate-value/before.cpp shift lines # different function located()
+miss: tests/outcome/x-mask-stored/after.cpp rename appl # different function appl::name()
+miss: tests/outcome/x-mask-stored/before.cpp rename old # different function old::name()
+miss: tests/outcome/x-redefine-extname/after.cpp shift lines # init order Equal
+miss: tests/outcome/x-reflection-string/after.cpp shift lines # unknown Reflection function f()
+miss: tests/outcome/x-reflection-string/before.cpp shift lines # unknown Reflection function f()
+miss: tests/outcome/x-static-literal-value/after.cpp shift lines # unknown RefersToUnkeyable(UnnamedClass) function use(); unknown Unkeyable(UnnamedClass) variable ; unknown Unkeyable(UnnamedClass) variable 
+miss: tests/outcome/x-static-literal-value/before.cpp shift lines # unknown RefersToUnkeyable(UnnamedClass) function use(); unknown Unkeyable(UnnamedClass) variable ; unknown Unkeyable(UnnamedClass) variable 
+miss: tests/outcome/x-static-literal/after.cpp shift lines # init order Unknown(Before, RefersToUnkeyable(DeclId(80), UnnamedClass))
+miss: tests/outcome/x-static-literal/before.cpp shift lines # init order Unknown(Before, RefersToUnkeyable(DeclId(80), UnnamedClass))
+miss: tests/outcome/x-undecided-qualifier/after.cpp rename acme # added function qqqq::f<int>(int); unknown RefersToUnkeyable(UndecidedQualifier) function g(); unknown Unkeyable(UndecidedQualifier) function acme::f<int>(int)
+miss: tests/outcome/x-undecided-qualifier/after.cpp rename legacy # added function acme::f<int>(int); unknown RefersToUnkeyable(UndecidedQualifier) function g(); unknown Unkeyable(UndecidedQualifier) function acme::f<int>(int)
+touched: tests/outcome/block-named-block-declaration/after.cpp touched layout CXXRecord f()::(lambda at after.cpp:3:27): it is a pattern, which has no row, for f()
+touched: tests/outcome/block-named-block-declaration/before.cpp touched layout CXXRecord f()::(lambda at before.cpp:3:27): it is a pattern, which has no row, for f()
+touched: tests/outcome/x-static-literal/after.cpp touched variable Var (unnamed): no live row refers to its variable row
+touched: tests/outcome/x-static-literal/after.cpp touched variable Var (unnamed): no live row refers to its variable row (number 2)
+touched: tests/outcome/x-static-literal/after.cpp touched variable Var (unnamed): no live row refers to its variable row (number 3)
+touched: tests/outcome/x-static-literal/after.cpp touched variable Var (unnamed): no live row refers to its variable row (number 4)
+touched: tests/outcome/x-static-literal/after.cpp touched variable Var (unnamed): no live row refers to its variable row (number 5)
+touched: tests/outcome/x-static-literal/after.cpp touched variable Var (unnamed): no live row refers to its variable row (number 6)
+touched: tests/outcome/x-static-literal/before.cpp touched variable Var (unnamed): no live row refers to its variable row
+touched: tests/outcome/x-static-literal/before.cpp touched variable Var (unnamed): no live row refers to its variable row (number 2)
+touched: tests/outcome/x-static-literal/before.cpp touched variable Var (unnamed): no live row refers to its variable row (number 3)
+touched: tests/outcome/x-static-literal/before.cpp touched variable Var (unnamed): no live row refers to its variable row (number 4)
+touched: tests/outcome/x-static-literal/before.cpp touched variable Var (unnamed): no live row refers to its variable row (number 5)
+touched: tests/outcome/x-static-literal/before.cpp touched variable Var (unnamed): no live row refers to its variable row (number 6)
+violation of assertion 2: tests/outcome/asm-name-block/before.cpp swap:2 @main
+    edit: legacy / main()
+    @main: `define dso_local noundef i32 @main() #1 {` became `define dso_local noundef i32 @main() #0 {`
+violation of assertion 2: tests/outcome/asm-name-identifier-identity/after.cpp swap:2 @main
+    edit: legacy / main()
+    @main: `define dso_local noundef i32 @main() #1 {` became `define dso_local noundef i32 @main() #0 {`
+violation of assertion 2: tests/outcome/asm-name-identifier-identity/before.cpp swap:2 @main
+    edit: legacy / main()
+    @main: `define dso_local noundef i32 @main() #1 {` became `define dso_local noundef i32 @main() #0 {`
+violation of assertion 2: tests/outcome/asm-name-identifier-other/after.cpp swap:2 @main
+    edit: legacy / main()
+    @main: `define dso_local noundef i32 @main() #1 {` became `define dso_local noundef i32 @main() #0 {`
+violation of assertion 2: tests/outcome/asm-name-identifier-other/before.cpp swap:2 @main
+    edit: legacy / main()
+    @main: `define dso_local noundef i32 @main() #1 {` became `define dso_local noundef i32 @main() #0 {`
+violation of assertion 2: tests/outcome/asm-name-identifier-weak/before.cpp swap:2 @main
+    edit: legacy / main()
+    @main: `define dso_local noundef i32 @main() #1 {` became `define dso_local noundef i32 @main() #0 {`
+violation of assertion 2: tests/outcome/asm-name-identifier/before.cpp swap:2 @main
+    edit: legacy / main()
+    @main: `define dso_local noundef i32 @main() #1 {` became `define dso_local noundef i32 @main() #0 {`
+violation of assertion 2: tests/outcome/asm-name-local-class/before.cpp swap:2 @main
+    edit: legacy / main()
+    @main: `define dso_local noundef i32 @main() #1 {` became `define dso_local noundef i32 @main() #0 {`
+violation of assertion 2: tests/outcome/order-gnu-inline-use/after.cpp swap:2 @_Z1mv
+    edit: g2() / g1()
+    @_Z1mv: `define linkonce_odr dso_local noundef i32 @_Z1mv() #2 comdat {` became `define linkonce_odr dso_local noundef i32 @_Z1mv() #0 comdat {`
+violation of assertion 2: tests/outcome/order-gnu-inline-use/before.cpp swap:2 @_Z1mv
+    edit: g1() / g2()
+    @_Z1mv: `define linkonce_odr dso_local noundef i32 @_Z1mv() #0 comdat {` became `define linkonce_odr dso_local noundef i32 @_Z1mv() #2 comdat {`
+violation of assertion 2: tests/outcome/sequence-callee-swapped/after.cpp swap:2 @_Z1gv
+    edit: g() / a()
+    @_Z1gv: what `define dso_local noundef i32 @_Z1gv() #0 {` refers to differs
+violation of assertion 2: tests/outcome/sequence-split-pointee/after.cpp swap:2 @_ZN1n1aERNS_1CE
+    edit: n / n
+    @_ZN1n1aERNS_1CE: `define dso_local noundef i32 @_ZN1n1aERNS_1CE(ptr noundef nonnull align 1 %0) #0 {` became `define dso_local noundef i32 @_ZN1n1aERNS_1CE(ptr noundef nonnull align 4 dereferenceable(4) %0) #0 {`
+violation of assertion 2: tests/outcome/sequence-thread-local-first/after.cpp swap:2 @_Z1fv
+    edit: g() / x
+    @_Z1fv: what `define linkonce_odr dso_local noundef i32 @_Z1fv() #1 comdat {` refers to differs
+violation of assertion 2: tests/outcome/sequence-thread-local-first/before.cpp swap:2 @_Z1fv
+    edit: x / g()
+    @_Z1fv: what `define linkonce_odr dso_local noundef i32 @_Z1fv() #1 comdat {` refers to differs
+violation of assertion 2: tests/outcome/sequence-unused-instantiates/after.cpp literal:2 @_Z1mILi0EEiv
+    edit: 0 #2
+    @_Z1mILi0EEiv: `define linkonce_odr dso_local noundef i32 @_Z1mILi0EEiv() #1 comdat {` became `define linkonce_odr dso_local noundef i32 @_Z1mILi0EEiv() #0 comdat {`
+violation of assertion 2: tests/outcome/sequence-unused-instantiates/after.cpp swap:2 @_Z1mILi0EEiv
+    edit: p() / g()
+    @_Z1mILi0EEiv: `define linkonce_odr dso_local noundef i32 @_Z1mILi0EEiv() #1 comdat {` became `define linkonce_odr dso_local noundef i32 @_Z1mILi0EEiv() #0 comdat {`
+violation of assertion 2: tests/outcome/sequence-unused-instantiates/before.cpp literal:2 @_Z1mILi0EEiv
+    edit: 0 #2
+    @_Z1mILi0EEiv: `define linkonce_odr dso_local noundef i32 @_Z1mILi0EEiv() #0 comdat {` became `define linkonce_odr dso_local noundef i32 @_Z1mILi0EEiv() #1 comdat {`
+violation of assertion 2: tests/outcome/sequence-variable-first/after.cpp swap:2 @_Z1fv
+    edit: x / g()
+    @_Z1fv: what `define linkonce_odr dso_local noundef i32 @_Z1fv() #1 comdat {` refers to differs
+violation of assertion 2: tests/outcome/sequence-variable-first/before.cpp swap:2 @_Z1fv
+    edit: g() / x
+    @_Z1fv: what `define linkonce_odr dso_local noundef i32 @_Z1fv() #1 comdat {` refers to differs
+violation of assertion 2: tests/outcome/x-static-literal/after.cpp swap:2 @_Z7locatedv
+    edit: line(const int *) / Pointer
+    @_Z7locatedv: what `call void @_Z4linePKi(ptr noundef @.compoundliteral.4)` refers to differs
+violation of assertion 2: tests/outcome/x-static-literal/before.cpp swap:2 @_Z7locatedv
+    edit: line(const int *) / Pointer
+    @_Z7locatedv: what `call void @_Z4linePKi(ptr noundef @.compoundliteral.4)` refers to differs
+worker: tests/outcome/x-value-active-member/after.cpp swap (worker) # exit code 2 thread 'kiln-front-end' (PID) panicked at crates/kiln_ast/src/expr.rs:2206:9:
+worker: tests/outcome/x-value-active-member/before.cpp swap (worker) # exit code 2 thread 'kiln-front-end' (PID) panicked at crates/kiln_ast/src/expr.rs:2206:9:
+outcome-diff: FAILED, 157 problems
