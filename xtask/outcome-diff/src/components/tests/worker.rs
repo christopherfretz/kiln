@@ -61,7 +61,7 @@ fn a_strong_definition_on_either_side_is_reported() {
     only(&literal(|ir| ir.push_str("\n@unrelated = global i32 1\n")), "violation\t7\t@unrelated\t");
     only(
         &literal(|ir| {
-            *ir = ir.lines().filter(|l| !l.starts_with("@x = ")).collect::<Vec<_>>().join("\n")
+            *ir = ir.lines().filter(|l| !l.starts_with("@x = ")).collect::<Vec<_>>().join("\n");
         }),
         "violation\t7\t@x\t",
     );

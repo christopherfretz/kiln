@@ -51,7 +51,7 @@ fn example(
             &Map::Identity,
             (&left, &right),
             (&a, &b),
-            (Default::default(), old.len() == new.len()),
+            (std::collections::BTreeSet::new(), old.len() == new.len()),
         )
         .unwrap();
         assert!(result.violations.is_empty(), "{old} {result:?}");
@@ -110,12 +110,12 @@ fn local_symbols_come_from_the_parse() {
     let mut unit = scratch(true);
     unit.args[0] = "-std=c++26".into();
     unit.write(
-        r#"int g(int x) {
+        r"int g(int x) {
   static int counter = 1;
   struct L { int m() { return 2; } };
   return L().m() + [] {return 1;}() + counter;
 }
-int value() { return g(2); }"#,
+int value() { return g(2); }",
     )
     .unwrap();
     let got = unit

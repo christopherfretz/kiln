@@ -161,9 +161,9 @@ fn items(open: &Open, old: &[Item], new: &[Item]) -> Report {
             let mut fail = |why: &str| report.violations.push((i.name.clone(), why.to_owned()));
             if dispatcher(&i.name) {
                 if open.start {
-                    report.owned += 1
+                    report.owned += 1;
                 } else if helper_differs && same_helpers {
-                    report.reached += 1
+                    report.reached += 1;
                 } else {
                     fail(
                         "start-up code differs without a change of order or a matching set of changed initializers",
@@ -173,30 +173,30 @@ fn items(open: &Open, old: &[Item], new: &[Item]) -> Report {
             } else if let Some(s) = symbol {
                 if alone {
                     if held_for_use(i) {
-                        held.push((i, false))
+                        held.push((i, false));
                     } else {
-                        fail("on one side only")
+                        fail("on one side only");
                     }
                     continue;
                 }
                 if open.symbols.contains(s) {
-                    report.owned += 1
+                    report.owned += 1;
                 } else if i.symbols.iter().any(|r| {
                     r != s
                         && open.symbols.contains(r)
                         && (!open.closed[side].contains(s) || numbered.contains(r.as_str()))
                 }) {
-                    report.reached += 1
+                    report.reached += 1;
                 } else if open.anywhere {
-                    report.undecided += 1
+                    report.undecided += 1;
                 } else {
                     fail("differs under rows that read equal");
                     continue;
                 }
             } else if i.name.starts_with('%') && open.anywhere {
-                report.undecided += 1
+                report.undecided += 1;
             } else if !i.name.starts_with('%') && open.unit {
-                report.owned += 1
+                report.owned += 1;
             } else {
                 fail("belongs to no row and has no changed owner");
                 continue;

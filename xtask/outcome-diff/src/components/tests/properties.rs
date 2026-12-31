@@ -31,11 +31,11 @@ struct Fixture {
 }
 
 fn fixtures() -> [Fixture; 10] {
+    const DISPATCH: &str = "@_GLOBAL__sub_I_file";
+    const HELPER: &str = "@__cxx_global_var_init";
     let init = startup(SECOND, &format!("{A}{B}"));
     let string = r#"@.str = private constant [2 x i8] c"a\00""#;
     let change = |s: &str| s.replace("i32 1", "i32 4");
-    const DISPATCH: &str = "@_GLOBAL__sub_I_file";
-    const HELPER: &str = "@__cxx_global_var_init";
     [
         Fixture {
             old: F.into(),
