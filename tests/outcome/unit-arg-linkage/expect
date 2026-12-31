@@ -1,0 +1,10 @@
+# A static object and an inline object of the same name have distinct keys.
+move legacy -> acme
+args -std=c++23
+unit different
+removed legacy::get<legacy::half>
+added acme::get<acme::half>
+removed legacy::half
+added acme::half
+different legacy::use
+ir differs

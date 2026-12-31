@@ -1,0 +1,6 @@
+# [temp.arg.nontype] A reference to a static object. Reduced from real code.
+move legacy -> acme
+args -std=c++23
+unit equal
+equal legacy::width<legacy::sem>
+equal legacy::use

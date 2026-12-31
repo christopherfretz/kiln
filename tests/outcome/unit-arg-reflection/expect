@@ -1,0 +1,6 @@
+# A declaration reflection names the object even without a read in the body.
+move legacy -> acme
+args -std=c++26 -freflection
+unit equal
+equal legacy::sem
+equal legacy::width<^^legacy::sem>

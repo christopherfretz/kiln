@@ -1,0 +1,5 @@
+# A static data member, an internal function and a pointer to member.
+move legacy -> acme
+args -std=c++23
+unit equal
+equal legacy::use

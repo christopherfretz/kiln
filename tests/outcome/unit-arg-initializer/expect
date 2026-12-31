@@ -1,0 +1,7 @@
+# Only the initializer of the object changes under the move.
+move legacy -> acme
+args -std=c++23
+unit different
+different legacy::sem
+equal legacy::width<legacy::sem>
+ir differs

@@ -246,6 +246,43 @@ void use() {
 }
 ";
 
+/// [basic.link], [temp.arg.nontype]. The object itself has a key, but
+/// its address, identity as a reference argument and reflection belong
+/// to this unit. This holds even in the type of a function parameter.
+#[test]
+fn internal_object_arguments_stay_out_of_cross_unit_keys() {
+    let dir = scratch("wrk-object-argument");
+    let src = dir.join("argument.cpp");
+    let s = r"
+namespace legacy {
+static constexpr int sem = 8;
+template<const int &> struct Box {};
+void take(Box<sem>) {}
+template<const int *> void ptr() {}
+template<auto> void reflect() {}
+void use() { take({}); ptr<&sem>(); reflect<^^sem>(); }
+}
+";
+    std::fs::write(&src, s).unwrap();
+    run(&src, &["-freflection"], false, |fe| {
+        let rename = NamespaceRename { from: &["legacy"], to: &["acme"] };
+        for map in [None, Some(rename)] {
+            let k = keys(fe, map);
+            let entity = |marker, name| key_at(fe, &k, s, marker, name, RefRole::Expr).entity;
+            assert!(entity("ptr<&sem>", "sem").is_ok());
+            assert_eq!(
+                formed_at(fe, &k, s, "Box<sem>", "Box", RefRole::Template),
+                Err(NoKeyReason::InternalLinkage)
+            );
+            for (site, name) in
+                [("take({})", "take"), ("ptr<&sem>", "ptr"), ("reflect<^^sem>", "reflect")]
+            {
+                assert_eq!(entity(site, name), Err(NoKeyReason::InternalLinkage), "{site}");
+            }
+        }
+    });
+}
+
 /// Each class of answer without a key has its own reason (spec/ast.md
 /// §18.12.10); collapsing two classes fails here.
 #[test]

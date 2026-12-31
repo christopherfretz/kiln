@@ -1,0 +1,6 @@
+# An out-of-line member template and its caller. Reduced from real code.
+move lib -> app
+args -std=c++23
+unit equal
+equal lib::F::get<lib::half>() const
+equal lib::F::use() const
