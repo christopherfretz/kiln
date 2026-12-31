@@ -19587,6 +19587,29 @@ parent's key already includes its block ordinal. The member type is
 defined with the class and adds no ordinal to the function. At namespace
 scope a variable's name gives its unnamed type no name for linkage.
 
+For two parses of one unit only, a namespace-scope unnamed class or
+enumeration without a linkage typedef or first enumerator can take its
+key from the first variable declared with it (WP-6962). The key holds a
+distinct tag, the declaration kind and the variable's own mapped key.
+For a variable with C language linkage the type key also includes the
+variable's semantic parent, placed by the same map as the variable.
+The variable's own key omits that parent. The variable key omits the
+type, so this terminates.
+
+Kiln checks that the first explicit declaration following the tag in its
+lexical list is a named variable in the same scope whose type leads back
+to the tag, looking through pointers and arrays. It does not search later
+uses. Without such a declarator the tag stays `UnnamedClass`. For example,
+in `static struct { struct Q *p; } x;` the first declaration of `Q` can
+intervene. Comparing a unit that reads `x.p` with itself gives *unknown*
+in that case and *equal* with `struct Q;` declared beforehand.
+
+In `static struct { int n; } one, two;` the class follows `one`. In
+`static enum : int {} mode;` the enumeration follows `mode`. Moving the
+namespace of the variable moves the type with it. If the variable stays,
+the type stays. Inserting another unnamed class in the namespace does
+not renumber either type.
+
 The implicit field of an anonymous union or struct in a class uses its
 record's ordinal with kind `Field` (WP-6921). Its type must be an anonymous
 record declared in the same class. The field itself advances no counter.

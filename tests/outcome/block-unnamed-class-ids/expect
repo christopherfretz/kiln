@@ -1,10 +1,7 @@
 identity
 unit different
-unknown Unkeyable(UnnamedClass) (unnamed struct at after.cpp:1:1)
-unknown Unkeyable(UnnamedClass) (unnamed struct at after.cpp:1:1)::(unnamed struct at after.cpp:1:1)()
-unknown Unkeyable(UnnamedClass) (unnamed struct at after.cpp:1:1)::m()
-unknown Unkeyable(UnnamedClass) (unnamed struct at before.cpp:2:1)
-unknown Unkeyable(UnnamedClass) (unnamed struct at before.cpp:2:1)::(unnamed struct at before.cpp:2:1)()
-unknown Unkeyable(UnnamedClass) (unnamed struct at before.cpp:2:1)::m()
-unknown RefersToUnkeyable(UnnamedClass) f()
+equal (unnamed struct at before.cpp:2:1)
+equal (unnamed struct at before.cpp:2:1)::(unnamed struct at before.cpp:2:1)()
+equal (unnamed struct at before.cpp:2:1)::m()
+equal f()
 removed u()

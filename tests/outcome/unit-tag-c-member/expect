@@ -1,0 +1,10 @@
+# The C name x stays the same. The member symbol changes namespace.
+identity
+unit different
+ir differs
+different f
+different lib::x
+removed lib::(unnamed struct at before.cpp:1:28)
+removed lib::(unnamed struct at before.cpp:1:28)::g()
+added app::(unnamed struct at after.cpp:1:28)
+added app::(unnamed struct at after.cpp:1:28)::g()
