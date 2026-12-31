@@ -303,6 +303,7 @@ struct Counts {
     splits: usize,
     empty_inline: usize,
     refusals: usize,
+    unmatched_friends: usize,
 }
 
 fn grid_owner(a: &kiln_ast::Ast) -> DeclId {
@@ -313,6 +314,27 @@ fn grid_owner(a: &kiln_ast::Ast) -> DeclId {
                 && matches!(a.decls.get(d).kind(), DeclKind::ClassTemplate | DeclKind::CXXRecord)
         })
         .unwrap()
+}
+
+fn edited_keys(path: &Path, c: Case<'_>, side: [bool; 3]) -> Option<Keys> {
+    let after = c.program(side);
+    let report = super::parse_report(path, &after, 22, |fe| keys(fe, None));
+    // A qualified friend declaration cannot name the other
+    // unnamed namespace. Count just this error on split edits.
+    if let Some(error) = report.first_error {
+        assert!(
+            c.scope == Scope::Unnamed && c.form == Form::Declaration && side[0] != side[1],
+            "{after} {error:?}"
+        );
+        assert_eq!(error.id, Some(kiln_diag::DiagId::sema_friend_def_no_match), "{after}");
+        return None;
+    }
+    assert_eq!(report.errors, 0, "{after}");
+    let mut plain = report.value.unwrap();
+    if side != [side[0]; 3] {
+        plain.scopes.dedup();
+    }
+    Some(plain)
 }
 
 fn check(path: &Path, c: Case<'_>, counts: &mut Counts) {
@@ -338,27 +360,19 @@ fn check(path: &Path, c: Case<'_>, counts: &mut Counts) {
                 Err(Error::SpecializationWithoutTemplate(_))
             ));
             assert!(matches!(
-                Move::with_stays(a, fe.sm, RENAME, &[ns], &[spec], &[]),
+                super::with_stays_checked(fe, RENAME, &[ns], &[spec], &[]),
                 Err(Error::StayIsSpecialization(_))
             ));
             refusals += 2;
         }
         let mut select = |d, stay: bool, side: [bool; 3]| {
             let plan = if stay {
-                Move::with_stays(a, fe.sm, RENAME, &[ns], &[d], &[])
+                super::with_stays_checked(fe, RENAME, &[ns], &[d], &[])
             } else {
                 Move::new(a, fe.sm, RENAME, &[d], &[])
             };
-            if c.scope == Scope::Unnamed && d != ns {
-                let err = plan.unwrap_err();
-                assert!(
-                    matches!(
-                        (stay, err),
-                        (true, Error::StayInUnnamedNamespace(_))
-                            | (false, Error::InvalidSelection(_))
-                    ),
-                    "{err:?} {before}"
-                );
+            if c.scope == Scope::Unnamed && d != ns && !stay {
+                assert!(matches!(plan, Err(Error::InvalidSelection(_))), "{before}");
                 refusals += 1;
                 return;
             }
@@ -388,16 +402,13 @@ fn check(path: &Path, c: Case<'_>, counts: &mut Counts) {
     counts.programs += 1;
     counts.refusals += refusals;
     // Parse each distinct edit once, after releasing the source tree.
-    let mut cache = BTreeMap::from([([false; 3], original)]);
+    let mut cache = BTreeMap::from([([false; 3], Some(original))]);
     for (side, actual, d, stay) in out {
-        let expected = cache.entry(side).or_insert_with(|| {
-            let after = c.program(side);
-            let mut plain = parse(path, &after, 22, |fe| keys(fe, None));
-            if side != [side[0]; 3] {
-                plain.scopes.dedup();
-            }
-            plain
-        });
+        let expected = cache.entry(side).or_insert_with(|| edited_keys(path, c, side));
+        let Some(expected) = expected else {
+            counts.unmatched_friends += 1;
+            continue;
+        };
         counts.comparisons += 1;
         counts.splits += usize::from(side != [side[0]; 3]);
         counts.empty_inline +=
@@ -415,7 +426,7 @@ fn check(path: &Path, c: Case<'_>, counts: &mut Counts) {
     }
 }
 
-fn grid(outer: &str, expected_splits: usize) {
+fn grid(outer: &str, expected_splits: usize, unmatched_friends: usize) {
     let dir = scratch(&format!("move-grid-{outer}"));
     let path = dir.join("g.cpp");
     let mut chains = vec![(outer.to_owned(), Chain::new(outer))];
@@ -474,28 +485,29 @@ fn grid(outer: &str, expected_splits: usize) {
         counts.programs, counts.comparisons, counts.splits, counts.refusals
     );
     assert_eq!(counts.splits, expected_splits);
+    assert_eq!(counts.unmatched_friends, unmatched_friends);
     eprintln!("{outer}: {} splits leaving an empty inline namespace", counts.empty_inline);
     assert_eq!(counts.empty_inline, if outer == "T" { 16 } else { 8 });
 }
 
 #[test]
 fn plain() {
-    grid("P", 338);
+    grid("P", 374, 16);
 }
 
 #[test]
 fn template() {
-    grid("T", 796);
+    grid("T", 820, 27);
 }
 
 #[test]
 fn partial() {
-    grid("PS", 442);
+    grid("PS", 450, 9);
 }
 
 #[test]
 fn explicit() {
-    grid("XS", 338);
+    grid("XS", 374, 16);
 }
 
 #[test]

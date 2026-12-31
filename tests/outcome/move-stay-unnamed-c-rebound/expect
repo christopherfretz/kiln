@@ -1,0 +1,7 @@
+move legacy -> acme
+stay (anonymous namespace)::ext_count_
+# The moved caller now names the destination's internal function.
+unit different
+different legacy::(anonymous namespace)::use()
+live-on-one-side acme::(anonymous namespace)::ext_count_(int)
+ir differs

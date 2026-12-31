@@ -1,0 +1,4 @@
+move lib -> app
+stay (anonymous namespace)::Box
+unit equal
+equal lib::(anonymous namespace)::Box::get()

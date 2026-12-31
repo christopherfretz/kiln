@@ -1,0 +1,4 @@
+move legacy -> acme
+stay (anonymous namespace)::ext_count_
+unit equal
+equal legacy::(anonymous namespace)::ext_count_
