@@ -7480,7 +7480,9 @@ Anything else unrecorded gives `Landing(Unrecorded)`. The record must be
 `Landing(Unrecorded)`.
 
 The site is checked once. The run's file instance must be the unique live
-one. Comments and line splices in its bytes give `TriviaInExtent`. When
+one. Comments and line splices in its bytes give `TriviaInExtent`, and so
+do line splices directly before its first token, which a written range
+leaves out. When
 the root changes, the written neighbour must not glue. A body token's
 neighbour is the previous replacement-list token. A parameter use before
 it is checked at each landing instead. A component that is an active
@@ -14212,6 +14214,11 @@ of the raw `range` is a different question, what editing the name's
 *use* edits, and is `None` for a name inside a macro body, as spec/source.md
 documents.)
 
+`range.lo` is the token's location, so for a name directly after a line
+splice `begin` is the splice's first byte, not the name's.
+`PpRecord::written_range(sm, e.range)` starts at the name (spec/pp.md
+"Written ranges", WP-6991).
+
 A range is measured from the token the parser consumed; where the
 parser no longer holds the token, sema re-reads the text from the
 token's start (`Sema::token_end`, which hands a name with a `\u`, `\U` or `\N{...}`
@@ -19567,6 +19574,17 @@ a distinct path component represents each unnamed namespace. Local
 types use the lexical owner and ordinal described in spec/sema.md
 (“Outcome digest”). Unit-scope keys are never compared between units.
 The cross-unit entries and written-reference keys keep their encoding.
+
+In unit scope the key of a dependent specialization of
+`__make_integer_seq` holds the builtin kind and the template arguments
+(WP-6989). The builtin has no source declaration that a namespace map
+can move. In `sequence-key-apply-move` the return type names
+`std::make_index_sequence<sizeof(T)>`. Moving the namespace of the
+argument type with its reader gives *unit equal*. The builtin declaration
+itself still has no key. In `sequence-key-type-pack-element`,
+`sequence-key-common-type` and `sequence-key-integer-pack` the signatures
+still give `Unsupported`. The cross-unit refusal for a builtin remaining
+in the mangled signature is unchanged (spec/abi.md, WP-5387).
 
 For a pointer or reference template argument naming an object of internal
 linkage, or a reflection of its declaration, the unit key includes the

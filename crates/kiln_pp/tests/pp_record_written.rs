@@ -8,7 +8,7 @@ mod common;
 
 use common::PREDEFINES;
 use kiln_diag::{DiagEngine, DiagOptions, MemorySink};
-use kiln_lex::{Interner, Std, TokKind};
+use kiln_lex::{Interner, Std, TokKind, skip_line_splices};
 use kiln_pp::{
     MemoryResolver, NoWritten, Place, PpOptions, PpRecord, PpRecordScope, Preprocessor,
     RecordCarry, SpelledIn, Written,
@@ -116,8 +116,12 @@ impl Run<'_> {
     /// in: stepping out of its expansions (an argument to where it is
     /// written, a replacement list to its invocation) reaches the bytes.
     fn check_agrees(&self, w: Written, at: Loc, s: &str) {
+        // A token's location is at the line splices directly before it.
         let inside = |l: Loc| {
-            self.sm.offset_of(l).is_some_and(|(f, o)| f == w.file && (w.lo..w.hi).contains(&o))
+            self.sm.offset_of(l).is_some_and(|(f, o)| {
+                let first = skip_line_splices(self.sm.text(f), o as usize, false);
+                f == w.file && (w.lo as usize..w.hi as usize).contains(&first)
+            })
         };
         let got = self.rec.spelled_in(self.sm, at);
         let ok = match (w.place, got) {
@@ -1241,6 +1245,8 @@ fn body_tokens_survives_snapshot_prefix_restore() {
         "#define P_CONT(x) lib::\\\n",
         "  X86::x\n",
         "#define P_OPS(e) lib::FEATURE_##e\n",
+        "#define P_SPLICE \\\nns::val\n",
+        "#define P_TRIGRAPH ??/\nns::val\n",
     );
     let prefix_path = dir.0.join("prefix.h");
     std::fs::write(&prefix_path, prefix).unwrap();
@@ -1250,6 +1256,7 @@ fn body_tokens_survives_snapshot_prefix_restore() {
         PREDEFINES.clone_into(&mut o.predefines);
         o.main_is_header = true;
         o.pp_record = true;
+        o.trigraphs = true;
         o
     };
 
@@ -1293,6 +1300,8 @@ fn body_tokens_survives_snapshot_prefix_restore() {
         ("P_CONT", 0, 4, "lib::\\\n  X86::x"),
         ("P_OPS", 0, 2, "lib::FEATURE_"),
         ("P_OPS", 0, 4, "lib::FEATURE_##e"),
+        ("P_SPLICE", 0, 2, "ns::val"),
+        ("P_TRIGRAPH", 0, 2, "ns::val"),
     ] {
         let d_live = find_def(live, &interner, name);
         let d_rest = find_def(restored, &interner2, name);
@@ -1342,4 +1351,160 @@ fn assert_virtual_snapshot_prefix_refused(opts: &impl Fn() -> PpOptions) {
     let vrec = vpp2.record().unwrap();
     let vd = find_def(vrec, &vi2, "V_OBJ");
     assert_eq!(vrec.body_tokens(&vsm2, vd, 0, 2), None);
+}
+
+/// Where [`splice_case`] writes the splice and the name after it.
+#[derive(Clone, Copy, Debug)]
+enum At {
+    File,
+    Argument,
+    Body,
+}
+
+/// `text` in the program for `at`: as itself, as an argument, or as the end
+/// of a replacement list.
+fn splice_program(at: At, text: &str) -> String {
+    match at {
+        At::File => format!("int v = 1 + {text};\n"),
+        At::Argument => format!("#define ID(x) x\nint v = 1 + ID({text});\n"),
+        At::Body => format!("#define M 1 + {text}\nint v = M;\n"),
+    }
+}
+
+/// The spellings of the tokens of `src`.
+fn spellings(src: &str, trigraphs: bool) -> Vec<String> {
+    let cfg = |o: &mut PpOptions| o.trigraphs = trigraphs;
+    with_opts(src, cfg, |r| r.toks.iter().map(|t| t.1.clone()).collect())
+}
+
+/// Writes `before` and `written` in each place and asks for the range of
+/// the `count` tokens that `written` is, the first spelled `first`. The
+/// range starts at the first byte of `written` and holds just that; the
+/// token's own location is at `before`. Replacing the range by another name
+/// changes those tokens and no other, and `before` is still there (W1).
+fn splice_case(before: &str, written: &str, first: &str, count: usize, trigraphs: bool) {
+    for at in [At::File, At::Argument, At::Body] {
+        let case = format!("{at:?} {before:?} {written:?}");
+        let src = splice_program(at, &format!("{before}{written}"));
+        let lo = src.find(&format!("{before}{written}")).unwrap() + before.len();
+        let hi = lo + written.len();
+        let index = with_opts(
+            &src,
+            |o| o.trigraphs = trigraphs,
+            |r| {
+                let (index, span) = r.span(first, 0, count);
+                let spelled = r.sm.spelling_loc(span.lo);
+                let (file, start) = r.sm.offset_of(spelled).unwrap();
+                assert_eq!(start as usize, lo - before.len(), "{case}: `Token::span`");
+                let w = r.query(span).unwrap_or_else(|e| panic!("{case}: {e:?}"));
+                assert_eq!((w.lo as usize, (w.hi - w.lo) as usize), (lo, written.len()), "{case}");
+                assert_eq!(&r.sm.text(w.file)[w.lo as usize..w.hi as usize], written, "{case}");
+                match (at, w.place) {
+                    (At::File, Place::File) | (At::Argument, Place::Arg { arg: 0, .. }) => {}
+                    (At::Body, Place::Body { def, toks: (a, b) }) => {
+                        assert_eq!((a, b), (2, 1 + u32::try_from(count).unwrap()), "{case}");
+                        assert_eq!(r.rec.body_tokens(r.sm, def, a, b), Some(w), "{case}");
+                    }
+                    (_, place) => panic!("{case}: {place:?}"),
+                }
+                if count == 1 && !matches!(at, At::File) {
+                    let hi = r.sm.loc(file, u32::try_from(hi).unwrap());
+                    let token = Span::new(spelled, hi);
+                    let macro_token = r.rec.written_macro_token(r.sm, token);
+                    assert_eq!(macro_token, Ok(Some(w)), "{case}");
+                }
+                index
+            },
+        );
+        let mut expected = spellings(&src, trigraphs);
+        expected.splice(index..index + count, ["another_name".to_owned()]);
+        let edited = format!("{}another_name{}", &src[..lo], &src[hi..]);
+        assert!(edited[..lo].ends_with(before), "{case}");
+        assert_eq!(spellings(&edited, trigraphs), expected, "{case}");
+    }
+}
+
+/// [lex.phases]/2: one line splice directly before the token.
+#[test]
+fn a_range_after_a_splice_starts_at_the_name() {
+    splice_case("\\\n", "alpha", "alpha", 1, false);
+}
+
+#[test]
+fn a_range_after_two_splices_starts_at_the_name() {
+    splice_case("\\\n\\\n", "alpha", "alpha", 1, false);
+}
+
+#[test]
+fn a_range_after_a_cr_lf_splice_starts_at_the_name() {
+    splice_case("\\\r\n", "alpha", "alpha", 1, false);
+}
+
+#[test]
+fn a_range_after_a_splice_with_a_blank_starts_at_the_name() {
+    splice_case("\\ \n", "alpha", "alpha", 1, false);
+    splice_case("\\ \t\n", "alpha", "alpha", 1, false);
+}
+
+#[test]
+fn a_range_after_a_splice_starts_at_a_leading_colon_colon() {
+    splice_case("\\\n", "::", "::", 1, false);
+    splice_case("\\\n", "::alpha", "::", 2, false);
+}
+
+/// [lex.trigraph]: `??/` before a newline is a splice where the unit has
+/// trigraphs.
+#[test]
+fn a_range_after_a_trigraph_splice_starts_at_the_name() {
+    splice_case("??/\n", "alpha", "alpha", 1, true);
+    splice_case("\\\n??/ \r\n", "alpha", "alpha", 1, true);
+    // One between two tokens of the range is in it, in a body too.
+    splice_case("??/\n", "alpha::??/\nbeta", "alpha", 3, true);
+}
+
+/// Without trigraphs the same bytes are the tokens `?`, `?` and `/`, and no
+/// range steps over them.
+#[test]
+fn without_trigraphs_no_range_steps_over_question_marks() {
+    for at in [At::File, At::Argument] {
+        let src = splice_program(at, "??/\nalpha");
+        let lo = u32::try_from(src.find("??/").unwrap()).unwrap();
+        with_record(&src, |r| {
+            let text = |first, count| {
+                let w = r.query(r.span(first, 0, count).1).unwrap();
+                (w.lo, &r.sm.text(w.file)[w.lo as usize..w.hi as usize])
+            };
+            assert_eq!(text("?", 1), (lo, "?"), "{at:?}");
+            assert_eq!(text("?", 4), (lo, "??/\nalpha"), "{at:?}");
+            assert_eq!(text("alpha", 1), (lo + 4, "alpha"), "{at:?}");
+        });
+    }
+}
+
+/// A splice inside the first token stays in the range, with and without
+/// another one before it.
+#[test]
+fn a_splice_inside_the_first_token_is_in_the_range() {
+    splice_case("", "al\\\npha", "alpha", 1, false);
+    splice_case("\\\n", "al\\\npha", "alpha", 1, false);
+}
+
+/// A splice between two tokens of a range is in it; the range of the token
+/// after that splice starts behind it.
+#[test]
+fn a_splice_between_two_tokens_is_in_the_range() {
+    splice_case("", "alpha\\\n::", "alpha", 2, false);
+    splice_case("\\\n", "alpha::\\\nbeta", "alpha", 3, false);
+    let src = "int v = alpha::\\\nbeta;\n";
+    with_record(src, |r| assert_eq!(r.written("beta", 0, 1), "file `beta`"));
+}
+
+/// A range that takes in a whole invocation starts at the macro's name.
+#[test]
+fn a_range_with_an_invocation_starts_after_the_splice() {
+    let src = "#define ONE 1\n#define ID(x) x\nint v = \\\nONE + 4, w = ID(\\\nONE + 5);\n";
+    with_record(src, |r| {
+        assert_eq!(r.written("1", 0, 3), "file `ONE + 4`");
+        assert_eq!(r.written("1", 1, 3), "arg 0 of ID#1 `ONE + 5`");
+    });
 }

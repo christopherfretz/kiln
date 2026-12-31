@@ -2993,9 +2993,29 @@ received). `Written { file, lo, hi, place }` names the bytes `[lo, hi)`
 of `sm.text(file)`; `place` is `Place::File`, `Place::Arg { exp, arg }`
 or `Place::Body { def, toks: (first, last) }`.
 
+`lo` is the first byte of the span's first token, after the line splices
+directly before it, although that token's location (`Token::span`, and so
+`span.lo`) is at the first of them (spec/lex.md "Phases 1–2", WP-6991).
+In
+
+```
+#define TRACE_OUT \
+if (old_root::live()) \
+old_root::out()
+```
+
+the range of the second `old_root` is the 8 bytes of the name; its token
+span has 10, the backslash and the newline first. A splice inside the
+first token or after it is in the bytes, and `hi` is the span's end. What
+a splice is follows the unit's lexer options: `??/` before a newline is
+one only with trigraphs. The preprocessor tells the record so when it
+makes or restores one.
+
 - **W1.** `Ok` means that replacing the bytes `[lo, hi)` replaces
   exactly the span's tokens, at every landing of them, and nothing else,
-  where an invocation the bytes take in whole stands for its result. The
+  where an invocation the bytes take in whole stands for its result. Line
+  splices directly before the first token are not in the bytes, so the
+  replacement leaves them in the file (WP-6991). The
   place is found in two steps:
   1. *Where the tokens are written.* While both ends lie in one use of
      one parameter they move to their immediate spelling
@@ -3060,7 +3080,8 @@ or `Place::Body { def, toks: (first, last) }`.
     them: replacing them would drop the pragma, and a `push_macro` whose
     `pop_macro` changes later tokens with it; one in an argument that is
     dropped unexpanded never ran); a replacement-list range holds a
-    newline that is not a splice (a block comment across lines); or a
+    newline that is not a splice (a block comment across lines; the one
+    of `??/` newline is a splice's with trigraphs, WP-6991); or a
     move of rule 4 or the body is an expansion flagged `IN_DIRECTIVE`.
   - `Regrouped`: a move of rule 4 goes through an expansion flagged
     `REGROUPED`.
@@ -3099,7 +3120,8 @@ or `Place::Body { def, toks: (first, last) }`.
   `Body.toks` are the inclusive body token indices of `def` the bytes
   cover (`#define M() a::b::c` gives `0..4`).
 - **W4.** The place agrees with `spelled_in` of every token of the span:
-  `File(l)`, `Arg(l)` or `Body(def, l)`, with `l` in the bytes; or, for
+  `File(l)`, `Arg(l)` or `Body(def, l)`, with `l`, after the line splices
+  at it, in the bytes; or, for
   `File` and `Arg`, the token comes from an invocation the bytes take in
   (stepping out of its expansions, an argument to its immediate spelling
   and a replacement list to its invocation, reaches the bytes).
@@ -3185,7 +3207,11 @@ tokens in whole invocations; every `Ok` is checked against `spelled_in`,
 every answer against the record encoded and decoded, and every span of
 the `_Pragma` and `__COUNTER__` sources too; a prefix with both, restored
 from a snapshot, refusing every span as the compile without it does;
-`take_record`; `qualifiers_in_paste_and_forwarding_macros`, WP-5022),
+`take_record`; `qualifiers_in_paste_and_forwarding_macros`, WP-5022;
+ranges after a line splice, with the edit of W1 made and the program
+preprocessed again, WP-6991),
+`crates/kiln_driver/tests/written_range_splices.rs` (the same from the
+rows of a unit),
 `crates/kiln_driver/src/pch_snapshot.rs`
 (`written_range_volatile_events_survive_real_pch_restore`: the same
 through a real `.pch` against `-include`) and
@@ -3196,6 +3222,8 @@ Given the full span of one file token, this query identifies a recorded
 replacement-list token or collected macro argument. It uses the original
 definition or argument even when preprocessing delivers no copy. A
 replacement-list operator or parameter and plain file text give `Ok(None)`.
+The bytes start as those of `written_range` do, after the line splices
+directly before the token.
 A gap or an unusable source range gives `NoWritten`. The fates query still
 supplies the evidence for each copy of the token.
 
@@ -3209,7 +3237,8 @@ expansion span, so it accepts any contiguous slice of replacement-list
 tokens—including `#`, `##` (and digraphs `%:` / `%:%:`), parameter
 names, `__VA_OPT__`, and bodies spanning line continuations (`\` +
 newline, including splices inside a token)—without changing any answer of
-`written_range`. It returns `None` when the record is not `PpRecordScope::Full`
+`written_range`. As there, line splices directly before token `first` are
+not in the bytes. It returns `None` when the record is not `PpRecordScope::Full`
 (`Structure` does not record definitions), `def` is out of range,
 `first > last`, `last >= def.def.body.len()` (including empty bodies),
 the record hit `LOC_SPACE_EXHAUSTED`, `def` did not come from a source
