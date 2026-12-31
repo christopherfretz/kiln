@@ -1,0 +1,3 @@
+move lib -> app
+stay v::(anonymous namespace)::a()
+unit equal

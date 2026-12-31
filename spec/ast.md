@@ -19128,9 +19128,11 @@ applies the same rule with exceptions. With empty `stays` it is exactly
 It keeps its placement, including its nested declarations and its own
 specializations. For example, moving `old::pkg` can leave
 `old::pkg::detail::Keep` and its members behind. An unnamed namespace
-inside `pkg` follows the move, even though it has no selectable path.
-A declaration in an unnamed namespace has no namespace path to check
-at the destination. In
+inside `pkg` follows the move by default. A stay can name that namespace
+by any opening, keeping its entire subtree, or name one of its members.
+This also works through nested unnamed and inline namespaces. The check
+uses the declaration's namespace ancestors. No destination path is
+compared through an unnamed namespace. In
 `namespace legacy { namespace { struct X { friend int g(X) { return 1; } }; } }`
 moving `legacy` to `acme` gives every declaration the key found in the
 edited parse. The friend has no key on either side. The same holds
@@ -19140,10 +19142,19 @@ friend of a class template and a friend in a nested class.
 Likewise, retaining `f(char)` leaves `f(int)` and `f(unsigned char)`
 moving. This changes placement only, not which declarations admit keys.
 
+For example, in `namespace lib { namespace { int a(); int b(); } }`,
+a move from `lib` to `app` with a stay for `a` keeps the unit key of
+`a` and gives `b` its key under `app`. Neither function has a cross-unit
+key. If `b` calls `a()`, the caller can write `lib::a()` in the edit.
+In `move-stay-unnamed-overload`, leaving `helper(int)` behind changes
+the call `helper(1)` to use `helper(long)`. The digest reports a different
+caller. In `move-stay-unnamed-c-function` and `move-stay-unnamed-c-variable`,
+the declarations in the unnamed namespace have C linkage. The edited
+uses still name the global C entities and the units compare equal.
+
 A stay outside a selected namespace or of a class member alone gives
 `InvalidStay`. A friend declared in the class and defined in the namespace may stay
-independently. An unnamed namespace or a declaration inside one gives
-`StayInUnnamedNamespace`. Selecting the same entity to move and stay,
+independently. Selecting the same entity to move and stay,
 including through redeclarations, or moving part of a staying namespace
 gives `ConflictingSelection`. Individual specializations belong in
 `retained_specializations` as before (`StayIsSpecialization` if passed
@@ -19406,8 +19417,9 @@ when a member stays. If neither lookup finds a namespace, the edited
 unit opens a new one. Using-directives are not consulted. Measured, with `inline namespace v { namespace sub {} }` in
 `acme`, a later `namespace acme { namespace sub { int q; } }` declares
 `acme::v::sub::q`. Omitting `inline` when reopening an inline namespace is
-allowed. Two unnamed namespaces merge without a comparison: nothing in
-them has a key.
+allowed. Two unnamed namespaces merge without comparing their members.
+An internal name in either has no cross-unit key. A function or variable
+with C language linkage keeps its global C key.
 
 **Measured exception for a stay.** In
 `namespace acme { inline namespace v { namespace sub { void keep(); int q; } } }`,

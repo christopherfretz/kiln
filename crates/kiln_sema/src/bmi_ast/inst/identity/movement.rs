@@ -68,7 +68,7 @@ pub enum DeclIdentityMoveError {
     InvalidSelection(DeclId),
     /// The stay is not a member of a selected namespace.
     InvalidStay(DeclId),
-    /// Stays cannot single out an unnamed namespace or an entity in one.
+    /// Former refusal of a stay in an unnamed namespace. Kept for API compatibility.
     StayInUnnamedNamespace(DeclId),
     /// A specialization must be listed in `retained_specializations`.
     StayIsSpecialization(DeclId),
@@ -225,14 +225,13 @@ impl<'a> Selection<'a> {
         if entry.is_some_and(|e| self.moved.contains(&e)) {
             return Err(DeclIdentityMoveError::ConflictingSelection(d));
         }
-        if ast.is_anonymous_namespace(id) || ast.in_anonymous_namespace(id) {
-            return Err(DeclIdentityMoveError::StayInUnnamedNamespace(d));
-        }
         if specialization_owner(ast, id).is_some() {
             return Err(DeclIdentityMoveError::StayIsSpecialization(d));
         }
         // Only a selected namespace permits exceptions. A selected class
         // or function cannot be split by listing one of its members.
+        // An unnamed namespace has no selectable path, but it and its
+        // members have the same containment and placement rules as named ones.
         if !under_namespace(ast, id, &self.moved)? {
             return Err(DeclIdentityMoveError::InvalidStay(d));
         }
@@ -300,8 +299,8 @@ impl<'a> DeclIdentityMove<'a> {
     /// # Errors
     ///
     /// In addition to [`Self::new`]'s checks, each stay must be a namespace
-    /// member beneath a selected namespace, outside unnamed namespaces,
-    /// and cannot also be selected to move.
+    /// member beneath a selected namespace and cannot also be selected to move.
+    /// A stay may name an unnamed namespace or one of its members.
     pub fn with_stays(
         ast: &'a Ast,
         _sm: &'a SourceManager,

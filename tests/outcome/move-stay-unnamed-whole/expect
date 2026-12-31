@@ -1,0 +1,4 @@
+move lib -> app
+stay (anonymous namespace), R
+unit equal
+equal lib::(anonymous namespace)::helper()

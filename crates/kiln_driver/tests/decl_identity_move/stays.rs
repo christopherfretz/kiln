@@ -171,7 +171,7 @@ fn template_stays_cover_specializations_and_retained_instances_are_explicit() {
 }
 
 #[test]
-fn only_members_of_selected_named_namespaces_can_stay() {
+fn only_namespace_members_below_a_selected_namespace_can_stay() {
     let dir = scratch("move-stay-invalid");
     let text = "
 namespace legacy {
@@ -192,7 +192,9 @@ namespace legacy {
         for d in [lookup(ast, ns, "outside"), lookup(ast, class, "member")] {
             assert_eq!(refused(d), Error::InvalidStay(d));
         }
-        assert_eq!(refused(hidden), Error::StayInUnnamedNamespace(hidden));
+        let plan = checked(fe, &[pkg], &[hidden], &[]).unwrap();
+        assert_eq!(plan.declaration_key(hidden), Err(Error::Unkeyable(hidden)));
+        assert_eq!(checked(fe, &[hidden], &[], &[]).unwrap_err(), Error::InvalidSelection(hidden));
         assert_eq!(refused(pkg), Error::ConflictingSelection(pkg));
         assert_eq!(
             checked(fe, &[ns, class], &[pkg], &[]).unwrap_err(),
@@ -966,5 +968,138 @@ fn unnamed_namespace_members_have_no_destination_competitors() {
             };
             assert_eq!(keys(&before, true), keys(&after, false), "{item}");
         }
+    }
+}
+
+#[test]
+fn unnamed_reopenings_can_stay_together_or_split_by_entity() {
+    use kiln_driver::outcome::{OutcomeMap, unit_outcome};
+
+    let dir = scratch("move-unnamed-reopened");
+    let text = "
+namespace legacy { namespace { int a(); enum { value = 1 }; } }
+namespace legacy { namespace {
+    int a() { return value; }
+    int b() { return a(); }
+} }
+int g() { return legacy::b(); }";
+    for compat in [22, 19] {
+        parse(&dir.join("test.cpp"), text, compat, |fe| {
+            let ast = fe.ast;
+            let ns = lookup(ast, ast.tu, "legacy");
+            let openings: Vec<_> =
+                ast.decls.ids().filter(|&d| ast.is_anonymous_namespace(d)).collect();
+            let [first, second] = openings[..] else { panic!("{openings:?}") };
+            let named = |s| {
+                let name = DeclName::ident(ast.symbols().get(s).unwrap());
+                ast.decls.ids().filter(|&d| ast.decls.get(d).name() == name).collect::<Vec<_>>()
+            };
+            let [decl, def] = named("a")[..] else { panic!() };
+            let [b] = named("b")[..] else { panic!() };
+            let en = ast
+                .decls
+                .ids()
+                .find(|&d| {
+                    ast.decls.get(d).kind() == DeclKind::Enum && ast.in_anonymous_namespace(d)
+                })
+                .unwrap();
+            let keys = |map: OutcomeMap<'_>| {
+                let outcome = unit_outcome(fe, map);
+                [decl, b, en]
+                    .map(|d| *outcome.rows.iter().find(|(_, row)| row.decl == d).unwrap().0)
+            };
+            let original = keys(OutcomeMap::Identity);
+            let moved = keys(OutcomeMap::Namespace(RENAME));
+            for (old, new) in original.iter().zip(moved) {
+                assert_ne!(*old, new);
+            }
+            for (stays, expected) in [
+                (vec![], moved),
+                (vec![first], original),
+                (vec![second], original),
+                (vec![decl, en], [original[0], moved[1], original[2]]),
+                (vec![def, en], [original[0], moved[1], original[2]]),
+            ] {
+                let plan = checked(fe, &[ns], &stays, &[]).unwrap();
+                for d in [first, second, decl, def, b, en] {
+                    assert_eq!(plan.declaration_key(d), Err(Error::Unkeyable(d)));
+                }
+                assert_eq!(keys(OutcomeMap::Move(&plan)), expected, "{stays:?}");
+            }
+        });
+    }
+}
+
+#[test]
+fn unnamed_members_still_need_a_selected_namespace_and_namespace_scope() {
+    let dir = scratch("move-unnamed-invalid");
+    let text = "
+namespace legacy { namespace {
+    struct A { void method(); };
+    void f() { int local; }
+    template<class T> struct C {};
+    template<> struct C<int> {};
+} }
+namespace other { namespace { int outside; } }";
+    for compat in [22, 19] {
+        parse(&dir.join("test.cpp"), text, compat, |fe| {
+            let ast = fe.ast;
+            let ns = lookup(ast, ast.tu, "legacy");
+            let refused = |d| checked(fe, &[ns], &[d], &[]).unwrap_err();
+            for s in ["method", "local", "outside"] {
+                let name = DeclName::ident(ast.symbols().get(s).unwrap());
+                let d = ast.decls.ids().find(|&d| ast.decls.get(d).name() == name).unwrap();
+                assert_eq!(refused(d), Error::InvalidStay(d));
+            }
+            let spec = ast
+                .decls
+                .ids()
+                .find(|&d| ast.in_anonymous_namespace(d) && ast.spec_info(d).is_some())
+                .unwrap();
+            assert_eq!(refused(spec), Error::StayIsSpecialization(spec));
+        });
+    }
+}
+
+#[test]
+fn c_linkage_keeps_one_global_key_across_an_unnamed_stay() {
+    let dir = scratch("move-unnamed-c");
+    let text = r#"
+namespace legacy { namespace { extern "C" { int f(int); extern int x; } } }
+extern "C" { int f(int a) { return a; } int x = 1; }"#;
+    for compat in [22, 19] {
+        parse(&dir.join("test.cpp"), text, compat, |fe| {
+            let ast = fe.ast;
+            let ns = lookup(ast, ast.tu, "legacy");
+            for s in ["f", "x"] {
+                let name = DeclName::ident(ast.symbols().get(s).unwrap());
+                let ids: Vec<_> =
+                    ast.decls.ids().filter(|&d| ast.decls.get(d).name() == name).collect();
+                let [first, last] = ids[..] else { panic!("{ids:?}") };
+                assert!(ast.extern_c_escapes_unnamed_namespace(first));
+                assert_eq!(ast.first(last), first);
+                for d in ids {
+                    let plan = checked(fe, &[ns], &[d], &[]).unwrap();
+                    assert_eq!(plan.declaration_key(first).unwrap(), plain(fe, last));
+                }
+            }
+        });
+    }
+}
+
+#[test]
+fn moving_a_caller_does_not_rewrite_its_unqualified_use() {
+    use kiln_driver::outcome::{OutcomeMap, UnknownReason, unit_outcome};
+
+    let dir = scratch("move-unnamed-unqualified");
+    let after = "
+namespace legacy { namespace { int a() { return 1; } } }
+namespace acme { namespace { int b() { return a(); } } }";
+    for compat in [22, 19] {
+        let report = super::parse_report(&dir.join("test.cpp"), after, compat, |fe| {
+            unit_outcome(fe, OutcomeMap::Identity)
+        });
+        assert!(report.errors > 0);
+        assert_eq!(report.value.unwrap().unknown, Some(UnknownReason::UnitHasErrors));
     }
 }

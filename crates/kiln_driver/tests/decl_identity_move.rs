@@ -16,7 +16,7 @@ use kiln_ast::templates::SpecKind;
 use kiln_ast::written_refs::{RefLookup, WrittenRefId};
 use kiln_ast::{Ast, DeclId};
 use kiln_driver::DestinationCollisionKind::Clash;
-use kiln_driver::front_end::{FrontEnd, FrontEndOptions, run_front_end};
+use kiln_driver::front_end::{FrontEnd, FrontEndOptions, FrontEndReport, run_front_end};
 use kiln_driver::{
     DeclIdentityMove, DeclIdentityMoveError, DefinitionCandidates, NamespaceRename,
     decl_identity_key, definition_candidate_row, definition_candidates,
@@ -33,6 +33,17 @@ fn parse<T: Send>(
     compat: u8,
     check: impl FnOnce(&FrontEnd<'_, '_>) -> T + Send,
 ) -> T {
+    let report = parse_report(path, text, compat, check);
+    assert_eq!(report.errors, 0, "{:?} in {}", report.first_error, path.display());
+    report.value.unwrap()
+}
+
+fn parse_report<T: Send>(
+    path: &Path,
+    text: &str,
+    compat: u8,
+    check: impl FnOnce(&FrontEnd<'_, '_>) -> T + Send,
+) -> FrontEndReport<T> {
     std::fs::write(path, text).unwrap();
     let args = [
         "-std=c++20".to_owned(),
@@ -43,9 +54,7 @@ fn parse<T: Send>(
     let mut opts = FrontEndOptions::default();
     opts.written_refs = true;
     opts.decl_extents = true;
-    let report = run_front_end("kiln++", &args, opts, check).unwrap();
-    assert_eq!(report.errors, 0, "{:?} in {}", report.first_error, path.display());
-    report.value.unwrap()
+    run_front_end("kiln++", &args, opts, check).unwrap()
 }
 
 fn lookup(ast: &Ast, owner: DeclId, name: &str) -> DeclId {
