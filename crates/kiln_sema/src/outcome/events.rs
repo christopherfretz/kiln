@@ -110,18 +110,21 @@ pub fn order_sequence(
     }
     // Rows exist only where the outcome needs them. A difference in that
     // set must not change the declaration keys compared by the sequence.
-    let keys: FxHashMap<_, _> = unit.rows.iter().map(|(&key, r)| ((r.decl, r.kind), key)).collect();
-    let row_for = |d| {
-        let first = ast.first(d);
-        let kind = match ast.decls.get(first).kind() {
-            k if k.is_function() => RowKind::Function,
-            DeclKind::Var | DeclKind::VarTemplateSpecialization => RowKind::Variable,
-            DeclKind::CXXRecord | DeclKind::ClassTemplateSpecialization => RowKind::Class,
-            DeclKind::Enum => RowKind::Enumeration,
-            _ => return None,
-        };
-        keys.get(&(first, kind)).or_else(|| keys.get(&(first, RowKind::Declared))).copied()
-    };
+    // Live assigns one kind to each first declaration. Declared is its
+    // fallback when no definition supplies a row. A field initializer
+    // belongs to the field and has no declaration event of its own.
+    let keys: FxHashMap<_, _> = unit
+        .rows
+        .iter()
+        .filter_map(|(&key, r)| match r.kind {
+            RowKind::Function
+            | RowKind::Variable
+            | RowKind::Class
+            | RowKind::Enumeration
+            | RowKind::Declared => Some((r.decl, key)),
+            RowKind::MemberInit => None,
+        })
+        .collect();
     let mut places = Places::new(sm);
     let events = recording
         .into_iter()
@@ -132,7 +135,7 @@ pub fn order_sequence(
             let row = if event.kind == OrderEventKind::Completeness {
                 event.key
             } else {
-                d.and_then(row_for)
+                d.and_then(|d| keys.get(&ast.first(d)).copied())
             };
             OrderStep { event, row, position }
         })

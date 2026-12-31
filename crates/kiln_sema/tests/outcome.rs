@@ -6,6 +6,7 @@ mod conv_common;
 
 use conv_common::{L, fn_type, int_lit, name, with_sema};
 use kiln_abi::emission::EmissionOpts;
+use kiln_abi::mangle::ReflectionMangling;
 use kiln_abi::startup::StaticDestructors;
 use kiln_ast::decl::{DeclFlags, DeclKind, DefinitionBits, FnSpec, VarSpec};
 use kiln_ast::expr::{BinaryOp, CastKind, ExprDeps, ExprFlags, NonOdrUse, ValueCategory};
@@ -48,7 +49,7 @@ fn row_of_f(
 fn plain() -> OutcomeConfig {
     OutcomeConfig {
         literal_table: false,
-        reflection_mangling: Default::default(),
+        reflection_mangling: ReflectionMangling::default(),
         node_places: false,
         ordered_pragmas: false,
         visibility: VisibilityOptions::default(),
