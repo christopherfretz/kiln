@@ -219,6 +219,41 @@ fn block_externs_follow_the_host_unless_a_stay_would_split_the_chain() {
 }
 
 #[test]
+fn unnamed_block_declarations_need_no_placement_without_exceptions() {
+    let dir = scratch("move-unnamed-whole");
+    let cases = [
+        (
+            r#"extern "C" int shared();"#,
+            r#"extern "C" int shared(); int h() { int shared(); return shared(); }"#,
+        ),
+        (r#"extern "C" int cv;"#, r#"extern "C" int cv; int h() { extern int cv; return cv; }"#),
+        ("", "static_assert([] { int g(); return true; }());"),
+        ("", "template<int N = [] { int g(); return 1; }()> int t() { return N; }"),
+        ("", "struct alignas([] { int g(); return 8; }()) S {};"),
+    ];
+    for compat in [22, 19] {
+        for (global, body) in cases {
+            let text =
+                format!("{global} namespace legacy {{ void keep(); namespace {{ {body} }} }}");
+            parse(&dir.join("test.cpp"), &text, compat, |fe| {
+                let ast = fe.ast;
+                let ns = lookup(ast, ast.tu, "legacy");
+                let block = ast.decls.ids().find(|&d| ast.is_block_scope_extern(d)).unwrap();
+                let plan = |stays: &[_]| checked(fe, &[ns], stays, &[]);
+                let expected = if global.is_empty() {
+                    Error::Unkeyable(block)
+                } else {
+                    Error::ConflictingSelection(ast.entity_key(block))
+                };
+                // Even an unrelated stay requires the block placement check.
+                assert_eq!(plan(&[lookup(ast, ns, "keep")]).unwrap_err(), expected, "{text}");
+                plan(&[]).unwrap_or_else(|e| panic!("{text} at {compat}: {e:?}"));
+            });
+        }
+    }
+}
+
+#[test]
 fn block_externs_in_an_unnamed_namespace_cannot_split_from_their_chain() {
     let dir = scratch("move-stay-unnamed-block");
     // Stay the first declaration's owner or the second one's. In the

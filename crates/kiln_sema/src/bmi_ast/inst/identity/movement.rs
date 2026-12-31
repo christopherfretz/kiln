@@ -426,9 +426,10 @@ impl<'a> DeclIdentityMove<'a> {
         for d in ast.decls.ids().filter(|&d| ast.is_block_scope_extern(d)) {
             let err = DeclIdentityMoveError::Unkeyable(d);
             let ns = kiln_abi::mangle::local_extern_ns(ast, d).ok_or(err)?;
-            // An unnamed namespace has no cross-unit path, but a stay can
-            // still split a redeclaration chain inside it.
-            if !super::namespace_path_in(ast, ns, true)
+            // Only an exception to the move can split a chain in an
+            // unnamed namespace. Ordinary stays and retained specializations
+            // both enter `retained`. Otherwise use the cross-unit path.
+            if !super::namespace_path_in(ast, ns, !self.retained.is_empty())
                 .is_some_and(|path| path.starts_with(self.rename.from))
             {
                 continue;

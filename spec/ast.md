@@ -19270,10 +19270,20 @@ checks its destination even though the declaration introduces no binding
 in namespace lookup. A plan that would separate two block declarations
 of one entity, or a block declaration from a namespace redeclaration,
 fails with `ConflictingSelection` because one projected key cannot
-describe both resulting entities. This check also applies inside an
-unnamed namespace. For example, in `namespace lib { namespace {
-int g(); int h() { int g(); return g(); } } }`, leaving only `g` or
-only `h` behind would split the declarations of `g`.
+describe both resulting entities. Inside an unnamed namespace this check
+runs only when the plan retains a declaration or a specialization.
+In `namespace lib { namespace { int g(); int h() { int g(); return g(); }
+} }`, leaving only `g` or only `h` behind would split the declarations
+of `g`.
+
+The check can refuse a move even when the stay is unrelated. Measured
+with an unnamed namespace inside the selected namespace, a block
+declaration that redeclares a global C-linkage function or variable gives
+`ConflictingSelection` with a stay for a sibling function. A lambda
+containing `int g();` in a `static_assert`, a default template argument
+or an `alignas` gives `Unkeyable` with the same stay. Moving the whole
+namespace without exceptions succeeds in all five examples.
+
 Overload correspondence uses the selectively encoded signature, including
 the actual parameter types, template head and return type where overload
 identity uses them, and associated constraints ([basic.scope.scope],
