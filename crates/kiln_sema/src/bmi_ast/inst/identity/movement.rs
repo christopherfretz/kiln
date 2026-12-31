@@ -166,9 +166,10 @@ impl fmt::Debug for DeclIdentityMove<'_> {
 }
 
 #[derive(Clone, Copy)]
-enum UnnamedStays {
-    Refuse,
-    Allow,
+enum MoveRules {
+    NamedStays,
+    SelectableRetained,
+    Current,
 }
 
 struct Selection<'a> {
@@ -185,6 +186,7 @@ impl<'a> Selection<'a> {
         rename: NamespaceRename<'a>,
         moved: &[DeclId],
         retained_specializations: &[DeclId],
+        ordinary_stays: Option<&[DeclId]>,
     ) -> Result<Self, DeclIdentityMoveError> {
         if !valid_rename(rename) {
             return Err(DeclIdentityMoveError::InvalidNamespacePath);
@@ -205,11 +207,34 @@ impl<'a> Selection<'a> {
                 sel.moved.insert(entry);
             }
         }
+        let mut stay_entries = None;
         for &d in retained_specializations {
-            let id = sel
-                .selection(d)
-                .filter(|&d| specialization_owner(ast, d).is_some())
-                .ok_or(DeclIdentityMoveError::InvalidRetainedSpecialization(d))?;
+            // Keep the selectable path first, including its error order.
+            // A previously invalid entry may only be omitted, never inserted.
+            let Some(id) = sel.selection(d).filter(|&d| specialization_owner(ast, d).is_some())
+            else {
+                if let Some(ordinary) = ordinary_stays
+                    && let Some(owner) = sel.explicit_owner(d)
+                {
+                    // Only ordinary stays can stop this walk. Retaining a
+                    // class instance does not make its template stay.
+                    let entries = stay_entries.get_or_insert_with(|| {
+                        ordinary
+                            .iter()
+                            .copied()
+                            .filter(|d| d.index() as usize <= ast.decls.len())
+                            .map(|d| canonical_selection(ast, d))
+                            .filter(|&d| {
+                                namespace_level(ast, d) && specialization_owner(ast, d).is_none()
+                            })
+                            .collect()
+                    });
+                    if is_moved_in(ast, &sel.moved, entries, None, owner) == Some(false) {
+                        continue;
+                    }
+                }
+                return Err(DeclIdentityMoveError::InvalidRetainedSpecialization(d));
+            };
             if sel.moved.contains(&id) {
                 return Err(DeclIdentityMoveError::ConflictingSelection(d));
             }
@@ -228,7 +253,31 @@ impl<'a> Selection<'a> {
         namespace_path(ast, ns)?.starts_with(self.rename.from).then_some(id)
     }
 
-    fn add_stay(&mut self, d: DeclId, mode: UnnamedStays) -> Result<(), DeclIdentityMoveError> {
+    // [temp.expl.spec] An explicit member specialization follows its class. An
+    // explicit specialization in an unnamed namespace follows its template.
+    // Neither needs an independent placement if that owner already stays.
+    fn explicit_owner(&self, d: DeclId) -> Option<DeclId> {
+        let ast = self.ast;
+        if d.index() as usize > ast.decls.len() {
+            return None;
+        }
+        let id = canonical_selection(ast, d);
+        let ns = ast.enclosing_namespace_by_ctx(id);
+        if !super::namespace_path_in(ast, ns, true)?.starts_with(self.rename.from) {
+            return None;
+        }
+        if let Some((_, member)) = ast.member_spec_info(id) {
+            return match member.kind {
+                SpecKind::ExplicitSpecialization => ast.semantic_parent(id),
+                _ => None,
+            };
+        }
+        let (_, spec) = ast.spec_info(id)?;
+        (spec.kind == SpecKind::ExplicitSpecialization && ast.in_anonymous_namespace(spec.template))
+            .then_some(spec.template)
+    }
+
+    fn add_stay(&mut self, d: DeclId, mode: MoveRules) -> Result<(), DeclIdentityMoveError> {
         let ast = self.ast;
         if d.index() as usize > ast.decls.len() {
             return Err(DeclIdentityMoveError::InvalidStay(d));
@@ -240,10 +289,10 @@ impl<'a> Selection<'a> {
         }
         if ast.is_anonymous_namespace(id) || ast.in_anonymous_namespace(id) {
             match mode {
-                UnnamedStays::Refuse => {
+                MoveRules::NamedStays => {
                     return Err(DeclIdentityMoveError::StayInUnnamedNamespace(d));
                 }
-                UnnamedStays::Allow => self.unnamed_stay = true,
+                MoveRules::SelectableRetained | MoveRules::Current => self.unnamed_stay = true,
             }
         }
         if specialization_owner(ast, id).is_some() {
@@ -316,6 +365,9 @@ impl<'a> DeclIdentityMove<'a> {
     /// redeclaration of one entity suffices: its members and specializations
     /// stay with it. A stay of `f(char)` leaves other overloads moving.
     /// List individual specializations in `retained_specializations`.
+    /// An explicit member specialization or an explicit specialization of
+    /// a template in an unnamed namespace below the source can be omitted
+    /// when its placement owner already stays. Listing it has the same effect.
     ///
     /// # Errors
     ///
@@ -330,7 +382,7 @@ impl<'a> DeclIdentityMove<'a> {
         stays: &[DeclId],
         retained_specializations: &[DeclId],
     ) -> Result<Self, DeclIdentityMoveError> {
-        Self::build(ast, rename, moved, stays, retained_specializations, UnnamedStays::Allow)
+        Self::build(ast, rename, moved, stays, retained_specializations, MoveRules::Current)
     }
 
     /// Answers as `with_stays` did before a stay could name an unnamed
@@ -344,7 +396,28 @@ impl<'a> DeclIdentityMove<'a> {
         stays: &[DeclId],
         retained_specializations: &[DeclId],
     ) -> Result<Self, DeclIdentityMoveError> {
-        Self::build(ast, rename, moved, stays, retained_specializations, UnnamedStays::Refuse)
+        Self::build(ast, rename, moved, stays, retained_specializations, MoveRules::NamedStays)
+    }
+
+    /// Answer as before redundant explicit specializations were accepted.
+    /// Test support.
+    #[doc(hidden)]
+    pub fn with_stays_selectable_retained(
+        ast: &'a Ast,
+        _sm: &'a SourceManager,
+        rename: NamespaceRename<'a>,
+        moved: &[DeclId],
+        stays: &[DeclId],
+        retained_specializations: &[DeclId],
+    ) -> Result<Self, DeclIdentityMoveError> {
+        Self::build(
+            ast,
+            rename,
+            moved,
+            stays,
+            retained_specializations,
+            MoveRules::SelectableRetained,
+        )
     }
 
     /// Compare the placement sets of two plans for the same unit and rename.
@@ -362,9 +435,10 @@ impl<'a> DeclIdentityMove<'a> {
         moved: &[DeclId],
         stays: &[DeclId],
         retained_specializations: &[DeclId],
-        mode: UnnamedStays,
+        mode: MoveRules,
     ) -> Result<Self, DeclIdentityMoveError> {
-        let mut sel = Selection::prepare(ast, rename, moved, retained_specializations)?;
+        let ordinary = matches!(mode, MoveRules::Current).then_some(stays);
+        let mut sel = Selection::prepare(ast, rename, moved, retained_specializations, ordinary)?;
         for &d in stays {
             sel.add_stay(d, mode)?;
         }
@@ -385,8 +459,8 @@ impl<'a> DeclIdentityMove<'a> {
             block_stays: FxHashSet::default(),
         };
         let walk_unnamed = match mode {
-            UnnamedStays::Refuse => false,
-            UnnamedStays::Allow => sel.unnamed_stay,
+            MoveRules::NamedStays => false,
+            MoveRules::SelectableRetained | MoveRules::Current => sel.unnamed_stay,
         };
         plan.place_block_externs(walk_unnamed)?;
         plan.validate_destinations()?;
@@ -422,7 +496,7 @@ impl<'a> DeclIdentityMove<'a> {
         moved: &[DeclId],
         retained_specializations: &[DeclId],
     ) -> Result<Vec<(DeclId, DeclId)>, DeclIdentityMoveError> {
-        let sel = Selection::prepare(ast, rename, moved, retained_specializations)?;
+        let sel = Selection::prepare(ast, rename, moved, retained_specializations, Some(&[]))?;
         let mut candidates: Vec<DeclId> = sel.moved.iter().copied().collect();
         candidates.sort_unstable();
         let mut missing = Vec::new();

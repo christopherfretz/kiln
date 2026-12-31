@@ -38,11 +38,24 @@ fn with_stays_checked<'a>(
     let old = DeclIdentityMove::with_stays_refusing_unnamed(
         fe.ast, fe.sm, rename, moved, stays, retained,
     );
-    match (&old, &now) {
+    let selectable = DeclIdentityMove::with_stays_selectable_retained(
+        fe.ast, fe.sm, rename, moved, stays, retained,
+    );
+    match (&old, &selectable) {
         (Err(DeclIdentityMoveError::StayInUnnamedNamespace(_)), _) => {}
         (Ok(a), Ok(b)) => assert!(a.same_placement(b), "placement changed without an unnamed stay"),
         (Err(a), Err(b)) => assert_eq!(a, b),
-        _ => panic!("answer changed without an unnamed stay: {:?} / {:?}", old.err(), now.err()),
+        _ => panic!(
+            "answer changed without an unnamed stay: {:?} / {:?}",
+            old.err(),
+            selectable.err()
+        ),
+    }
+    match (&selectable, &now) {
+        (Err(DeclIdentityMoveError::InvalidRetainedSpecialization(_)), _) => {}
+        (Ok(a), Ok(b)) => assert!(a.same_placement(b), "placement changed for an accepted plan"),
+        (Err(a), Err(b)) => assert_eq!(a, b),
+        _ => panic!("answer changed for selectable entries: {selectable:?} / {now:?}"),
     }
     now
 }
@@ -1206,3 +1219,6 @@ mod friend_grid;
 
 #[path = "decl_identity_move/unnamed_grid.rs"]
 mod unnamed_grid;
+
+#[path = "decl_identity_move/retained.rs"]
+mod retained;
