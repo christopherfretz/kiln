@@ -16584,8 +16584,10 @@ to what code generation asks about a place beside that:
 - an early name of an internal `constexpr` instantiation whose mangling
   takes a number in order of first use (`$_N` or `__kiln_const_N`). The
   entry holds its key and the number of steps before the top-level block
-  in which it was instantiated. A declaration or definition above counts
-  as a step except for a non-defining class or enumeration declaration.
+  in which it was instantiated. If there is no such block left in the
+  walk, the entry holds a marker (`u64::MAX`) in place of the count.
+  A declaration or definition above counts as a step except for a
+  non-defining class or enumeration declaration.
   Each hand-over (`Directive`, `AtReference`, `Late`) also counts as a step.
   Reserving a name without a first-use number changes no numbering and
   adds no entry. Two numbered entries without keys for entities that are
@@ -16596,9 +16598,10 @@ to what code generation asks about a place beside that:
   it names, names and that is not complete where the top-level block around it
   ends. The type of a function that returns such a class is written another way.
 
-The sequence tracks which entity gets each first-use number so that a
-symbol spelled in the program still names the same body. In
-`sequence-sink-stay`, keeping `Sink` in `lib` puts the enumeration that
+In `sequence-count-unreached`, adding `static_assert(t<B>() == 1);`
+before the trailing `class Sink;` changes the marker to a count. The
+class declaration adds no step. The comparison reports unknown.
+In `sequence-sink-stay`, keeping `Sink` in `lib` puts the enumeration that
 calls `f(2)` in a new block in `app`. The name of `f<int>` takes no
 number. In `sequence-number-sink` the name of `t<B>` takes a number,
 but only `class Sink;` stands between the two places of the block.
@@ -16606,6 +16609,18 @@ Both edits give equal units. In `sequence-name-asm-label` a definition
 of `h<A>` stands between those places. The label of `r` names another
 specialization, the programs return 2 and 1 and the comparison reports
 unknown.
+
+The comparison does not always distinguish which closure type or
+unnamed entity gets a first-use number. A program that observes the
+number through an asm label, an alias target or `typeid(...).name()`
+can give different results even when the units compare equal. In
+`sequence-count-keyless-other`, switching the assertion from `t<A>`
+to `t<B>` changes the key and the comparison reports unknown (the
+programs return 1 and 2). In a variant where a function template
+`w` uses both `h<A>()` and `h<B>()`, `t<B>()` and a variable template
+`v<T>`, adding the assertion on `t<B>` after `main` leaves a count of
+6 on both sides. The units compare equal and the same asm label
+selects bodies returning 1 and 2.
 
 Measured with `-g` in `sequence-number-using` and `sequence-number-using-free`,
 the function imported by a using-declaration gets its linkage name

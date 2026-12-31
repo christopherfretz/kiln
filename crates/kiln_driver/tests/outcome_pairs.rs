@@ -7254,13 +7254,24 @@ fn audit_numbers(dir: &Path, input: &Input) -> Result<(), Lacks> {
             assert_eq!(touched.numbered_early, 1);
         }
         if touched.numbered_early > 0 {
-            let events = sequence.unwrap().events;
-            let names = events.iter().filter(|s| s.event.kind == OrderEventKind::Name).count();
-            assert!(
-                touched.numbered_early <= names,
-                "{input:?}: {} > {names}",
-                touched.numbered_early
-            );
+            match sequence {
+                Ok(list) => {
+                    let names = list.events.iter().filter(|s| s.event.kind == OrderEventKind::Name);
+                    assert!(touched.numbered_early <= names.count(), "{input:?}");
+                }
+                Err(reason) => {
+                    // Two non-live names without keys prevent a listing altogether.
+                    assert_eq!(
+                        reason,
+                        UnknownReason::NotCovered(Uncovered::Fact(
+                            "order of early names without a key"
+                        ))
+                    );
+                    assert!(touched.numbered_early >= 2, "{input:?}");
+                    assert_eq!(out.order.sequence, RowState::Unknown(reason));
+                    assert!(matches!(compare(&out, &out).unit, UnitVerdict::Unknown(_)));
+                }
+            }
         }
         if matches!(
             dir.file_name().unwrap().to_str(),

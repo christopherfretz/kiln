@@ -1270,3 +1270,30 @@ fn order_steps_link_to_rows_without_comparing_the_links() {
     let name = keyless.1.events.iter().find(|s| s.event.kind == K::Name).unwrap();
     assert_eq!((name.event.key, name.row), (None, None));
 }
+
+/// Only the level-22 spelling of the member-like friend includes the closure.
+#[test]
+fn a_friends_early_name_uses_the_units_compatibility_level() {
+    let scratch = Scratch::new("friend-name");
+    let file = scratch.write(
+        "friend.cpp",
+        "static auto aa = []{ return 1; };
+         using A = decltype(aa);
+         struct Tag {};
+         namespace { struct Q {}; }
+         template<class T> struct S : Tag {
+             template<class U> friend constexpr int f(Tag*, U)
+                 requires (sizeof(T) > 0) { return 1; }
+         };
+         namespace lib { enum Mode { M = f((S<A>*)nullptr, Q{}) }; }
+         int main() { return 0; }",
+    );
+    for (level, count) in [(22, 1), (19, 0)] {
+        let flag = format!("-fclang-compat={level}");
+        let sequence = on(&["-std=c++20", &flag, &file], FrontEndOptions::default(), |fe| {
+            order_sequence(fe, OutcomeMap::Identity).unwrap()
+        });
+        let names = sequence.events.iter().filter(|s| s.event.kind == OrderEventKind::Name);
+        assert_eq!(names.count(), count, "level {level}");
+    }
+}

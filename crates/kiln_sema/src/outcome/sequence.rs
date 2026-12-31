@@ -12,7 +12,8 @@
 //!   still open there (`emit_parse_time_defs`): an entry with the number of
 //!   events before the block;
 //! - the early name of an internal instantiation, if it takes a first-use
-//!   number, with the count of numbering steps before its open block;
+//!   number, with the count of numbering steps before its open block or
+//!   a marker when the walk does not reach the name;
 //! - an implicit instantiation after all of the unit, in the order in which
 //!   they were made (`emit_end_of_tu_instantiations`). Something that no live
 //!   row holds can have asked for it;
@@ -36,6 +37,10 @@ use super::rows::{core_only, emitted_function, emitted_variable, is_alias};
 use super::stream::{Stream, fact};
 use super::{RowKind, RowState, UnknownReason};
 use OrderEventKind as Entry;
+
+/// The walk ended without reserving this name. No step count can equal
+/// this marker, even when the last member contributed no step.
+const NOT_RESERVED: u64 = u64::MAX;
 
 /// What an entry of the sequence is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -354,7 +359,7 @@ impl<'w, 'a> Walk<'w, 'a> {
                 self.lose(OrderReason::NamesWithoutKey, unkeyed > 1);
             }
             let at = starts.partition_point(|s| s.0 < end as usize);
-            let before = starts.get(at).map_or(self.steps, |s| s.1);
+            let before = starts.get(at).map_or(NOT_RESERVED, |s| s.1);
             self.entry(Entry::Name, None, f, Some(before));
         }
     }

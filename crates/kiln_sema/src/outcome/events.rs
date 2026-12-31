@@ -22,7 +22,8 @@ pub struct OrderEvent {
     /// The declaration kind at a declaration or definition.
     pub declaration: Option<DeclKind>,
     /// The count before the open block, when written. A [`OrderEventKind::Name`]
-    /// counts numbering steps. Other events count declarations.
+    /// counts numbering steps or carries `u64::MAX` if the walk never
+    /// reaches the reservation. Other events count declarations.
     pub before: Option<u64>,
     /// An end-of-unit instantiation held inside another row.
     pub embedded: bool,

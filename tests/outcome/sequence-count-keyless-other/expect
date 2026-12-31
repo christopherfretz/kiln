@@ -1,0 +1,8 @@
+# The sequence need not identify every numbered closure. Here t<A> and t<B> do have different keys.
+identity
+args -std=c++20
+unit unknown
+non-live-unequal 2
+removed t<(lambda at before.cpp:1:18)>()
+added t<(lambda at after.cpp:2:18)>()
+ir differs
