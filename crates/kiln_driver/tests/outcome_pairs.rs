@@ -3425,9 +3425,11 @@ fn asm_statement_places_follow_the_emitted_metadata() {
         (r#"asm("")"#, false),
         (r#"asm volatile("" "" ::: "memory")"#, false),
         (r#"SYNC("")"#, false),
+        (r#"PASS(asm volatile("" ::: "memory"))"#, false),
         (r#"asm("nop")"#, true),
         (r#"asm(" ")"#, true),
         (r#"SYNC("nop")"#, true),
+        (r#"PASS(asm volatile("nop" ::: "memory"))"#, true),
         (r#"asm("" : "=r"(x))"#, true),
         (r#"asm("" :: "r"(x))"#, true),
         (r#"asm("" ::: "cc")"#, true),
@@ -3435,7 +3437,9 @@ fn asm_statement_places_follow_the_emitted_metadata() {
         (r#"asm goto("" :::: out); out: return 1"#, true),
     ] {
         let src = format!(
-            "#define SYNC(s) asm volatile(s ::: \"memory\")\nint f(int x) {{ {stmt}; return x; }}"
+            "#define PASS(stmt) stmt\n\
+             #define SYNC(s) asm volatile(s ::: \"memory\")\n\
+             int f(int x) {{ {stmt}; return x; }}"
         );
         write_pair(&dir, &[("before.cpp", &src), ("after.cpp", &format!("  {src}"))]);
         let verdict = if kept {
