@@ -12,6 +12,7 @@
 //!
 //! ```text
 //! pair <label> <verdict> <reasons> <ir> <functions> <undecided>
+//! computed <label>
 //! violation <assertion> <row> <label> <detail>
 //! unequal <label> <verdict and row>...
 //! ```
@@ -26,6 +27,7 @@
 //! ```
 #![forbid(unsafe_code)]
 
+mod components;
 mod generate;
 mod ir;
 
@@ -157,6 +159,7 @@ struct Facts {
 struct Side {
     outcome: UnitOutcome,
     facts: HashMap<DeclId, Facts>,
+    table: bool,
 }
 
 fn side(fe: &FrontEnd<'_, '_>, map: OutcomeMap<'_>) -> Side {
@@ -167,7 +170,7 @@ fn side(fe: &FrontEnd<'_, '_>, map: OutcomeMap<'_>) -> Side {
         .filter(|r| r.live)
         .map(|r| (r.decl, facts(fe.ast, &mut ids, r.kind, r.decl)))
         .collect();
-    Side { outcome, facts }
+    Side { outcome, facts, table: kiln_driver::outcome::walker_config_of(fe).literal_table }
 }
 
 fn facts(ast: &Ast, ids: &mut AnonIds, kind: RowKind, d: DeclId) -> Facts {
@@ -248,7 +251,7 @@ fn run(generator: Generator, source: &Path, scratch: &Path, args: &[String]) -> 
         let label = edit.label.replace(['\t', '\n'], " ");
         match side {
             Err(why) => report(&[&["pair", &label, "map-refused", &why, "-", "0", "0"]])?,
-            Ok(b) => pair(&unit, generator, edit, &label, &b, &first)?,
+            Ok(b) => pair(&unit, generator, edit, &label, &b, (&text, &first))?,
         }
     }
     Ok(())
@@ -352,7 +355,7 @@ fn pair(
     edit: &Edit,
     label: &str,
     before: &Side,
-    before_ir: &str,
+    (source, before_ir): (&str, &str),
 ) -> Result<(), String> {
     unit.write(&edit.text)?;
     let skipped = |why: &str| report(&[&["pair", label, why, "", "-", "0", "0"]]);
@@ -386,6 +389,15 @@ fn pair(
             |d| (d.name.clone(), d.to_string()),
         );
         violations.push([assertion.to_owned(), row, detail]);
+    }
+    if c.unit == UnitVerdict::EqualInCore {
+        let result = components::check(
+            &c, unit, source, &edit.map, (before, &after), (&items, &new_items),
+        )?;
+        if result.computed {
+            report(&[&["computed", label]])?;
+        }
+        violations.extend(result.violations.into_iter().map(|(row, why)| ["7".to_owned(), row, why]));
     }
     let f = functions(&c, before, &after, &edit.map, (&items, &new_items));
     violations.extend(f.wrong.into_iter().map(|(row, detail)| ["2".to_owned(), row, detail]));

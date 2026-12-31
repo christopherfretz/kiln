@@ -5,7 +5,7 @@
 //! and holds the digest's verdicts against the IR of both sides. A sixth
 //! pass, `touched`, edits nothing: it holds what code generation touched in
 //! each file against the digest's live rows. This module picks the files and
-//! judges the findings by three pinned lists.
+//! judges the findings by four pinned lists.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -34,6 +34,9 @@ options:
   --shard K/N            only the files of shard K of N
   --filter <substr>      only the files whose path contains <substr>
   --worker <program>     the worker to run (default: build kiln_outcome_diff)
+  --plain                run without the builtin literal table
+  --computed <file>      pairs with a value computed from text
+                         (default: xtask/outcome-diff-computed.txt)
   --known <file>         the known violations (default: xtask/outcome-diff-known.txt)
   --misses <file>        the shift and rename pairs known not to be equal
                          (default: xtask/outcome-diff-misses.txt)
@@ -48,6 +51,7 @@ const TOUCHED_PASS: &str = "touched";
 const GENERATORS: [&str; 6] = ["shift", "rename", "swap", "literal", "wrap", TOUCHED_PASS];
 const DEFAULT_INPUT: &str = "tests/conformance";
 const KNOWN: &str = "xtask/outcome-diff-known.txt";
+const COMPUTED: &str = "xtask/outcome-diff-computed.txt";
 const MISSES: &str = "xtask/outcome-diff-misses.txt";
 const TOUCHED: &str = "xtask/outcome-diff-touched.txt";
 /// What is wrong with an exception specification in that list.
@@ -64,6 +68,8 @@ struct Options {
     shard: Option<Shard>,
     filter: Option<String>,
     worker: Option<PathBuf>,
+    plain: bool,
+    computed: Option<PathBuf>,
     known: Option<PathBuf>,
     misses: Option<PathBuf>,
     touched: Option<PathBuf>,
@@ -97,6 +103,8 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Option<Options>,
             "--worker" => o.worker = Some(value()?.into()),
             "--known" => o.known = Some(value()?.into()),
             "--misses" => o.misses = Some(value()?.into()),
+            "--plain" => o.plain = true,
+            "--computed" => o.computed = Some(value()?.into()),
             "--touched" => o.touched = Some(value()?.into()),
             "-j" | "--jobs" => {
                 let v = value()?;
@@ -265,7 +273,7 @@ fn parse_list(name: &str, text: &str) -> Result<BTreeMap<Key, String>, String> {
             return Err(bad("`<file> <generator> <row> # <cause>`"));
         };
         let (name, assertion) = generator.split_once(':').unwrap_or((generator, "2"));
-        if !GENERATORS.contains(&name) || !["1", "2", "4"].contains(&assertion) {
+        if !GENERATORS.contains(&name) || !["1", "2", "4", "7"].contains(&assertion) {
             return Err(bad(&format!("no generator `{generator}`")));
         }
         let key = (file.to_owned(), generator.to_owned(), row.trim().to_owned());
@@ -304,6 +312,7 @@ struct Findings {
     no_pairs: Option<String>,
     pairs: Vec<Pair>,
     violations: Vec<Violation>,
+    computed: Vec<String>,
     /// Shift and rename pairs that are not equal: the edit, and its first
     /// rows.
     misses: Vec<(String, String)>,
@@ -376,6 +385,7 @@ fn parse_findings(text: &str) -> Result<Findings, String> {
                     undecided: count(undecided)?,
                 });
             }
+            ["computed", edit] => out.computed.push(edit.to_owned()),
             ["violation", assertion, row, edit, detail] => out.violations.push(Violation {
                 assertion: assertion.to_owned(),
                 row: row.to_owned(),
@@ -440,6 +450,7 @@ struct Totals {
     /// and by verdict and attribute.
     attributes: BTreeMap<String, usize>,
     attribute_names: BTreeMap<(String, String), usize>,
+    computed: usize,
     violations: usize,
     known: usize,
     misses: usize,
@@ -463,6 +474,7 @@ const SKIPPED: [&str; 3] = ["errors", "no-ir", "map-refused"];
 /// The pinned lists.
 #[derive(Debug, Default)]
 struct Lists {
+    computed: BTreeMap<Key, String>,
     known: BTreeMap<Key, String>,
     misses: BTreeMap<Key, String>,
     touched: BTreeMap<Key, String>,
@@ -474,12 +486,13 @@ struct Lists {
 /// well.
 fn judge(
     results: &[(&str, &str, Findings)],
-    Lists { known, misses, touched }: &Lists,
+    Lists { known, misses, computed, touched }: &Lists,
     verbose: bool,
 ) -> Report {
     let mut totals: BTreeMap<&str, Totals> = BTreeMap::new();
     let (mut bad, mut notes) = (Vec::new(), Vec::new());
     let mut met: BTreeSet<Key> = BTreeSet::new();
+    let mut values = BTreeSet::new();
     let mut seen: BTreeSet<Key> = BTreeSet::new();
     let mut unreached: BTreeSet<Key> = BTreeSet::new();
     let mut ran: BTreeSet<(&str, &str)> = BTreeSet::new();
@@ -524,6 +537,13 @@ fn judge(
                 exact.1
             ));
         }
+        for edit in &f.computed {
+            t.computed += 1;
+            values.insert(key(edit));
+            if !computed.contains_key(&key(edit)) {
+                bad.push(format!("computed: {file} {generator} {edit} # value computed from a text"));
+            }
+        }
         for (edit, rows) in &f.misses {
             t.misses += 1;
             seen.insert(key(edit));
@@ -552,6 +572,9 @@ fn judge(
     let in_run = |k: &Key| ran.contains(&(k.0.as_str(), k.1.split(':').next().unwrap_or(&k.1)));
     for (file, generator, row) in known.keys().filter(|k| in_run(k) && !met.contains(*k)) {
         bad.push(format!("no longer: {file} {generator} {row}: remove it from {KNOWN}"));
+    }
+    for (file, generator, edit) in computed.keys().filter(|k| in_run(k) && !values.contains(*k)) {
+        bad.push(format!("no longer: {file} {generator} {edit}: remove it from {COMPUTED}"));
     }
     for (file, generator, edit) in misses.keys().filter(|k| in_run(k) && !seen.contains(*k)) {
         bad.push(format!("no longer: {file} {generator} {edit}: remove it from {MISSES}"));
@@ -653,6 +676,7 @@ fn write_totals(text: &mut String, generator: &str, t: &Totals) {
         verdict("different"),
         verdict("unknown"),
     );
+    let _ = writeln!(text, "{generator}: {} pairs with a value computed from a text", t.computed);
     for (why, n) in &t.no_pairs {
         let _ = writeln!(text, "{generator}: no pair of {n} files: {why}");
     }
@@ -727,6 +751,9 @@ fn write_touched(text: &mut String, t: &Totals) {
 
 fn execute(root: &Path, opts: &Options) -> Result<Report, String> {
     let lists = Lists {
+        computed: if opts.plain { BTreeMap::new() } else {
+            read_list(root, opts.computed.as_ref(), COMPUTED)?
+        },
         known: read_list(root, opts.known.as_ref(), KNOWN)?,
         misses: read_list(root, opts.misses.as_ref(), MISSES)?,
         touched: read_list(root, opts.touched.as_ref(), TOUCHED)?,
@@ -737,6 +764,12 @@ fn execute(root: &Path, opts: &Options) -> Result<Report, String> {
         opts.paths.iter().map(|p| root.join(p)).collect()
     };
     let (mut units, left_out) = units(root, &inputs)?;
+    for unit in &mut units {
+        unit.args.retain(|a| a != "-fkiln-builtin-literals");
+        if !opts.plain {
+            unit.args.push("-fkiln-builtin-literals".to_owned());
+        }
+    }
     if let Some(f) = &opts.filter {
         units.retain(|u| u.name.contains(f.as_str()));
     }
@@ -835,12 +868,32 @@ unequal\tM\tunknown NoKey function f
     }
 
     fn lists(known: &str, misses: &str, touched: &str) -> Lists {
-        Lists { known: list(known), misses: list(misses), touched: list(touched) }
+        Lists { computed: BTreeMap::new(), known: list(known), misses: list(misses), touched: list(touched) }
     }
 
     fn judged(said: &str, known: &str, misses: &str) -> Report {
         let results = [("a.cpp", "rename", parse_findings(said).unwrap())];
         judge(&results, &lists(known, misses, ""), false)
+    }
+
+    #[test]
+    fn a_component_finding_is_for_its_assertion_only() {
+        let problem = "violation\t7\t@f\tN\tcallee changed\n";
+        let line = "a.cpp rename:7 @f # measured\n";
+        assert!(!judged(problem, line, "").failed);
+        assert!(judged(&problem.replace('7', "2"), line, "").failed);
+        assert!(judged("", line, "").failed);
+    }
+
+    #[test]
+    fn computed_text_is_listed_by_pair_in_both_directions() {
+        let mut lists = lists("", "", "");
+        let said = [("a.cpp", "literal", parse_findings("computed\t2 #1\n").unwrap())];
+        assert!(judge(&said, &lists, false).failed);
+        lists.computed = list("a.cpp literal 2 #1 # folded length\n");
+        let r = judge(&said, &lists, false);
+        assert!(!r.failed && r.text.contains("1 pairs with a value computed"), "{}", r.text);
+        assert!(judge(&[("a.cpp", "literal", Findings::default())], &lists, false).failed);
     }
 
     #[test]

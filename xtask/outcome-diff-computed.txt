@@ -1,0 +1,2 @@
+# With the literal table, pairs with a value computed from a text.
+# <file> <generator> <edit> # <cause> (docs/VALIDATION.md)

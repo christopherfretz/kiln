@@ -584,10 +584,9 @@ impl<'a> Module<'a> {
     }
 
     fn symbols(&self, r: &'a Raw, into: &mut BTreeSet<String>) {
-        for t in tokens(&r.text) {
-            if let Token::Name('@', n) = t
-                && into.insert(n.clone())
-                && let Some(&def) = self.by_name.get(format!("@{n}").as_str())
+        for n in references(&r.text) {
+            if into.insert(n[1..].to_owned())
+                && let Some(&def) = self.by_name.get(n.as_str())
                 && self.is_unnamed(def)
             {
                 self.symbols(def, into);
@@ -596,7 +595,16 @@ impl<'a> Module<'a> {
     }
 }
 
-fn fnv(bytes: &[u8]) -> u64 {
+/// Direct references only, including the item's own symbol. A check that
+/// follows them can stop at a function that has its own outcome row.
+pub(super) fn references(text: &str) -> impl Iterator<Item = String> {
+    tokens(text).into_iter().filter_map(|t| match t {
+        Token::Name('@', n) => Some(format!("@{n}")),
+        Token::Name(..) | Token::Text(_) => None,
+    })
+}
+
+pub(super) fn fnv(bytes: &[u8]) -> u64 {
     bytes
         .iter()
         .fold(0xcbf2_9ce4_8422_2325, |h, &b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3))
