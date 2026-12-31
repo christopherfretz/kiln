@@ -219,6 +219,77 @@ fn block_externs_follow_the_host_unless_a_stay_would_split_the_chain() {
 }
 
 #[test]
+fn block_externs_in_an_unnamed_namespace_cannot_split_from_their_chain() {
+    let dir = scratch("move-stay-unnamed-block");
+    // Stay the first declaration's owner or the second one's. In the
+    // two-block case neither host contains a namespace-scope declaration.
+    let cases = [
+        ("g", "int g() { return 1; } int h() { int g(); return g(); }"),
+        ("g", "int g = 1; int h() { extern int g; return g; }"),
+        ("a", "int a() { int g(); return g(); } int h() { int g(); return g(); }"),
+        ("g", "int g(); struct h { int m() { int g(); return g(); } };"),
+        ("g", "int g(); template<class T> int h() { int g(); return g(); }"),
+        ("g", "int g(); int h() { return [] { int g(); return g(); }(); }"),
+        ("g", "int g(); int h(int n = [] { int g(); return g(); }());"),
+        ("g", "int g(); struct h { int n = [] { int g(); return g(); }(); };"),
+        ("g", "int g(); int h() { int g(); struct L { friend int g(); }; return g(); }"),
+    ];
+    for compat in [22, 19] {
+        for (first, body) in cases {
+            for text in [
+                format!("namespace legacy {{ namespace {{ {body} }} }}"),
+                format!("namespace legacy {{ inline namespace v {{ namespace {{ {body} }} }} }}"),
+            ] {
+                parse(&dir.join("test.cpp"), &text, compat, |fe| {
+                    let ast = fe.ast;
+                    let ns = lookup(ast, ast.tu, "legacy");
+                    let unnamed = ast.decls.ids().find(|&d| ast.is_anonymous_namespace(d)).unwrap();
+                    let a = lookup(ast, unnamed, first);
+                    let h = lookup(ast, unnamed, "h");
+                    let block = ast.decls.ids().find(|&d| ast.is_block_scope_extern(d)).unwrap();
+                    let plan = |stays: &[_]| checked(fe, &[ns], stays, &[]);
+                    for stay in [a, h] {
+                        assert_eq!(
+                            plan(&[stay]).unwrap_err(),
+                            Error::ConflictingSelection(ast.entity_key(block)),
+                            "{text}, stay {stay:?}"
+                        );
+                    }
+                    plan(&[]).unwrap();
+                    plan(&[unnamed]).unwrap();
+                    plan(&[a, h]).unwrap();
+                });
+            }
+        }
+    }
+}
+
+#[test]
+fn a_block_using_is_not_a_redeclaration_and_unrelated_blocks_do_not_move() {
+    let dir = scratch("move-stay-unnamed-using");
+    let text = "
+namespace legacy { namespace {
+    int g() { return 1; }
+    int h() { using legacy::g; return g(); }
+} }
+namespace other { namespace {
+    int g() { return 2; }
+    int h() { int g(); return g(); }
+} }";
+    for compat in [22, 19] {
+        parse(&dir.join("test.cpp"), text, compat, |fe| {
+            let ast = fe.ast;
+            let ns = lookup(ast, ast.tu, "legacy");
+            let unnamed = ast.decls.ids().find(|&d| ast.is_anonymous_namespace(d)).unwrap();
+            assert_eq!(ast.decls.ids().filter(|&d| ast.is_block_scope_extern(d)).count(), 1);
+            for name in ["g", "h"] {
+                checked(fe, &[ns], &[lookup(ast, unnamed, name)], &[]).unwrap();
+            }
+        });
+    }
+}
+
+#[test]
 fn a_friend_has_separate_placement_only_outside_templated_classes() {
     let dir = scratch("move-stay-friends");
     let text = "
@@ -1057,6 +1128,10 @@ namespace other { namespace { int outside; } }";
                 .find(|&d| ast.in_anonymous_namespace(d) && ast.spec_info(d).is_some())
                 .unwrap();
             assert_eq!(refused(spec), Error::StayIsSpecialization(spec));
+            assert_eq!(
+                checked(fe, &[ns], &[], &[spec]).unwrap_err(),
+                Error::InvalidRetainedSpecialization(spec)
+            );
         });
     }
 }

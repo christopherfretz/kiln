@@ -426,7 +426,11 @@ impl<'a> DeclIdentityMove<'a> {
         for d in ast.decls.ids().filter(|&d| ast.is_block_scope_extern(d)) {
             let err = DeclIdentityMoveError::Unkeyable(d);
             let ns = kiln_abi::mangle::local_extern_ns(ast, d).ok_or(err)?;
-            if !namespace_path(ast, ns).is_some_and(|path| path.starts_with(self.rename.from)) {
+            // An unnamed namespace has no cross-unit path, but a stay can
+            // still split a redeclaration chain inside it.
+            if !super::namespace_path_in(ast, ns, true)
+                .is_some_and(|path| path.starts_with(self.rename.from))
+            {
                 continue;
             }
             let id = canonical_selection(ast, d);

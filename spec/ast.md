@@ -19158,7 +19158,10 @@ independently. Selecting the same entity to move and stay,
 including through redeclarations, or moving part of a staying namespace
 gives `ConflictingSelection`. Individual specializations belong in
 `retained_specializations` as before (`StayIsSpecialization` if passed
-in `stays`).
+in `stays`). In the measured case of an explicit specialization of
+`C<int>` inside an unnamed namespace, listing it in
+`retained_specializations` gives `InvalidRetainedSpecialization`.
+Leave that specialization unlisted.
 
 `DeclIdentityMove::new` keeps its single-error
 `DeclIdentityMoveError::SpecializationWithoutTemplate(DeclId)` result
@@ -19267,7 +19270,10 @@ checks its destination even though the declaration introduces no binding
 in namespace lookup. A plan that would separate two block declarations
 of one entity, or a block declaration from a namespace redeclaration,
 fails with `ConflictingSelection` because one projected key cannot
-describe both resulting entities.
+describe both resulting entities. This check also applies inside an
+unnamed namespace. For example, in `namespace lib { namespace {
+int g(); int h() { int g(); return g(); } } }`, leaving only `g` or
+only `h` behind would split the declarations of `g`.
 Overload correspondence uses the selectively encoded signature, including
 the actual parameter types, template head and return type where overload
 identity uses them, and associated constraints ([basic.scope.scope],
