@@ -843,22 +843,21 @@ fn check(
     if e.unit != unit_text(unit) {
         let _ = writeln!(wrong, "unit {} ({unit:?}), expected {}", unit_text(unit), e.unit);
     }
+    // A return type can change the key without changing the printed name.
+    let both_directions = |name: &str| {
+        let has = |v: &str| e.lines.iter().any(|l| l.name == name && l.verdict == v);
+        has("added") && has("removed")
+    };
     let mut used = vec![false; e.lines.len()];
     for (name, verdict, live) in rows {
         let may_be_unknown = verdict.starts_with("unknown ") && foreign.contains(name.as_str());
         let as_found = may_be_unknown || verdict == "not-compared";
-        let mut expected = if as_found { verdict } else { "equal" };
+        let both = e.lines.iter().any(|l| is_named(name, &l.name) && both_directions(&l.name));
+        let mut expected = if as_found && !both { verdict } else { "equal" };
         for (l, used) in e.lines.iter().zip(&mut used).filter(|(l, _)| is_named(name, &l.name)) {
-            // A return type can change the key without changing the printed name.
-            let opposite = match l.verdict.as_str() {
-                "added" => Some("removed"),
-                "removed" => Some("added"),
-                _ => None,
-            };
-            if l.verdict != *verdict
-                && let Some(other) = opposite
-                && e.lines.iter().any(|line| line.name == l.name && line.verdict == other)
-            {
+            // Each stated verdict needs a matching row. A liveness
+            // expectation still applies to every row of that name.
+            if both_directions(&l.name) && l.verdict != "not-live" && l.verdict != *verdict {
                 continue;
             }
             *used = true;
@@ -901,6 +900,37 @@ fn a_shared_printed_name_requires_both_directions() {
         let one = expect(&format!("{first} f()"));
         let mismatch = check(&one, &c, &rows, &foreign);
         assert!(mismatch.contains(&format!("{second} f()\n    expected {first}")), "{mismatch}");
+    }
+}
+
+#[test]
+fn a_shared_printed_name_checks_each_additional_verdict() {
+    let c = Comparison {
+        unit: UnitVerdict::Different,
+        rows: Vec::new(),
+        non_live_unequal: 0,
+        init_order: RowVerdict::Equal,
+    };
+    let row = |v: &str| ("f()".to_owned(), v.to_owned(), true);
+    let directions = [row("added"), row("removed")];
+    let foreign = BTreeSet::from(["f()"]);
+    let expect = |lines: &str| parse_expect(&format!("identity\nunit different\n{lines}"), false);
+    for v in ["different", "equal"] {
+        let rows = [row("added"), row("removed"), row(v)];
+        for lines in
+            [format!("{v} f()\nadded f()\nremoved f()"), format!("removed f()\nadded f()\n{v} f()")]
+        {
+            let e = expect(&lines);
+            let missing = check(&e, &c, &directions, &foreign);
+            assert!(missing.contains(&format!("no row for: {v} f()")), "{lines}: {missing}");
+            assert_eq!(check(&e, &c, &rows, &foreign), "", "{lines}");
+        }
+    }
+    let both = expect("added f()\nremoved f()");
+    for v in ["not-compared", "unknown X"] {
+        let rows = [row("added"), row("removed"), row(v)];
+        let unexpected = check(&both, &c, &rows, &foreign);
+        assert!(unexpected.contains(&format!("{v} f()\n    expected equal")), "{unexpected}");
     }
 }
 

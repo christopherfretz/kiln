@@ -1,0 +1,7 @@
+# The substituted signature still needs the check for builtin templates.
+move legacy -> acme
+args -std=gnu++23 -fclang-compat=19
+unit unknown
+unknown Unkeyable(Unsupported) legacy::C<int>::h<2>()
+unknown Unkeyable(Unsupported) acme::C<int>::h<2>()
+unknown RefersToUnkeyable(Unsupported) main
