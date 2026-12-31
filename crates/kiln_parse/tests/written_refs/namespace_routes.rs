@@ -1996,12 +1996,23 @@ template <class T> class legacy::List {};
 fn type_only_template_names_keep_the_directive_past_a_hidden_name() {
     let src = "namespace n { template<class> struct B {}; }
 using namespace n;
-void f() { int B = 0; struct D : B<int> {}; }
-struct E { int B; struct B<int> x; };
+struct Plain { friend struct B<int>; struct B<int> x; };
+struct Data { int B; friend struct B<int>; struct B<int> x; };
+struct Function { void B(); friend struct B<int>; struct B<int> x; };
+struct Enum { enum { B }; friend struct B<int>; struct B<int> x; };
+struct Base : B<int> {};
+void f() {
+  int B = 0;
+  struct Local { friend struct B<int>; struct B<int> x; };
+  struct D : B<int> {};
+}
 ";
     with_ast(src, |ast, sm| {
         let refs = &ast.written_refs;
-        for (line, role) in [(3, RefRole::Base), (4, RefRole::Template)] {
+        let members = [3, 4, 5, 6, 10]
+            .into_iter()
+            .flat_map(|line| [(line, RefRole::Elaborated), (line, RefRole::Template)]);
+        for (line, role) in members.chain([(7, RefRole::Base), (11, RefRole::Base)]) {
             let (id, r) = refs
                 .iter()
                 .find(|(_, r)| {
@@ -2009,12 +2020,14 @@ struct E { int B; struct B<int> x; };
                         && line_col(sm, r.range.lo).0 == line
                         && sm.span_text(r.range) == Some("B")
                 })
-                .expect("template reference");
+                .unwrap_or_else(|| panic!("missing {role:?} on line {line}"));
             assert_eq!(name(ast, r.entity.unwrap()), "n::B");
             assert_eq!(refs.route_state(id), RouteState::Complete);
             let [route] = refs.routes(id) else { panic!("expected one directive route") };
             assert!(refs.route_selected(id, route));
-            assert!(refs.using_directive(id).is_some());
+            let [dir] = refs.route_udirs(route) else { panic!("expected one directive") };
+            assert_eq!(refs.using_directive(id), Some(*dir));
+            assert_eq!(line_col(sm, ast.decls.get(*dir).loc()).0, 2);
         }
     });
 }

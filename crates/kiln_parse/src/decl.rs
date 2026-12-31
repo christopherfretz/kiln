@@ -4013,7 +4013,11 @@ impl Parser<'_, '_> {
             // type-only lookup. Capture its routes before assigning the
             // template-id's written role (spec/ast.md §18.4).
             let lookup_role =
-                if qualifier.is_none() && role == RefRole::Template { RefRole::Type } else { role };
+                if qualifier.is_none() && matches!(role, RefRole::Template | RefRole::Elaborated) {
+                    RefRole::Type
+                } else {
+                    role
+                };
             let id =
                 self.s.note_written_type_found(range, None, Some(tmpl), lookup_role, link, lookup);
             if let Some(id) = id {
