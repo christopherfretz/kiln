@@ -2774,7 +2774,6 @@ impl Sema<'_, '_> {
             && self.ast.decls.function(def).is_some_and(|x| x.body.is_some())
         {
             self.ast.decls.note_fn_def_inst(def);
-            self.note_default_definition(def);
         }
     }
 
@@ -3793,7 +3792,7 @@ impl Sema<'_, '_> {
     /// A fold may need a body even without a manifestly constant evaluation
     /// location. Use the first request as its point of instantiation.
     pub(crate) fn held_constexpr_request(&self, f: DeclId) -> Option<Loc> {
-        self.inst.held_constexpr.get(&f).copied()
+        self.inst.stack.held_request(f)
     }
 
     pub(crate) fn inst_owner(&self, f: DeclId) -> Option<DeclId> {
@@ -3857,13 +3856,11 @@ impl Sema<'_, '_> {
         if self.instantiated_at_use(f) {
             if self.can_hold_constexpr_here() {
                 // A later ordinary use does not move the first request.
-                if self.inst.held_constexpr.contains_key(&f) {
-                    self.note_check_use(f, false);
+                if self.held_constexpr_request(f).is_some() {
                     return;
                 }
                 if self.constexpr_can_wait(f) {
-                    self.inst.held_constexpr.insert(f, loc);
-                    self.note_check_use(f, true);
+                    self.inst.stack.hold_constexpr(f, loc);
                     #[cfg(debug_assertions)]
                     self.trace_held_constexpr(f, "queued");
                     self.queue_instantiation(f, loc);
@@ -3872,9 +3869,9 @@ impl Sema<'_, '_> {
             }
             // A pattern not yet defined is retried at the end of the TU
             // (spec/sema-templates.md §4.11).
-            let loc = self.inst.held_constexpr.get(&f).copied().unwrap_or(loc);
+            let loc = self.held_constexpr_request(f).unwrap_or(loc);
             self.key_scopes.constexpr_eval_instantiations += 1;
-            self.instantiate_for_use(f, loc);
+            self.instantiate_function_definition(f, loc);
             self.key_scopes.constexpr_eval_instantiations -= 1;
             if self.ast.definition(f).is_none() {
                 self.queue_or_defer_instantiation(f, loc);

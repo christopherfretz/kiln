@@ -31,7 +31,6 @@ impl Sema<'_, '_> {
         if self.ast.decls.var_is_retired(target) {
             return;
         }
-        self.use_default_carrier(target);
         self.ast.decls.set_flags(target, DeclFlags::USED);
         if self.ast.odr_uses.is_on() {
             let f = self.ast.first(target);

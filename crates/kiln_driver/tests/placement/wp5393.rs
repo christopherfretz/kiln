@@ -86,6 +86,7 @@ fn run_hosted_unit(
         argv.push("unit.cpp".to_owned());
 
         let result = kiln_driver::front_end::run_front_end("kiln++", &argv, opts, |fe| {
+            super::wp6968::front(fe);
             let u = Unit {
                 ast: fe.ast,
                 sm: fe.sm,

@@ -2,7 +2,7 @@
 //! Inspect syntax only. Substitution, overload resolution and completion
 //! here would themselves change which definitions are made first.
 
-use kiln_ast::decl::{ConstexprKind, DeclKind};
+use kiln_ast::decl::{ConstexprKind, DeclFlags, DeclKind, FriendKind};
 use kiln_ast::expr::{ExprKind, TraitKind};
 use kiln_ast::stmt::StmtKind;
 use kiln_ast::templates::SpecKind;
@@ -17,10 +17,15 @@ impl Sema<'_, '_> {
     /// the pattern and levels used by `instantiate_function_definition_inner`.
     pub(super) fn constexpr_can_wait(&mut self, f: DeclId) -> bool {
         if !matches!(self.kind_of(f), DeclKind::Function | DeclKind::CXXMethod)
+            // A non-template friend can have an instantiation pattern too.
+            || (self.kind_of(f) == DeclKind::Function && !self.is_function_spec(f))
+            // Fatal errors already stop the instantiation that would request this body.
             || self.instantiation_has_stopped()
             || !self.ast.decls.function(f).is_some_and(|x| {
+                // Immediate calls already use the immediate evaluation path.
                 x.spec.constexpr_kind() == ConstexprKind::Constexpr && !x.spec.return_deduced()
             })
+            // A body made to deduce its return precedes the ordinary use.
             || self.undeduced_function_result(f)
             || self
                 .ast
@@ -40,6 +45,7 @@ impl Sema<'_, '_> {
             self.inst.completeness_params.insert(body, params);
         }
         let params = &self.inst.completeness_params[&body];
+        // An explicit instantiation declaration does not suppress a constexpr definition.
         if params.is_empty() || self.suppressed_by_explicit_inst_declaration(f, pattern) {
             return false;
         }
@@ -60,16 +66,30 @@ impl Sema<'_, '_> {
         if self.is_complete(q) || self.ast.definition(r).is_some() {
             return false;
         }
-        let first = self.ast.first(r);
-        if let Some((_, info)) = self.ast.spec_info(first) {
-            let tmpl = self.inst_template(info.template);
-            return info.kind == SpecKind::ExplicitSpecialization
-                || (self.ast.templates.partials_of(self.ast.first(tmpl)).is_empty()
-                    && self.pattern_of(tmpl).and_then(|p| self.ast.definition(p)).is_none());
-        }
-        if let Some((_, info)) = self.ast.member_spec_info(first) {
-            return info.kind == SpecKind::ExplicitSpecialization
-                || self.ast.definition(info.instantiated_from).is_none();
+        // A specialization may have a definition selectable only by
+        // instantiating its enclosing class. Never try to predict that
+        // selection. Check local and member classes all the way out too.
+        let mut owner = Some(r);
+        while let Some(d) = owner {
+            let node = self.ast.decls.get(d);
+            if matches!(node.kind(), DeclKind::Namespace | DeclKind::TranslationUnit) {
+                break;
+            }
+            let first = self.ast.first(d);
+            if node.has(DeclFlags::DEPENDENT_CTX)
+                || self.ast.described_template(first).is_some()
+                || self.ast.spec_info(first).is_some()
+                || self.ast.partial_spec_info(first).is_some()
+                || self.ast.member_spec_info(first).is_some()
+                || self.ast.instantiated_from(d).is_some()
+            {
+                return false;
+            }
+            owner = if node.misc().friend() == FriendKind::None {
+                node.ctx()
+            } else {
+                self.ast.decls.lexical_ctx(d)
+            };
         }
         true
     }
@@ -114,6 +134,7 @@ impl Sema<'_, '_> {
                         return false;
                     };
                     let Some(p) = self.ast.template_parm(d) else { return false };
+                    // A bare unexpanded pack cannot be the type operand of sizeof.
                     if p.pack {
                         return false;
                     }

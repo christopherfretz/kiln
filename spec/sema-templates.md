@@ -8452,25 +8452,27 @@ after selection and on any odr-use:
   itself must be a class with no definition available at the reference.
   Array, pointer and reference arguments do not qualify.
 
-  A forward declaration of a class or an explicit specialization
-  suffices. For a member class, its pattern must lack a definition.
-  For a class template specialization the primary must lack a definition
-  and the template must have no partial specializations. Kiln neither
-  instantiates a class nor tries to match a partial specialization to
-  decide this. For example, a declared `std::function<void()>` with a
-  defined partial specialization cannot delay the call.
+  The class argument must be non-templated. A specialization, even
+  an explicit specialization with only a declaration, does not qualify.
+  Neither does a member or local class within a template or specialization
+  at any depth. For example, a partial specialization of a member template
+  can supply the definition of `O<int>::I<char*>` even when the primary
+  has no definition. Kiln keeps the original point of instantiation
+  without trying to match partial specializations. A non-template friend
+  defined in a class template also keeps its original point. It is a
+  namespace function.
 
   Kiln makes the body at the first constant evaluation that needs it
-  or, subject to the unused default rule below, at the end of the
-  translation unit. Its diagnostics come then,
-  with the first request as the point for notes. The same rule holds
-  across a restored preamble. A pattern missing at the reference keeps
-  the rule of §4.11. Explicit instantiation definitions keep their own
-  point. During constant or immediate evaluation, a dependent cast
-  check, a discarded default or a trait hold (§4.4), kiln checks the
-  body immediately. At level 19 the default argument of a discarded
-  call has its own context (§4.4). A request from that argument can
-  wait and is still drained, even if the call emits no code.
+  or at the end of the translation unit. Its diagnostics come then,
+  with notes for the first request. At the end of the unit the notes
+  include the instantiation frames that led to that request, including
+  those saved in a precompiled preamble. A pattern missing at the
+  reference keeps the rule of §4.11. Explicit instantiation definitions
+  keep their own point. During constant or immediate evaluation, a
+  dependent cast check, a discarded default or a trait hold (§4.4),
+  kiln checks the body immediately. At level 19 the default argument
+  of a discarded call has its own context (§4.4). A request from that
+  argument can wait and is still drained, even if the call emits no code.
   See `temp.inst/constexpr-assert-discard-19.cpp`.
 
   Measured, for example, in `temp.point/constexpr-assert-unused.cpp`:
@@ -8487,34 +8489,9 @@ after selection and on any odr-use:
   instantiates the destructors at the reference. Only the call operator
   of `std::default_delete<Impl>` waits. A default argument
   `std::unique_ptr<B> b = nullptr` works when `B` is defined later
-  in the unit.
-
-  **Unused defaults** ([dcl.fct.default], WP-6973). When kiln holds the
-  uses of a default argument or default member initializer, it can still
-  instantiate a function for that default. Kiln records the completeness
-  checks first queued while making that definition, including its nested
-  definitions. A use of the default, a separate use of the function or
-  any of those nested definitions, or an independent request for the
-  check requires its body. This includes a use found while draining
-  pending instantiations. A second default that uses one of those
-  definitions carries the same requirement when used.
-
-  At the end of the unit, kiln omits a check recorded this way only if
-  it is still unneeded and a class argument tested by its assertion
-  still has no available definition. A later definition of the class
-  therefore gives the check a body even for an unused default. A
-  restored preamble keeps these links. Kiln keeps the use in the
-  instantiated function and omits `-Wundefined-inline` for the skipped
-  check. Code generation diagnoses a reference to a skipped check.
-
-  Measured with `struct B; void f(std::unique_ptr<B> b = nullptr);`
-  at `-std=gnu++23` with libstdc++ 13 and 14, an unused default needs
-  no definition of `B`. The same holds for `U<B>` in
-  `dcl.fct.default/Inputs/unused-check.h`, whose destructor calls
-  `D<B>::operator()`. The declaration alone emits no undefined reference
-  to that operator and no warning about it. A call `f();` without a
-  definition of `B` diagnoses the incomplete type. See
-  `docs/status/deviations.md` for the member initializer and nested case.
+  in the unit. Without that definition the assertion in the deleter
+  is diagnosed even if no call uses the default. See
+  `docs/status/deviations.md`.
 
   An immediate instantiation runs under the frame `TemplateInstantiation`
   with poi `loc` (Q7). A specialization whose definition is already

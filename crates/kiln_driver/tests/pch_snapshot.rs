@@ -1766,54 +1766,6 @@ int main() {
         }
     }
 
-    /// A header can end with a check whose only request is a default.
-    /// Restoring it must retain both the conditional request and the
-    /// definitions whose use makes it unconditional.
-    #[test]
-    fn default_checks_survive_restore() {
-        let d = scratch("default-checks");
-        let header =
-            include_str!("../../../tests/conformance/dcl.fct.default/Inputs/unused-check.h");
-        std::fs::write(d.join("h.h"), header).unwrap();
-        let flags = ["-std=c++20", "-v", "-Wall", "-Wextra"];
-        let build = ok(&d, &[&flags[..], &["-x", "c++-header", "h.h", "-o", "h.pch"]].concat());
-        assert_eq!(note(&build), "written", "{}", build.stderr);
-        for (src, expected) in [
-            ("int k;", 0),
-            ("void use() { f(); }", 1),
-            ("void use() { U<B> u; }", 1),
-            ("struct B { ~B(); }; void use() { f(); }", 0),
-        ] {
-            std::fs::write(d.join("t.cpp"), src).unwrap();
-            let run = |inc: &[&str]| {
-                kiln(&d, &[&flags[..], inc, &["-S", "-emit-llvm", "t.cpp", "-o", "-"]].concat())
-            };
-            let restored = run(&["-include-pch", "h.pch"]);
-            assert_eq!(note(&restored), USED, "{}", restored.stderr);
-            assert_eq!(restored.code, expected, "{src}: {}", restored.stderr);
-            assert!(!restored.stderr.contains("[-Wundefined-inline]"), "{}", restored.stderr);
-            if expected == 1 {
-                assert!(
-                    restored.stderr.contains("invalid application of 'sizeof'"),
-                    "{}",
-                    restored.stderr
-                );
-            } else {
-                assert_eq!(restored.stdout, run(&["-include", "h.h"]).stdout);
-                let definitions = restored
-                    .stdout
-                    .lines()
-                    .filter(|l| l.starts_with("define ") && l.contains("1DI1BEclE"));
-                assert_eq!(
-                    definitions.count(),
-                    usize::from(src.starts_with("struct B")),
-                    "{}",
-                    restored.stdout
-                );
-            }
-        }
-    }
-
     /// [temp.point]/7: both calls precede the definition of P. The first
     /// body is needed for constant initialization after restore. The other
     /// has only its original request, drained at the end of the unit.
@@ -1852,6 +1804,53 @@ struct P {};
                 text.lines().filter(|l| l.starts_with("define ") && l.contains(suffix));
             assert_eq!(definitions.count(), 1, "{text}");
         }
+    }
+
+    /// The standalone header completes P and passes both assertions.
+    /// Completing Late after restore fails the second assertion at the
+    /// drain. Both request notes still point into the prefix.
+    #[test]
+    fn deferred_check_keeps_its_callers_across_restore() {
+        let d = scratch("deferred-callers");
+        std::fs::write(
+            d.join("h.h"),
+            r"struct P;
+struct Late;
+template<class> struct Dep { using type = Late; };
+template<class T> constexpr void check() {
+  static_assert(sizeof(T) > 0);
+  static_assert(!requires { sizeof(typename Dep<T>::type); });
+}
+template<class T> constexpr void wrap() { check<T>(); }
+void first() { wrap<P>(); }
+struct P {};
+",
+        )
+        .unwrap();
+        std::fs::write(d.join("t.cpp"), "struct Late {};\n").unwrap();
+        let built = ok(&d, &["-std=c++23", "-v", "-x", "c++-header", "h.h", "-o", "h.pch"]);
+        assert_eq!(note(&built), "written", "{}", built.stderr);
+        let check = |flag, path| {
+            let o = kiln(&d, &["-std=c++23", "-v", flag, path, "-fsyntax-only", "t.cpp"]);
+            assert_eq!(o.code, 1, "{}", o.stderr);
+            assert!(o.stderr.contains("static assertion failed"), "{}", o.stderr);
+            o
+        };
+        let restored = check("-include-pch", "h.pch");
+        assert_eq!(note(&restored), USED, "{}", restored.stderr);
+        let replay = check("-include", "h.h");
+        let chain = |o: &Out| {
+            o.stderr
+                .lines()
+                .filter(|line| line.contains("requested here"))
+                .map(|line| line[line.find("h.h:").unwrap()..].to_owned())
+                .collect::<Vec<_>>()
+        };
+        let notes = chain(&restored);
+        assert_eq!(notes, chain(&replay));
+        assert_eq!(notes.len(), 2, "{}", restored.stderr);
+        assert!(notes[0].starts_with("h.h:8:") && notes[0].contains("check<P>"));
+        assert!(notes[1].starts_with("h.h:9:") && notes[1].contains("wrap<P>"));
     }
 
     /// A tag can stay incomplete throughout. The two calls to get share
@@ -1919,8 +1918,6 @@ struct P {};
         // 362: the last without the candidates of successful calls (WP-5763).
         for (name, edit, why) in [
             other_format(cur + 1),
-            // 418: the last without links to defaults (WP-6973).
-            other_format(418),
             // 417: the last without held constexpr requests (WP-6967).
             other_format(417),
             other_format(362),

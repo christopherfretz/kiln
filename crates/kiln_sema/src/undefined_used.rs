@@ -134,9 +134,6 @@ impl Sema<'_, '_> {
                 Undefined::Internal => {
                     self.diag(DiagId::sema_undefined_internal, loc).arg(is_var).arg(name)
                 }
-                Undefined::InlineFunction if self.ast.templates.skipped_default_check(d) => {
-                    continue;
-                }
                 Undefined::InlineFunction => {
                     self.diag(DiagId::sema_undefined_inline, loc).arg(name)
                 }

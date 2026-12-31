@@ -87,6 +87,7 @@ fn hosted_source(
             .map(str::to_owned)
             .collect::<Vec<_>>();
         let result = kiln_driver::front_end::run_front_end("kiln++", &argv, opts, |fe| {
+            super::wp6968::front(fe);
             let u = Unit {
                 ast: fe.ast,
                 sm: fe.sm,
