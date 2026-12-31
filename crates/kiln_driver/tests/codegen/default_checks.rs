@@ -254,6 +254,25 @@ void h() {{ t<int>(); }}"
     }
 }
 
+/// The class instantiation resolves the cleanup function. Instantiating
+/// the generic lambda uses that same function without changing its name.
+#[test]
+fn a_cleanup_in_a_generic_lambda_requires_the_check() {
+    let src = format!(
+        "{}
+template<class T> struct G {{
+    static void gf(int*) {{ D<B>()(nullptr); }}
+    int k() {{
+        auto l = [](auto x) {{ int v [[gnu::cleanup(gf)]] = 0; return v + (int)sizeof(x); }};
+        return l(1);
+    }}
+}};
+int main() {{ return G<char>().k(); }}",
+        before_default()
+    );
+    required(&src, "B", &[DELETE, "G<char>::gf", "G<char>::k", FORWARD]);
+}
+
 /// Check the primary diagnostic and the relevant instantiation notes from
 /// the ordinary end-of-unit drain, both before and during a compile.
 fn required(src: &str, ty: &str, notes: &[&str]) {
