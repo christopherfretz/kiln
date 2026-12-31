@@ -1182,17 +1182,16 @@ fn the_first_order_difference_in_the_pair_directories() {
 }
 
 #[test]
-fn recorded_symbol_text_and_assembly_keep_the_name_even_without_a_literal_reference() {
+fn unnumbered_reservations_stay_out_even_with_symbol_text_or_assembly() {
     let s = Scratch::new("order-pragma");
-    for (item, keep) in [
-        ("#pragma weak __kiln_const_0", true),
-        ("#pragma weak other = __kiln_const_0", true),
-        ("#pragma redefine_extname other __kiln_const_0", true),
-        ("#pragma weak other", false),
-        // Assembly can construct a name from pieces. Its text is opaque.
-        (r#"asm("");"#, true),
-        (r#"void live() { asm(""); }"#, true),
-        (r#"inline void unused() { asm(""); }"#, false),
+    for item in [
+        "#pragma weak __kiln_const_0",
+        "#pragma weak other = __kiln_const_0",
+        "#pragma redefine_extname other __kiln_const_0",
+        "#pragma weak other",
+        r#"asm("");"#,
+        r#"void live() { asm(""); }"#,
+        r#"inline void unused() { asm(""); }"#,
     ] {
         let [a, b] = ["before", "after"].map(|side| {
             let file = format!(
@@ -1202,11 +1201,7 @@ fn recorded_symbol_text_and_assembly_keep_the_name_even_without_a_literal_refere
             let code = format!("{}\n{item}\n", std::fs::read_to_string(file).unwrap());
             listed(&s.write("pragma.cpp", &code), OutcomeMap::Identity)
         });
-        let diff = order_diff(&a, &b);
-        assert_eq!(diff.is_some(), keep, "{item}");
-        if let Some(d) = diff {
-            assert_eq!(d.before.unwrap().event.kind, OrderEventKind::Name);
-            assert_eq!(d.after.unwrap().event.kind, OrderEventKind::Name);
-        }
+        assert!(order_diff(&a, &b).is_none(), "{item}");
+        assert!(a.1.events.iter().all(|s| s.event.kind != OrderEventKind::Name));
     }
 }

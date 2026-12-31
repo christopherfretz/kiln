@@ -1,0 +1,5 @@
+# A definition crosses the reservation. The class named $_0 can collide with a numbered type.
+identity
+args -std=c++26
+unit unknown
+ir differs

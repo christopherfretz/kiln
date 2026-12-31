@@ -1,0 +1,9 @@
+static auto aa = []{ return 1; };
+static auto bb = []{ return 2; };
+using A = decltype(aa);
+using B = decltype(bb);
+template<class T> static constexpr int t() { return 1; }
+template<class T> static int h() { return T{}(); }
+namespace m { static int u(B); }
+namespace lib { enum Mode { M = t<A>() }; }
+using m::u;

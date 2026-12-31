@@ -1,0 +1,5 @@
+# Neither closure is bound to a variable. The linkage name of u still agrees.
+identity
+unit equal
+unknown Unkeyable(Local) t<lib::(lambda at after.cpp:4:44)>()
+unknown Unkeyable(Local) t<lib::(lambda at before.cpp:3:44)>()

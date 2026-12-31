@@ -7112,12 +7112,14 @@ int main() {{ int x = 0; return legacy::f(&x) + user::g(&x); }}");
 }
 
 #[test]
-fn spelling_a_numbered_name_keeps_the_reservation_in_the_sequence() {
+fn a_numbered_reservation_crossing_a_definition_changes_the_sequence() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/outcome");
     for suffix in [
         "alias",
         "alias-overload",
         "asm-label",
+        "dollar-class",
+        "extern-c",
         "file-asm",
         "ifunc",
         "redefine",
@@ -7159,4 +7161,75 @@ fn spelling_a_numbered_name_keeps_the_reservation_in_the_sequence() {
             }
         }
     }
+}
+
+#[test]
+fn debug_imports_keep_their_linkage_names_after_a_reservation() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/outcome");
+    for (suffix, symbol) in [("using", "_ZN1mL1uE3$_1"), ("using-free", "_ZN1mL1uENS_3$_1E")] {
+        let dir = root.join(format!("sequence-number-{suffix}"));
+        let mut e = expect_of(&dir);
+        e.args.push("-g".into());
+        let (p, q) = inputs(&dir, &e);
+        for input in [p, q] {
+            let ir = ir_of(&input).unwrap();
+            assert!(ir.contains(&format!("linkageName: \"{symbol}\"")), "{suffix}");
+        }
+    }
+}
+
+#[test]
+fn numbering_steps_before_a_reservation() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/outcome");
+    for (suffix, left, right) in [
+        ("sink", &[4][..], &[4][..]),
+        ("definition", &[4], &[5]),
+        ("enum", &[4, 4], &[4, 5]),
+        ("local", &[2], &[3]),
+        ("owner", &[0], &[1]),
+        ("alias", &[4], &[4]),
+        ("alias-free", &[5], &[4]),
+    ] {
+        let dir = root.join(format!("sequence-number-{suffix}"));
+        for compat in [22, 19] {
+            let mut e = expect_of(&dir);
+            e.args.push(format!("-fclang-compat={compat}"));
+            let (p, q) = inputs(&dir, &e);
+            for (input, expected) in [(p, left), (q, right)] {
+                let actual =
+                    run_front_end("kiln++", &input.line, FrontEndOptions::default(), |fe| {
+                        kiln_driver::outcome::order_sequence(fe, OutcomeMap::Identity)
+                            .unwrap()
+                            .events
+                            .iter()
+                            .filter(|s| s.event.kind == kiln_driver::outcome::OrderEventKind::Name)
+                            .map(|s| s.event.before.unwrap())
+                            .collect::<Vec<_>>()
+                    })
+                    .unwrap()
+                    .value
+                    .unwrap();
+                assert_eq!(actual, expected, "{suffix} at {compat}");
+            }
+        }
+    }
+}
+
+#[test]
+fn the_step_between_two_places_of_a_numbered_reservation() {
+    let mut wrong = String::new();
+    let prelude = "static auto a = [] {}; using A = decltype(a);
+        template<class T> static constexpr int t() { return 1; }";
+    for (member, verdict) in [
+        ("class Sink;", "equal"),
+        ("enum Opaque : int;", "equal"),
+        ("class Sink; using Alias = int; static_assert(true);", "equal"),
+        ("void sink();", "unknown"),
+        ("template<class T> static int h() { return 1; } template int h<A>();", "unknown"),
+    ] {
+        let before = format!("{prelude} namespace lib {{ {member} enum Mode {{ M = t<A>() }}; }}");
+        let after = before.replace(" enum Mode", " } namespace lib { enum Mode");
+        wrong += &inline_pair(&before, &after, &format!("identity\nunit {verdict}\n"));
+    }
+    assert!(wrong.is_empty(), "{wrong}");
 }

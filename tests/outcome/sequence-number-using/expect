@@ -1,0 +1,3 @@
+# With debug information u keeps the same linkage name.
+identity
+unit equal
