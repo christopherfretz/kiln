@@ -2860,7 +2860,9 @@ impl Parser<'_, '_> {
                         name_span,
                         ty,
                         tmpl,
-                        RefRole::Template,
+                        // Capture the base's type-only lookup before a member
+                        // or local variable can hide the template on the re-walk.
+                        if self.base_specifier { RefRole::Base } else { RefRole::Template },
                         RefQualifier::NONE,
                         Some((name, None)),
                     ) {

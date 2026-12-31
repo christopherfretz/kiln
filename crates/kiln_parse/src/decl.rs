@@ -4009,8 +4009,17 @@ impl Parser<'_, '_> {
             let lookup = Some((self.s.ast.decls.get(tmpl).name().as_ident(), qualifier));
             let lookup = lookup.and_then(|(n, q)| n.map(|n| (n, q)));
             let range = self.token_span_at(name_loc);
-            let id = self.s.note_written_type_found(range, None, Some(tmpl), role, link, lookup);
+            // Like a base-specifier, an unqualified elaborated type uses
+            // type-only lookup. Capture its routes before assigning the
+            // template-id's written role (spec/ast.md §18.4).
+            let lookup_role =
+                if qualifier.is_none() && role == RefRole::Template { RefRole::Type } else { role };
+            let id =
+                self.s.note_written_type_found(range, None, Some(tmpl), lookup_role, link, lookup);
             if let Some(id) = id {
+                if lookup_role != role {
+                    self.s.ast.written_refs.set_role(id, role);
+                }
                 self.s.note_written_formed(id, r.as_ref().ok().map(|&(_, t)| t));
                 self.s.link_template_id_entry(tid, id);
                 ds.type_head = Some(kiln_sema::performer::TypeHead::written(id, range.lo));

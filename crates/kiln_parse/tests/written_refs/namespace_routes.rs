@@ -1991,3 +1991,30 @@ template <class T> class legacy::List {};
         }
     });
 }
+
+#[test]
+fn type_only_template_names_keep_the_directive_past_a_hidden_name() {
+    let src = "namespace n { template<class> struct B {}; }
+using namespace n;
+void f() { int B = 0; struct D : B<int> {}; }
+struct E { int B; struct B<int> x; };
+";
+    with_ast(src, |ast, sm| {
+        let refs = &ast.written_refs;
+        for (line, role) in [(3, RefRole::Base), (4, RefRole::Template)] {
+            let (id, r) = refs
+                .iter()
+                .find(|(_, r)| {
+                    r.role == role
+                        && line_col(sm, r.range.lo).0 == line
+                        && sm.span_text(r.range) == Some("B")
+                })
+                .expect("template reference");
+            assert_eq!(name(ast, r.entity.unwrap()), "n::B");
+            assert_eq!(refs.route_state(id), RouteState::Complete);
+            let [route] = refs.routes(id) else { panic!("expected one directive route") };
+            assert!(refs.route_selected(id, route));
+            assert!(refs.using_directive(id).is_some());
+        }
+    });
+}
