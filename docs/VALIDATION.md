@@ -945,26 +945,43 @@ An item is accounted for in the following cases.
   the annotation on `AC::x` from line 42 to 45. The constructor row
   is equal and the class row differs in `position`. In
   `dcl.attr/annotate-run-O2.cpp` field accesses in `main` carry the lines.
+- A dynamic initializer `__cxx_global_var_init*` belongs to the variable
+  it stores into. The worker requires a unique global target, following
+  a thread-local address back to its variable. A dispatcher such as
+  `_GLOBAL__sub_I_*` may change only through references to the checked
+  initializers. A static local's initialization inside a function is
+  checked with that function.
 
-By default, both parses use `-fkiln-builtin-literals`. A row that differs
-in `spelled_text` must have a change in string tokens classified as
-`Text` by the literal table. The worker checks the spellings of those
-tokens in the row's written declarations. A `position` difference can
-change a file string, a line or column operand, or the source location
-metadata of an assembly statement. The check uses positions recorded in
-the unit. It cannot distinguish a folded integer from a line or column
-of the same value in the same operand. As in assertion 2, a dependency
-that leaves no reference in the IR cannot be traced through symbols.
+The worker compares anonymous strings once per use, matching equal
+copies by reader. This includes a shared string that splits into two
+constants on one side of an edit and two that merge into one.
 
-For `spelled_text` and `name_text`, a change to the bytes of a string
-constant and references to it is the ordinary case. The run counts other
-changes inside items accounted for by these rows as **values computed
-from text**. This is a classification for inspection. For example,
-stringizing `9` and then `10` can change the result of
-`__builtin_strlen` from 1 to 2. Each generator reports its count.
-`xtask/outcome-diff-computed.txt` lists each such pair by file, generator
-and edit, with a cause. A missing or stale entry fails the run. A listed
-pair still has to pass the ownership check.
+By default both parses use `-fkiln-builtin-literals`. If a live row
+differs in `spelled_text`, the unit must have a changed string token of
+class `Text`. The token may be written in a template pattern, a default
+argument or a default member initializer outside the reader's own
+declaration. The check cannot establish which expression supplied a
+folded value once the IR has lost that link.
+
+A direct string change must match a changed `Text` token for
+`spelled_text` or a name changed by the rename generator for `name_text`.
+The worker decodes the bytes and compares the changed part after
+removing the common prefix and suffix on each pair. For `position` the
+worker checks file strings, line and column operands against the unit's
+recorded places. It also checks source location metadata on assembly
+statements. A folded number can coincide with a recorded place.
+
+Each generator counts a pair once if an accounted item has a **value
+computed from a component**. This includes other changes under text
+components and changed string or integer constants computed from a
+position. For example, stringizing `9` and then `10` can change
+`__builtin_strlen` from 1 to 2 or select `"many"` in place of `"few"`.
+Shifting `__LINE__ + 1` can also change a computed value. The count is
+conservative. A printed function name that gains the wrapper namespace
+also falls in this group because the edit is a wrap.
+`xtask/outcome-diff-computed.txt` pins the file, generator, edit and
+components for each such pair. A missing or stale entry fails the run.
+A listed pair still has to pass the ownership check.
 
 With `--plain` the driver does not add the table. A file that requests
 it in its own arguments keeps it and gets the same checks as above.

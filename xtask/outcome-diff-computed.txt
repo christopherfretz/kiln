@@ -1,2 +1,39 @@
-# With the literal table, pairs with a value computed from a text.
-# <file> <generator> <edit> # <cause> (docs/VALIDATION.md)
+# With the literal table, pairs with a value computed from a component.
+# <file> <generator> <edit> (<components>) # <cause> (docs/VALIDATION.md)
+tests/conformance/dcl.fct.def.general/predefined-class-scope-args.cpp shift lines (name_text) # the lambda location in the printed name shifts
+tests/conformance/dcl.fct.def.general/predefined-class-scope-args.cpp wrap N::E (name_text) # the printed name gains the wrapper namespace
+tests/conformance/dcl.fct.def.general/predefined-class-scope-args.cpp wrap N::X (name_text) # the printed name gains the wrapper namespace
+tests/conformance/dcl.fct.def.general/predefined-class-scope-args.cpp wrap N::Y (name_text) # the printed name gains the wrapper namespace
+tests/conformance/dcl.fct.def.general/predefined-enclosing-params-written-run.cpp wrap ns::S (name_text) # the printed name gains the wrapper namespace
+tests/conformance/dcl.fct.def.general/predefined-inline-namespace-not-redundant-run.cpp wrap m::v1::e (name_text) # the printed name gains the wrapper namespace
+tests/conformance/dcl.fct.def.general/predefined-inline-namespace-not-redundant-run.cpp wrap m::v2::e (name_text) # the printed name gains the wrapper namespace
+tests/conformance/dcl.fct.def.general/predefined-inline-namespace-not-redundant-run.cpp wrap n::v1::w::e (name_text) # the printed name gains the wrapper namespace
+tests/conformance/dcl.fct.def.general/predefined-nested-class-of-specialization-run.cpp wrap a::R (name_text) # the printed name gains the wrapper namespace
+tests/conformance/dcl.fct.def.general/predefined-nested-class-of-specialization-run.cpp wrap a::S (name_text) # the printed name gains the wrapper namespace
+tests/conformance/dcl.fct.def.general/predefined-nested-class-of-specialization-run.cpp wrap b::Q (name_text) # the printed name gains the wrapper namespace
+tests/conformance/dcl.fct.def.general/predefined-noexcept-args-run.cpp wrap N::A (name_text) # the printed name gains the wrapper namespace
+tests/conformance/dcl.fct.def.general/predefined-noexcept-args-run.cpp wrap N::X (name_text) # the printed name gains the wrapper namespace
+tests/conformance/dcl.fct.def.general/predefined-partial-spec-scopes-run.cpp wrap N::P (name_text) # the printed name gains the wrapper namespace
+tests/conformance/dcl.fct.def.general/predefined-partial-spec-scopes-run.cpp wrap N::X (name_text) # the printed name gains the wrapper namespace
+tests/conformance/dcl.fct.def.general/predefined-run.cpp wrap ns::B (name_text) # the printed name gains the wrapper namespace
+tests/conformance/dcl.fct.def.general/predefined-run.cpp wrap ns::tr(int) (name_text) # the printed name gains the wrapper namespace
+tests/conformance/expr.const/builtins-srcloc-run.cpp wrap N::g(int, char *) (name_text,position) # the printed name gains the wrapper namespace
+tests/conformance/expr.prim.lambda/predefined-enclosing-params-written-19-run.cpp wrap ns::S (name_text) # the printed name gains the wrapper namespace
+tests/conformance/expr.prim.lambda/predefined-enclosing-params-written-19-run.cpp wrap ns::W (name_text) # the printed name gains the wrapper namespace
+tests/conformance/expr.prim.lambda/predefined-enclosing-params-written-run.cpp wrap ns::S (name_text) # the printed name gains the wrapper namespace
+tests/conformance/expr.prim.lambda/predefined-enclosing-params-written-run.cpp wrap ns::W (name_text) # the printed name gains the wrapper namespace
+tests/conformance/fn_names/per-use.cpp wrap ns::a1(ns::S) (name_text,position) # the printed name gains the wrapper namespace
+tests/outcome/e6-assertion/after.cpp wrap app::half(int) (name_text) # the printed name gains the wrapper namespace
+tests/outcome/e6-assertion/before.cpp wrap old::half(int) (name_text) # the printed name gains the wrapper namespace
+tests/outcome/x-extension-name/after.cpp wrap application::bare(int) (name_text) # the printed name gains the wrapper namespace
+tests/outcome/x-extension-name/after.cpp wrap application::dropped(int) (name_text) # the printed name gains the wrapper namespace
+tests/outcome/x-extension-name/after.cpp wrap application::index(int) (name_text) # the printed name gains the wrapper namespace
+tests/outcome/x-extension-name/before.cpp wrap old::bare(int) (name_text) # the printed name gains the wrapper namespace
+tests/outcome/x-extension-name/before.cpp wrap old::dropped(int) (name_text) # the printed name gains the wrapper namespace
+tests/outcome/x-extension-name/before.cpp wrap old::index(int) (name_text) # the printed name gains the wrapper namespace
+tests/outcome/x-host-assert/after.cpp wrap application::f(int) (name_text) # the printed name gains the wrapper namespace
+tests/outcome/x-host-assert/before.cpp wrap old::f(int) (name_text) # the printed name gains the wrapper namespace
+tests/outcome/x-pretty-function-template/after.cpp wrap application::show (name_text) # the printed name gains the wrapper namespace
+tests/outcome/x-pretty-function-template/before.cpp wrap old::show (name_text) # the printed name gains the wrapper namespace
+tests/outcome/x-source-location-moved/after.cpp wrap app::currents() (name_text,position) # the printed name gains the wrapper namespace
+tests/outcome/x-source-location-moved/before.cpp wrap old::currents() (name_text,position) # the printed name gains the wrapper namespace

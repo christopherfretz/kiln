@@ -49,7 +49,7 @@ fn example(
     if c.unit == UnitVerdict::EqualInCore {
         let result = check(&c, &unit, old, &Map::Identity, (&left, &right), (&a, &b)).unwrap();
         assert!(result.violations.is_empty(), "{old} {result:?}");
-        assert_eq!(result.computed, computed, "{old}");
+        assert_eq!(!result.computed.is_empty(), computed, "{old}");
         assert!(ir::difference(&a, &b).is_some(), "{old}");
     }
     std::fs::remove_file(unit.path).unwrap();
@@ -153,12 +153,14 @@ fn synthetic(old: &str, new: &str, table: bool, verdict: RowVerdict) -> Report {
 }
 
 #[test]
-fn position_does_not_cover_an_instruction_an_attribute_or_some_other_value() {
+fn position_covers_a_computed_constant_but_no_instruction_or_attribute() {
     let old = "define i32 @f() {\n  ret i32 1\n}";
     let good = old.replace("i32 1", "i32 4");
     let check = |text: &str| synthetic(old, text, true, mask(true, false)).violations.is_empty();
     assert!(check(&good));
-    assert!(!check(&old.replace("i32 1", "i32 5")));
+    let plus = old.replace("i32 1", "i32 5");
+    assert!(check(&plus));
+    assert!(synthetic(old, &plus, true, mask(true, false)).computed.contains("position"));
     assert!(!check(&good.replace("ret i32 4", "unreachable")));
     assert!(!check(&good.replace("@f()", "@f() nounwind")));
     assert!(!check(&good.replace("@f", "@g")));
@@ -179,7 +181,7 @@ fn every_reader_of_private_data_must_account_for_it() {
 }
 
 #[test]
-fn a_non_text_token_cannot_justify_spelled_text_even_beside_a_string() {
+fn a_non_text_token_cannot_justify_spelled_text_beside_an_unchanged_string() {
     let unit = scratch(true);
     for (old, new) in [
         (
@@ -193,11 +195,8 @@ fn a_non_text_token_cannot_justify_spelled_text_even_beside_a_string() {
         ),
     ] {
         let read = |text: &str| {
-            unit.write(&format!(
-                "#define S(x) #x\nconst char *other() {{ return S({}); }}\n{text}",
-                text.len()
-            ))
-            .unwrap();
+            unit.write(&format!("#define S(x) #x\nconst char *other() {{ return S(9); }}\n{text}"))
+                .unwrap();
             unit.parse(false, |fe| side(fe, OutcomeMap::Identity)).unwrap().unwrap()
         };
         let left = read(old);
@@ -213,8 +212,7 @@ fn a_non_text_token_cannot_justify_spelled_text_even_beside_a_string() {
         assert!(!matches!(wrong.verdict,RowVerdict::EqualInCore(m) if m.spelled_text));
         wrong.verdict = mask(false, true);
         comparison.unit = UnitVerdict::EqualInCore;
-        let source =
-            format!("#define S(x) #x\nconst char *other() {{ return S({}); }}\n{old}", old.len());
+        let source = format!("#define S(x) #x\nconst char *other() {{ return S(9); }}\n{old}");
         let r = check(&comparison, &unit, &source, &Map::Identity, (&left, &right), (&[], &[]))
             .unwrap();
         assert!(
@@ -296,7 +294,7 @@ int read(S &s) { return s.x; }"#;
 fn quoted_bytes_are_neither_positions_nor_references() {
     let old = r#"@f = constant [5 x i8] c"i32 1""#;
     let new = old.replace("i32 1", "i32 4");
-    assert!(!synthetic(old, &new, true, mask(true, false)).violations.is_empty());
+    assert!(synthetic(old, &new, true, mask(true, false)).computed.contains("position"));
     let a = "@<.str><0000000000000001>";
     let b = "@<.str><0000000000000002>";
     let c = "@<.str><0000000000000003>";
@@ -304,3 +302,6 @@ fn quoted_bytes_are_neither_positions_nor_references() {
     let text = format!(r#"ptr {a}, ptr {b}, c"{a}""#);
     assert_eq!(super::mapped_references(&text, &map), format!(r#"ptr {b}, ptr {c}, c"{a}""#));
 }
+
+mod guards;
+mod worker;

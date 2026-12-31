@@ -11,7 +11,7 @@ use kiln_ast::{AttrId, DeclId, ExprId};
 use kiln_driver::front_end::FrontEnd;
 use kiln_driver::outcome::{Comparison, RowVerdict};
 use kiln_lex::{LexOptions, Lexer, Std};
-use kiln_source::{FileId, Loc};
+use kiln_source::Loc;
 
 use crate::{AnonIds, Map, RowKind, Side, facts, ir};
 
@@ -19,7 +19,8 @@ use crate::{AnonIds, Map, RowKind, Side, facts, ir};
 pub(super) struct Evidence {
     // Indices in Comparison::rows, common to both parses.
     pub symbols: HashMap<String, usize>,
-    pub texts: BTreeMap<usize, Vec<String>>,
+    pub texts: Vec<String>,
+    pub rename: Option<(String, String)>,
     pub lines: BTreeSet<u32>,
     pub columns: BTreeSet<u32>,
     pub files: BTreeSet<String>,
@@ -36,12 +37,6 @@ fn spelling(fe: &FrontEnd<'_, '_>, loc: Loc) -> Option<String> {
     Some(kiln_lex::spelling(sm, &lexer.next(), &opts).to_string())
 }
 
-struct Text {
-    file: FileId,
-    at: u32,
-    token: String,
-}
-
 impl Evidence {
     pub fn read(
         fe: &FrontEnd<'_, '_>,
@@ -51,7 +46,12 @@ impl Evidence {
     ) -> Result<Self, String> {
         let ast = fe.ast;
         let mut out = Self::default();
-        let texts = if side.table { out.sites(fe) } else { Vec::new() };
+        if side.table {
+            out.sites(fe);
+        }
+        if let Map::Rename { from, to } = map {
+            out.rename = from.last().cloned().zip(to.last().cloned());
+        }
         let mut rows = HashMap::new();
         let symbol = |s: &str| match map {
             Map::Rename { from, to } => {
@@ -69,20 +69,6 @@ impl Evidence {
             if let Some(f) = side.facts.get(&d) {
                 for s in &f.symbols {
                     out.symbols.insert(symbol(s), i);
-                }
-            }
-            let RowVerdict::EqualInCore(mask) = row.verdict else { continue };
-            if mask.spelled_text && side.table {
-                let values = out.texts.entry(i).or_default();
-                for decl in ast.redecls_of(d) {
-                    if let Ok(r) = ast.decl_file_range(decl, fe.sm) {
-                        values.extend(
-                            texts
-                                .iter()
-                                .filter(|t| t.file == r.file && (r.start..r.end).contains(&t.at))
-                                .map(|t| t.token.clone()),
-                        );
-                    }
                 }
             }
         }
@@ -132,9 +118,11 @@ impl Evidence {
         Ok(out)
     }
 
-    fn sites(&mut self, fe: &FrontEnd<'_, '_>) -> Vec<Text> {
+    fn sites(&mut self, fe: &FrontEnd<'_, '_>) {
         let ast = fe.ast;
-        let mut texts = Vec::new();
+        // The writer of a token and the row using it may be different
+        // entities. Count the written token once even after instantiation.
+        let mut seen = BTreeSet::new();
         for (_, site) in ast.contract_sites.iter() {
             self.lines.insert(site.line);
             self.columns.insert(site.column);
@@ -151,11 +139,10 @@ impl Evidence {
                     if let Some(t) = ast.builtin_literals.token(loc) {
                         match t.class() {
                             TokenClass::Text => {
-                                if let Some((file, at)) =
-                                    fe.sm.file_and_offset(fe.sm.expansion_loc(loc))
+                                if seen.insert(loc)
                                     && let Some(token) = spelling(fe, loc)
                                 {
-                                    texts.push(Text { file, at, token });
+                                    self.texts.push(token);
                                 }
                             }
                             TokenClass::Place(_, _) => {
@@ -177,7 +164,6 @@ impl Evidence {
                 self.lines.insert(line);
             }
         }
-        texts
     }
 
     fn field(&mut self, fe: &FrontEnd<'_, '_>, d: DeclId, row: usize) {

@@ -35,7 +35,7 @@ options:
   --filter <substr>      only the files whose path contains <substr>
   --worker <program>     the worker to run (default: build kiln_outcome_diff)
   --plain                do not add the builtin literal table to the file's options
-  --computed <file>      pairs with a value computed from text
+  --computed <file>      pairs with a value computed from a component
                          (default: xtask/outcome-diff-computed.txt)
   --known <file>         the known violations (default: xtask/outcome-diff-known.txt)
   --misses <file>        the shift and rename pairs known not to be equal
@@ -528,7 +528,7 @@ fn judge(
             values.insert(key(edit));
             if !computed.contains_key(&key(edit)) {
                 bad.push(format!(
-                    "computed: {file} {generator} {edit} # value computed from a text"
+                    "computed: {file} {generator} {edit} # value computed from a component"
                 ));
             }
         }
@@ -689,7 +689,8 @@ fn write_totals(text: &mut String, generator: &str, t: &Totals) {
         verdict("different"),
         verdict("unknown"),
     );
-    let _ = writeln!(text, "{generator}: {} pairs with a value computed from a text", t.computed);
+    let _ =
+        writeln!(text, "{generator}: {} pairs with a value computed from a component", t.computed);
     for (why, n) in &t.no_pairs {
         let _ = writeln!(text, "{generator}: no pair of {n} files: {why}");
     }
@@ -915,6 +916,7 @@ unequal\tM\tunknown NoKey function f
             ];
             let mut computed = list("a.cpp literal A # length\nb.cpp literal B # length\n");
             configure(&mut units, plain, &mut computed);
+            assert!(units.iter().all(|u| u.args.iter().any(|a| a == "-fkiln-reproducible-time")));
             assert_eq!(units[0].args.iter().filter(|&a| a == &table).count(), 1);
             assert_eq!(units[1].args.contains(&table), !plain);
             assert!(computed.keys().any(|k| k.0 == "a.cpp"));

@@ -12,7 +12,7 @@
 //!
 //! ```text
 //! pair <label> <verdict> <reasons> <ir> <functions> <undecided>
-//! computed <label>
+//! computed <label> (<components>)
 //! violation <assertion> <row> <label> <detail>
 //! unequal <label> <verdict and row>...
 //! ```
@@ -251,7 +251,7 @@ fn run(generator: Generator, source: &Path, scratch: &Path, args: &[String]) -> 
         let label = edit.label.replace(['\t', '\n'], " ");
         match side {
             Err(why) => report(&[&["pair", &label, "map-refused", &why, "-", "0", "0"]])?,
-            Ok(b) => pair(&unit, generator, edit, &label, &b, (&text, &first))?,
+            Ok(b) => pair(&unit, generator, edit, &label, &b, (&text, &first), report)?,
         }
     }
     Ok(())
@@ -356,9 +356,10 @@ fn pair(
     label: &str,
     before: &Side,
     (source, before_ir): (&str, &str),
+    mut report: impl FnMut(&[&[&str]]) -> Result<(), String>,
 ) -> Result<(), String> {
     unit.write(&edit.text)?;
-    let skipped = |why: &str| report(&[&["pair", label, why, "", "-", "0", "0"]]);
+    let mut skipped = |why: &str| report(&[&["pair", label, why, "", "-", "0", "0"]]);
     let Some(after) = unit.parse(false, |fe| side(fe, OutcomeMap::Identity))? else {
         return skipped("errors");
     };
@@ -393,8 +394,9 @@ fn pair(
     if c.unit == UnitVerdict::EqualInCore {
         let result =
             components::check(&c, unit, source, &edit.map, (before, &after), (&items, &new_items))?;
-        if result.computed {
-            report(&[&["computed", label]])?;
+        if !result.computed.is_empty() {
+            let names = result.computed.into_iter().collect::<Vec<_>>().join(",");
+            report(&[&["computed", &format!("{label} ({names})")]])?;
         }
         violations
             .extend(result.violations.into_iter().map(|(row, why)| ["7".to_owned(), row, why]));
