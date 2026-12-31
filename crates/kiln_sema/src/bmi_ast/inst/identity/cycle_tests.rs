@@ -375,13 +375,23 @@ fn non_identity_decl_kinds_remain_unkeyable() {
     assert!(decl_identity_key(&ast, &sm, unnamed_bt, None).is_none());
 }
 
+/// Exercise the work stack directly so the test can distinguish a short
+/// walk from one that ends only when the encoder runs out of budget.
+fn unit_walk(ast: &Ast, root: Work) -> Result<Vec<u8>, UnkeyableReason> {
+    let index = crate::outcome::Ordinals::default();
+    let mut cx = IdentityCx::new(ast, None, None);
+    cx.unit_scope = Some(&index);
+    cx.work.push(root);
+    let done = cx.run();
+    assert!(cx.steps < 64, "unexpectedly long walk: {} steps", cx.steps);
+    done.map(|()| cx.out).ok_or_else(|| cx.why.unwrap_or(UnkeyableReason::Unsupported))
+}
+
 /// The variable's type names the class, but its key never visits the
-/// type. The class can therefore use the first variable's key even when
-/// a field or a second declarator leads back to it.
+/// type. The class can therefore use the first variable's key even
+/// when both declarators name that same class.
 #[test]
 fn the_key_of_an_unnamed_class_stops_at_its_first_variable() {
-    use crate::outcome::{Ordinals, OutcomeMap};
-
     let (mut ast, sm, symbols) = empty_ast();
     let tu = ast.tu;
     let mut make = |first: &str, second: &str| {
@@ -400,12 +410,11 @@ fn the_key_of_an_unnamed_class_stops_at_its_first_variable() {
     let (right, _, c, _) = make("c", "d");
     assert_eq!(super::unit::first_variable(&ast, left), Some(a));
     assert_eq!(super::unit::first_variable(&ast, right), Some(c));
-    let index = Ordinals::default();
-    let key = |d| super::encode_decl_mapped(&ast, d, OutcomeMap::Identity, &index).unwrap();
+    let key = |d| unit_walk(&ast, Work::Ent { d, moved: None }).unwrap();
     assert_ne!(key(left), key(right));
     assert_ne!(key(left), key(a));
     assert_ne!(key(a), key(b));
-    assert!(super::encode_type_mapped(&ast, ty, OutcomeMap::Identity, &index).is_ok());
+    assert!(unit_walk(&ast, Work::Ty(ty)).is_ok());
     assert_eq!(
         decl_identity_key_or_reason(&ast, &sm, left, None),
         Err(UnkeyableReason::UnnamedClass)
@@ -416,8 +425,6 @@ fn the_key_of_an_unnamed_class_stops_at_its_first_variable() {
 /// not declare the enum. Its name cannot give the enum a unit key.
 #[test]
 fn a_separate_declaration_cannot_supply_a_missing_declarator() {
-    use crate::outcome::{Ordinals, OutcomeMap};
-
     let (mut ast, _, symbols) = empty_ast();
     let tu = ast.tu;
     let name = |s| DeclHead::new(tu, DeclName::ident(symbols.intern(s)), Loc::INVALID);
@@ -427,7 +434,7 @@ fn a_separate_declaration_cannot_supply_a_missing_declarator() {
     let tag = ast.builder().enumeration(h, 0, None, None);
     ast.builder().var(name("obj"), ty, kiln_ast::decl::VarSpec::default(), None);
     assert_eq!(
-        super::encode_decl_mapped(&ast, tag, OutcomeMap::Identity, &Ordinals::default()),
+        unit_walk(&ast, Work::Ent { d: tag, moved: None }),
         Err(UnkeyableReason::UnnamedClass)
     );
 }
