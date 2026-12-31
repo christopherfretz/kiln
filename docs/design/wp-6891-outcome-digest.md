@@ -703,9 +703,9 @@ typedef-name with written facts (section 2) keeps its type in `core`.
   that `kiln_abi::unit_symbols` finds for the symbol. For a missing entry,
   only a `weakref` can contribute its target bytes under a separate tag.
   The target must be an ASCII identifier outside the `_Z` prefix, pass the
-  assembly text check and match no function or variable identifier or
-  assembly label. This keeps a reference to an alias such as `T` in
-  `weakref-alias-c` unknown even though the table omits it. Ambiguous
+  assembly text check and match no unmangled identifier or assembly
+  label of a function or variable. A reference to the alias `T` in
+  `weakref-alias-c` stays unknown even though the table omits it. Ambiguous
   symbols and all other unresolved targets give `SymbolNameString`.
   The entity defined by `alias` or `ifunc` has no body or initializer.
   It has a function or variable row and is a root.

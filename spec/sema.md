@@ -17139,8 +17139,8 @@ constructor or destructor, the variant. The table can omit a definition.
 For a missing entry, kiln writes the target bytes in the core under a
 separate tag only for a `weakref` to a plain ASCII identifier that does
 not start with `_Z`, passes the assembly text check and matches neither
-the identifier nor the assembly label of any function or variable in
-the unit. Ambiguous entries and all other unresolved targets give
+an unmangled identifier nor an assembly label of a function or variable
+in the unit. Ambiguous entries and all other unresolved targets give
 `SymbolNameString`.
 
 In `weakref-absent-move`, moving `legacy` to `acme` reads equal when

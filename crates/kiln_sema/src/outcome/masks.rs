@@ -370,7 +370,10 @@ fn symbols(ast: &Ast) -> FxHashMap<Box<[u8]>, Option<Symbol>> {
             {
                 continue;
             }
-            if let Some(id) = node.name().as_ident() {
+            // A C++ function p() has symbol _Z1pv and leaves p available.
+            if let Some(id) = node.name().as_ident()
+                && kiln_abi::mangle::is_unmangled(ast, d)
+            {
                 out.entry(ast.symbols().as_str(id).as_bytes().into()).or_insert(None);
             }
             if let Some(label) = kiln_abi::mangle::asm_label(ast, d) {
