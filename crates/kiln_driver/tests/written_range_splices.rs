@@ -195,3 +195,80 @@ fn a_splice_before_the_name_of_an_opening_is_refused() {
         }
     }
 }
+
+/// Ask about the qualifier's first component. The pasted name itself
+/// need not have a written range.
+fn check_macro_prefix(header: &str, replaced: u8) {
+    unit(header, &[], |fe| {
+        let (ast, pp) = (fe.ast, fe.pp.record().unwrap());
+        let root = ast.namespace_defs().next().unwrap().decl;
+        let target = NsRef::Real(ast.primary_context(root));
+        let (row, _) = ast
+            .written_refs
+            .iter()
+            .find(|(_, r)| {
+                r.role == RefRole::Nns
+                    && pp.written_range(fe.sm, r.range).is_ok_and(|w| {
+                        &fe.sm.text(w.file)[w.lo as usize..w.hi as usize] == "old_root"
+                    })
+            })
+            .unwrap();
+        let session = RequalSession::new(ast, fe.sm, pp, &NsCounterfactual::NONE);
+        for rooted in [false, true] {
+            let refusal = Some(RequalReason::TriviaInExtent);
+            assert_eq!(respell_admissible(&session, row, replaced, target, rooted).err(), refusal);
+            assert_eq!(
+                placement_certificate(&session, row, replaced, target, rooted)
+                    .and_then(|c| c.admissible())
+                    .err(),
+                refusal
+            );
+        }
+    });
+}
+
+#[test]
+fn a_spliced_prefix_before_a_paste_is_trivia() {
+    check_macro_prefix(
+        &format!(
+            "{DECLS}#define CALL(name) return \\\nold_root::app::trace::dep##name()\n\
+                  int f() {{ CALL(th); }}\n"
+        ),
+        3,
+    );
+}
+
+#[test]
+fn a_splice_before_the_operator_in_a_macro_is_trivia() {
+    check_macro_prefix(
+        "namespace old_root { namespace app { namespace trace { struct V {}; int operator+(V, V); } } }\n\
+         #define U using old_root::app::trace::\\\noperator+;\n\
+         int f() { U return 0; }\n",
+        0,
+    );
+}
+
+/// Certify a replacement-list token independently of the opening used
+/// to construct the session. The splice makes the bytes inexact.
+#[test]
+fn a_spliced_header_site_is_not_an_exact_name() {
+    for (splice, expected) in [("", Ok(0)), ("\\\n", Err(RequalReason::UnsupportedForm))] {
+        let header =
+            format!("#define NAME {splice}lib\nnamespace lib {{}}\nint f() {{ return 0; }}\n");
+        unit(&header, &[], |fe| {
+            let root = fe.ast.namespace_defs().next().unwrap().decl;
+            let session = RequalSession::with_retained_openings(
+                fe.ast,
+                fe.sm,
+                fe.pp.record().unwrap(),
+                &[root],
+                fe.ast.symbols().intern("other"),
+                &[],
+            )
+            .unwrap();
+            let (file, _) = fe.sm.offset_of(fe.ast.decls.get(root).loc()).unwrap();
+            let at = fe.sm.loc(file, u32::try_from("#define NAME ".len()).unwrap());
+            assert_eq!(session.header_site(at), expected);
+        });
+    }
+}

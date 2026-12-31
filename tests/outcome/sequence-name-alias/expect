@@ -1,0 +1,13 @@
+# The early name changes which h the literal symbol names. The sequence differs.
+# The row of r is also unknown because its target has no stable symbol.
+identity
+unit unknown
+ir differs
+unknown RefersToUnkeyable(Local) n::g()
+unknown Unkeyable(Local) n::h<(lambda at after.cpp:1:20)>()
+unknown Unkeyable(Local) n::h<(lambda at after.cpp:2:20)>()
+unknown Unkeyable(Local) n::h<(lambda at before.cpp:1:20)>()
+unknown Unkeyable(Local) n::h<(lambda at before.cpp:2:20)>()
+unknown SymbolNameString r()
+unknown Unkeyable(Local) t<(lambda at after.cpp:2:20)>()
+unknown Unkeyable(Local) t<(lambda at before.cpp:2:20)>()

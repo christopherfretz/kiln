@@ -17,6 +17,7 @@ mod class;
 mod compare;
 mod cover;
 mod decl;
+mod events;
 mod expr;
 mod live;
 mod local;
@@ -54,7 +55,12 @@ use crate::{DeclIdentityMove, NamespaceRename, UnkeyableReason};
 
 pub use bytes::OutcomeBytesError;
 pub use compare::{Comparison, Components, EditSide, RowPair, RowVerdict, UnitVerdict, compare};
+pub use events::{
+    OrderDifference, OrderEvent, OrderPosition, OrderSequence, OrderStep, first_order_difference,
+    order_sequence,
+};
 pub use place::{EntityInfo, Place};
+pub use sequence::OrderEventKind;
 pub use touched::{Exempt, Fault, Gap, Touch, TouchedReport, Use, check_touched};
 pub use trace::{
     NoRowStream, NodeInfo, NodeKind, RowStream, StreamDifference, StreamNode, first_difference,
@@ -89,6 +95,8 @@ pub struct OutcomeConfig {
     /// that `__LINE__` is told from `#` and `##`. Without it every literal
     /// the preprocessor made is in [`Digest::spelled_text`].
     pub literal_table: bool,
+    /// How reflections are written in a reserved name.
+    pub reflection_mangling: kiln_abi::mangle::ReflectionMangling,
     /// The command line makes code generation write the place of nodes that
     /// have no record of it, as the `UBSan` checks that report, a coverage
     /// mapping and the link-time metadata do. The unit is then

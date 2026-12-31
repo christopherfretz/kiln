@@ -550,6 +550,12 @@ symbol markings.
 |---|---|---|
 | A friend in an out-of-line member class or in a local class inside an out-of-line member function (spec/driver.md, “Measured limits of spelling replay”) | Removing the leading `::` is listed as `Binds`, but the edited names in `spelling_query::known_limit_friend_replay_misses_the_enclosing_class` bind `S::v`, `S::I` or `S::a::v`. | Parse the edit and check which declaration the name denotes. |
 
+## A change of order with identical code
+
+| Edit | Kiln's answer | Where to look |
+|---|---|---|
+| Close and reopen a namespace after an enum definition, before another enum instantiates an internal `constexpr` function over a closure type | In `sequence-number-enum` kiln reports `order of declarations changed` although the emitted code agrees and both programs return 1. | `first_order_difference` reports a `Name` event. |
+
 ## Unit equal although the emitted code differs
 
 ### Measured differences

@@ -1133,3 +1133,33 @@ impl<'a> Emit<'a> {
         })
     }
 }
+
+/// A non-defining class or enumeration declaration takes no number
+/// at its place in the member walk.
+pub fn names_nothing_at_its_place(ast: &Ast, d: DeclId) -> bool {
+    matches!(ast.decls.get(d).kind(), DeclKind::CXXRecord | DeclKind::Enum)
+        && ast.definition(d) != Some(d)
+}
+
+/// Whether the declaration has a step in the order of emission.
+pub fn has_numbering_step(ast: &Ast, d: DeclId) -> bool {
+    let node = ast.decls.get(d);
+    let kind = node.kind();
+    let first = ast.first(d);
+    let spec = ast
+        .spec_info(first)
+        .map(|(_, s)| s.kind)
+        .or_else(|| ast.member_spec_info(first).map(|(_, m)| m.kind));
+    (kind.is_function()
+        || matches!(
+            kind,
+            DeclKind::Var
+                | DeclKind::VarTemplateSpecialization
+                | DeclKind::CXXRecord
+                | DeclKind::ClassTemplateSpecialization
+                | DeclKind::Enum
+        ))
+        && !node.has(DeclFlags::IMPLICIT)
+        && spec != Some(SpecKind::ImplicitInstantiation)
+        && !names_nothing_at_its_place(ast, d)
+}

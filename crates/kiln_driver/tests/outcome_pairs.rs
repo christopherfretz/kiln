@@ -3455,6 +3455,98 @@ fn inline_pair(before: &str, after: &str, expect: &str) -> String {
     if wrong.is_empty() { wrong } else { format!("{before}\n{after}\n{wrong}\n") }
 }
 
+fn check_asm_places(dir: &Path, expect: &str, kept: bool) {
+    for target in TARGETS {
+        for level in [19, 22] {
+            for table in [false, true] {
+                let mut e = parse_expect(expect, table);
+                e.args.extend([target.to_owned(), format!("-fclang-compat={level}")]);
+                assert_eq!(pair(dir, &e).unwrap(), "", "{} {:?}", dir.display(), e.args);
+                let (p, q) = inputs(dir, &e);
+                let (before, after) = (ir_of(&p).unwrap(), ir_of(&q).unwrap());
+                for ir in [&before, &after] {
+                    let call = ir.lines().find(|l| l.contains(" asm ")).unwrap();
+                    // A callbr carries its metadata on its second line.
+                    assert_eq!(ir.contains("!srcloc"), kept, "{ir}");
+                    if !kept {
+                        assert!(call.contains(r#"asm sideeffect """#), "{ir}");
+                    }
+                }
+                if !kept {
+                    assert_eq!(ir_difference(&before, &after, &e.map), "");
+                }
+            }
+        }
+    }
+}
+
+/// A moved macro invocation and a shift of the same invocation under identity.
+/// The barrier itself is still in the IR and in the core.
+#[test]
+fn empty_asm_barrier_in_a_member() {
+    let dir =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/outcome/asm-empty-barrier-move");
+    let expect = std::fs::read_to_string(dir.join("expect")).unwrap();
+    let before = std::fs::read_to_string(dir.join("before/main.cpp")).unwrap();
+    let header = std::fs::read_to_string(dir.join("before/vend.h")).unwrap();
+    let pad = scratch::scratch("asm-pad");
+    write_pair(
+        &pad,
+        &[
+            ("vend.h", &header),
+            ("before.cpp", &before),
+            ("after.cpp", &before.replace("void clear", "  void clear")),
+        ],
+    );
+    check_asm_places(&dir, &expect, false);
+    check_asm_places(&pad, "identity\nunit equal\nequal legacy::proj::Control::clear(int)", false);
+}
+
+#[test]
+fn asm_statement_places_follow_the_emitted_metadata() {
+    let dir = scratch::scratch("asm-places");
+    for (stmt, kept) in [
+        (r#"asm("")"#, false),
+        (r#"asm volatile("" "" ::: "memory")"#, false),
+        (r#"SYNC("")"#, false),
+        (r#"PASS(asm volatile("" ::: "memory"))"#, false),
+        (r#"asm("nop")"#, true),
+        (r#"asm(" ")"#, true),
+        (r#"SYNC("nop")"#, true),
+        (r#"PASS(asm volatile("nop" ::: "memory"))"#, true),
+        (r#"asm("" : "=r"(x))"#, true),
+        (r#"asm("" :: "r"(x))"#, true),
+        (r#"asm("" ::: "cc")"#, true),
+        (r#"asm("" ::: "memory", "cc")"#, true),
+        (r#"asm goto("" :::: out); out: return 1"#, true),
+    ] {
+        let src = format!(
+            "#define PASS(stmt) stmt\n\
+             #define SYNC(s) asm volatile(s ::: \"memory\")\n\
+             int f(int x) {{ {stmt}; return x; }}"
+        );
+        write_pair(&dir, &[("before.cpp", &src), ("after.cpp", &format!("  {src}"))]);
+        let verdict = if kept {
+            "unit equal-in-core\nequal-in-core f position"
+        } else {
+            "unit equal\nequal f"
+        };
+        check_asm_places(&dir, &format!("identity\n{verdict}"), kept);
+    }
+}
+
+#[test]
+fn an_empty_asm_statement_still_contributes_to_the_core() {
+    let before = r#"void f() { asm volatile("" ::: "memory"); }"#;
+    for after in [
+        r#"void f() { asm volatile("" :::); }"#,
+        r#"void f() { asm("" ::: "memory"); }"#,
+        "void f() {}",
+    ] {
+        assert_eq!(inline_pair(before, after, "identity\nunit different\ndifferent f"), "");
+    }
+}
+
 /// All declarations of a variable or function decide whether it has a row,
 /// not the first alone.
 #[test]
@@ -7279,6 +7371,233 @@ namespace legacy {{ template<class T> auto f(T t) -> decltype(::legacy::in::k(t)
 namespace user {{ template<class T> auto g(T t) -> decltype(::legacy::in::k(t)) {{ return ::legacy::in::k(t); }} }}
 int main() {{ int x = 0; return legacy::f(&x) + user::g(&x); }}");
             changed_lookup(&before, &before.replace("legacy", "acme"), list, None);
+        }
+    }
+}
+
+#[test]
+fn a_numbered_reservation_crossing_a_definition_changes_the_sequence() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/outcome");
+    for suffix in [
+        "alias",
+        "alias-overload",
+        "asm-label",
+        "dollar-class",
+        "extern-c",
+        "file-asm",
+        "ifunc",
+        "redefine",
+        "statement-asm",
+        "weakref",
+    ] {
+        let dir = root.join(format!("sequence-name-{suffix}"));
+        for compat in [22, 19] {
+            let mut e = expect_of(&dir);
+            e.args.push(format!("-fclang-compat={compat}"));
+            let (p, q) = inputs(&dir, &e);
+            let before = side(&p, &e.map).unwrap().outcome;
+            let mut after = side(&q, &Map::Identity).unwrap().outcome;
+            assert_ne!(before.order.sequence, after.order.sequence, "{suffix}");
+            let actual = compare(&before, &after);
+            assert_eq!(
+                actual.unit,
+                UnitVerdict::Unknown(Some((
+                    EditSide::After,
+                    UnknownReason::NotCovered(Uncovered::Fact("order of declarations changed"))
+                ))),
+                "{suffix}"
+            );
+            after.order.sequence = before.order.sequence;
+            let rows = compare(&before, &after);
+            if matches!(suffix, "alias" | "alias-overload" | "ifunc" | "weakref") {
+                assert!(
+                    rows.rows.iter().any(|r| matches!(
+                        r.verdict,
+                        RowVerdict::Unknown(EditSide::Before, UnknownReason::SymbolNameString)
+                    )),
+                    "{suffix}"
+                );
+                assert!(matches!(rows.unit, UnitVerdict::Unknown(_)));
+            } else if suffix == "statement-asm" {
+                assert_eq!(rows.unit, UnitVerdict::EqualInCore);
+            } else {
+                assert_eq!(rows.unit, UnitVerdict::Equal);
+            }
+        }
+    }
+}
+
+#[test]
+fn debug_imports_keep_their_linkage_names_after_a_reservation() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/outcome");
+    for (suffix, symbol) in [("using", "_ZN1mL1uE3$_1"), ("using-free", "_ZN1mL1uENS_3$_1E")] {
+        let dir = root.join(format!("sequence-number-{suffix}"));
+        let mut e = expect_of(&dir);
+        e.args.push("-g".into());
+        let (p, q) = inputs(&dir, &e);
+        for input in [p, q] {
+            let ir = ir_of(&input).unwrap();
+            assert!(ir.contains(&format!("linkageName: \"{symbol}\"")), "{suffix}");
+        }
+    }
+}
+
+#[test]
+fn numbering_steps_before_a_reservation() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/outcome");
+    for (suffix, left, right) in [
+        ("sink", &[4][..], &[4][..]),
+        ("definition", &[4], &[5]),
+        ("enum", &[4, 4], &[4, 5]),
+        ("local", &[2], &[3]),
+        ("owner", &[0], &[1]),
+        ("alias", &[4], &[4]),
+        ("alias-free", &[5], &[4]),
+        ("before-trailing-member", &[7], &[7]),
+    ] {
+        let dir = root.join(format!("sequence-number-{suffix}"));
+        for compat in [22, 19] {
+            let mut e = expect_of(&dir);
+            e.args.push(format!("-fclang-compat={compat}"));
+            let (p, q) = inputs(&dir, &e);
+            for (input, expected) in [(p, left), (q, right)] {
+                let actual =
+                    run_front_end("kiln++", &input.line, FrontEndOptions::default(), |fe| {
+                        kiln_driver::outcome::order_sequence(fe, OutcomeMap::Identity)
+                            .unwrap()
+                            .events
+                            .iter()
+                            .filter(|s| s.event.kind == kiln_driver::outcome::OrderEventKind::Name)
+                            .map(|s| s.event.before.unwrap())
+                            .collect::<Vec<_>>()
+                    })
+                    .unwrap()
+                    .value
+                    .unwrap();
+                assert_eq!(actual, expected, "{suffix} at {compat}");
+            }
+        }
+    }
+}
+
+#[test]
+fn the_step_between_two_places_of_a_numbered_reservation() {
+    let mut wrong = String::new();
+    let prelude = "static auto a = [] {}; using A = decltype(a);
+        template<class T> static constexpr int t() { return 1; }";
+    for (member, verdict) in [
+        ("class Sink;", "equal"),
+        ("enum Opaque : int;", "equal"),
+        ("class Sink; using Alias = int; static_assert(true);", "equal"),
+        ("void sink();", "unknown"),
+        ("template<class T> static int h() { return 1; } template int h<A>();", "unknown"),
+    ] {
+        let before = format!("{prelude} namespace lib {{ {member} enum Mode {{ M = t<A>() }}; }}");
+        let after = before.replace(" enum Mode", " } namespace lib { enum Mode");
+        wrong += &inline_pair(&before, &after, &format!("identity\nunit {verdict}\n"));
+    }
+    assert!(wrong.is_empty(), "{wrong}");
+}
+
+/// Every first-use assignment either has a place in the sequence, or is
+/// inside a member for which the rows already prevent an equal answer.
+fn audit_numbers(dir: &Path, input: &Input) -> Result<(), Lacks> {
+    use kiln_driver::front_end::run_front_end_unit;
+    use kiln_driver::outcome::{OrderEventKind, order_sequence};
+    let mut options = FrontEndOptions::default();
+    options.working_directory.clone_from(&input.directory);
+    let report = run_front_end_unit("kiln++", &input.line, options, |mut unit| {
+        let identity = OutcomeMap::Identity;
+        let sequence = order_sequence(&unit.front_end(), identity);
+        let out = unit_outcome(&unit.front_end(), identity);
+        let Some(touched) = unit.touched_set().unwrap() else {
+            return;
+        };
+        let fe = unit.front_end();
+        let ast = fe.ast;
+        if dir.ends_with("sequence-name-asm-label") {
+            assert_eq!(touched.numbered_early, 1);
+        }
+        if touched.numbered_early > 0 {
+            match sequence {
+                Ok(list) => {
+                    let names = list.events.iter().filter(|s| s.event.kind == OrderEventKind::Name);
+                    assert!(touched.numbered_early <= names.count(), "{input:?}");
+                }
+                Err(reason) => {
+                    // Two non-live names without keys prevent a listing altogether.
+                    assert_eq!(
+                        reason,
+                        UnknownReason::NotCovered(Uncovered::Fact(
+                            "order of early names without a key"
+                        ))
+                    );
+                    assert!(touched.numbered_early >= 2, "{input:?}");
+                    assert_eq!(out.order.sequence, RowState::Unknown(reason));
+                    assert!(matches!(compare(&out, &out).unit, UnitVerdict::Unknown(_)));
+                }
+            }
+        }
+        if matches!(
+            dir.file_name().unwrap().to_str(),
+            Some("sequence-number-alias" | "sequence-number-alias-free")
+        ) {
+            let [closure] = touched.unplaced_numbers.as_slice() else {
+                panic!("{input:?}: {:?}", touched.unplaced_numbers);
+            };
+            assert!(ast.closure_lambda(*closure).is_some());
+        }
+        if touched.unplaced_numbers.is_empty() {
+            return;
+        }
+        assert!(matches!(compare(&out, &out).unit, UnitVerdict::Unknown(_)), "{input:?}");
+        for member in touched.unplaced_numbers {
+            let inside = |d| {
+                std::iter::successors(ast.semantic_parent(d), |&p| ast.semantic_parent(p))
+                    .any(|p| p == member)
+            };
+            assert!(
+                out.rows.values().chain(&out.unkeyed).any(|r| r.live
+                    && r.state
+                        == RowState::Unknown(UnknownReason::NotCovered(Uncovered::Fact(
+                            "emitted block-scope definition held by no row",
+                        )))
+                    && inside(r.decl)),
+                "{input:?}: {member:?} has no numbering step"
+            );
+        }
+    })
+    .unwrap();
+    if let (Some(e), Some(dir)) = (&report.first_error, &input.directory)
+        && let Some(header) = system_header(&e.message, dir)
+    {
+        return Err(Lacks(header));
+    }
+    assert_eq!(report.errors, 0, "{:?} in {input:?}", report.first_error);
+    report.value.unwrap();
+    Ok(())
+}
+
+#[test]
+fn every_pair_accounts_for_numbers_taken_during_emission() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/outcome");
+    for dir in pairs(&root) {
+        let name = dir.file_name().unwrap().to_str().unwrap();
+        // Code generation hits its one-global-per-symbol debug assertion for
+        // a weakref to a variable the same unit defines as an alias. The pair
+        // tests still check the outcome on both sides.
+        if name == "weakref-alias-var" {
+            continue;
+        }
+        let mut e = expect_of(&dir);
+        if matches!(name, "sequence-number-using" | "sequence-number-using-free") {
+            e.args.push("-g".into());
+        }
+        let (p, q) = inputs(&dir, &e);
+        for input in [p, q] {
+            if let Err(Lacks(header)) = audit_numbers(&dir, &input) {
+                eprintln!("SKIPPED {name}: the host lacks <{header}>");
+            }
         }
     }
 }

@@ -1,0 +1,6 @@
+# S<int>::m follows the last top-level end. Only the second side reserves
+# the name of t<B> during the walk. The label of r selects different bodies.
+identity
+args -std=c++20
+unit unknown
+ir differs

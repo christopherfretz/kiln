@@ -41,6 +41,16 @@ pub(super) fn unit(
     cfg: OutcomeConfig,
     map: OutcomeMap<'_>,
 ) -> (UnitOutcome, Cover, u64) {
+    record_unit(ast, sm, cfg, map, None)
+}
+
+pub(super) fn record_unit(
+    ast: &Ast,
+    sm: &SourceManager,
+    cfg: OutcomeConfig,
+    map: OutcomeMap<'_>,
+    recording: Option<&mut super::events::Recording>,
+) -> (UnitOutcome, Cover, u64) {
     let unknown = unit_unknown(ast, cfg, map);
     let mut out = UnitOutcome {
         scheme: SCHEME,
@@ -118,7 +128,15 @@ pub(super) fn unit(
         let state = RowState::NotLive;
         add(&mut out, &mut names, Row { kind, decl: d, live: false, state });
     }
-    let (sequence, positions) = sequence(queries.emit, &mut names, cover.rows(), &emitted);
+    let (sequence, positions) = sequence(
+        queries.emit,
+        &mut names,
+        cover.rows(),
+        &emitted,
+        recording,
+        kiln_abi::mangle::AnonIds::with_reflection_mangling(cfg.reflection_mangling)
+            .with_clang_compat(queries.clang_compat),
+    );
     let effects = positions.and_then(|p| order(queries.emit, &emitted, cover.rows(), &p));
     out.order = Order { sequence, effects: state(effects) };
     cover.reconcile(queries.emit, &forced, &mut out);
@@ -259,6 +277,7 @@ pub(super) fn stream(
 fn config(ast: &Ast, cfg: OutcomeConfig) -> u128 {
     let OutcomeConfig {
         literal_table,
+        reflection_mangling,
         // With it the unit has no rows.
         node_places: _,
         ordered_pragmas,
@@ -269,6 +288,7 @@ fn config(ast: &Ast, cfg: OutcomeConfig) -> u128 {
     let mut s = Stream::new();
     s.bytes(&[u8::from(literal_table), u8::from(ordered_pragmas)]);
     s.text(format!("{visibility:?} {emission:?} {static_destructors:?}").as_bytes());
+    s.text(format!("{reflection_mangling:?}").as_bytes());
     s.bytes(&[u8::from(ast.freestanding), ast.contract_semantic as u8]);
     s.finish()
 }
@@ -327,6 +347,7 @@ fn unit_item(queries: &Queries<'_>, names: &mut Names<'_>, d: DeclId, s: &mut St
             .file_scope_asm_string(d)
             .filter(|&e| ast.exprs.get(e).kind() == ExprKind::StringLiteral)
             .ok_or(UnknownReason::ErrorNode)?;
+        // As for statement assembly, no attempt to parse symbol references.
         s.byte(tag::UNIT_ASM);
         let lit = ast.exprs.string_lit(text);
         names.check_asm_text(ast.strings.bytes(lit))?;
