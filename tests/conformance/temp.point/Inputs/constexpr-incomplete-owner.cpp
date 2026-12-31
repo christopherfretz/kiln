@@ -1,7 +1,7 @@
 // [temp.point]/7, [unique.ptr.single.dtor]: constructor cleanup, a
 // defaulted destructor and reset all precede the pointee's definition.
 // In the vector case the direct argument has a defined primary. The
-// hold happens in the element destructor. Reduced from public code.
+// hold happens in the element deleter. Reduced from public code.
 #include <memory>
 #include <vector>
 struct Owner {
@@ -28,3 +28,7 @@ struct Later;
 void take(std::unique_ptr<Later> value = nullptr);
 void call() { take(); }
 struct Later {};
+
+struct Element;
+void clean(Element* p) { std::default_delete<Element[]>()(p); }
+struct Element { ~Element(); };

@@ -1,8 +1,10 @@
-// [temp.inst]/5, [dcl.fct.default]: checking an unused conversion
-// does not require either body, even at the end of the unit.
-//@ expect: compile-ok
+// [temp.inst]/5: a constructor and destructor that use sizeof directly
+// are both instantiated at the conversion, even in an unused default.
+//@ expect: compile-fail
 //@ std: c++20
-//@ skip(clang): clang 19 and 22 instantiate the constructor and destructor here
+//@ diag: 10:45 error "invalid application of 'sizeof' to an incomplete type 'P'"
+//@ diag: 11:29 error "invalid application of 'sizeof' to an incomplete type 'P'"
+//@ diag: 14:33 error "no viable conversion"
 struct P;
 template<class T> struct Hold {
   constexpr Hold(decltype(nullptr)) { (void)sizeof(T); }

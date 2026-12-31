@@ -14,7 +14,7 @@ use crate::Sema;
 
 impl Sema<'_, '_> {
     /// Called for an instantiated function without a definition. Match
-    /// the pattern and levels used by instantiate_function_definition_inner.
+    /// the pattern and levels used by `instantiate_function_definition_inner`.
     pub(super) fn constexpr_can_wait(&mut self, f: DeclId) -> bool {
         if !matches!(self.kind_of(f), DeclKind::Function | DeclKind::CXXMethod)
             || self.instantiation_has_stopped()

@@ -773,9 +773,8 @@ impl<'a, 'sm> Sema<'a, 'sm> {
     /// function 'f' cannot be used in a constant expression"; a queued
     /// non-constexpr function stays queued. A fold without an evaluation
     /// location can force a held completeness check at its first request.
-    /// A static variable's
-    /// initializer (`verdict`) is one, but it instantiates what clang has
-    /// by then: [`Sema::instantiate_for_verdict`].
+    /// A static variable's initializer (`verdict`) otherwise instantiates
+    /// what clang has by then: [`Sema::instantiate_for_verdict`].
     fn instantiate_for_oven(
         &mut self,
         f: DeclId,

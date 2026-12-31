@@ -3677,47 +3677,92 @@ fn debug_template_name_bound() {
     }
 }
 
-/// The unit defines the destructor of `std::unique_ptr<Owner::Impl>` once.
-/// The second unit uses the same conversion only in unused defaults.
+/// At level 19, the discarded call's default has its own context. The
+/// specialization gets one definition at the drain even though there is
+/// no live use for code generation. Without P, the same drain diagnoses it.
+#[test]
+fn discarded_default_retains_its_request_at_level_19() {
+    use kiln_ast::dump::AstNames;
+    use kiln_driver::front_end::{FrontEndOptions, run_front_end};
+
+    let d = scratch("discarded-default");
+    let file = d.join("default.cpp");
+    let src = include_str!("../../../tests/conformance/temp.inst/constexpr-assert-discard.cpp");
+    let early = src.split_once("struct P {};").unwrap().0;
+    for (text, errors) in [(src, 0), (early, 1)] {
+        std::fs::write(&file, text).unwrap();
+        let args = vec![
+            "-std=c++23".into(),
+            "-fsyntax-only".into(),
+            "-fclang-compat=19".into(),
+            file.to_str().unwrap().into(),
+        ];
+        let report = run_front_end("kiln++", &args, FrontEndOptions::default(), |fe| {
+            let names = AstNames::for_keys(fe.ast, fe.sm);
+            fe.ast
+                .templates
+                .end_of_tu_defs()
+                .iter()
+                .filter(|&&f| {
+                    names.decl_key(f).starts_with("bad<") && fe.ast.definition(f).is_some()
+                })
+                .count()
+        })
+        .unwrap();
+        assert_eq!(report.errors, errors, "{:?}", report.first_error);
+        assert_eq!(report.value, Some(1));
+    }
+}
+
+/// The destructor and reset both use the deleter before the definition
+/// of `Owner::Impl`. The end of the unit supplies a single body.
 #[test]
 fn libstdcxx_constexpr_owner_waits_for_the_pointee() {
     let d = scratch("constexpr-owner");
     let owner =
         include_str!("../../../tests/conformance/temp.point/Inputs/constexpr-incomplete-owner.cpp");
-    let unused =
-        include_str!("../../../tests/conformance/temp.inst/Inputs/constexpr-unused-owner.cpp");
-    for (file, source) in [("owner.cpp", owner), ("unused.cpp", unused)] {
-        std::fs::write(d.join(file), source).unwrap();
-        for compat in ["-fclang-compat=22", "-fclang-compat=19"] {
-            let o = kiln_in(
-                &d,
-                &[
-                    "-std=gnu++23",
-                    "-stdlib=libstdc++",
-                    compat,
-                    "-O0",
-                    "-S",
-                    "-emit-llvm",
-                    "-o",
-                    "-",
-                    file,
-                ],
-            );
-            assert!(
-                o.status.success() && o.stderr.is_empty(),
-                "{file} {compat}: {}",
-                text(&o.stderr)
-            );
-            if file == "owner.cpp" {
-                let ir = text(&o.stdout);
-                let bodies = ir.lines().filter(|l| {
-                    l.starts_with("define ")
-                        && l.contains("10unique_ptrIN5Owner4ImplE")
-                        && l.contains("D2Ev(")
-                });
-                assert_eq!(bodies.count(), 1, "{file} {compat}");
-            }
+    std::fs::write(d.join("owner.cpp"), owner).unwrap();
+    for compat in ["-fclang-compat=22", "-fclang-compat=19"] {
+        let o = kiln_in(
+            &d,
+            &[
+                "-std=gnu++23",
+                "-stdlib=libstdc++",
+                compat,
+                "-O0",
+                "-S",
+                "-emit-llvm",
+                "-o",
+                "-",
+                "owner.cpp",
+            ],
+        );
+        assert!(o.status.success() && o.stderr.is_empty(), "{compat}: {}", text(&o.stderr));
+        let ir = text(&o.stdout);
+        for (ty, member) in
+            [("10unique_ptrIN5Owner4ImplE", "D2Ev("), ("14default_deleteIN5Owner4ImplE", "clEP")]
+        {
+            let bodies = ir
+                .lines()
+                .filter(|l| l.starts_with("define ") && l.contains(ty) && l.contains(member));
+            assert_eq!(bodies.count(), 1, "{compat}: {ty} {member}\n{ir}");
         }
+    }
+}
+
+/// `std::function` has a defined partial specialization. Ordinary bodies
+/// that ask about Later still see just the forward declaration.
+#[test]
+fn libstdcxx_function_argument_keeps_the_first_point_of_instantiation() {
+    let d = scratch("constexpr-function");
+    let source =
+        include_str!("../../../tests/conformance/temp.inst/Inputs/constexpr-function-argument.cpp");
+    std::fs::write(d.join("probe.cpp"), source).unwrap();
+    for compat in ["-fclang-compat=22", "-fclang-compat=19"] {
+        let o =
+            kiln_in(&d, &["-std=gnu++20", "-stdlib=libstdc++", compat, "probe.cpp", "-o", "prog"]);
+        assert!(o.status.success() && o.stderr.is_empty(), "{compat}: {}", text(&o.stderr));
+        assert_eq!(Command::new(d.join("prog")).status().unwrap().code(), Some(1));
     }
 }
 

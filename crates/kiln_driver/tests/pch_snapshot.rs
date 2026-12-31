@@ -1769,26 +1769,22 @@ int main() {
     /// [temp.point]/7: both calls precede the definition of P. The first
     /// body is needed for constant initialization after restore. The other
     /// has only its original request, drained at the end of the unit.
+    /// The header itself must pass a standalone compile, so P is completed
+    /// at its end. The snapshot stops before the drain.
     #[test]
     fn held_constexpr_requests_survive_restore() {
         let d = scratch("held-constexpr");
         std::fs::write(
             d.join("h.h"),
             r"struct P;
-template<int I, class T> constexpr int size_if_complete() {
-    if constexpr (requires { sizeof(T); }) return I + sizeof(T);
-    return 0;
-}
-int first() { return size_if_complete<10, P>(); }
-int second() { return size_if_complete<20, P>(); }
+template<int I, class T> constexpr void check() { static_assert(sizeof(T) > 0); }
+void first() { check<10, P>(); }
+void second() { check<20, P>(); }
+struct P {};
 ",
         )
         .unwrap();
-        std::fs::write(
-            d.join("t.cpp"),
-            "struct P { char a[3]; };\nint value = size_if_complete<10, P>();\n",
-        )
-        .unwrap();
+        std::fs::write(d.join("t.cpp"), "constinit int value = (check<10, P>(), 13);\n").unwrap();
         let flags = ["-std=c++20", "-v"];
         let run = |rest: &[&str]| ok(&d, &[&flags, rest].concat());
         let built = run(&["-x", "c++-header", "h.h", "-o", "h.pch"]);
@@ -1802,7 +1798,12 @@ int second() { return size_if_complete<20, P>(); }
             text.lines().any(|l| l.starts_with("@value =") && l.contains("global i32 13")),
             "{text}"
         );
-        assert!(text.contains("ret i32 23"), "{text}");
+        assert!(!text.contains("@llvm.global_ctors"), "{text}");
+        for suffix in ["5checkILi10E", "5checkILi20E"] {
+            let definitions =
+                text.lines().filter(|l| l.starts_with("define ") && l.contains(suffix));
+            assert_eq!(definitions.count(), 1, "{text}");
+        }
     }
 
     /// A tag can stay incomplete throughout. The two calls to get share
