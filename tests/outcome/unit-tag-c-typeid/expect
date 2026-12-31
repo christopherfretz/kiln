@@ -1,0 +1,7 @@
+# The type name includes the namespace even though the variable has C linkage.
+identity
+unit different
+ir differs
+different f
+removed lib::(unnamed struct at before.cpp:2:28)
+added app::(unnamed struct at after.cpp:2:28)

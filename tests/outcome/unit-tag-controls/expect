@@ -1,0 +1,5 @@
+move lib -> app
+unit equal
+equal lib::g
+equal lib::S
+equal lib::T

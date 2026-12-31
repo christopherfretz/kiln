@@ -1,0 +1,4 @@
+move lib -> app
+stay (anonymous namespace)::E
+unit equal
+equal lib::(anonymous namespace)::E

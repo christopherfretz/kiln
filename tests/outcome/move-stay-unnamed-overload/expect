@@ -1,0 +1,8 @@
+move lib -> app
+stay (anonymous namespace)::helper(int)
+# The unqualified call now selects the long overload.
+unit different
+different lib::g()
+live-on-one-side lib::(anonymous namespace)::helper(int)
+live-on-one-side lib::(anonymous namespace)::helper(long)
+ir differs

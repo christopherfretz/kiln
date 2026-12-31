@@ -1,0 +1,4 @@
+move lib -> app
+stay (anonymous namespace)::g()
+# Moving the block declaration with h would rebind its call and change 19 to 99.
+unit refused ConflictingSelection

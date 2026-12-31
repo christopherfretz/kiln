@@ -1,0 +1,5 @@
+# Reduced from real code. A range-for reads an array of const objects.
+move legacy -> acme
+unit equal
+equal legacy::proj::count
+equal main
