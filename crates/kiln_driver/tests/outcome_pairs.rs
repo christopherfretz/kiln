@@ -3377,7 +3377,7 @@ fn check_asm_places(dir: &Path, expect: &str, kept: bool) {
             for table in [false, true] {
                 let mut e = parse_expect(expect, table);
                 e.args.extend([target.to_owned(), format!("-fclang-compat={level}")]);
-                assert_eq!(pair(dir, &e).unwrap(), "", "{dir:?} {:?}", e.args);
+                assert_eq!(pair(dir, &e).unwrap(), "", "{} {:?}", dir.display(), e.args);
                 let (p, q) = inputs(dir, &e);
                 let (before, after) = (ir_of(&p).unwrap(), ir_of(&q).unwrap());
                 for ir in [&before, &after] {
