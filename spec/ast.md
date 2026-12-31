@@ -19267,22 +19267,34 @@ the innermost namespace enclosing its host. Moving the host moves that
 declaration under the anchor and host rules of spec/abi.md,
 “Namespace identities (WP-5356)”. The plan
 checks its destination even though the declaration introduces no binding
-in namespace lookup. A plan that would separate two block declarations
-of one entity, or a block declaration from a namespace redeclaration,
-fails with `ConflictingSelection` because one projected key cannot
-describe both resulting entities. Inside an unnamed namespace this check
-runs only when the plan retains a declaration or a specialization.
-In `namespace lib { namespace { int g(); int h() { int g(); return g(); }
-} }`, leaving only `g` or only `h` behind would split the declarations
-of `g`.
+in namespace lookup. When the check finds two block declarations of
+one entity, or a block declaration and a namespace redeclaration, that
+would be separated by the move, it gives `ConflictingSelection`. One
+projected key cannot describe both resulting entities.
 
-The check can refuse a move even when the stay is unrelated. Measured
-with an unnamed namespace inside the selected namespace, a block
-declaration that redeclares a global C-linkage function or variable gives
-`ConflictingSelection` with a stay for a sibling function. A lambda
+Inside an unnamed namespace the check runs only when a stay names an
+unnamed namespace or an entity first declared inside one. Stays elsewhere
+and retained specializations do not start it. Measured in
+`namespace lib { namespace { int g(); int h() { int g(); return g(); } } }`,
+a stay for only `g` or only `h` splits the declarations of `g` and gives
+`ConflictingSelection`. A stay for both or for the unnamed namespace
+succeeds.
+
+Once started, the check covers every unnamed namespace below the source.
+It can refuse a move for a declaration the stay does not touch. Measured
+in `namespace legacy { void keep(); namespace { int other(); ... } }`
+with a stay for `other`, a block declaration that redeclares a global
+C-linkage function or variable gives `ConflictingSelection`. A lambda
 containing `int g();` in a `static_assert`, a default template argument
-or an `alignas` gives `Unkeyable` with the same stay. Moving the whole
-namespace without exceptions succeeds in all five examples.
+or an `alignas` gives `Unkeyable`. All five programs are accepted with
+no stay, with a stay for `keep` alone and with only a retained `C<int>`
+of a class template in `legacy`.
+
+In the measured case
+`namespace legacy { extern "C" int shared(); namespace { extern "C" int shared(); int h() { int shared(); return shared(); } } }`,
+a stay naming either namespace declaration of `shared` is accepted.
+The first declaration is in `legacy`, so this stay alone does not start
+the check inside the unnamed namespace.
 
 Overload correspondence uses the selectively encoded signature, including
 the actual parameter types, template head and return type where overload
