@@ -3,7 +3,7 @@
 //! argument text of an invocation, or a replacement list), or why there
 //! are none.
 
-use kiln_lex::Punct;
+use kiln_lex::{Punct, line_splice_end, skip_line_splices};
 use kiln_source::{ExpansionKind, FileId, Loc, SourceManager, Span};
 
 use super::lazy::IndexRef;
@@ -37,7 +37,8 @@ pub enum Place {
 pub struct Written {
     /// The file whose text holds the bytes.
     pub file: FileId,
-    /// The first byte.
+    /// The first byte of the first token, after the line splices directly
+    /// before it (which are inside `Token::span`).
     pub lo: u32,
     /// The byte after the last.
     pub hi: u32,
@@ -99,7 +100,9 @@ record_methods! {
     /// "Written ranges"). `Ok` means that replacing those bytes replaces
     /// exactly the span's tokens, at every landing of them, and nothing
     /// else. `span` is half-open, from the first token's location to the end
-    /// of the last.
+    /// of the last. Line splices directly before the first token are not in
+    /// the bytes, although the token's location is at the first of them; the
+    /// splices after its first byte are.
     pub fn written_range(&self, sm: &SourceManager, span: Span) -> Result<Written, NoWritten> {
         self.written(sm, span)
     }
@@ -134,7 +137,8 @@ record_methods! {
     /// `-D`, or a file buffer without current source text). Unlike
     /// [`Self::written_range`], this returns the direct replacement-list
     /// bytes even when the range includes `#`, `##`, parameters, or
-    /// `__VA_OPT__` tokens.
+    /// `__VA_OPT__` tokens. As there, line splices directly before the
+    /// first token are not in the bytes.
     pub fn body_tokens(
         &self,
         sm: &SourceManager,
@@ -222,9 +226,19 @@ impl PpRecord {
         if f2 != file || start >= end {
             return None;
         }
-        sm.text(file).get(start as usize..end as usize)?;
+        let start = self.first_byte(sm.text(file), start, end)?;
         Some(Written { file, lo: start, hi: end, place: Place::Body { def, toks: (first, last) } })
     }
+
+    /// The first byte of the token at `[lo, hi)`'s start: `lo` after the
+    /// line splices there, as the unit's lexer has them. `None` when that
+    /// leaves no byte of `text`.
+    fn first_byte(&self, text: &str, lo: u32, hi: u32) -> Option<u32> {
+        text.get(lo as usize..hi as usize)?;
+        let first = skip_line_splices(text, lo as usize, self.trigraphs());
+        u32::try_from(first).ok().filter(|&first| first < hi)
+    }
+
     fn written(&self, sm: &SourceManager, span: Span) -> Result<Written, NoWritten> {
         let gaps = RecordFlags::TRUNCATED.0 | RecordFlags::LOC_SPACE_EXHAUSTED.0;
         if !self.is_full() || self.flags.get().0 & gaps != 0 {
@@ -393,9 +407,9 @@ impl PpRecord {
         let (Some((file, a)), Some((_, b))) = (sm.offset_of(lo), sm.offset_of(hi)) else {
             return Err(NoWritten::Unknown);
         };
-        if a >= b || sm.text(file).len() < b as usize {
+        let Some(a) = self.first_byte(sm.text(file), a, b) else {
             return Err(NoWritten::Unknown);
-        }
+        };
         let place = match arg {
             None => Place::File,
             Some((exp, arg)) => Place::Arg { exp, arg },
@@ -444,9 +458,12 @@ impl PpRecord {
         else {
             return Err(NoWritten::Unknown);
         };
-        if !only_spliced_newlines(bytes.as_bytes()) {
+        if !only_spliced_newlines(bytes, self.trigraphs()) {
             return Err(NoWritten::Directive);
         }
+        let Some(start) = self.first_byte(sm.text(file), start, end) else {
+            return Err(NoWritten::Unknown);
+        };
         let toks =
             (u32::try_from(first).unwrap_or(u32::MAX), u32::try_from(last).unwrap_or(u32::MAX));
         Ok(Written { file, lo: start, hi: end, place: Place::Body { def, toks } })
@@ -582,13 +599,13 @@ fn end_made(sm: &SourceManager, lo: Loc, hi: Loc) -> bool {
 }
 
 /// Whether every newline of a replacement list's bytes ends a line splice.
-fn only_spliced_newlines(t: &[u8]) -> bool {
+fn only_spliced_newlines(text: &str, trigraphs: bool) -> bool {
+    let bytes = text.as_bytes();
     let mut i = 0;
-    while i < t.len() {
-        let n = splice_len(t, i);
-        if n > 0 {
-            i += n;
-        } else if matches!(t[i], b'\n' | b'\r') {
+    while i < bytes.len() {
+        if let Some(end) = line_splice_end(text, i, trigraphs) {
+            i = end;
+        } else if matches!(bytes[i], b'\n' | b'\r') {
             return false;
         } else {
             i += 1;
@@ -597,32 +614,17 @@ fn only_spliced_newlines(t: &[u8]) -> bool {
     true
 }
 
-/// The length of a line splice at `i` (`\`, horizontal white space, a
-/// line terminator: LF, CR, and in a splice LF CR and CR LF), or 0.
-fn splice_len(t: &[u8], i: usize) -> usize {
-    if t.get(i) != Some(&b'\\') {
-        return 0;
-    }
-    let mut k = i + 1;
-    while matches!(t.get(k), Some(b' ' | b'\t' | 0x0b | 0x0c)) {
-        k += 1;
-    }
-    match (t.get(k), t.get(k + 1)) {
-        (Some(b'\r'), Some(b'\n')) | (Some(b'\n'), Some(b'\r')) => k + 2 - i,
-        (Some(b'\n' | b'\r'), _) => k + 1 - i,
-        _ => 0,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::only_spliced_newlines;
 
     #[test]
     fn body_newlines() {
-        assert!(only_spliced_newlines(b"a::b \\\n ::c\\\r\nd\\ \n\re"));
-        assert!(!only_spliced_newlines(b"a /*\n*/ b"));
-        assert!(!only_spliced_newlines(b"a /*\r*/ b"));
-        assert!(!only_spliced_newlines(b"a ??/\n b"));
+        for trigraphs in [false, true] {
+            assert!(only_spliced_newlines("a::b \\\n ::c\\\r\nd\\ \n\re", trigraphs));
+            assert!(!only_spliced_newlines("a /*\n*/ b", trigraphs));
+            assert!(!only_spliced_newlines("a /*\r*/ b", trigraphs));
+            assert_eq!(only_spliced_newlines("a ??/\n b", trigraphs), trigraphs);
+        }
     }
 }
