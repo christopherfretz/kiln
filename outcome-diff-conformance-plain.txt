@@ -1,0 +1,429 @@
+xtask outcome-diff: building the worker (kiln_outcome_diff)
+left out, 4149 files of the corpus: expects an error, a preprocessed output or a crash
+left out, 472 files of the corpus: more than one unit
+left out, 8 files of the corpus: not UTF-8
+left out, 221 files of the corpus: placeholders
+literal: 6950 files, 14149 pairs made, 2910 skipped (2906 with errors, 4 without IR, 0 whose map is refused), 2408 equal, 11 equal in core, 8175 different, 645 unknown
+literal: no pair of 186 files: errors
+literal: no pair of 4 files: no IR
+literal: no pair of 1414 files: nothing to edit
+literal: unknown 19: DuplicateKey
+literal: unknown 6: NodePlaces
+literal: unknown 18: NotCovered(annotation)
+literal: unknown 7: NotCovered(anonymous union outside a class)
+literal: unknown 5: NotCovered(dynamic exception specification)
+literal: unknown 2: NotCovered(exception specification in a linkage name)
+literal: unknown 9: NotCovered(floating-point environment)
+literal: unknown 20: NotCovered(floating-point pragma)
+literal: unknown 54: NotCovered(function contracts)
+literal: unknown 8: NotCovered(name for a type with a run-time bound)
+literal: unknown 6: NotCovered(order of an instantiation without a known place)
+literal: unknown 52: NotCovered(order of declarations changed)
+literal: unknown 21: NotCovered(order of early names without a key)
+literal: unknown 3: NotCovered(pragma that changed no declaration)
+literal: unknown 24: NotCovered(unwritten block-scope definition)
+literal: unknown 22: NotCovered(variable of an enclosing function)
+literal: unknown 67: RefersToUnkeyable(Local)
+literal: unknown 4: RefersToUnkeyable(TemplateParameter)
+literal: unknown 20: RefersToUnkeyable(UnnamedClass)
+literal: unknown 216: RefersToUnkeyable(Unsupported)
+literal: unknown 31: Reflection
+literal: unknown 3: UnitImportsModule
+literal: unknown 50: Unkeyable(Local)
+literal: unknown 4: Unkeyable(TemplateParameter)
+literal: unknown 44: Unkeyable(UnnamedClass)
+literal: unknown 178: Unkeyable(Unsupported)
+literal: the IR of 8160 pairs differs; 118968 functions with an equal row compared, 670 left out beside a row that is not equal
+literal: 3 pairs that are different differ in function attributes only: "min-legal-vector-width"="256" 1, "min-legal-vector-width"="257" 1, nounwind 2
+literal: 1 pairs that are unknown differ in function attributes only: nounwind 1
+literal: 2408 pairs have the verdict equal, and their IR was compared
+literal: 2 violations, 2 of them known; 0 files whose worker did not end well
+rename: 6950 files, 915 pairs made, 2 skipped (2 with errors, 0 without IR, 0 whose map is refused), 803 equal, 29 equal in core, 12 different, 69 unknown
+rename: no pair of 246 files: errors
+rename: no pair of 6081 files: nothing to edit
+rename: unknown 2: ErrorNode
+rename: unknown 2: NotCovered(anonymous union outside a class)
+rename: unknown 1: NotCovered(code model of a later declaration)
+rename: unknown 2: NotCovered(function contracts)
+rename: unknown 1: NotCovered(order of declarations changed)
+rename: unknown 4: NotCovered(order of early names without a key)
+rename: unknown 2: NotCovered(variable of an enclosing function)
+rename: unknown 20: RefersToUnkeyable(Local)
+rename: unknown 4: RefersToUnkeyable(UnnamedClass)
+rename: unknown 8: RefersToUnkeyable(Unsupported)
+rename: unknown 11: Reflection
+rename: unknown 18: Unkeyable(Local)
+rename: unknown 10: Unkeyable(UnnamedClass)
+rename: unknown 18: Unkeyable(Unsupported)
+rename: the IR of 31 pairs differs; 11322 functions with an equal row compared, 0 left out beside a row that is not equal
+rename: 803 pairs have the verdict equal, and their IR was compared
+rename: 81 of 913 pairs are not equal (8.87%)
+rename: 2 violations, 2 of them known; 0 files whose worker did not end well
+shift: 6950 files, 6699 pairs made, 18 skipped (18 with errors, 0 without IR, 0 whose map is refused), 6145 equal, 63 equal in core, 8 different, 465 unknown
+shift: no pair of 246 files: errors
+shift: no pair of 5 files: no IR
+shift: unknown 14: DuplicateKey
+shift: unknown 2: ErrorNode
+shift: unknown 24: NodePlaces
+shift: unknown 11: NotCovered(annotation)
+shift: unknown 5: NotCovered(anonymous union outside a class)
+shift: unknown 1: NotCovered(code model of a later declaration)
+shift: unknown 1: NotCovered(constructor or destructor function not emitted at its definition)
+shift: unknown 7: NotCovered(dynamic exception specification)
+shift: unknown 4: NotCovered(exception specification in a linkage name)
+shift: unknown 9: NotCovered(floating-point environment)
+shift: unknown 32: NotCovered(floating-point pragma)
+shift: unknown 35: NotCovered(function contracts)
+shift: unknown 12: NotCovered(name for a type with a run-time bound)
+shift: unknown 7: NotCovered(order of an instantiation without a known place)
+shift: unknown 15: NotCovered(order of early names without a key)
+shift: unknown 1: NotCovered(order of retained members of instantiated local classes)
+shift: unknown 8: NotCovered(pragma that changed no declaration)
+shift: unknown 10: NotCovered(unwritten block-scope definition)
+shift: unknown 18: NotCovered(variable of an enclosing function)
+shift: unknown 37: RefersToUnkeyable(Local)
+shift: unknown 2: RefersToUnkeyable(TemplateParameter)
+shift: unknown 23: RefersToUnkeyable(UnnamedClass)
+shift: unknown 144: RefersToUnkeyable(Unsupported)
+shift: unknown 24: Reflection
+shift: unknown 1: UnitImportsModule
+shift: unknown 26: Unkeyable(Local)
+shift: unknown 2: Unkeyable(TemplateParameter)
+shift: unknown 36: Unkeyable(UnnamedClass)
+shift: unknown 120: Unkeyable(Unsupported)
+shift: the IR of 98 pairs differs; 55398 functions with an equal row compared, 18 left out beside a row that is not equal
+shift: 6145 pairs have the verdict equal, and their IR was compared
+shift: 473 of 6681 pairs are not equal (7.07%)
+shift: 0 violations, 0 of them known; 0 files whose worker did not end well
+swap: 6950 files, 15919 pairs made, 5067 skipped (5067 with errors, 0 without IR, 0 whose map is refused), 4594 equal, 16 equal in core, 100 different, 6142 unknown
+swap: no pair of 246 files: errors
+swap: no pair of 4 files: no IR
+swap: no pair of 777 files: nothing to edit
+swap: unknown 14: DuplicateKey
+swap: unknown 2: ErrorNode
+swap: unknown 13: NodePlaces
+swap: unknown 14: NotCovered(annotation)
+swap: unknown 2: NotCovered(anonymous union outside a class)
+swap: unknown 1: NotCovered(constructor or destructor function not emitted at its definition)
+swap: unknown 1: NotCovered(dynamic exception specification)
+swap: unknown 8: NotCovered(exception specification in a linkage name)
+swap: unknown 2: NotCovered(floating-point environment)
+swap: unknown 6: NotCovered(floating-point pragma)
+swap: unknown 16: NotCovered(function contracts)
+swap: unknown 6: NotCovered(name for a type with a run-time bound)
+swap: unknown 15: NotCovered(order of an instantiation without a known place)
+swap: unknown 5705: NotCovered(order of declarations changed)
+swap: unknown 31: NotCovered(order of early names without a key)
+swap: unknown 3: NotCovered(order of retained members of instantiated local classes)
+swap: unknown 5: NotCovered(pragma that changed no declaration)
+swap: unknown 16: NotCovered(unwritten block-scope definition)
+swap: unknown 11: NotCovered(variable of an enclosing function)
+swap: unknown 46: RefersToUnkeyable(Local)
+swap: unknown 6: RefersToUnkeyable(TemplateParameter)
+swap: unknown 22: RefersToUnkeyable(UnnamedClass)
+swap: unknown 152: RefersToUnkeyable(Unsupported)
+swap: unknown 29: Reflection
+swap: unknown 32: Unkeyable(Local)
+swap: unknown 6: Unkeyable(TemplateParameter)
+swap: unknown 30: Unkeyable(UnnamedClass)
+swap: unknown 153: Unkeyable(Unsupported)
+swap: the IR of 244 pairs differs; 80666 functions with an equal row compared, 24 left out beside a row that is not equal
+swap: 6 pairs that are different differ in function attributes only: "aarch64_new_za" 1, "fmv-features" 4, cold 1
+swap: 9 pairs that are unknown differ in function attributes only: "tune-cpu"="generic" 1, "tune-cpu"="pentium_iii" 1, memory(read) 1, nounwind 7, willreturn 1
+swap: 4594 pairs have the verdict equal, and their IR was compared
+swap: 12 violations, 10 of them known; 1 files whose worker did not end well
+touched: 6950 files
+touched: nothing of 244 files: errors
+touched: 38 exempt, library builtin
+touched: 1 exempt, predeclared class
+touched: 62 exempt, template parameter object
+touched: 93221 in a live row
+touched: 38 in a live row of two entities
+touched: 6 in no live row, needed by an unknown one, ErrorNode
+touched: 16 in no live row, needed by an unknown one, NotCovered(anonymous union outside a class)
+touched: 13 in no live row, needed by an unknown one, NotCovered(dynamic exception specification)
+touched: 90 in no live row, needed by an unknown one, NotCovered(floating-point pragma)
+touched: 248 in no live row, needed by an unknown one, NotCovered(function contracts)
+touched: 1 in no live row, needed by an unknown one, NotCovered(name for a type with a run-time bound)
+touched: 12 in no live row, needed by an unknown one, NotCovered(variable of an enclosing function)
+touched: 592 in no live row, needed by an unknown one, RefersToUnkeyable(Local)
+touched: 20 in no live row, needed by an unknown one, RefersToUnkeyable(TemplateParameter)
+touched: 19 in no live row, needed by an unknown one, RefersToUnkeyable(UnnamedClass)
+touched: 3570 in no live row, needed by an unknown one, RefersToUnkeyable(Unsupported)
+touched: 18 in no live row, needed by an unknown one, Reflection
+touched: 29 in no live row, needed by an unknown one, Unkeyable(Local)
+touched: 7 in no live row, needed by an unknown one, Unkeyable(UnnamedClass)
+touched: 18 in no live row, needed by an unknown one, Unkeyable(Unsupported)
+touched: 14475 inside a live row
+touched: 3081 live rows unknown
+touched: 70 symbol of no entity, Annotation
+touched: 15617 symbol of no entity, Constant
+touched: 5252 symbol of no entity, Intrinsic
+touched: 244 symbol of no entity, LibraryBuiltin
+touched: 4 symbol of no entity, ModuleInitializer
+touched: 33 symbol of no entity, Resolver
+touched: 3327 symbol of no entity, Runtime
+touched: 1055 symbol of no entity, Sanitizer
+touched: 3850 symbol of no entity, Startup
+touched: 785 symbol of no entity, SymbolList
+touched: 84 symbol of no entity, TemplateParameterObject
+touched: 4824 symbol of no entity, TypeInformation
+touched: 20522 symbol of no entity, Vtable
+touched: 72423 touched function
+touched: 25083 touched layout
+touched: 14177 touched variable
+touched: 1681 touched vtable
+touched: 24 unit without rows, NodePlaces
+touched: 1 unit without rows, UnitImportsModule
+touched: 11 faults: it is a pattern, which has no row
+touched: 4 faults: no live row refers to its class row
+touched: 3 faults: no live row refers to its variable row
+touched: 10 faults: no live row refers to the declaration
+touched: 3 faults: read while it is deferred
+touched: 31 faults, 31 of them known; 3 exception specifications read while deferred; 0 files whose worker did not end well
+wrap: 6950 files, 2074 pairs made, 473 skipped (422 with errors, 0 without IR, 51 whose map is refused), 1352 equal, 23 equal in core, 94 different, 132 unknown
+wrap: no pair of 246 files: errors
+wrap: no pair of 1 files: no IR
+wrap: no pair of 5791 files: nothing to edit
+wrap: unknown 4: ErrorNode
+wrap: unknown 3: NodePlaces
+wrap: unknown 1: NotCovered(annotation)
+wrap: unknown 3: NotCovered(anonymous union outside a class)
+wrap: unknown 1: NotCovered(code model of a later declaration)
+wrap: unknown 2: NotCovered(floating-point pragma)
+wrap: unknown 4: NotCovered(function contracts)
+wrap: unknown 1: NotCovered(order of an instantiation without a known place)
+wrap: unknown 25: NotCovered(order of declarations changed)
+wrap: unknown 2: NotCovered(order of early names without a key)
+wrap: unknown 2: NotCovered(unwritten block-scope definition)
+wrap: unknown 1: NotCovered(variable of an enclosing function)
+wrap: unknown 29: RefersToUnkeyable(Local)
+wrap: unknown 1: RefersToUnkeyable(TemplateParameter)
+wrap: unknown 8: RefersToUnkeyable(UnnamedClass)
+wrap: unknown 16: RefersToUnkeyable(Unsupported)
+wrap: unknown 14: Reflection
+wrap: unknown 2: SymbolNameString
+wrap: unknown 24: Unkeyable(Local)
+wrap: unknown 1: Unkeyable(TemplateParameter)
+wrap: unknown 20: Unkeyable(UnnamedClass)
+wrap: unknown 25: Unkeyable(Unsupported)
+wrap: the IR of 129 pairs differs; 13230 functions with an equal row compared, 2 left out beside a row that is not equal
+wrap: 1352 pairs have the verdict equal, and their IR was compared
+wrap: 2 violations, 2 of them known; 0 files whose worker did not end well
+attributes tests/conformance/basic.scope.pdecl/elaborated-type-local-class-member-run.cpp swap block_fn(R *) / block(): unknown: nounwind
+attributes tests/conformance/cpp.pragma/ir-clang-attribute-friend-target.cpp literal 256 #1: different: "min-legal-vector-width"="256" "min-legal-vector-width"="257"
+attributes tests/conformance/cpp.pragma/ir-clang-attribute-friend-target.cpp swap f(M, M) / g(M, M): unknown: nounwind
+attributes tests/conformance/dcl.attr/attribute-after-definition.cpp swap f1() / f1(): different: cold
+attributes tests/conformance/dcl.fct.default/block-scopes-instantiated-run.cpp swap e7(int) / ambiguous_if(int): unknown: nounwind
+attributes tests/conformance/dcl.link/concatenated-language-string-run.cpp swap LinkageSpec / main(): unknown: nounwind
+attributes tests/conformance/expr.const/builtins-lib-redecl-run.cpp swap a(const char *) / b(const char *): unknown: memory(read) willreturn
+attributes tests/conformance/ext.arm.sme/ir-sme-arm-new-definition-only.cpp swap later() / later(): different: "aarch64_new_za"
+attributes tests/conformance/ext.multiversion/ir-multiversion-19.cpp swap c14() / c14(): different: "fmv-features"
+attributes tests/conformance/ext.multiversion/ir-multiversion.cpp swap c14() / c14(): different: "fmv-features"
+attributes tests/conformance/ext.multiversion/target-version-after-definition-19.cpp swap lt() / lt(): different: "fmv-features"
+attributes tests/conformance/ext.multiversion/target-version-after-definition.cpp swap lt() / lt(): different: "fmv-features"
+attributes tests/conformance/ext.multiversion/x86-cpu-dispatch-ir.cpp swap use_e() / e(): unknown: "tune-cpu"="generic" "tune-cpu"="pentium_iii"
+attributes tests/conformance/module.unit/block-extern-attachment-ir.cpp swap Export / Export: unknown: nounwind
+attributes tests/conformance/namespace.udecl/redeclared-after-using-block-beside-run.cpp swap after() / f(int, int): unknown: nounwind
+attributes tests/conformance/temp.dep.type/out-of-line-current-instantiation-using-typename-run.cpp literal 7 #1: unknown: nounwind
+attributes tests/conformance/temp.expl.spec/function-specialization-inherited-default-run.cpp swap call() / f<int>(int, int): unknown: nounwind
+attributes tests/conformance/temp.res.general/nothrow-trait-put-back-comparison-array-run.cpp literal 4 #1: different: nounwind
+attributes tests/conformance/temp.res.general/nothrow-trait-put-back-uses-warnings.cpp literal 4 #2: different: nounwind
+known tests/conformance/basic.scope.pdecl/elaborated-type-local-class-member-run.cpp swap @_Z5blockv # `nounwind` is inferred from the callees defined earlier in the unit
+known tests/conformance/class.friend/after-block-declaration-run.cpp touched function Function f()::inst(A): no live row refers to the declaration # symbol made before any code, called by an unknown row
+known tests/conformance/class.friend/after-block-declaration-run.cpp touched function Function f()::plain(A): no live row refers to the declaration # symbol made before any code, called by an unknown row
+known tests/conformance/class.friend/after-block-declaration-run.cpp touched function Function n::M::f()::member(n::B): no live row refers to the declaration # symbol made before any code, called by an unknown row
+known tests/conformance/class.friend/after-block-declaration-run.cpp touched function Function n::f()::qual(A): no live row refers to the declaration # symbol made before any code, called by an unknown row
+known tests/conformance/class.friend/after-block-declaration-run.cpp touched function Function n::t<n::B>()::early(n::B): no live row refers to the declaration # symbol made before any code, called by an unknown row
+known tests/conformance/cpp.include/pch-defaulted-cmp-template-run.cpp literal @_ZNK1n1LI1EEeqERKS2_ # `nounwind` is inferred from the callees defined earlier in the unit
+known tests/conformance/cpp.pragma/ir-clang-attribute-friend-target.cpp swap @_Z2eq1MS_ # `nounwind` is inferred from the callees defined earlier in the unit
+known tests/conformance/cpp.pragma/ir-clang-attribute-friend-target.cpp swap @_Zeq1MS_ # `nounwind` is inferred from the callees defined earlier in the unit
+known tests/conformance/dcl.fct.default/block-scopes-instantiated-run.cpp swap @_Z12ambiguous_ifi # `nounwind` is inferred from the callees defined earlier in the unit
+known tests/conformance/dcl.link/concatenated-language-string-run.cpp swap @main # `nounwind` is inferred from the callees defined earlier in the unit
+known tests/conformance/expr.const/immediate-escalating-used-before-defined-tolerated.cpp touched exception specification of NonConstexprEqAfter::operator==(const NonConstexprEqAfter &) const: read while it is deferred # comparison defaulted outside its class
+known tests/conformance/expr.const/immediate-escalating-used-before-defined-tolerated.cpp touched exception specification of NonConstexprReadEqAfter::operator==(const NonConstexprReadEqAfter &) const: read while it is deferred # comparison defaulted outside its class
+known tests/conformance/expr.const/immediate-escalating-used-before-defined-tolerated.cpp touched exception specification of operator==(const NonConstexprFriendEqAfter &, const NonConstexprFriendEqAfter &): read while it is deferred # comparison defaulted outside its class
+known tests/conformance/expr.prim.lambda/alias-linkage-spec-run.cpp touched layout CXXRecord (lambda at alias-linkage-spec-run.cpp:17:43): it is a pattern, which has no row # closure of an alias template as a member's type
+known tests/conformance/expr.prim.lambda/alias-linkage-spec-run.cpp touched layout CXXRecord (lambda at alias-linkage-spec-run.cpp:18:38): it is a pattern, which has no row # class of a class-type template argument
+known tests/conformance/expr.prim.lambda/alias-linkage-spec-run.cpp touched layout CXXRecord N::(lambda at alias-linkage-spec-run.cpp:25:44): it is a pattern, which has no row # closure of an alias template as a member's type
+known tests/conformance/expr.prim.lambda/alias-linkage-spec-run.cpp touched layout CXXRecord N::(lambda at alias-linkage-spec-run.cpp:26:39): it is a pattern, which has no row # class of a class-type template argument
+known tests/conformance/expr.prim.lambda/alias-linkage-spec-run.cpp touched layout CXXRecord TS<int>::(lambda at alias-linkage-spec-run.cpp:14:44): it is a pattern, which has no row # closure of an alias template as a member's type
+known tests/conformance/expr.prim.lambda/template-argument.cpp touched layout CXXRecord (lambda at template-argument.cpp:3:20): it is a pattern, which has no row # class of a class-type template argument
+known tests/conformance/expr.prim.lambda/template-operator-call.cpp touched layout CXXRecord (lambda at template-operator-call.cpp:14:20): it is a pattern, which has no row # class of a class-type template argument
+known tests/conformance/expr.prim.lambda/template-operator-call.cpp touched layout CXXRecord (lambda at template-operator-call.cpp:14:20): it is a pattern, which has no row (number 2) # class of a class-type template argument
+known tests/conformance/expr.prim.req.nested/member-head-x-ir.cpp touched layout CXXRecord X: no live row refers to its class row, for use() # sized in a member template's signature
+known tests/conformance/expr.prim.req.nested/p1-member-template-signature-run.cpp touched layout CXXRecord X: no live row refers to its class row, for main() # sized in a member template's signature
+known tests/conformance/expr.prim.req.nested/p1-skipped-operand.cpp touched layout CXXRecord (lambda at p1-skipped-operand.cpp:85:27): it is a pattern, which has no row # class of a class-type template argument
+known tests/conformance/expr.prim.req.nested/p1-skipped-operand.cpp touched layout CXXRecord (lambda at p1-skipped-operand.cpp:85:27): it is a pattern, which has no row (number 2) # class of a class-type template argument
+known tests/conformance/expr.typeid/ir-abi-type-info-vtable-one-global.cpp rename @_ZTI1E # a class of `__cxxabiv1` is known by its name
+known tests/conformance/expr.typeid/ir-abi-type-info-vtable-one-global.cpp wrap:4 @_ZTVN10__cxxabiv117__array_type_infoE # a class of `__cxxabiv1` is known by its name
+known tests/conformance/expr.typeid/ir-abi-type-info-vtable-one-global.cpp wrap:4 @_ZTVN10__cxxabiv121__vmi_class_type_infoE # a class of `__cxxabiv1` is known by its name
+known tests/conformance/expr.typeid/ir-fundamental-type-info-linkage-spec.cpp rename @_ZTIN10qqqqqqqqqq23__fundamental_type_infoE # a class of `__cxxabiv1` is known by its name
+known tests/conformance/ext.gnu.builtins/integer-pack-mangle.cpp touched function Function by_symbol(tuple<integer_sequence<unsigned long>>): no live row refers to the declaration # symbol made before any code, called by an unknown row
+known tests/conformance/ext.gnu.compound.literal/variable-template-from-function-run.cpp touched variable Var (unnamed): no live row refers to its variable row # compound literal in a default member initializer
+known tests/conformance/module.unit/block-extern-attachment-ir.cpp swap @_ZW2m36use_fnv # `nounwind` is inferred from the callees defined earlier in the unit
+known tests/conformance/namespace.udecl/redeclared-after-using-block-beside-run.cpp swap @_Z5afterv # `nounwind` is inferred from the callees defined earlier in the unit
+known tests/conformance/over.match.ctor/conversion-function-beside-better-lvalue-cxx17-run.cpp swap @_ZN1DC2Ev # `nounwind` is inferred from the callees defined earlier in the unit
+known tests/conformance/over.match.funcs/template-id-implicit-object-const-only.cpp literal @_ZN1D1hILi2EEEiv # `nounwind` is inferred from the callees defined earlier in the unit
+known tests/conformance/support.srcloc/use-differs-19-run.cpp touched variable Var (unnamed): no live row refers to its variable row # compound literal in a default member initializer
+known tests/conformance/support.srcloc/use-differs-run.cpp touched variable Var (unnamed): no live row refers to its variable row # compound literal in a default member initializer
+known tests/conformance/temp.arg.nontype/cwg3135-tuple-binding-arg-run.cpp touched function Function probe_a(): no live row refers to the declaration # symbol made before any code, called by an unknown row
+known tests/conformance/temp.arg.nontype/cwg3135-tuple-binding-arg-run.cpp touched function Function probe_b(): no live row refers to the declaration # symbol made before any code, called by an unknown row
+known tests/conformance/temp.arg.nontype/cwg3135-tuple-binding-arg-run.cpp touched function Function probe_d(): no live row refers to the declaration # symbol made before any code, called by an unknown row
+known tests/conformance/temp.arg.nontype/cwg3135-tuple-binding-arg-run.cpp touched function Function probe_f(): no live row refers to the declaration # symbol made before any code, called by an unknown row
+known tests/conformance/temp.arg.nontype/lambda-default-argument-siblings.cpp touched layout CXXRecord (lambda at lambda-default-argument-siblings.cpp:22:28): it is a pattern, which has no row # class of a class-type template argument
+known tests/conformance/temp.arg.nontype/lambda-default-argument-siblings.cpp touched layout CXXRecord X: no live row refers to its class row # class of a class-type template argument
+known tests/conformance/temp.expl.spec/function-specialization-inherited-default-run.cpp swap @_Z4callv # `nounwind` is inferred from the callees defined earlier in the unit
+known tests/conformance/temp.expl.spec/function-specialization-inherited-default-run.cpp swap @main # `nounwind` is inferred from the callees defined earlier in the unit
+known tests/conformance/temp.local/injected-class-name-concept-template-template-arg-run.cpp swap (worker) # the front end panics on the swapped program, which is invalid
+known tests/conformance/templates/nttp/temp.param-reference.cpp touched layout CXXRecord A: no live row refers to its class row # object that a template argument points into
+miss: tests/conformance/builtin.carry/carry-constexpr.cpp shift lines # init order Equal
+miss: tests/conformance/cpp.pragma/redefine-extname-diags.cpp shift lines # init order Equal
+miss: tests/conformance/cpp.pragma/redefine-extname-ir.cpp shift lines # init order Equal
+miss: tests/conformance/cpp.pragma/unused-diags.cpp shift lines # init order Equal
+miss: tests/conformance/cpp.pragma/unused-macro.cpp shift lines # init order Equal
+miss: tests/conformance/cpp.pragma/unused-warning-order.cpp shift lines # init order Equal
+miss: tests/conformance/cpp.pragma/used-but-marked-unused.cpp shift lines # init order Equal
+miss: tests/conformance/cpp.pragma/weak-alias-syntax.cpp shift lines # init order Equal
+miss: tests/conformance/cpp.pragma/weak-macro-expand.cpp shift lines # init order Equal
+miss: tests/conformance/cpp.predefined/builtin-literal-provenance.cpp shift lines # different variable lits::line_pasted
+miss: tests/conformance/except.spec/ir-dependent-noexcept-mangling-cxx11.cpp shift lines # unknown NotCovered(exception specification in a linkage name) function C::m2<A>(void (*)()); unknown NotCovered(exception specification in a linkage name) function CT<int>::m1<A>(void (*)()); unknown NotCovered(exception specification in a linkage name) function e1<A>(void (*)())
+miss: tests/conformance/except.spec/ir-dependent-noexcept-mangling-cxx14.cpp shift lines # unknown NotCovered(exception specification in a linkage name) function C::m2<A>(void (*)()); unknown NotCovered(exception specification in a linkage name) function CT<int>::m1<A>(void (*)()); unknown NotCovered(exception specification in a linkage name) function e1<A>(void (*)())
+miss: tests/conformance/except.spec/redecl-noexcept-body-param-types-cxx11.cpp shift lines # unknown NotCovered(exception specification in a linkage name) function N<A>::m2<A>(A, void (*)()); unknown NotCovered(exception specification in a linkage name) function b1<A>(void (*)()); unknown NotCovered(exception specification in a linkage name) function b3<A>(void (*)())
+miss: tests/conformance/except.spec/redecl-noexcept-body-param-types-cxx14.cpp shift lines # unknown NotCovered(exception specification in a linkage name) function N<A>::m2<A>(A, void (*)()); unknown NotCovered(exception specification in a linkage name) function b1<A>(void (*)()); unknown NotCovered(exception specification in a linkage name) function b3<A>(void (*)())
+miss: tests/conformance/expr.prim.lambda.capture/init-capture-in-requires-clause-siblings.cpp shift lines # init order Equal
+miss: tests/conformance/expr.prim.lambda.capture/init-capture-in-requires-clause.cpp shift lines # init order Equal
+miss: tests/conformance/expr.prim.lambda.capture/init-capture-pack-requires-clause.cpp shift lines # init order Equal
+miss: tests/conformance/expr.prim.req.nested/p1-skipped-operand.cpp shift lines # init order Equal
+miss: tests/conformance/expr.typeid/ir-fundamental-type-info-hidden.cpp rename __cxxabiv1 # different class __cxxabiv1::__fundamental_type_info
+miss: tests/conformance/expr.typeid/ir-fundamental-type-info-inline-dtor.cpp rename __cxxabiv1 # different class __cxxabiv1::__fundamental_type_info
+miss: tests/conformance/expr.typeid/ir-fundamental-type-info-key-function.cpp rename __cxxabiv1 # different class __cxxabiv1::__fundamental_type_info
+miss: tests/conformance/expr.typeid/ir-fundamental-type-info-visibility.cpp rename __cxxabiv1 # different class __cxxabiv1::__fundamental_type_info
+miss: tests/conformance/expr.typeid/ir-fundamental-type-info-x86-64.cpp rename __cxxabiv1 # different class __cxxabiv1::__fundamental_type_info
+miss: tests/conformance/ext.gnu.constructor/constructor-dependent-run.cpp shift lines # init order Unknown(Before, NotCovered(Fact("constructor or destructor function not emitted at its definition")))
+miss: tests/conformance/ext.gnu.constructor/local-class-ctor-dtor-used-run.cpp shift lines # init order Unknown(Before, NotCovered(Fact("constructor or destructor function not emitted at its definition")))
+miss: tests/conformance/ext.gnu.model/model-ir-x86_64.cpp rename N # unknown NotCovered(code model of a later declaration) variable g
+miss: tests/conformance/ext.gnu.model/model-ir-x86_64.cpp shift lines # unknown NotCovered(code model of a later declaration) variable g
+miss: tests/conformance/temp.constr.atomic/p3-generic-lambda-forms.cpp shift lines # init order Equal
+miss: tests/conformance/temp.constr.atomic/p3-generic-lambda-satisfaction.cpp shift lines # init order Equal
+miss: tests/conformance/written_refs/extent-concept-definitions-pch-include.cpp shift lines # init order Equal
+miss: tests/conformance/written_refs/extent-head-rule-h.cpp rename N1 # init order Equal
+miss: tests/conformance/written_refs/extent-head-rule-h.cpp rename N2 # init order Equal
+miss: tests/conformance/written_refs/extent-head-rule-h.cpp shift lines # init order Equal
+miss: tests/conformance/written_refs/extent-namespace-read-coverage.cpp rename N9 # init order Equal
+miss: tests/conformance/written_refs/extent-namespace-read-coverage.cpp rename NS # init order Equal
+miss: tests/conformance/written_refs/extent-namespace-read-coverage.cpp shift lines # init order Equal
+miss: tests/conformance/written_refs/qualified-route-client.cpp rename legacy # init order Equal
+miss: tests/conformance/written_refs/still-dependent-pseudo-dtor.cpp shift lines # init order Equal
+no longer: tests/conformance/atomics.wait/run-libstdcxx-wait-notify-x86_64.cpp shift lines: remove it from xtask/outcome-diff-misses.txt
+no longer: tests/conformance/basic.link/tu-local-specialization-linkage-ir.cpp rename legacy: remove it from xtask/outcome-diff-misses.txt
+no longer: tests/conformance/basic.link/tu-local-specialization-linkage-ir.cpp shift lines: remove it from xtask/outcome-diff-misses.txt
+no longer: tests/conformance/basic.lookup.qual.general/p3-member-qualifier-definition-stands-run.cpp rename base_without_dependent_base: remove it from xtask/outcome-diff-misses.txt
+no longer: tests/conformance/basic.lookup.qual.general/p3-member-qualifier-definition-stands-run.cpp rename same_entity_in_both: remove it from xtask/outcome-diff-misses.txt
+no longer: tests/conformance/basic.lookup.qual.general/p3-member-qualifier-definition-stands-run.cpp shift lines: remove it from xtask/outcome-diff-misses.txt
+no longer: tests/conformance/class.copy.assign/implicit-named-lookup.cpp shift lines: remove it from xtask/outcome-diff-misses.txt
+no longer: tests/conformance/class.copy.assign/virtual-base-operator-qualified-call.cpp shift lines: remove it from xtask/outcome-diff-misses.txt
+no longer: tests/conformance/class.dtor/template-id.cpp shift lines: remove it from xtask/outcome-diff-misses.txt
+no longer: tests/conformance/class.temporary/dangling-gsl-libstdcxx.cpp shift lines: remove it from xtask/outcome-diff-misses.txt
+no longer: tests/conformance/class.union.anon/anonymous-struct-default-member-init-constexpr-cxx26.cpp shift lines: remove it from xtask/outcome-diff-misses.txt
+no longer: tests/conformance/class.union.anon/anonymous-struct-default-member-init-run-cxx26.cpp shift lines: remove it from xtask/outcome-diff-misses.txt
+no longer: tests/conformance/class.union.anon/anonymous-struct-default-member-init-run.cpp shift lines: remove it from xtask/outcome-diff-misses.txt
+no longer: tests/conformance/class.union.anon/anonymous-union-destruction-constexpr.cpp shift lines: remove it from xtask/outcome-diff-misses.txt
+no longer: tests/conformance/class.union.anon/function-template-locals.cpp shift lines: remove it from xtask/outcome-diff-misses.txt
+no longer: tests/conformance/class.union.anon/member-pointer-to-anonymous-member-run.cpp shift lines: remove it from xtask/outcome-diff-misses.txt
+no longer: tests/conformance/class.union/n2544-probe.cpp shift lines: remove it from xtask/outcome-diff-misses.txt
+no longer: tests/conformance/class.union/run-nested-anonymous-union-default-member-init.cpp shift lines: remove it from xtask/outcome-diff-misses.txt
+no longer: tests/conformance/cpp.include/pch-decl-forms-run.cpp shift lines: remove it from xtask/outcome-diff-misses.txt
+no longer: tests/conformance/cpp.include/pch-specializations-carried-run.cpp shift lines: remove it from xtask/outcome-diff-misses.txt
+no longer: tests/conformance/dcl.attr.param/maybe-undef-ir.cpp swap @_Z2g1i: remove it from xtask/outcome-diff-known.txt
+no longer: tests/conformance/dcl.attr.param/pass-object-size-order-ir.cpp literal @_Z3usePii: remove it from xtask/outcome-diff-known.txt
+no longer: tests/conformance/dcl.contract.func/declarations.cpp shift @_Z1gi: remove it from xtask/outcome-diff-known.txt
+no longer: tests/conformance/dcl.contract.func/declarations.cpp shift @_ZN1S2stEi: remove it from xtask/outcome-diff-known.txt
+no longer: tests/conformance/dcl.contract.func/declarations.cpp swap @_ZN1S2stEi: remove it from xtask/outcome-diff-known.txt
+no longer: tests/conformance/dcl.contract.func/dump-function.cpp shift @_ZN4test1gEi: remove it from xtask/outcome-diff-known.txt
+no longer: tests/conformance/dcl.contract.func/dump-function.cpp swap @_ZN4test1gEi: remove it from xtask/outcome-diff-known.txt
+no longer: tests/conformance/dcl.fct.def.general/predefined-pointer-to-array-member-arg-run.cpp touched layout CXXRecord S: no live row refers to its class row, for main(): remove it from xtask/outcome-diff-touched.txt
+no longer: tests/conformance/dcl.fct.def.general/predefined-pointer-to-array-member-arg-run.cpp touched layout CXXRecord T5: no live row refers to its class row, for main(): remove it from xtask/outcome-diff-touched.txt
+no longer: tests/conformance/dcl.fct.def.general/predefined-pointer-to-array-member-arg-run.cpp touched layout CXXRecord W<const int (*)[2][2]>: no live row refers to its class row, for main(): remove it from xtask/outcome-diff-touched.txt
+no longer: tests/conformance/dcl.fct.def.general/predefined-pointer-to-array-member-arg-run.cpp touched layout CXXRecord W<const int (*)[3]>: no live row refers to its class row, for main(): remove it from xtask/outcome-diff-touched.txt
+no longer: tests/conformance/except.spec/ir-dependent-noexcept-mangling-cxx11.cpp literal @_Z10f_box_instI1SEv3BoxIDOgtstPvLi0EEFvvEES4_: remove it from xtask/outcome-diff-known.txt
+no longer: tests/conformance/except.spec/ir-dependent-noexcept-mangling-cxx11.cpp literal @_Z3usev: remove it from xtask/outcome-diff-known.txt
+no longer: tests/conformance/except.spec/ir-dependent-noexcept-mangling-cxx14.cpp literal @_Z10f_box_instI1SEv3BoxIDOgtstPvLi0EEFvvEES4_: remove it from xtask/outcome-diff-known.txt
+no longer: tests/conformance/except.spec/ir-dependent-noexcept-mangling-cxx14.cpp literal @_Z3usev: remove it from xtask/outcome-diff-known.txt
+no longer: tests/conformance/expected.object/gnu23-expected.cpp shift lines: remove it from xtask/outcome-diff-misses.txt
+no longer: tests/conformance/expr.const/builtins-lib-redecl-run.cpp swap @strlen: remove it from xtask/outcome-diff-known.txt
+no longer: tests/conformance/expr.prim.lambda.capture/capture-shadows-template-param-ok.cpp shift lines: remove it from xtask/outcome-diff-misses.txt
+no longer: tests/conformance/expr.prim.lambda/explicit-object-captures-run.cpp shift lines: remove it from xtask/outcome-diff-misses.txt
+no longer: tests/conformance/expr.prim.lambda/run-generic-init-capture.cpp shift lines: remove it from xtask/outcome-diff-misses.txt
+no longer: tests/conformance/expr.sizeof/run-array-of-class-completed-later-members.cpp shift lines: remove it from xtask/outcome-diff-misses.txt
+no longer: tests/conformance/expr.typeid/ir-fundamental-type-info-hidden.cpp rename @_ZTIN10qqqqqqqqqq23__fundamental_type_infoE: remove it from xtask/outcome-diff-known.txt
+no longer: tests/conformance/expr.typeid/ir-fundamental-type-info-hidden.cpp wrap:4 @_ZTIDh: remove it from xtask/outcome-diff-known.txt
+no longer: tests/conformance/expr.typeid/ir-fundamental-type-info-inline-dtor.cpp rename @_ZTIN10qqqqqqqqqq23__fundamental_type_infoE: remove it from xtask/outcome-diff-known.txt
+no longer: tests/conformance/expr.typeid/ir-fundamental-type-info-inline-dtor.cpp wrap:4 @_ZTIDh: remove it from xtask/outcome-diff-known.txt
+no longer: tests/conformance/expr.typeid/ir-fundamental-type-info-key-function.cpp rename @_ZTIN10qqqqqqqqqq23__fundamental_type_infoE: remove it from xtask/outcome-diff-known.txt
+no longer: tests/conformance/expr.typeid/ir-fundamental-type-info-key-function.cpp wrap:4 @_ZTIPKc: remove it from xtask/outcome-diff-known.txt
+no longer: tests/conformance/expr.typeid/ir-fundamental-type-info-visibility.cpp rename @_ZTIN10qqqqqqqqqq23__fundamental_type_infoE: remove it from xtask/outcome-diff-known.txt
+no longer: tests/conformance/expr.typeid/ir-fundamental-type-info-visibility.cpp wrap:4 @_ZTIDh: remove it from xtask/outcome-diff-known.txt
+no longer: tests/conformance/expr.typeid/ir-fundamental-type-info-x86-64.cpp rename @_ZTIN10qqqqqqqqqq23__fundamental_type_infoE: remove it from xtask/outcome-diff-known.txt
+no longer: tests/conformance/expr.typeid/ir-fundamental-type-info-x86-64.cpp wrap:4 @_ZTIDh: remove it from xtask/outcome-diff-known.txt
+no longer: tests/conformance/ext.clang.pass.object.size/ir-pass-object-size-fold.cpp literal @_Z4passPcU17pass_object_size0S_U17pass_object_size3: remove it from xtask/outcome-diff-known.txt
+no longer: tests/conformance/ext.clang.pass.object.size/ir-pass-object-size-fold.cpp literal @_Z5formsiP1Sb: remove it from xtask/outcome-diff-known.txt
+no longer: tests/conformance/ext.clang.pass.object.size/pass-object-size-lenient-xfail.cpp literal @_Z7lenientP1S: remove it from xtask/outcome-diff-known.txt
+no longer: tests/conformance/ext.gnu.constructor/constructor-run.cpp swap @llvm.global_ctors: remove it from xtask/outcome-diff-known.txt
+no longer: tests/conformance/ext.gnu.model/model-ir-x86_64.cpp swap @g: remove it from xtask/outcome-diff-known.txt
+no longer: tests/conformance/ext.gnu.tls_model/tls-model-run.cpp shift lines: remove it from xtask/outcome-diff-misses.txt
+no longer: tests/conformance/ext.multiversion/x86-multiversion-run.cpp shift lines: remove it from xtask/outcome-diff-misses.txt
+no longer: tests/conformance/fn_names/bracket-values.cpp touched layout CXXRecord ns::X: no live row refers to its class row, for use(): remove it from xtask/outcome-diff-touched.txt
+no longer: tests/conformance/fn_names/nttp-float-exact.cpp shift lines: remove it from xtask/outcome-diff-misses.txt
+no longer: tests/conformance/fn_names/nttp-float-exact.cpp touched layout CXXRecord F: no live row refers to its class row: remove it from xtask/outcome-diff-touched.txt
+no longer: tests/conformance/fn_names/nttp-float-exact.cpp touched layout CXXRecord U: no live row refers to its class row: remove it from xtask/outcome-diff-touched.txt
+no longer: tests/conformance/fn_names/nttp-float-exact.cpp touched layout CXXRecord U::(anonymous struct at nttp-float-exact.cpp:8:11): the row it is written in is not live: remove it from xtask/outcome-diff-touched.txt
+no longer: tests/conformance/format.string.std/gnu23-format-specs.cpp shift lines: remove it from xtask/outcome-diff-misses.txt
+no longer: tests/conformance/lex.ext/run-string-operator-over-gnu-char-pack-template.cpp touched layout CXXRecord Fixed: no live row refers to its class row, for main(): remove it from xtask/outcome-diff-touched.txt
+no longer: tests/conformance/meta.define.static/static-pointer-nttp-distinct-run.cpp shift lines: remove it from xtask/outcome-diff-misses.txt
+no longer: tests/conformance/meta.member/anon-struct-in-union-runtime-pointer.cpp shift lines: remove it from xtask/outcome-diff-misses.txt
+no longer: tests/conformance/namespace.def/redeclaration-mangling.cpp wrap @_ZN1A1I1R1S1sEv: remove it from xtask/outcome-diff-known.txt
+no longer: tests/conformance/range.adjacent/gnu23-ranges-adjacent.cpp shift lines: remove it from xtask/outcome-diff-misses.txt
+no longer: tests/conformance/range.cartesian/gnu23-ranges-cartesian.cpp shift lines: remove it from xtask/outcome-diff-misses.txt
+no longer: tests/conformance/range.zip.transform/gnu23-ranges-zip-transform.cpp shift lines: remove it from xtask/outcome-diff-misses.txt
+no longer: tests/conformance/range.zip/gnu23-ranges-zip.cpp shift lines: remove it from xtask/outcome-diff-misses.txt
+no longer: tests/conformance/re.alg/regex-match-libstdcxx.cpp shift lines: remove it from xtask/outcome-diff-misses.txt
+no longer: tests/conformance/stacktrace/gnu23-stacktrace.cpp shift lines: remove it from xtask/outcome-diff-misses.txt
+no longer: tests/conformance/temp.arg.nontype/class-type-argument-debuginfo-run.cpp touched layout CXXRecord Q: no live row refers to its class row, for main(): remove it from xtask/outcome-diff-touched.txt
+no longer: tests/conformance/temp.arg.nontype/class-type-argument-debuginfo-run.cpp touched layout CXXRecord S: no live row refers to its class row, for main(): remove it from xtask/outcome-diff-touched.txt
+no longer: tests/conformance/temp.arg.nontype/class-type-argument-debuginfo-run.cpp touched layout CXXRecord U: no live row refers to its class row, for main(): remove it from xtask/outcome-diff-touched.txt
+no longer: tests/conformance/temp.arg.nontype/class-type-argument-local-debuginfo-run.cpp touched layout CXXRecord E: no live row refers to its class row, for main(): remove it from xtask/outcome-diff-touched.txt
+no longer: tests/conformance/temp.arg.nontype/kept-argument-odr-use.cpp shift lines: remove it from xtask/outcome-diff-misses.txt
+no longer: tests/conformance/temp.arg.nontype/mutually-recursive-constexpr-nttp-run.cpp shift lines: remove it from xtask/outcome-diff-misses.txt
+no longer: tests/conformance/temp.arg.nontype/p3-pointer-past-end-run.cpp shift lines: remove it from xtask/outcome-diff-misses.txt
+no longer: tests/conformance/temp.arg.nontype/reference-arg-const-fold-ir.cpp shift lines: remove it from xtask/outcome-diff-misses.txt
+no longer: tests/conformance/temp.arg.nontype/reference-arg-const-fold-run.cpp shift lines: remove it from xtask/outcome-diff-misses.txt
+no longer: tests/conformance/temp.arg.nontype/union-member-pointer-mangling-ir.cpp touched layout CXXRecord P: no live row refers to its class row: remove it from xtask/outcome-diff-touched.txt
+no longer: tests/conformance/temp.arg.nontype/union-member-pointer-run.cpp shift lines: remove it from xtask/outcome-diff-misses.txt
+no longer: tests/conformance/temp.arg.nontype/union-member-pointer-run.cpp touched layout CXXRecord P: no live row refers to its class row: remove it from xtask/outcome-diff-touched.txt
+no longer: tests/conformance/temp.deduct.call/libstdcxx-variant-assign-emplace-run.cpp shift lines: remove it from xtask/outcome-diff-misses.txt
+no longer: tests/conformance/temp.deduct.call/libstdcxx-variant-string-assign-emplace-run.cpp shift lines: remove it from xtask/outcome-diff-misses.txt
+no longer: tests/conformance/temp.deduct.type/constrained-placeholder-nttp-prior-param-constrained-ref-run.cpp touched layout CXXRecord origin: no live row refers to its class row, for main(): remove it from xtask/outcome-diff-touched.txt
+no longer: tests/conformance/temp.deduct.type/constrained-placeholder-nttp-prior-param-run.cpp touched layout CXXRecord origin: no live row refers to its class row, for main(): remove it from xtask/outcome-diff-touched.txt
+no longer: tests/conformance/temp.dep.type/unqualified-nondependent-base-member-run.cpp rename assoc: remove it from xtask/outcome-diff-misses.txt
+no longer: tests/conformance/temp.dep.type/unqualified-nondependent-base-member-run.cpp shift lines: remove it from xtask/outcome-diff-misses.txt
+no longer: tests/conformance/temp.expl.spec/qualified-cdtor-and-literal-op-run.cpp touched layout CXXRecord Str: no live row refers to its class row: remove it from xtask/outcome-diff-touched.txt
+no longer: tests/conformance/temp.func.order/p3-pack-expansion-other-index.cpp shift lines: remove it from xtask/outcome-diff-misses.txt
+no longer: tests/conformance/temp.inst/designated-init-contexts.cpp shift lines: remove it from xtask/outcome-diff-misses.txt
+no longer: tests/conformance/temp.inst/nsdmi-anonymous-member-deferred.cpp shift lines: remove it from xtask/outcome-diff-misses.txt
+no longer: tests/conformance/temp.param/nttp-substituted-function-array-type-adjusted-run.cpp shift lines: remove it from xtask/outcome-diff-misses.txt
+no longer: tests/conformance/temp.pre/p6-template-cxx-linkage-ok.cpp rename N: remove it from xtask/outcome-diff-misses.txt
+no longer: tests/conformance/temp.pre/p6-template-cxx-linkage-ok.cpp shift lines: remove it from xtask/outcome-diff-misses.txt
+no longer: tests/conformance/temp.spec.partial.match/nttp-param-type-own-template-run.cpp touched layout CXXRecord dq: no live row refers to its class row, for main(): remove it from xtask/outcome-diff-touched.txt
+no longer: tests/conformance/temp.type/converted-value-args-dependent-pack-run.cpp touched layout CXXRecord S: no live row refers to its class row, for main(): remove it from xtask/outcome-diff-touched.txt
+no longer: tests/conformance/temp.type/converted-value-args-dependent-specialization-run.cpp touched layout CXXRecord P: no live row refers to its class row, for main(): remove it from xtask/outcome-diff-touched.txt
+no longer: tests/conformance/written_refs/explicit-inst-nttp-overload.cpp touched layout CXXRecord Box: no live row refers to its class row: remove it from xtask/outcome-diff-touched.txt
+no longer: tests/conformance/written_refs/explicit-inst-nttp-overload.cpp touched layout CXXRecord Outer: no live row refers to its class row: remove it from xtask/outcome-diff-touched.txt
+no longer: tests/conformance/written_refs/nttp-float-union-anon.cpp shift lines: remove it from xtask/outcome-diff-misses.txt
+violation of assertion 2: tests/conformance/coro.generator/libstdcxx-generator-elements-of-run.cpp swap:2 @_ZNSt9generatorIRKiiSaISt4byteEEC2EOS4_
+    edit: tree(int) / mixed()
+    @_ZNSt9generatorIRKiiSaISt4byteEEC2EOS4_: `to label %12 unwind label %20` became `to label %12 unwind label %21`
+violation of assertion 2: tests/conformance/coro.generator/libstdcxx-generator-elements-of-run.cpp swap:2 @_ZNSt9generatorIivvEC2EOS0_
+    edit: tree(int) / mixed()
+    @_ZNSt9generatorIivvEC2EOS0_: `to label %12 unwind label %21` became `to label %12 unwind label %20`
+outcome-diff: FAILED, 145 problems
