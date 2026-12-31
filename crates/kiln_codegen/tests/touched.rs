@@ -218,3 +218,28 @@ fn a_layout_read_by_a_name_counts() {
     assert_eq!(unit("int *P", "&s.b"), ["S"]);
     assert_eq!(unit("S V", "S{1, 2}"), ["S"]);
 }
+
+/// Simulate a missed use by putting the declaration of a called function
+/// in the final skipped set. Emission must fail before declaring the symbol.
+#[test]
+fn a_skipped_default_check_cannot_become_an_undefined_symbol() {
+    let sm = SourceManager::new();
+    let target = Target::for_arch(Arch::X86_64);
+    let mut tu = parse(&sm, "void check(); void g() { check(); }", &target).unwrap();
+    let names = AstNames::for_keys(&tu.ast, &sm);
+    let check = tu
+        .ast
+        .decls
+        .ids()
+        .find(|&d| tu.ast.decls.get(d).kind().is_function() && names.decl_key(d) == "check()")
+        .unwrap();
+    tu.ast.templates.set_skipped_default_checks([check].into_iter().collect());
+    let out =
+        emit_recording(&mut tu.ast, &mut tu.oven, &target, &CodegenOptions::default(), Some(&sm));
+    let error = out.module.err().expect("an emitted call to a skipped function");
+    assert!(
+        error.msg.contains("completeness check skipped for an unused default"),
+        "{}",
+        error.msg
+    );
+}

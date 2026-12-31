@@ -5,6 +5,8 @@
 //! need `llc-19` / `clang++-19` skip without them.
 #![forbid(unsafe_code)]
 
+#[path = "codegen/default_checks.rs"]
+mod default_checks;
 mod scratch;
 mod toolchain;
 
