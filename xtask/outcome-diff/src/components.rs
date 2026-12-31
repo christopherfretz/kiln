@@ -143,12 +143,15 @@ fn mapped_references(text: &str, approved: &BTreeMap<String, String>) -> String 
             }
             "@" if !quoted => reference = Some(at),
             ">" => {
-                if let Some(from) = reference.take()
+                // Under a move the symbol itself can contain angle
+                // brackets, as in @<.str><0123456789abcdef>.
+                if let Some(from) = reference
                     && let Some(mapped) = approved.get(&text[from..=at])
                 {
                     out.push_str(&text[start..from]);
                     out.push_str(mapped);
                     start = at + 1;
+                    reference = None;
                 }
             }
             _ => {}

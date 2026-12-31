@@ -297,9 +297,9 @@ fn quoted_bytes_are_neither_positions_nor_references() {
     let old = r#"@f = constant [5 x i8] c"i32 1""#;
     let new = old.replace("i32 1", "i32 4");
     assert!(!synthetic(old, &new, true, mask(true, false)).violations.is_empty());
-    let a = "@.str<0000000000000001>";
-    let b = "@.str<0000000000000002>";
-    let c = "@.str<0000000000000003>";
+    let a = "@<.str><0000000000000001>";
+    let b = "@<.str><0000000000000002>";
+    let c = "@<.str><0000000000000003>";
     let map = [(a.to_owned(), b.to_owned()), (b.to_owned(), c.to_owned())].into();
     let text = format!(r#"ptr {a}, ptr {b}, c"{a}""#);
     assert_eq!(super::mapped_references(&text, &map), format!(r#"ptr {b}, ptr {c}, c"{a}""#));
