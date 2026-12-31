@@ -1,0 +1,7 @@
+# The same spelling resolves to a declaration only after the edit.
+identity
+args -std=gnu++23
+unit different
+different __gthrw___pthread_key_create
+equal active
+added __pthread_key_create

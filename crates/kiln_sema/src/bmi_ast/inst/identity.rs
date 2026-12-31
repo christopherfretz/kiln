@@ -1408,7 +1408,21 @@ impl<'a> IdentityCx<'a> {
             }
             TypeView::TemplateSpecialization { name, args, alias: false, .. } => {
                 self.out.push(TY_SPECIALIZATION);
-                self.work.push(Work::TemplateName(name));
+                // In two parses of one unit the map cannot move the builtin.
+                // Tag 2 follows the ordinary and parameter names (0 and 1)
+                // in step_template_name. Keep the arguments in either case.
+                if self.unit_scope.is_some()
+                    && self.allow_inst_builtin
+                    && let TemplateName::Template(d) =
+                        types.template_name_view(types.canonical_template_name(name))
+                    && ast.decls.get(d).kind() == DeclKind::BuiltinTemplate
+                    && ast.decls.get(d).data() == crate::templ::builtins::MAKE_INTEGER_SEQ
+                {
+                    self.out.push(2);
+                    put_u32(&mut self.out, ast.decls.get(d).data());
+                } else {
+                    self.work.push(Work::TemplateName(name));
+                }
                 self.work.push(Work::Args(types.canonical_args(args)));
             }
             TypeView::PackExpansion { pattern, num_expansions } => {

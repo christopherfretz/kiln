@@ -1,0 +1,6 @@
+# The absent symbol can name a member of the namespace being moved.
+move legacy -> acme
+args -std=gnu++23
+unit unknown
+unknown SymbolNameString ref()
+equal legacy::run

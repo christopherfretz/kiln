@@ -19575,6 +19575,17 @@ types use the lexical owner and ordinal described in spec/sema.md
 (“Outcome digest”). Unit-scope keys are never compared between units.
 The cross-unit entries and written-reference keys keep their encoding.
 
+In unit scope the key of a dependent specialization of
+`__make_integer_seq` holds the builtin kind and the template arguments
+(WP-6989). The builtin has no source declaration that a namespace map
+can move. In `sequence-key-apply-move` the return type names
+`std::make_index_sequence<sizeof(T)>`. Moving the namespace of the
+argument type with its reader gives *unit equal*. The builtin declaration
+itself still has no key. In `sequence-key-type-pack-element`,
+`sequence-key-common-type` and `sequence-key-integer-pack` the signatures
+still give `Unsupported`. The cross-unit refusal for a builtin remaining
+in the mangled signature is unchanged (spec/abi.md, WP-5387).
+
 For a pointer or reference template argument naming an object of internal
 linkage, or a reflection of its declaration, the unit key includes the
 object's own key under the same map ([temp.arg.nontype], [basic.link]).

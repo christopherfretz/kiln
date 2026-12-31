@@ -3044,19 +3044,37 @@ fn what_is_not_covered_is_unknown() {
     }
 }
 
-/// A name for a symbol that the unit does not have. A use of the name is a
-/// use of its key, and the name's own row is unknown.
+/// An absent weak target contributes its spelling to the reference's core.
 #[test]
-fn a_weakref_to_another_unit_is_unknown() {
-    let same = |s: &'static str| (s, s);
-    all_of(
-        "g1",
-        &[
-            same("static int g1() __attribute__((weakref(\"o\"))); int f() { return g1(); }"),
-            same("static int g1 __attribute__((weakref(\"o\"))); int f() { return g1; }"),
-        ],
-        RowVerdict::Unknown(EditSide::Before, UnknownReason::SymbolNameString),
-    );
+fn a_weakref_to_another_unit_compares_the_target_spelling() {
+    for text in [
+        r#"static int g1() __attribute__((weakref("o"))); int f() { return g1(); }"#,
+        r#"static int g1 __attribute__((weakref("o"))); int f() { return g1; }"#,
+    ] {
+        all_of("g1", &[(text, text)], RowVerdict::Equal);
+        let changed = text.replace(r#""o""#, r#""p""#);
+        all_of("g1", &[(text, &changed)], RowVerdict::Different);
+    }
+}
+
+/// A move can take away a symbol or supply it. Check both paths, even when
+/// neither unit declares the target.
+#[test]
+fn a_weakref_spelling_on_either_side_of_the_move_is_unknown() {
+    for symbol in ["_ZN6legacy1fEv", "_ZN4acme1fEv"] {
+        let source = |ns: &str| {
+            format!(
+                r#"static int g1() __attribute__((weakref("{symbol}")));
+                   namespace {ns} {{ int run() {{ return g1(); }} }}"#
+            )
+        };
+        let wrong = inline_pair(
+            &source("legacy"),
+            &source("acme"),
+            "move legacy -> acme\nunit unknown\nunknown SymbolNameString g1\n",
+        );
+        assert!(wrong.is_empty(), "{symbol}: {wrong}");
+    }
 }
 
 /// Only the before side carries the move. Check the reason on the row
@@ -3369,6 +3387,98 @@ fn inline_pair(before: &str, after: &str, expect: &str) -> String {
         wrong += &pair(&dir, &e).unwrap();
     }
     if wrong.is_empty() { wrong } else { format!("{before}\n{after}\n{wrong}\n") }
+}
+
+fn check_asm_places(dir: &Path, expect: &str, kept: bool) {
+    for target in TARGETS {
+        for level in [19, 22] {
+            for table in [false, true] {
+                let mut e = parse_expect(expect, table);
+                e.args.extend([target.to_owned(), format!("-fclang-compat={level}")]);
+                assert_eq!(pair(dir, &e).unwrap(), "", "{} {:?}", dir.display(), e.args);
+                let (p, q) = inputs(dir, &e);
+                let (before, after) = (ir_of(&p).unwrap(), ir_of(&q).unwrap());
+                for ir in [&before, &after] {
+                    let call = ir.lines().find(|l| l.contains(" asm ")).unwrap();
+                    // A callbr carries its metadata on its second line.
+                    assert_eq!(ir.contains("!srcloc"), kept, "{ir}");
+                    if !kept {
+                        assert!(call.contains(r#"asm sideeffect """#), "{ir}");
+                    }
+                }
+                if !kept {
+                    assert_eq!(ir_difference(&before, &after, &e.map), "");
+                }
+            }
+        }
+    }
+}
+
+/// A moved macro invocation and a shift of the same invocation under identity.
+/// The barrier itself is still in the IR and in the core.
+#[test]
+fn empty_asm_barrier_in_a_member() {
+    let dir =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/outcome/asm-empty-barrier-move");
+    let expect = std::fs::read_to_string(dir.join("expect")).unwrap();
+    let before = std::fs::read_to_string(dir.join("before/main.cpp")).unwrap();
+    let header = std::fs::read_to_string(dir.join("before/vend.h")).unwrap();
+    let pad = scratch::scratch("asm-pad");
+    write_pair(
+        &pad,
+        &[
+            ("vend.h", &header),
+            ("before.cpp", &before),
+            ("after.cpp", &before.replace("void clear", "  void clear")),
+        ],
+    );
+    check_asm_places(&dir, &expect, false);
+    check_asm_places(&pad, "identity\nunit equal\nequal legacy::proj::Control::clear(int)", false);
+}
+
+#[test]
+fn asm_statement_places_follow_the_emitted_metadata() {
+    let dir = scratch::scratch("asm-places");
+    for (stmt, kept) in [
+        (r#"asm("")"#, false),
+        (r#"asm volatile("" "" ::: "memory")"#, false),
+        (r#"SYNC("")"#, false),
+        (r#"PASS(asm volatile("" ::: "memory"))"#, false),
+        (r#"asm("nop")"#, true),
+        (r#"asm(" ")"#, true),
+        (r#"SYNC("nop")"#, true),
+        (r#"PASS(asm volatile("nop" ::: "memory"))"#, true),
+        (r#"asm("" : "=r"(x))"#, true),
+        (r#"asm("" :: "r"(x))"#, true),
+        (r#"asm("" ::: "cc")"#, true),
+        (r#"asm("" ::: "memory", "cc")"#, true),
+        (r#"asm goto("" :::: out); out: return 1"#, true),
+    ] {
+        let src = format!(
+            "#define PASS(stmt) stmt\n\
+             #define SYNC(s) asm volatile(s ::: \"memory\")\n\
+             int f(int x) {{ {stmt}; return x; }}"
+        );
+        write_pair(&dir, &[("before.cpp", &src), ("after.cpp", &format!("  {src}"))]);
+        let verdict = if kept {
+            "unit equal-in-core\nequal-in-core f position"
+        } else {
+            "unit equal\nequal f"
+        };
+        check_asm_places(&dir, &format!("identity\n{verdict}"), kept);
+    }
+}
+
+#[test]
+fn an_empty_asm_statement_still_contributes_to_the_core() {
+    let before = r#"void f() { asm volatile("" ::: "memory"); }"#;
+    for after in [
+        r#"void f() { asm volatile("" :::); }"#,
+        r#"void f() { asm("" ::: "memory"); }"#,
+        "void f() {}",
+    ] {
+        assert_eq!(inline_pair(before, after, "identity\nunit different\ndifferent f"), "");
+    }
 }
 
 /// All declarations of a variable or function decide whether it has a row,
@@ -5736,6 +5846,70 @@ fn the_order_of_emission_changes_the_unit() {
             &with(t, "int b() { return t(1); } int a() { return t(1); }"),
         ),
     ]);
+}
+
+/// Changing a dependent argument removes and adds a row under the same
+/// printed name. The pair directory format gives one verdict per name.
+#[test]
+fn the_sequence_template_element_type_and_bound_are_part_of_the_key() {
+    let dir = scratch::scratch("sequence-keys");
+    let source = "template<class T, T...> struct Seq {};
+                  template<class T, T...> struct Other {};
+                  template<int N> __make_integer_seq<Seq, int, N> pick() { return {}; }
+                  int main() { (void)pick<2>(); (void)pick<3>(); }";
+    let packs = "template<class T, T...> struct Seq {};
+                 template<class...> struct List {};
+                 template<class... Ts, class... Us>
+                 __make_integer_seq<Seq, int, sizeof...(Ts)> pick(List<Ts...>, List<Us...>) {
+                     return {};
+                 }
+                 int main() { (void)pick(List<int>{}, List<char>{}); }";
+    let path = dir.join("test.cpp");
+    let run = |args: &[&str]| {
+        let read = |text: &str| {
+            std::fs::write(&path, text).unwrap();
+            side(&alone(&path, args), &Map::Identity).unwrap()
+        };
+        let key = |s: &Side, name: &str| {
+            s.outcome
+                .rows
+                .iter()
+                .find_map(|(&key, row)| (s.names[&row.decl.index()] == name).then_some(key))
+                .unwrap_or_else(|| panic!("missing {name} in {:?}", s.names))
+        };
+        let check = |before: &Side, after: Side, name: &str| {
+            assert_ne!(key(before, name), key(&after, name), "{args:?}");
+            let c = compare(&before.outcome, &after.outcome);
+            assert_eq!(c.unit, UnitVerdict::Different, "{args:?}");
+            let found = rows(&c, before, &after, false);
+            for verdict in ["removed", "added"] {
+                assert!(
+                    found.iter().any(|(n, v, live)| *live && n == name && v == verdict),
+                    "{args:?} {found:?}"
+                );
+            }
+        };
+        let original = read(source);
+        assert_ne!(key(&original, "pick<2>()"), key(&original, "pick<3>()"));
+        for replacement in ["Seq, int, N + 1", "Seq, long, N", "Other, int, N"] {
+            check(&original, read(&source.replace("Seq, int, N", replacement)), "pick<2>()");
+        }
+        // Equal lengths give the same result type. The signature
+        // still distinguishes which pack supplied the bound.
+        check(
+            &read(packs),
+            read(&packs.replace("...(Ts)", "...(Us)")),
+            "pick<int, char>(List<int>, List<char>)",
+        );
+    };
+    for target in TARGETS {
+        for level in ["-fclang-compat=22", "-fclang-compat=19"] {
+            for std in ["-std=c++17", "-std=gnu++23"] {
+                run(&[target, level, std]);
+                run(&[target, level, std, TABLE]);
+            }
+        }
+    }
 }
 
 /// A specialization that is written with a pack names another spelling of

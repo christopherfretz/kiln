@@ -1,0 +1,9 @@
+#include <utility>
+template <typename F, typename T, std::size_t... I>
+int Impl(F&& f, T&& t, std::index_sequence<I...>) { return std::forward<F>(f)(std::forward<T>(t)); }
+template <typename F, typename T>
+auto Apply(F&& f, T&& t) -> decltype(Impl(std::forward<F>(f), std::forward<T>(t), std::make_index_sequence<sizeof(T)>())) {
+    return Impl(std::forward<F>(f), std::forward<T>(t), std::make_index_sequence<sizeof(T)>());
+}
+namespace acme::proj { struct Item { int v = 0; }; inline int get(const Item& i) { return i.v; } }
+int main() { return Apply(acme::proj::get, acme::proj::Item{}); }
