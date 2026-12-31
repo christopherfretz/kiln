@@ -8452,20 +8452,24 @@ after selection and on any odr-use:
   itself must be a class with no definition available at the reference.
   Array, pointer and reference arguments do not qualify.
 
-  A forward declaration of a class or an explicit specialization
-  suffices. For a member class, its pattern must lack a definition.
-  For a class template specialization the primary must lack a definition
-  and the template must have no partial specializations. Kiln neither
-  instantiates a class nor tries to match a partial specialization to
-  decide this. For example, a declared `std::function<void()>` with a
-  defined partial specialization cannot delay the call.
+  The class argument must be non-templated. A specialization, even
+  an explicit specialization with only a declaration, does not qualify.
+  Neither does a member or local class within a template or specialization
+  at any depth. For example, a partial specialization of a member template
+  can supply the definition of `O<int>::I<char*>` even when the primary
+  has no definition. Kiln keeps the original point of instantiation
+  without trying to match partial specializations. A non-template friend
+  defined in a class template also keeps its original point. It is a
+  namespace function.
 
   Kiln makes the body at the first constant evaluation that needs it
   or at the end of the translation unit. Its diagnostics come then,
-  with the first request as the point for notes. The same rule holds
-  across a restored preamble. A pattern missing at the reference keeps
-  the rule of §4.11. Explicit instantiation definitions keep their own
-  point. During constant or immediate evaluation, a dependent cast
+  with notes for the first request. At the end of the unit the notes
+  include the instantiation frames that led to that request, including
+  those saved in a precompiled preamble. A pattern missing at the
+  reference keeps the rule of §4.11. Explicit instantiation definitions
+  keep their own point. During constant or immediate evaluation, a
+  dependent cast
   check, a discarded default or a trait hold (§4.4), kiln checks the
   body immediately. At level 19 the default argument of a discarded
   call has its own context (§4.4). A request from that argument can

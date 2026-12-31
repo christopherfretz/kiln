@@ -908,10 +908,6 @@ pub struct InstState {
     /// a later declaration can complete the argument of the same pattern.
     #[snap(skip)]
     pub(crate) completeness_params: kiln_source::fx::FxHashMap<kiln_ast::StmtId, Vec<(u16, u16)>>,
-    /// First requests for constexpr bodies held because a class argument
-    /// was incomplete. Unlike a missing pattern, these can be instantiated
-    /// by a fold even without a manifestly constant evaluation location.
-    pub(crate) held_constexpr: kiln_source::fx::FxHashMap<DeclId, Loc>,
     /// While the end-of-TU drain instantiates one pending definition:
     /// the stack depth it started at, and the last frame popped back to
     /// that depth (the definition's own), which the drain keeps active

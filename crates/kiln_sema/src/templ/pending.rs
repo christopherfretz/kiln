@@ -323,7 +323,7 @@ impl Sema<'_, '_> {
         if std::env::var_os("KILN_TRACE_HELD_CONSTEXPR").is_none() {
             return;
         }
-        let Some(&loc) = self.inst.held_constexpr.get(&f) else { return };
+        let Some(loc) = self.held_constexpr_request(f) else { return };
         #[expect(clippy::disallowed_methods, reason = "position: debug trace")]
         let at = self.diags.sm().presumed_line_col(loc).map_or_else(
             || format!("{loc:?}"),
