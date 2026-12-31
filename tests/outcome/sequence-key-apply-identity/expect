@@ -1,0 +1,5 @@
+# Reduced from real code. The bound in the trailing return type depends on T.
+identity
+unit equal
+equal Apply<int (&)(const legacy::proj::Item &), legacy::proj::Item>
+equal main
