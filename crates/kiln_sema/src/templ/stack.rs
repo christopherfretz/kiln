@@ -18,7 +18,7 @@ use crate::Sema;
 /// What a frame instantiates (§10.1). The "while …" kinds are not
 /// instantiations: they print a note but do not count toward the depth
 /// limit.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, kiln_snap::Snap)]
 pub enum FrameKind {
     /// The definition of a class template specialization.
     ClassInstantiation,
@@ -384,9 +384,30 @@ impl Default for InstLimits {
     }
 }
 
+/// What a diagnostic needs from a caller, without active substitution,
+/// SFINAE state or a running meter. Survives a preamble snapshot.
+#[derive(Debug, kiln_snap::Snap)]
+struct RequestFrame {
+    kind: FrameKind,
+    entity: DeclId,
+    template: DeclId,
+    at: Loc,
+    args: Option<ArgListId>,
+}
+
+impl RequestFrame {
+    fn shown(&self) -> InstFrame {
+        let mut frame = InstFrame::shown(self.kind, self.entity, self.template, self.at, None);
+        frame.args = self.args;
+        frame
+    }
+}
+
 /// The frames, innermost last (§10.1).
 #[derive(Debug, Default, kiln_snap::Snap)]
 pub struct InstantiationStack {
+    /// First reference and its callers for each deferred completeness check.
+    held_constexpr: kiln_source::fx::FxHashMap<DeclId, (Loc, Vec<RequestFrame>)>,
     /// Not in a snapshot: transient, empty at a snapshot point (`Sema::snapshot_ready`).
     #[snap(skip)]
     pub(crate) frames: Vec<InstFrame>,
@@ -440,6 +461,26 @@ pub struct InstantiationStack {
 }
 
 impl InstantiationStack {
+    pub(super) fn hold_constexpr(&mut self, f: DeclId, loc: Loc) {
+        let callers = self
+            .frames
+            .iter()
+            .filter(|fr| !fr.local_trial)
+            .map(|fr| RequestFrame {
+                kind: fr.kind,
+                entity: fr.entity,
+                template: fr.template,
+                at: fr.noted_at(),
+                args: fr.args,
+            })
+            .collect();
+        self.held_constexpr.insert(f, (loc, callers));
+    }
+
+    pub(super) fn held_request(&self, f: DeclId) -> Option<Loc> {
+        self.held_constexpr.get(&f).map(|r| r.0)
+    }
+
     /// A pending instantiation or a vtable use requested by the chain
     /// `origin` is processed now in the drain: on an empty stack its
     /// frames start a new chain, which continues through `origin`
@@ -724,7 +765,25 @@ impl InstantiationStack {
         self.last_emitted.set(n);
         let mut out = Vec::new();
         // Innermost first, as clang prints them; skip local SFINAE probe frames.
-        let order: Vec<&InstFrame> = self.frames.iter().rev().filter(|f| !f.local_trial).collect();
+        let mut order: Vec<&InstFrame> =
+            self.frames.iter().rev().filter(|f| !f.local_trial).collect();
+        // A deferred body ran under the drain instead of its original
+        // callers. Substitute those callers for display only, before
+        // applying the backtrace limit. Never push them on the live stack.
+        let saved;
+        if self.drain_phase
+            && let Some((i, callers)) = order.iter().enumerate().find_map(|(i, f)| {
+                if !matches!(f.kind, FrameKind::FunctionSpec | FrameKind::MemberFunction) {
+                    return None;
+                }
+                let (at, callers) = self.held_constexpr.get(&f.entity)?;
+                (*at == f.poi).then_some((i, callers))
+            })
+        {
+            order.truncate(i + 1);
+            saved = callers.iter().rev().map(RequestFrame::shown).collect::<Vec<_>>();
+            order.extend(&saved);
+        }
         let shown = order.len() as u32;
         if shown == 0 {
             return Vec::new();
