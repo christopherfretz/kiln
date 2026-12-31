@@ -3766,6 +3766,93 @@ fn libstdcxx_function_argument_keeps_the_first_point_of_instantiation() {
     }
 }
 
+/// [temp.spec.partial] A partial specialization of the instantiated member
+/// template can make the argument complete. The second assertion must
+/// still see Late incomplete. Check the definition order as well as the
+/// value, since a delayed check without that assertion would also pass.
+#[test]
+fn member_partial_specializations_keep_the_original_definition_order() {
+    use kiln_ast::dump::AstNames;
+    use kiln_driver::front_end::{FrontEndOptions, run_front_end};
+
+    let d = scratch("member-partials");
+    let file = d.join("probe.cpp");
+    for (pattern, arg) in [("U*", "char*"), ("X<U>", "X<char>")] {
+        let src = format!(
+            r"struct Late;
+template<class> struct Dep {{ using type = Late; }};
+template<class> struct X {{}};
+template<class T> struct O {{ template<class> struct I; }};
+template<> template<class U> struct O<int>::I<{pattern}> {{ U u; }};
+template<class T> constexpr void chk(T*) {{
+  static_assert(sizeof(T) > 0);
+  static_assert(!requires {{ sizeof(typename Dep<T>::type); }});
+}}
+void g() {{ chk<O<int>::I<{arg}>>(nullptr); }}
+struct Late {{}};
+int main() {{ g(); }}
+"
+        );
+        std::fs::write(&file, src).unwrap();
+        for compat in ["-fclang-compat=22", "-fclang-compat=19"] {
+            let args = vec![
+                "-std=c++23".into(),
+                "-fsyntax-only".into(),
+                compat.into(),
+                file.to_str().unwrap().into(),
+            ];
+            let report = run_front_end("kiln++", &args, FrontEndOptions::default(), |fe| {
+                let names = AstNames::for_keys(fe.ast, fe.sm);
+                let defs = fe.ast.decls.fn_def_insts();
+                assert_eq!(defs.len(), 1, "{defs:?}");
+                let (f, before) = defs[0];
+                assert!(names.decl_key(f).starts_with("chk<"));
+                assert!(fe.ast.templates.end_of_tu_defs().is_empty());
+                before
+            })
+            .unwrap();
+            assert_eq!(report.errors, 0, "{:?}", report.first_error);
+            // Six declarations precede the definition of g.
+            assert_eq!(report.value, Some(6));
+            let o = Command::new(kilnpp())
+                .current_dir(&d)
+                .env("KILN_TRACE_HELD_CONSTEXPR", "1")
+                .args(["-std=c++23", compat, "probe.cpp", "-o", "prog"])
+                .output()
+                .unwrap();
+            assert!(o.status.success() && o.stderr.is_empty(), "{compat}: {}", text(&o.stderr));
+            assert!(Command::new(d.join("prog")).status().unwrap().success());
+        }
+    }
+}
+
+/// The default deleter fails at the end of the unit. Its backtrace
+/// must reach the user's constructor through the library instantiations.
+#[test]
+fn libstdcxx_deferred_deleter_names_the_vector_owner() {
+    let d = scratch("vector-owner-note");
+    std::fs::write(
+        d.join("owner.cpp"),
+        "#include <memory>\n#include <vector>\nstruct Impl;\n\
+         struct Set { std::vector<std::unique_ptr<Impl>> v; Set() {} };\n",
+    )
+    .unwrap();
+    for compat in ["-fclang-compat=22", "-fclang-compat=19"] {
+        let o = kiln_in(
+            &d,
+            &["-std=gnu++23", "-stdlib=libstdc++", compat, "-fsyntax-only", "owner.cpp"],
+        );
+        let err = text(&o.stderr);
+        assert!(!o.status.success() && err.contains("incomplete type 'Impl'"), "{err}");
+        assert!(
+            err.lines().any(|line| {
+                line.contains("owner.cpp:4:52: note:") && line.contains("requested here")
+            }),
+            "{err}"
+        );
+    }
+}
+
 /// WP-4864, WP-4887: in libstdc++ `std::_Rb_tree::_M_get_insert_hint_unique_pos`,
 /// non-dependent `_Res(0, _M_rightmost())` / `_Res(0, ...)` direct-inits must
 /// call the non-template `std::pair(const T1&, const T2&)` constructor rather

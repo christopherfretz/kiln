@@ -8469,11 +8469,10 @@ after selection and on any odr-use:
   those saved in a precompiled preamble. A pattern missing at the
   reference keeps the rule of §4.11. Explicit instantiation definitions
   keep their own point. During constant or immediate evaluation, a
-  dependent cast
-  check, a discarded default or a trait hold (§4.4), kiln checks the
-  body immediately. At level 19 the default argument of a discarded
-  call has its own context (§4.4). A request from that argument can
-  wait and is still drained, even if the call emits no code.
+  dependent cast check, a discarded default or a trait hold (§4.4),
+  kiln checks the body immediately. At level 19 the default argument
+  of a discarded call has its own context (§4.4). A request from that
+  argument can wait and is still drained, even if the call emits no code.
   See `temp.inst/constexpr-assert-discard-19.cpp`.
 
   Measured, for example, in `temp.point/constexpr-assert-unused.cpp`:

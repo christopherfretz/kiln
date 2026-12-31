@@ -1806,6 +1806,53 @@ struct P {};
         }
     }
 
+    /// The standalone header completes P and passes both assertions.
+    /// Completing Late after restore fails the second assertion at the
+    /// drain. Both request notes still point into the prefix.
+    #[test]
+    fn deferred_check_keeps_its_callers_across_restore() {
+        let d = scratch("deferred-callers");
+        std::fs::write(
+            d.join("h.h"),
+            r"struct P;
+struct Late;
+template<class> struct Dep { using type = Late; };
+template<class T> constexpr void check() {
+  static_assert(sizeof(T) > 0);
+  static_assert(!requires { sizeof(typename Dep<T>::type); });
+}
+template<class T> constexpr void wrap() { check<T>(); }
+void first() { wrap<P>(); }
+struct P {};
+",
+        )
+        .unwrap();
+        std::fs::write(d.join("t.cpp"), "struct Late {};\n").unwrap();
+        let built = ok(&d, &["-std=c++23", "-v", "-x", "c++-header", "h.h", "-o", "h.pch"]);
+        assert_eq!(note(&built), "written", "{}", built.stderr);
+        let check = |flag, path| {
+            let o = kiln(&d, &["-std=c++23", "-v", flag, path, "-fsyntax-only", "t.cpp"]);
+            assert_eq!(o.code, 1, "{}", o.stderr);
+            assert!(o.stderr.contains("static assertion failed"), "{}", o.stderr);
+            o
+        };
+        let restored = check("-include-pch", "h.pch");
+        assert_eq!(note(&restored), USED, "{}", restored.stderr);
+        let replay = check("-include", "h.h");
+        let chain = |o: &Out| {
+            o.stderr
+                .lines()
+                .filter(|line| line.contains("requested here"))
+                .map(|line| line[line.find("h.h:").unwrap()..].to_owned())
+                .collect::<Vec<_>>()
+        };
+        let notes = chain(&restored);
+        assert_eq!(notes, chain(&replay));
+        assert_eq!(notes.len(), 2, "{}", restored.stderr);
+        assert!(notes[0].starts_with("h.h:8:") && notes[0].contains("check<P>"));
+        assert!(notes[1].starts_with("h.h:9:") && notes[1].contains("wrap<P>"));
+    }
+
     /// A tag can stay incomplete throughout. The two calls to get share
     /// one definition. The initializer needs initial before the drain.
     #[test]

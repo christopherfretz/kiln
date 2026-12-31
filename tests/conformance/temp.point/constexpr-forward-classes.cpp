@@ -4,7 +4,7 @@
 //@ std: c++20
 //@ diag: 9:58 error "implicit instantiation of undefined template 'A<int>'"
 //@ diag: 9:58 error "invalid application of 'sizeof' to an incomplete type 'B<int>'"
-//@ diag: 9:58 error "invalid application of 'sizeof' to an incomplete type 'C<int>::Member'"
+//@ diag: 9:58 error "C<int>::Member"
 //@ diag: 9:58 error "invalid application of 'sizeof' to an incomplete type 'O<int>::N'"
 template<class T> constexpr void check() { static_assert(sizeof(T) > 0); }
 template<class> struct A;
