@@ -27,6 +27,26 @@ use scratch::scratch;
 
 const RENAME: NamespaceRename<'_> = NamespaceRename { from: &["legacy"], to: &["acme"] };
 
+fn with_stays_checked<'a>(
+    fe: &'a FrontEnd<'_, '_>,
+    rename: NamespaceRename<'a>,
+    moved: &[DeclId],
+    stays: &[DeclId],
+    retained: &[DeclId],
+) -> Result<DeclIdentityMove<'a>, DeclIdentityMoveError> {
+    let now = DeclIdentityMove::with_stays(fe.ast, fe.sm, rename, moved, stays, retained);
+    let old = DeclIdentityMove::with_stays_refusing_unnamed(
+        fe.ast, fe.sm, rename, moved, stays, retained,
+    );
+    match (&old, &now) {
+        (Err(DeclIdentityMoveError::StayInUnnamedNamespace(_)), _) => {}
+        (Ok(a), Ok(b)) => assert!(a.same_placement(b), "placement changed without an unnamed stay"),
+        (Err(a), Err(b)) => assert_eq!(a, b),
+        _ => panic!("answer changed without an unnamed stay: {:?} / {:?}", old.err(), now.err()),
+    }
+    now
+}
+
 fn parse<T: Send>(
     path: &Path,
     text: &str,

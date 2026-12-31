@@ -360,14 +360,14 @@ fn check(path: &Path, c: Case<'_>, counts: &mut Counts) {
                 Err(Error::SpecializationWithoutTemplate(_))
             ));
             assert!(matches!(
-                Move::with_stays(a, fe.sm, RENAME, &[ns], &[spec], &[]),
+                super::with_stays_checked(fe, RENAME, &[ns], &[spec], &[]),
                 Err(Error::StayIsSpecialization(_))
             ));
             refusals += 2;
         }
         let mut select = |d, stay: bool, side: [bool; 3]| {
             let plan = if stay {
-                Move::with_stays(a, fe.sm, RENAME, &[ns], &[d], &[])
+                super::with_stays_checked(fe, RENAME, &[ns], &[d], &[])
             } else {
                 Move::new(a, fe.sm, RENAME, &[d], &[])
             };

@@ -68,7 +68,8 @@ pub enum DeclIdentityMoveError {
     InvalidSelection(DeclId),
     /// The stay is not a member of a selected namespace.
     InvalidStay(DeclId),
-    /// Former refusal of a stay in an unnamed namespace. Kept for API compatibility.
+    /// Returned only by the test entry `with_stays_refusing_unnamed`.
+    /// Neither `with_stays` nor `new` returns this error.
     StayInUnnamedNamespace(DeclId),
     /// A specialization must be listed in `retained_specializations`.
     StayIsSpecialization(DeclId),
@@ -164,7 +165,14 @@ impl fmt::Debug for DeclIdentityMove<'_> {
     }
 }
 
+#[derive(Clone, Copy)]
+enum UnnamedStays {
+    Refuse,
+    Allow,
+}
+
 struct Selection<'a> {
+    unnamed_stay: bool,
     ast: &'a Ast,
     rename: NamespaceRename<'a>,
     moved: FxHashSet<DeclId>,
@@ -181,8 +189,13 @@ impl<'a> Selection<'a> {
         if !valid_rename(rename) {
             return Err(DeclIdentityMoveError::InvalidNamespacePath);
         }
-        let mut sel =
-            Self { ast, rename, moved: FxHashSet::default(), retained: FxHashSet::default() };
+        let mut sel = Self {
+            ast,
+            rename,
+            moved: FxHashSet::default(),
+            retained: FxHashSet::default(),
+            unnamed_stay: false,
+        };
         for &d in moved {
             let id = sel.selection(d).ok_or(DeclIdentityMoveError::InvalidSelection(d))?;
             if !namespace_level(ast, id) {
@@ -215,7 +228,7 @@ impl<'a> Selection<'a> {
         namespace_path(ast, ns)?.starts_with(self.rename.from).then_some(id)
     }
 
-    fn add_stay(&mut self, d: DeclId) -> Result<(), DeclIdentityMoveError> {
+    fn add_stay(&mut self, d: DeclId, mode: UnnamedStays) -> Result<(), DeclIdentityMoveError> {
         let ast = self.ast;
         if d.index() as usize > ast.decls.len() {
             return Err(DeclIdentityMoveError::InvalidStay(d));
@@ -224,6 +237,14 @@ impl<'a> Selection<'a> {
         let entry = listed(ast, id)?;
         if entry.is_some_and(|e| self.moved.contains(&e)) {
             return Err(DeclIdentityMoveError::ConflictingSelection(d));
+        }
+        if ast.is_anonymous_namespace(id) || ast.in_anonymous_namespace(id) {
+            match mode {
+                UnnamedStays::Refuse => {
+                    return Err(DeclIdentityMoveError::StayInUnnamedNamespace(d));
+                }
+                UnnamedStays::Allow => self.unnamed_stay = true,
+            }
         }
         if specialization_owner(ast, id).is_some() {
             return Err(DeclIdentityMoveError::StayIsSpecialization(d));
@@ -309,9 +330,43 @@ impl<'a> DeclIdentityMove<'a> {
         stays: &[DeclId],
         retained_specializations: &[DeclId],
     ) -> Result<Self, DeclIdentityMoveError> {
+        Self::build(ast, rename, moved, stays, retained_specializations, UnnamedStays::Allow)
+    }
+
+    /// Answers as `with_stays` did before a stay could name an unnamed
+    /// namespace or a declaration inside one. Test support.
+    #[doc(hidden)]
+    pub fn with_stays_refusing_unnamed(
+        ast: &'a Ast,
+        _sm: &'a SourceManager,
+        rename: NamespaceRename<'a>,
+        moved: &[DeclId],
+        stays: &[DeclId],
+        retained_specializations: &[DeclId],
+    ) -> Result<Self, DeclIdentityMoveError> {
+        Self::build(ast, rename, moved, stays, retained_specializations, UnnamedStays::Refuse)
+    }
+
+    /// Compare the placement sets of two plans for the same unit and rename.
+    /// Test support.
+    #[doc(hidden)]
+    pub fn same_placement(&self, other: &Self) -> bool {
+        self.moved == other.moved
+            && self.retained == other.retained
+            && self.block_stays == other.block_stays
+    }
+
+    fn build(
+        ast: &'a Ast,
+        rename: NamespaceRename<'a>,
+        moved: &[DeclId],
+        stays: &[DeclId],
+        retained_specializations: &[DeclId],
+        mode: UnnamedStays,
+    ) -> Result<Self, DeclIdentityMoveError> {
         let mut sel = Selection::prepare(ast, rename, moved, retained_specializations)?;
         for &d in stays {
-            sel.add_stay(d)?;
+            sel.add_stay(d, mode)?;
         }
         for &d in moved {
             let Some(id) = Self::selection_entry(ast, d)? else { continue };
@@ -329,7 +384,11 @@ impl<'a> DeclIdentityMove<'a> {
             retained: sel.retained,
             block_stays: FxHashSet::default(),
         };
-        plan.place_block_externs()?;
+        let walk_unnamed = match mode {
+            UnnamedStays::Refuse => false,
+            UnnamedStays::Allow => sel.unnamed_stay,
+        };
+        plan.place_block_externs(walk_unnamed)?;
         plan.validate_destinations()?;
         Ok(plan)
     }
@@ -417,7 +476,7 @@ impl<'a> DeclIdentityMove<'a> {
     // A single projected key cannot describe a chain split by the edit.
     // Decide each written block declaration from its host before adding
     // inherited selections to the destination collision check.
-    fn place_block_externs(&mut self) -> Result<(), DeclIdentityMoveError> {
+    fn place_block_externs(&mut self, walk_unnamed: bool) -> Result<(), DeclIdentityMoveError> {
         if self.moved.is_empty() || self.rename.from == self.rename.to {
             return Ok(());
         }
@@ -426,10 +485,9 @@ impl<'a> DeclIdentityMove<'a> {
         for d in ast.decls.ids().filter(|&d| ast.is_block_scope_extern(d)) {
             let err = DeclIdentityMoveError::Unkeyable(d);
             let ns = kiln_abi::mangle::local_extern_ns(ast, d).ok_or(err)?;
-            // Only an exception to the move can split a chain in an
-            // unnamed namespace. Ordinary stays and retained specializations
-            // both enter `retained`. Otherwise use the cross-unit path.
-            if !super::namespace_path_in(ast, ns, !self.retained.is_empty())
+            // Walk unnamed namespaces only for a stay that names one or
+            // an entity first declared inside one.
+            if !super::namespace_path_in(ast, ns, walk_unnamed)
                 .is_some_and(|path| path.starts_with(self.rename.from))
             {
                 continue;

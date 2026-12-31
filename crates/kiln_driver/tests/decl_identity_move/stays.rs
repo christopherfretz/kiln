@@ -19,7 +19,7 @@ fn checked<'a>(
     retained: &[DeclId],
 ) -> Result<DeclIdentityMove<'a>, Error> {
     let ast = fe.ast;
-    let plan = DeclIdentityMove::with_stays(ast, fe.sm, RENAME, moved, stays, retained)?;
+    let plan = super::with_stays_checked(fe, RENAME, moved, stays, retained)?;
     // In these programs the first namespace component in a key is the
     // declaration's own. Later components can belong to signature types
     // on the other side. Local and unnamed entities can lack a key.
@@ -853,8 +853,7 @@ fn whole_namespace(friend: &str, caller: &str) {
         let read = |fe: &FrontEnd<'_, '_>, old: bool| {
             let ns = lookup(fe.ast, fe.ast.tu, if old { "legacy" } else { "acme" });
             let out = if old {
-                let plan =
-                    DeclIdentityMove::with_stays(fe.ast, fe.sm, RENAME, &[ns], &[], &[]).unwrap();
+                let plan = super::with_stays_checked(fe, RENAME, &[ns], &[], &[]).unwrap();
                 unit_outcome(fe, OutcomeMap::Move(&plan))
             } else {
                 unit_outcome(fe, OutcomeMap::Identity)
@@ -936,8 +935,7 @@ fn a_friend_of_an_explicit_specialization_can_be_listed_separately() {
                 let g = named_decl(fe, DeclKind::Function, "g");
                 let ns = lookup(ast, ast.tu, "legacy");
                 let move_g = DeclIdentityMove::new(ast, fe.sm, RENAME, &[g], &[]).unwrap();
-                let stay_g =
-                    DeclIdentityMove::with_stays(ast, fe.sm, RENAME, &[ns], &[g], &[]).unwrap();
+                let stay_g = super::with_stays_checked(fe, RENAME, &[ns], &[g], &[]).unwrap();
                 [move_g, stay_g].map(|plan| plan.declaration_key(g).unwrap())
             });
             for ((class_ns, fn_ns), key) in
@@ -970,7 +968,7 @@ fn bound_friend_in(classes: &str) {
             let ns = lookup(ast, ast.tu, "legacy");
             let alone = DeclIdentityMove::new(ast, fe.sm, RENAME, &[g], &[]).unwrap();
             assert_eq!(alone.declaration_key(g).unwrap(), plain(fe, g));
-            let stay = DeclIdentityMove::with_stays(ast, fe.sm, RENAME, &[ns], &[g], &[]).unwrap();
+            let stay = super::with_stays_checked(fe, RENAME, &[ns], &[g], &[]).unwrap();
             assert_eq!(stay.declaration_key(g).unwrap(), expected);
         });
     }
