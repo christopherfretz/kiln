@@ -1,0 +1,4 @@
+# A plain identifier can contain the mangled name of a moved entity.
+move legacy -> acme
+unit unknown
+unknown SymbolNameString g1()

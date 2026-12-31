@@ -1,0 +1,8 @@
+# The namespace map does not rename the function. Its row disappears.
+rename h -> k
+args -std=gnu++23
+unit different
+removed h()
+added k()
+unknown SymbolNameString w
+ir differs

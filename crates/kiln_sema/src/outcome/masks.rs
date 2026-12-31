@@ -1,13 +1,14 @@
 //! Masks: the values at sites that a record of the compiler identifies as
 //! made from a source position, from a name or from written tokens go to a
 //! component of their own, and `core` holds a marker of the site. Also the
-//! strings that name a symbol, which are resolved to its entity.
+//! strings that name a symbol, resolved to its entity when present.
 
 use kiln_abi::mangle::Structor;
 use kiln_abi::unit_symbols::{Compiler, Role, Subject, unit_symbols};
 use kiln_ast::attr::AttrKind;
 use kiln_ast::builtin_literals::{PlaceMacro, Shape, TokenClass};
 use kiln_ast::consts::{PtrBase, Scalar};
+use kiln_ast::decl::DeclKind;
 use kiln_ast::expr::{
     CastKind, ExprKind, ExprNode, PredefinedKind, SourceLocValues, SrcLocRole, StringMaker, UnaryOp,
 };
@@ -155,7 +156,7 @@ pub(super) struct Sites<'a> {
     /// The objects the recorded source-location values point to.
     locations: FxHashSet<ConstValueId>,
     /// The entities by symbol, from the first string that names one; `None`
-    /// for a symbol of more than one.
+    /// for an ambiguous symbol or a spelling reserved by a declaration.
     symbols: Option<FxHashMap<Box<[u8]>, Option<Symbol>>>,
 }
 
@@ -306,10 +307,10 @@ impl<'a> Sites<'a> {
         self.sm.offset_of(self.sm.expansion_loc(loc)).map(|(_, at)| at)
     }
 
-    /// The entity of the unit whose symbol is `name`.
-    fn symbol(&mut self, name: &[u8]) -> Option<Symbol> {
+    /// Only a missing key can be the spelling of an external weak target.
+    fn symbols(&mut self) -> &FxHashMap<Box<[u8]>, Option<Symbol>> {
         let ast = self.ast;
-        *self.symbols.get_or_insert_with(|| symbols(ast)).get(name)?
+        self.symbols.get_or_insert_with(|| symbols(ast))
     }
 }
 
@@ -358,7 +359,41 @@ fn symbols(ast: &Ast) -> FxHashMap<Box<[u8]>, Option<Symbol>> {
             .and_modify(|old| *old = old.filter(|&o| o == s))
             .or_insert(Some(s));
     }
+    // The listing can omit even a definition (for example, an alias).
+    // Reserve potential plain names without disturbing a resolved symbol.
+    // This costs one walk per unit with weak references, not one per use.
+    if ast.attrs.has_kind(AttrKind::WEAKREF) {
+        for d in ast.decls.ids() {
+            let node = ast.decls.get(d);
+            if !node.kind().is_function()
+                && !matches!(node.kind(), DeclKind::Var | DeclKind::VarTemplateSpecialization)
+            {
+                continue;
+            }
+            // A C++ function p() has symbol _Z1pv and leaves p available.
+            if let Some(id) = node.name().as_ident()
+                && kiln_abi::mangle::is_unmangled(ast, d)
+            {
+                out.entry(ast.symbols().as_str(id).as_bytes().into()).or_insert(None);
+            }
+            if let Some(label) = kiln_abi::mangle::asm_label(ast, d) {
+                // LLVM strips the no-prefix marker at emission.
+                let name = label.strip_prefix('\x01').unwrap_or(&label);
+                out.entry(name.as_bytes().into()).or_insert(None);
+            }
+        }
+    }
     out
+}
+
+/// A mangled name can denote a static local or another unlisted entity.
+/// A regcall alias can acquire a prefix even with C linkage. Exclude
+/// that prefix as well as mangled names and compiler-generated suffixes.
+fn plain_target(bytes: &[u8]) -> bool {
+    bytes.is_ascii()
+        && !bytes.starts_with(b"_Z")
+        && !bytes.starts_with(b"__regcall")
+        && std::str::from_utf8(bytes).is_ok_and(kiln_lex::is_identifier)
 }
 
 impl Walker<'_, '_> {
@@ -592,12 +627,19 @@ impl Walker<'_, '_> {
         Ok(())
     }
 
-    /// The entity whose symbol an attribute names. The string is not
-    /// written: under the edit's map the same entity has another symbol.
-    pub(super) fn symbol_name(&mut self, name: StringLitId) -> Written {
+    /// Write the entity when the unit names one: its symbol can change
+    /// under the edit. Only a weak reference can stand for an absent target.
+    pub(super) fn symbol_name(&mut self, name: StringLitId, weakref: bool) -> Written {
         let (_, bytes) = self.ast.strings.get(name);
-        let Some(Symbol { decl, variant }) = self.names.sites.symbol(bytes) else {
-            return Err(UnknownReason::SymbolNameString);
+        let Symbol { decl, variant } = match self.names.sites.symbols().get(bytes) {
+            Some(Some(symbol)) => *symbol,
+            None if weakref && plain_target(bytes) => {
+                self.names.check_asm_text(bytes)?;
+                self.out.byte(4);
+                self.out.text(bytes);
+                return Ok(());
+            }
+            Some(None) | None => return Err(UnknownReason::SymbolNameString),
         };
         self.out.byte(match variant {
             None => 0,

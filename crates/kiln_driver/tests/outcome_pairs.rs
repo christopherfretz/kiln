@@ -3044,19 +3044,37 @@ fn what_is_not_covered_is_unknown() {
     }
 }
 
-/// A name for a symbol that the unit does not have. A use of the name is a
-/// use of its key, and the name's own row is unknown.
+/// An absent weak target contributes its spelling to the reference's core.
 #[test]
-fn a_weakref_to_another_unit_is_unknown() {
-    let same = |s: &'static str| (s, s);
-    all_of(
-        "g1",
-        &[
-            same("static int g1() __attribute__((weakref(\"o\"))); int f() { return g1(); }"),
-            same("static int g1 __attribute__((weakref(\"o\"))); int f() { return g1; }"),
-        ],
-        RowVerdict::Unknown(EditSide::Before, UnknownReason::SymbolNameString),
-    );
+fn a_weakref_to_another_unit_compares_the_target_spelling() {
+    for text in [
+        r#"static int g1() __attribute__((weakref("o"))); int f() { return g1(); }"#,
+        r#"static int g1 __attribute__((weakref("o"))); int f() { return g1; }"#,
+    ] {
+        all_of("g1", &[(text, text)], RowVerdict::Equal);
+        let changed = text.replace(r#""o""#, r#""p""#);
+        all_of("g1", &[(text, &changed)], RowVerdict::Different);
+    }
+}
+
+/// A move can take away a symbol or supply it. Check both paths, even when
+/// neither unit declares the target.
+#[test]
+fn a_weakref_spelling_on_either_side_of_the_move_is_unknown() {
+    for symbol in ["_ZN6legacy1fEv", "_ZN4acme1fEv"] {
+        let source = |ns: &str| {
+            format!(
+                r#"static int g1() __attribute__((weakref("{symbol}")));
+                   namespace {ns} {{ int run() {{ return g1(); }} }}"#
+            )
+        };
+        let wrong = inline_pair(
+            &source("legacy"),
+            &source("acme"),
+            "move legacy -> acme\nunit unknown\nunknown SymbolNameString g1\n",
+        );
+        assert!(wrong.is_empty(), "{symbol}: {wrong}");
+    }
 }
 
 /// Only the before side carries the move. Check the reason on the row
