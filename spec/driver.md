@@ -3794,8 +3794,9 @@ there. The event's `kind` determines its other fields.
   before the open block.
 - `Directive`, `AtReference` and `Late` carry the declaration count in
   `before`. For `Name` it gives the number of numbering steps before the
-  open block, or `u64::MAX` when the name is not reserved during the
-  walk of the unit (spec/sema.md, “The order of emission”). The position
+  open block. It gives `u64::MAX` if no member reaches the block or
+  the name was finished at the end of the unit, even if the walk then
+  visits a trailing member (spec/sema.md, “The order of emission”). The position
   is the explicit directive when recorded, otherwise the point of
   instantiation or the declaration.
 - `AtEnd` gives the `embedded` bit. The key may be that of the holder of

@@ -7189,6 +7189,7 @@ fn numbering_steps_before_a_reservation() {
         ("owner", &[0], &[1]),
         ("alias", &[4], &[4]),
         ("alias-free", &[5], &[4]),
+        ("before-trailing-member", &[7], &[7]),
     ] {
         let dir = root.join(format!("sequence-number-{suffix}"));
         for compat in [22, 19] {

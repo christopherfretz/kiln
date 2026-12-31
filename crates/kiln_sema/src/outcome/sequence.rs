@@ -38,8 +38,9 @@ use super::stream::{Stream, fact};
 use super::{RowKind, RowState, UnknownReason};
 use OrderEventKind as Entry;
 
-/// The walk ended without reserving this name. No step count can equal
-/// this marker, even when the last member contributed no step.
+/// No member reaches the name's end, or the name was finished at the
+/// end of the unit. The latter is never reserved, even if a member
+/// follows the last top-level end. No step count can equal this marker.
 const NOT_RESERVED: u64 = u64::MAX;
 
 /// What an entry of the sequence is.
@@ -359,7 +360,8 @@ impl<'w, 'a> Walk<'w, 'a> {
                 self.lose(OrderReason::NamesWithoutKey, unkeyed > 1);
             }
             let at = starts.partition_point(|s| s.0 < end as usize);
-            let before = starts.get(at).map_or(NOT_RESERVED, |s| s.1);
+            let reached = (end as usize) < ast.decls.top_level_ends().len();
+            let before = starts.get(at).filter(|_| reached).map_or(NOT_RESERVED, |s| s.1);
             self.entry(Entry::Name, None, f, Some(before));
         }
     }
