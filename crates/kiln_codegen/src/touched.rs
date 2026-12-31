@@ -217,6 +217,9 @@ impl Cg<'_> {
     }
 
     pub(crate) fn add_function(&mut self, of: Symbol, name: &str, ty: TypeId) -> IrResult<FuncId> {
+        if let Symbol::Function(d) = of {
+            self.check_skipped(self.ast.first(d));
+        }
         let f = self.m.add_function(name, ty)?;
         self.note(of, Value::func(f));
         Ok(f)
@@ -228,6 +231,9 @@ impl Cg<'_> {
         name: &str,
         ty: TypeId,
     ) -> IrResult<Result<FuncId, Value>> {
+        if let Symbol::Function(d) = of {
+            self.check_skipped(self.ast.first(d));
+        }
         let f = self.m.add_function_unless_held(name, ty)?;
         if let Ok(f) = f {
             self.note(of, Value::func(f));
@@ -241,6 +247,9 @@ impl Cg<'_> {
         ty: TypeId,
         to: Value,
     ) -> IrResult<FuncId> {
+        if let Symbol::Function(d) = of {
+            self.check_skipped(self.ast.first(d));
+        }
         let f = self.m.add_forwarding_function(ty, to)?;
         self.note(of, Value::func(f));
         Ok(f)

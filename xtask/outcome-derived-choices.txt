@@ -28,6 +28,7 @@ crates/kiln_codegen/src/new_delete.rs is_std_enum in_std # the test itself; its 
 crates/kiln_codegen/src/new_delete.rs is_type_identity in_std "type_identity" # choice, a name in `std`: ReservedNamespace
 crates/kiln_codegen/src/new_delete.rs memset_init decl_name # whether a bit-field has a name: in the class row
 crates/kiln_codegen/src/new_delete.rs needs_array_cookie is_std_enum "align_val_t" # choice, a name in `std`: ReservedNamespace
+crates/kiln_codegen/src/odr_verify.rs verify_use_marks as_operator # only the use-mark diagnostic excludes allocation and deallocation functions
 crates/kiln_codegen/src/recursion.rs is_trivially_recursive decl_name # choice, an unmangled function calling its own symbol: name and label are in the identity key
 crates/kiln_codegen/src/sve.rs emit_sve_alias as_ident # text of a diagnostic or a note
 crates/kiln_codegen/src/sve.rs sve_run as_ident # text of a diagnostic or a note

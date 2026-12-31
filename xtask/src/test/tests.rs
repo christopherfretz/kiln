@@ -559,7 +559,9 @@ fn every_kiln_compile_checks_held_variables() {
     use std::os::unix::fs::PermissionsExt;
 
     // Set by the caller: every compile inherits the caller's value.
-    if std::env::var_os("KILN_VERIFY_HELD_VARS").is_some() {
+    if std::env::var_os("KILN_VERIFY_HELD_VARS").is_some()
+        || std::env::var_os("KILN_VERIFY_USE_MARKS").is_some()
+    {
         return;
     }
     let dir = std::env::temp_dir().join(format!("xtask-held-{}", std::process::id()));
@@ -567,7 +569,7 @@ fn every_kiln_compile_checks_held_variables() {
     let (kiln, log) = (dir.join("kiln++"), dir.join("log"));
     let script = format!(
         "#!/bin/sh\nif [ \"$1\" = --version ]; then echo 'kiln version test'; exit 0; fi\n\
-         echo \"${{KILN_VERIFY_HELD_VARS-unset}} $*\" >> '{}'\n",
+         echo \"${{KILN_VERIFY_HELD_VARS-unset}} ${{KILN_VERIFY_USE_MARKS-unset}} $*\" >> '{}'\n",
         log.display()
     );
     std::fs::write(&kiln, script).unwrap();
@@ -599,7 +601,7 @@ fn every_kiln_compile_checks_held_variables() {
     assert!(pch.iter().any(|l| l.contains("c++-header")), "{pch:?}");
     let all = plain.iter().map(String::as_str).chain(pch.iter().map(String::as_str));
     for l in all.chain(outside.lines()) {
-        assert!(l.starts_with("1 "), "{l}");
+        assert!(l.starts_with("1 1 "), "{l}");
     }
 }
 

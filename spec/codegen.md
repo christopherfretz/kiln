@@ -7481,6 +7481,22 @@ and so on), which are counted. The test
 to that. At the end the module is read once more, and a symbol that no
 record accounts for is in `Touched::unaccounted`.
 
+**Unmade completeness checks** (spec/sema-templates.md §6.5).
+Before creating a function symbol, `add_function`,
+`add_function_unless_held` and `add_forwarding_function` in `touched.rs`
+look up the first declaration, including for constructors and destructors.
+Creating a symbol for an omitted check or any of its direct referrers
+diagnoses the incomplete type once per check, even if the call to the
+check disappears from the emitted body. This runs with recording on or off.
+
+`KILN_VERIFY_USE_MARKS=1` checks ordinary function symbols and constructor
+and destructor variants at the end of emission. An on-use instantiation
+that is neither virtual nor an allocation or deallocation function must
+have a use mark on some redeclaration. These are the functions the proof
+can admit as referrers. A missing mark is an error naming the function.
+This check needs no odr-use records. `KILN_VERIFY_ODR_USES=1` also runs
+it and checks the derived odr-use answers for both tables.
+
 **Folds.** The constant pre-pass (`fold::prepass`) folds the expressions of
 every body of the unit, of functions that are never emitted too. What a
 fold read is kept with the folded expression, and counts for the code that
