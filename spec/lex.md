@@ -177,7 +177,7 @@ not NFC_QC=Yes (full normalization); recording a diagnostic. `spelling()` borrow
   closers (`*/`), and `#error`/`#warning` text. A splice at end of file
   records `BackslashNewlineEof`. A splice is not whitespace.
 - A token's span starts at the line splices directly before the token, so
-  a client that lexes text itself gets the token's first byte from
+  a caller that lexes text itself gets the token's first byte from
   `Token::span.lo` with `kiln_lex::skip_line_splices(text, lo, trigraphs)`,
   `trigraphs` being the unit's `LexOptions::trigraphs` (WP-6991). In
   `x \` newline `name` the span of `name` starts at offset 2 and has 6
