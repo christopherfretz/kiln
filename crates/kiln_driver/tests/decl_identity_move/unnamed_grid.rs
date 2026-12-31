@@ -22,7 +22,7 @@ const SHAPES: [(&str, &str); 8] = [
 
 fn program(global: &str, body: &str) -> String {
     format!(
-        r#"{global}
+        "{global}
 namespace legacy {{
 template<class T> struct C {{}}; template<> struct C<int> {{}};
 template<class T> struct P {{}}; template<class T> struct P<T*> {{}};
@@ -31,7 +31,7 @@ template<class T> int v = 0; template<> int v<int> = 1;
 void keep();
 namespace named {{ void inner(); namespace {{ int far(); }} }}
 namespace {{ int other(); {body} }}
-}}"#
+}}"
     )
 }
 
@@ -53,8 +53,8 @@ fn unnamed(ast: &Ast, owner: DeclId) -> DeclId {
         .unwrap()
 }
 
-fn answer(ast: &Ast, result: Result<Move<'_>, Error>) -> String {
-    let (kind, d) = match result {
+fn answer(ast: &Ast, result: &Result<Move<'_>, Error>) -> String {
+    let (kind, &d) = match result {
         Ok(_) => return "Ok".into(),
         Err(Error::StayInUnnamedNamespace(d)) => ("StayInUnnamedNamespace", d),
         Err(Error::ConflictingSelection(d)) => ("ConflictingSelection", d),
@@ -117,7 +117,7 @@ fn only_a_stay_in_an_unnamed_namespace_can_change_placement() {
                         let refused = matches!(old, Err(Error::StayInUnnamedNamespace(_)));
                         assert_eq!(refused, inside, "{key} {old:?}");
                         counts[usize::from(refused)] += 1;
-                        writeln!(grid, "{key} old={} now={}", answer(ast, old), answer(ast, now))
+                        writeln!(grid, "{key} old={} now={}", answer(ast, &old), answer(ast, &now))
                             .unwrap();
                     }
                 }
