@@ -29,6 +29,7 @@ mod default_args;
 mod equiv;
 pub(crate) mod explicit_memo;
 pub mod funcs;
+mod held_checks;
 pub mod member;
 pub mod nttp;
 pub mod order;
@@ -902,12 +903,15 @@ pub struct InstState {
     /// is being selected (§4.4): a nested request for one of them finds
     /// it incomplete (clang `isAlreadyInstantiating`).
     pub(crate) selecting: Vec<DeclId>,
+    /// Only during the final drain, never at a snapshot boundary.
+    #[snap(skip)]
+    held_back: Vec<pending::PendingInst>,
     /// The members already queued in `pending` (no duplicates).
     pub(crate) queued: kiln_source::fx::FxHashSet<DeclId>,
     /// Rebuildable from the pattern statement. Never cache availability:
     /// a later declaration can complete the argument of the same pattern.
     #[snap(skip)]
-    pub(crate) completeness_params: kiln_source::fx::FxHashMap<kiln_ast::StmtId, Vec<(u16, u16)>>,
+    completeness_params: kiln_source::fx::FxHashMap<kiln_ast::StmtId, Vec<completeness::Operand>>,
     /// While the end-of-TU drain instantiates one pending definition:
     /// the stack depth it started at, and the last frame popped back to
     /// that depth (the definition's own), which the drain keeps active

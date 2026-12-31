@@ -218,3 +218,44 @@ fn a_layout_read_by_a_name_counts() {
     assert_eq!(unit("int *P", "&s.b"), ["S"]);
     assert_eq!(unit("S V", "S{1, 2}"), ["S"]);
 }
+
+/// Simulate a missed use by putting the declaration of a called function
+/// in the final skipped set. Even repeated calls give just one error.
+#[test]
+fn a_skipped_default_check_cannot_become_an_undefined_symbol() {
+    missed_use("void g() { check(); check(); }", None);
+    // The call is absent from the IR. The caller's symbol alone is enough.
+    missed_use("void g() { if (false) check(); }", Some("g()"));
+    // A destructor is emitted through the structor table.
+    missed_use("struct S { ~S(); }; void h() { S s; }", Some("S::~S()"));
+    // Both the caller and the check get symbols. Diagnose the check once.
+    missed_use("void g() { check(); }", Some("g()"));
+}
+
+fn missed_use(source: &str, caller: Option<&str>) {
+    let sm = SourceManager::new();
+    let target = Target::for_arch(Arch::X86_64);
+    let mut tu = parse(&sm, &format!("void check(); {source}"), &target).unwrap();
+    let names = AstNames::for_keys(&tu.ast, &sm);
+    let lookup = |key: &str| {
+        tu.ast
+            .decls
+            .ids()
+            .find(|&d| tu.ast.decls.get(d).kind().is_function() && names.decl_key(d) == key)
+            .unwrap_or_else(|| panic!("missing {key} in {source}"))
+    };
+    let check = lookup("check()");
+    let referrers = caller.map(lookup).into_iter().collect();
+    let at = tu.ast.decls.get(check).loc();
+    let skipped =
+        kiln_ast::templates::SkippedCheck { at, ty: "'B'".into(), request: at, referrers };
+    tu.ast.templates.set_skipped_checks([(check, skipped)].into_iter().collect());
+    let out =
+        emit_recording(&mut tu.ast, &mut tu.oven, &target, &CodegenOptions::default(), Some(&sm));
+    assert_eq!(out.diags.len(), 1);
+    let error = out.diags.into_iter().next().unwrap();
+    assert_eq!(error.message(), "invalid application of 'sizeof' to an incomplete type 'B'");
+    let notes = error.into_notes();
+    assert_eq!(notes.len(), 1);
+    assert_eq!(notes[0].message(), "implicit instantiation first required here");
+}

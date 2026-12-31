@@ -1,4 +1,4 @@
-odr-use used pattern-instantiated,pattern "cl(int *)" witness 14:32 pattern 14:32
+odr-use used implicit,pattern-instantiated,pattern "cl(int *)" witness 14:32 in "f7<int>()" pattern 14:32
 odr-use used via-specialization "f7()" witness 17:10 in "u7"
 odr-use used via-specialization,pattern-instantiated,pattern "f7()::cl2(int *)" witness 13:32 pattern 13:32
 odr-use used via-specialization,pattern-instantiated,pattern "f7()::v" witness 15:10 in "f7<int>()" pattern 15:10
@@ -67,7 +67,7 @@ odr-use used via-specialization "P3<int>::N::b(int *)" witness 70:37 in "P3<int>
 odr-use used named "P3<int>::N::m()" witness 76:23 in "u3"
 odr-use not-used - "P3<int>::N::N()"
 odr-use used via-specialization "P4::a(int *)" witness 82:46 in "P4<int>::m()::(lambda at m22-cleanup-templates-used.cpp:82:12)::operator()() const"
-odr-use used via-specialization "P4::b(int *)" witness 83:52
+odr-use used via-specialization "P4::b(int *)" witness 83:52 in "P4<int>::m()::(lambda at m22-cleanup-templates-used.cpp:83:12)::operator()<int>(int) const"
 odr-use used via-specialization "P4::m()" witness 86:20 in "u4"
 odr-use used via-specialization "P4::m()::(lambda at m22-cleanup-templates-used.cpp:82:12)::operator()() const" witness 82:12 in "P4<int>::m()"
 odr-use used via-specialization,pattern-instantiated,pattern "P4::m()::(lambda at m22-cleanup-templates-used.cpp:82:12)::operator()() const::v" witness 82:68 in "P4<int>::m()::(lambda at m22-cleanup-templates-used.cpp:82:12)::operator()() const" pattern 82:68
@@ -81,7 +81,7 @@ odr-use not-used - "P4::m()::(lambda at m22-cleanup-templates-used.cpp:83:12)::o
 odr-use not-used - "P4::m()::(lambda at m22-cleanup-templates-used.cpp:83:12)::__invoke(type-parameter-1-0)"
 odr-use not-used - "u4"
 odr-use used via-specialization "P4<int>::a(int *)" witness 82:46 in "P4<int>::m()::(lambda at m22-cleanup-templates-used.cpp:82:12)::operator()() const"
-odr-use used via-specialization "P4<int>::b(int *)" witness 83:52
+odr-use used via-specialization "P4<int>::b(int *)" witness 83:52 in "P4<int>::m()::(lambda at m22-cleanup-templates-used.cpp:83:12)::operator()<int>(int) const"
 odr-use used named "P4<int>::m()" witness 86:20 in "u4"
 odr-use not-used - "P4<int>::P4()"
 odr-use used via-specialization,pattern-instantiated,pattern "P5::a(int *)" witness 90:42 in "P5<int>::m()" pattern 90:46
@@ -192,7 +192,7 @@ odr-use not-used - "P4<int>::m()::(lambda at m22-cleanup-templates-used.cpp:82:1
 odr-use unknown(trivial-destructor) - "P4<int>::m()::(lambda at m22-cleanup-templates-used.cpp:82:12)::~(lambda at m22-cleanup-templates-used.cpp:82:12)()"
 odr-use used via-specialization "P4<int>::m()::(lambda at m22-cleanup-templates-used.cpp:83:12)::operator()(type-parameter-0-0) const" witness 83:12 in "P4<int>::m()"
 odr-use used via-specialization,pattern-instantiated,pattern "P4<int>::m()::(lambda at m22-cleanup-templates-used.cpp:83:12)::operator()(type-parameter-0-0) const::v" witness 83:78 in "P4<int>::m()::(lambda at m22-cleanup-templates-used.cpp:83:12)::operator()<int>(int) const" pattern 83:78
-odr-use used pattern-instantiated,pattern "P4<int>::b<int>(int *)" witness 83:52 pattern 83:52
+odr-use used implicit,pattern-instantiated,pattern "P4<int>::b<int>(int *)" witness 83:52 in "P4<int>::m()::(lambda at m22-cleanup-templates-used.cpp:83:12)::operator()<int>(int) const" pattern 83:52
 odr-use not-used - "P4<int>::m()::(lambda at m22-cleanup-templates-used.cpp:83:12)::operator auto (*)(type-parameter-0-0)() const"
 odr-use not-used - "P4<int>::m()::(lambda at m22-cleanup-templates-used.cpp:83:12)::__invoke(type-parameter-0-0)"
 odr-use unknown(trivial-destructor) - "P4<int>::m()::(lambda at m22-cleanup-templates-used.cpp:83:12)::~(lambda at m22-cleanup-templates-used.cpp:83:12)()"

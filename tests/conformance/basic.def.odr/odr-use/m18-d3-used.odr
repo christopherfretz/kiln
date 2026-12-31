@@ -1,6 +1,6 @@
 odr-use used pattern-instantiated,pattern "b1()" witness 20:39 pattern 20:39
 odr-use used pattern-instantiated,pattern "t1()" witness 21:37 pattern 21:37
-odr-use used pattern-instantiated,pattern "c1(int *)" witness 22:62 pattern 22:62
+odr-use used implicit,pattern-instantiated,pattern "c1(int *)" witness 22:62 in "cln<int>()" pattern 22:62
 odr-use used named,pattern-unheld,pattern "dt1()" witness 23:28 in "user()" pattern 23:28
 odr-use used named,pattern-unheld,pattern "nx1()" witness 24:40 in "user()" pattern 24:40
 odr-use not-used - "cn1()"
@@ -52,31 +52,31 @@ odr-use used named "MC<int>::g<long>()" witness 45:13 in "user()"
 odr-use used pattern-unheld,pattern "ob1()" witness 81:9 pattern 81:9
 odr-use used pattern-unheld,pattern "ot1()" witness 81:20 pattern 81:20
 odr-use used pattern-unheld,pattern "ogv1" witness 81:34 pattern 81:34
-odr-use used pattern-unheld,pattern "oc1(int *)" witness 81:72 pattern 81:72
+odr-use used implicit,pattern-unheld,pattern "oc1(int *)" witness 81:72 in "(lambda at m18-d3-used.cpp:80:31)::operator()() const" pattern 81:72
 odr-use used pattern-unheld,pattern "ob2()" witness 86:9 pattern 86:9
 odr-use used pattern-unheld,pattern "ot2()" witness 86:20 pattern 86:20
 odr-use used pattern-unheld,pattern "ogv2" witness 86:34 pattern 86:34
-odr-use used pattern-unheld,pattern "oc2(int *)" witness 86:72 pattern 86:72
+odr-use used implicit,pattern-unheld,pattern "oc2(int *)" witness 86:72 in "OS2<int>::(lambda at m18-d3-used.cpp:85:56)::operator()() const" pattern 86:72
 odr-use used pattern-unheld,pattern "ob3()" witness 91:9 pattern 91:9
 odr-use used pattern-unheld,pattern "ot3()" witness 91:20 pattern 91:20
 odr-use used pattern-unheld,pattern "ogv3" witness 91:34 pattern 91:34
-odr-use used pattern-unheld,pattern "oc3(int *)" witness 91:72 pattern 91:72
+odr-use used implicit,pattern-unheld,pattern "oc3(int *)" witness 91:72 in "of3<int>(int (*)())::(lambda at m18-d3-used.cpp:90:41)::operator()() const" pattern 91:72
 odr-use used pattern-unheld,pattern "ob4()" witness 96:9 pattern 96:9
 odr-use used pattern-unheld,pattern "ot4()" witness 96:20 pattern 96:20
 odr-use used pattern-unheld,pattern "ogv4" witness 96:34 pattern 96:34
-odr-use used pattern-unheld,pattern "oc4(int *)" witness 96:72 pattern 96:72
+odr-use used implicit,pattern-unheld,pattern "oc4(int *)" witness 96:72 in "OS4<int>::(lambda at m18-d3-used.cpp:95:46)::operator()() const" pattern 96:72
 odr-use used pattern-unheld,pattern "ob5()" witness 101:9 pattern 101:9
 odr-use used pattern-unheld,pattern "ot5()" witness 101:20 pattern 101:20
 odr-use used pattern-unheld,pattern "ogv5" witness 101:34 pattern 101:34
-odr-use used pattern-unheld,pattern "oc5(int *)" witness 101:72 pattern 101:72
+odr-use used implicit,pattern-unheld,pattern "oc5(int *)" witness 101:72 in "(lambda at m18-d3-used.cpp:100:29)::operator()() const" pattern 101:72
 odr-use used pattern-unheld,pattern "ob6()" witness 106:9 pattern 106:9
 odr-use used pattern-unheld,pattern "ot6()" witness 106:20 pattern 106:20
 odr-use used pattern-unheld,pattern "ogv6" witness 106:34 pattern 106:34
-odr-use used pattern-unheld,pattern "oc6(int *)" witness 106:72 pattern 106:72
+odr-use used implicit,pattern-unheld,pattern "oc6(int *)" witness 106:72 in "(lambda at m18-d3-used.cpp:105:31)::operator()() const::(lambda at m18-d3-used.cpp:105:43)::operator()() const" pattern 106:72
 odr-use used pattern-unheld,pattern "ob7()" witness 111:9 pattern 111:9
 odr-use used pattern-unheld,pattern "ot7()" witness 111:20 pattern 111:20
 odr-use used pattern-unheld,pattern "ogv7" witness 111:34 pattern 111:34
-odr-use used pattern-unheld,pattern "oc7(int *)" witness 111:72 pattern 111:72
+odr-use used implicit,pattern-unheld,pattern "oc7(int *)" witness 111:72 in "(lambda at m18-d3-used.cpp:110:31)::operator()() const::L::g()" pattern 111:72
 odr-use used via-specialization "ov1" witness 83:20 in "ou1()"
 odr-use used via-specialization "(lambda at m18-d3-used.cpp:80:31)::operator()() const" witness 83:28 in "ou1()"
 odr-use used via-specialization,pattern-unheld,pattern "(lambda at m18-d3-used.cpp:80:31)::operator()() const::a" witness 82:9 in "(lambda at m18-d3-used.cpp:80:31)::operator()() const" pattern 82:9
@@ -227,35 +227,35 @@ odr-use unknown(trivial-destructor) - "(lambda at m18-d3-used.cpp:110:31)::~(lam
 odr-use used pattern-instantiated,pattern "kb1()" witness 151:42 pattern 151:42
 odr-use used pattern-instantiated,pattern "kt1()" witness 151:42 pattern 151:42
 odr-use used pattern-instantiated,pattern "kgv1" witness 151:42 pattern 151:42
-odr-use used pattern-instantiated,pattern "kc1(int *)" witness 151:42 pattern 151:42
+odr-use used implicit,pattern-instantiated,pattern "kc1(int *)" witness 151:42 in "(lambda at m18-d3-used.cpp:151:31)::operator()<int>(int) const" pattern 151:42
 odr-use used pattern-instantiated,pattern "kb2()" witness 154:67 pattern 154:67
 odr-use used pattern-instantiated,pattern "kt2()" witness 154:67 pattern 154:67
 odr-use used pattern-instantiated,pattern "kgv2" witness 154:67 pattern 154:67
-odr-use used pattern-instantiated,pattern "kc2(int *)" witness 154:67 pattern 154:67
+odr-use used implicit,pattern-instantiated,pattern "kc2(int *)" witness 154:67 in "KS2<int>::(lambda at m18-d3-used.cpp:154:56)::operator()<int>(int) const" pattern 154:67
 odr-use used pattern-instantiated,pattern "kb3()" witness 157:44 pattern 157:44
 odr-use used pattern-instantiated,pattern "kt3()" witness 157:44 pattern 157:44
 odr-use used pattern-instantiated,pattern "kgv3" witness 157:44 pattern 157:44
-odr-use used pattern-instantiated,pattern "kc3(int *)" witness 157:44 pattern 157:44
+odr-use used implicit,pattern-instantiated,pattern "kc3(int *)" witness 157:44 in "kf3<int>()::(lambda at m18-d3-used.cpp:157:39)::operator()() const" pattern 157:44
 odr-use used pattern-instantiated,pattern "kb4()" witness 160:43 pattern 160:43
 odr-use used pattern-instantiated,pattern "kt4()" witness 160:43 pattern 160:43
 odr-use used pattern-instantiated,pattern "kgv4" witness 160:43 pattern 160:43
-odr-use used pattern-instantiated,pattern "kc4(int *)" witness 160:43 pattern 160:43
+odr-use used implicit,pattern-instantiated,pattern "kc4(int *)" witness 160:43 in "KS4::m<int>()" pattern 160:43
 odr-use used pattern-instantiated,pattern "kb5()" witness 164:38 pattern 164:38
 odr-use used pattern-instantiated,pattern "kt5()" witness 164:38 pattern 164:38
 odr-use used pattern-instantiated,pattern "kgv5" witness 164:38 pattern 164:38
-odr-use used pattern-instantiated,pattern "kc5(int *)" witness 164:38 pattern 164:38
+odr-use used implicit,pattern-instantiated,pattern "kc5(int *)" witness 164:38 in "KS5<int>::m()" pattern 164:38
 odr-use used pattern-instantiated,pattern "kb6()" witness 167:32 pattern 167:32
 odr-use used pattern-instantiated,pattern "kt6()" witness 167:32 pattern 167:32
 odr-use used pattern-instantiated,pattern "kgv6" witness 167:32 pattern 167:32
-odr-use used pattern-instantiated,pattern "kc6(int *)" witness 167:32 pattern 167:32
+odr-use used implicit,pattern-instantiated,pattern "kc6(int *)" witness 167:32 in "kf6<int>()" pattern 167:32
 odr-use used pattern-instantiated,pattern "kb7()" witness 170:51 pattern 170:51
 odr-use used pattern-instantiated,pattern "kt7()" witness 170:51 pattern 170:51
 odr-use used pattern-instantiated,pattern "kgv7" witness 170:51 pattern 170:51
-odr-use used pattern-instantiated,pattern "kc7(int *)" witness 170:51 pattern 170:51
+odr-use used implicit,pattern-instantiated,pattern "kc7(int *)" witness 170:51 in "KS7<int>::m()" pattern 170:51
 odr-use used pattern-instantiated,pattern "kb8()" witness 173:55 pattern 173:55
 odr-use used pattern-instantiated,pattern "kt8()" witness 173:55 pattern 173:55
 odr-use used pattern-instantiated,pattern "kgv8" witness 173:55 pattern 173:55
-odr-use used pattern-instantiated,pattern "kc8(int *)" witness 173:55 pattern 173:55
+odr-use used implicit,pattern-instantiated,pattern "kc8(int *)" witness 173:55 in "kf8<int>(int (*)(int))::(lambda at m18-d3-used.cpp:173:44)::operator()<int>(int) const" pattern 173:55
 odr-use used via-specialization "kg1" witness 152:20 in "ku1()"
 odr-use used via-specialization "(lambda at m18-d3-used.cpp:151:31)::operator()(type-parameter-1-0) const" witness 152:28 in "ku1()"
 odr-use used via-specialization,pattern-instantiated,pattern "(lambda at m18-d3-used.cpp:151:31)::operator()(type-parameter-1-0) const::a" witness 151:42 in "(lambda at m18-d3-used.cpp:151:31)::operator()<int>(int) const" pattern 151:42
