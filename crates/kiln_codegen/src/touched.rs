@@ -47,6 +47,10 @@ pub struct Touched {
     /// The declarations whose exception specification was read while it
     /// was still deferred ([`ExcSpec::Deferred`]).
     pub deferred_specs: Vec<DeclId>,
+    /// Members that assigned first-use numbers without a numbering step.
+    pub unplaced_numbers: Vec<DeclId>,
+    /// Early reservations that assigned at least one new number.
+    pub numbered_early: usize,
 }
 
 /// The symbols that are no entity of the unit.
@@ -101,6 +105,8 @@ pub(crate) struct Recorder {
     own: BTreeMap<Own, usize>,
     known: FxHashSet<Value>,
     deferred_specs: std::cell::RefCell<BTreeSet<DeclId>>,
+    pub(crate) unplaced_numbers: Vec<DeclId>,
+    pub(crate) numbered_early: usize,
     layouts: LayoutReads,
 }
 
@@ -113,6 +119,8 @@ impl Recorder {
             own: BTreeMap::new(),
             known: FxHashSet::default(),
             deferred_specs: std::cell::RefCell::default(),
+            unplaced_numbers: Vec::new(),
+            numbered_early: 0,
             layouts,
         }
     }
@@ -177,7 +185,16 @@ impl Cg<'_> {
     /// Ends the recording, at the end of the module.
     pub(crate) fn take_touched(&mut self) -> Option<Touched> {
         let r = *self.touched.take()?;
-        let Recorder { mut functions, mut variables, mut own, known, deferred_specs, layouts } = r;
+        let Recorder {
+            mut functions,
+            mut variables,
+            mut own,
+            known,
+            deferred_specs,
+            layouts,
+            unplaced_numbers,
+            numbered_early,
+        } = r;
         // An entity whose symbol another one had created first is only in
         // these.
         for d in self.fns.keys().copied().chain(self.sfns.keys().map(|&(d, _)| d)) {
@@ -206,6 +223,8 @@ impl Cg<'_> {
         let aliases = self.m.alias_ids().filter(|&a| !known.contains(&Value::alias(a)));
         unaccounted.extend(aliases.map(|a| self.m.alias(a).name().to_owned()));
         Some(Touched {
+            unplaced_numbers,
+            numbered_early,
             functions: sorted(functions),
             variables: sorted(variables),
             vtables: vtables.into_iter().collect(),

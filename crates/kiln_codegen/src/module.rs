@@ -799,7 +799,20 @@ impl<'a> Cg<'a> {
             if !ast.templates.is_late_explicit_inst(ast.first(d)) {
                 let at = self.prev_position(ctx, &members[..i]);
                 let saved = self.explicit_anchor.replace(at);
+                let before = self.touched.as_ref().map(|_| self.anon.numbers_taken());
                 self.emit_member(d)?;
+                // A scope's children have their own measurements. Attribute
+                // the growth only to the member that took the number.
+                if let (Some(before), Some(touched)) = (before, &mut self.touched)
+                    && self.anon.numbers_taken() > before
+                    && !matches!(
+                        ast.decls.get(d).kind(),
+                        DeclKind::Namespace | DeclKind::LinkageSpec | DeclKind::Export
+                    )
+                    && !kiln_abi::emission::has_numbering_step(ast, d)
+                {
+                    touched.unplaced_numbers.push(d);
+                }
                 self.explicit_anchor = saved;
             }
             if !epochs.is_empty() {
@@ -1670,7 +1683,13 @@ impl<'a> Cg<'a> {
                 .is_some_and(|x| x.spec.constexpr_kind() == ConstexprKind::Constexpr)
             && !self.held.contains(&ast.first(f))
         {
+            let before = self.touched.as_ref().map(|_| self.anon.numbers_taken());
             self.reserve_internal_inline_name(f);
+            if let (Some(before), Some(touched)) = (before, &mut self.touched)
+                && self.anon.numbers_taken() > before
+            {
+                touched.numbered_early += 1;
+            }
         }
     }
 

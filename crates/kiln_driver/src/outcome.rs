@@ -140,6 +140,10 @@ pub struct TouchedSet {
     /// The functions whose exception specification code generation read
     /// while it was deferred.
     pub deferred_specs: Vec<String>,
+    /// Members that assigned first-use numbers without a numbering step.
+    pub unplaced_numbers: Vec<kiln_ast::DeclId>,
+    /// Early reservations that assigned at least one new number.
+    pub numbered_early: usize,
 }
 
 /// The touched set of `tu`, which has no error and is complete.
@@ -155,8 +159,17 @@ pub(crate) fn touched_set(
     let Emitted { module, touched, .. } =
         kiln_codegen::emit_recording(ast, oven, fe.target, &options, Some(fe.sm));
     module?;
-    let Touched { functions, variables, vtables, layouts, own, unaccounted, deferred_specs } =
-        touched.unwrap_or_default();
+    let Touched {
+        functions,
+        variables,
+        vtables,
+        layouts,
+        own,
+        unaccounted,
+        deferred_specs,
+        unplaced_numbers,
+        numbered_early,
+    } = touched.unwrap_or_default();
     let mut all: Vec<Touch> = Vec::new();
     let vtables = vtables.into_iter().map(|d| (d, None)).collect();
     for (what, set) in [
@@ -173,6 +186,8 @@ pub(crate) fn touched_set(
     }
     let names = AstNames::for_keys(ast, fe.sm);
     Ok(TouchedSet {
+        unplaced_numbers,
+        numbered_early,
         unknown: out.unknown,
         touched,
         report: check_touched(ast, fe.sm, &fe.config, out, &all),

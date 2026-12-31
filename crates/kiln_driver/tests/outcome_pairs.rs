@@ -7233,3 +7233,89 @@ fn the_step_between_two_places_of_a_numbered_reservation() {
     }
     assert!(wrong.is_empty(), "{wrong}");
 }
+
+/// Every first-use assignment either has a place in the sequence, or is
+/// inside a member for which the rows already prevent an equal answer.
+fn audit_numbers(dir: &Path, input: &Input) -> Result<(), Lacks> {
+    use kiln_driver::front_end::run_front_end_unit;
+    use kiln_driver::outcome::{OrderEventKind, order_sequence};
+    let mut options = FrontEndOptions::default();
+    options.working_directory.clone_from(&input.directory);
+    let report = run_front_end_unit("kiln++", &input.line, options, |mut unit| {
+        let identity = OutcomeMap::Identity;
+        let sequence = order_sequence(&unit.front_end(), identity);
+        let out = unit_outcome(&unit.front_end(), identity);
+        let Some(touched) = unit.touched_set().unwrap() else {
+            return;
+        };
+        let fe = unit.front_end();
+        let ast = fe.ast;
+        if dir.ends_with("sequence-name-asm-label") {
+            assert_eq!(touched.numbered_early, 1);
+        }
+        if touched.numbered_early > 0 {
+            let events = sequence.unwrap().events;
+            let names = events.iter().filter(|s| s.event.kind == OrderEventKind::Name).count();
+            assert!(
+                touched.numbered_early <= names,
+                "{input:?}: {} > {names}",
+                touched.numbered_early
+            );
+        }
+        if matches!(
+            dir.file_name().unwrap().to_str(),
+            Some("sequence-number-alias" | "sequence-number-alias-free")
+        ) {
+            let [closure] = touched.unplaced_numbers.as_slice() else {
+                panic!("{input:?}: {:?}", touched.unplaced_numbers);
+            };
+            assert!(ast.closure_lambda(*closure).is_some());
+        }
+        if touched.unplaced_numbers.is_empty() {
+            return;
+        }
+        assert!(matches!(compare(&out, &out).unit, UnitVerdict::Unknown(_)), "{input:?}");
+        for member in touched.unplaced_numbers {
+            let inside = |d| {
+                std::iter::successors(ast.semantic_parent(d), |&p| ast.semantic_parent(p))
+                    .any(|p| p == member)
+            };
+            assert!(
+                out.rows.values().chain(&out.unkeyed).any(|r| r.live
+                    && r.state
+                        == RowState::Unknown(UnknownReason::NotCovered(Uncovered::Fact(
+                            "emitted block-scope definition held by no row",
+                        )))
+                    && inside(r.decl)),
+                "{input:?}: {member:?} has no numbering step"
+            );
+        }
+    })
+    .unwrap();
+    if let (Some(e), Some(dir)) = (&report.first_error, &input.directory)
+        && let Some(header) = system_header(&e.message, dir)
+    {
+        return Err(Lacks(header));
+    }
+    assert_eq!(report.errors, 0, "{:?} in {input:?}", report.first_error);
+    report.value.unwrap();
+    Ok(())
+}
+
+#[test]
+fn every_pair_accounts_for_numbers_taken_during_emission() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/outcome");
+    for dir in pairs(&root) {
+        let name = dir.file_name().unwrap().to_str().unwrap();
+        let mut e = expect_of(&dir);
+        if matches!(name, "sequence-number-using" | "sequence-number-using-free") {
+            e.args.push("-g".into());
+        }
+        let (p, q) = inputs(&dir, &e);
+        for input in [p, q] {
+            if let Err(Lacks(header)) = audit_numbers(&dir, &input) {
+                eprintln!("SKIPPED {name}: the host lacks <{header}>");
+            }
+        }
+    }
+}
