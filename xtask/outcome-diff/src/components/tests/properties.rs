@@ -1,0 +1,230 @@
+//! Vary the owners independently of the IR and of the digest.
+use super::super::{Open, items, verdict_errors};
+use super::{CTOR, EMPTY, USE, VTABLE, mask};
+use crate::{Names, ir};
+use std::collections::BTreeSet;
+
+const F: &str =
+    "define i32 @f() {\n call void @g()\n ret i32 1\n}\ndefine void @g() {\n ret void\n}";
+const CLOSURES: &str = "define internal i32 @$_0() {\n ret i32 1\n}
+define internal i32 @$_1() {\n ret i32 2\n}
+define i32 @f() {\n %x = call i32 @$_0()\n ret i32 %x\n}";
+const FIRST: &str =
+    "define internal void @__cxx_global_var_init() {\n store i32 1, ptr @a\n ret void\n}\n";
+const SECOND: &str =
+    "define internal void @__cxx_global_var_init.1() {\n store i32 2, ptr @b\n ret void\n}\n";
+const A: &str = " call void @__cxx_global_var_init()\n";
+const B: &str = " call void @__cxx_global_var_init.1()\n";
+
+fn startup(helpers: &str, calls: &str) -> String {
+    format!("{FIRST}{helpers}define internal void @_GLOBAL__sub_I_file() {{\n{calls} ret void\n}}")
+}
+
+struct Fixture {
+    old: String,
+    new: String,
+    rows: &'static [&'static str],
+    // Names that must fail with no open owner, once per differing side.
+    failures: &'static [&'static str],
+    // Owned, reached, undecided and violations with just the first row open.
+    counts: [usize; 4],
+}
+
+fn fixtures() -> [Fixture; 10] {
+    let init = startup(SECOND, &format!("{A}{B}"));
+    let string = r#"@.str = private constant [2 x i8] c"a\00""#;
+    let change = |s: &str| s.replace("i32 1", "i32 4");
+    const DISPATCH: &str = "@_GLOBAL__sub_I_file";
+    const HELPER: &str = "@__cxx_global_var_init";
+    [
+        Fixture {
+            old: F.into(),
+            new: change(F),
+            rows: &["f", "g"],
+            failures: &["@f", "@f"],
+            counts: [2, 0, 0, 0],
+        },
+        Fixture {
+            old: "@x = global i32 1".into(),
+            new: "@x = global i32 4".into(),
+            rows: &["x"],
+            failures: &["@x", "@x"],
+            counts: [2, 0, 0, 0],
+        },
+        Fixture {
+            old: CLOSURES.into(),
+            new: change(CLOSURES),
+            rows: &["$_0", "$_1", "f"],
+            failures: &["@$_0", "@$_0", "@f", "@f"],
+            counts: [2, 2, 0, 0],
+        },
+        // A changed helper already explains its dispatcher's changed hash.
+        Fixture {
+            old: init.clone(),
+            new: change(&init),
+            rows: &["a", "b"],
+            failures: &[HELPER, HELPER],
+            counts: [0, 4, 0, 0],
+        },
+        Fixture {
+            old: init.clone(),
+            new: startup(SECOND, &format!("{B}{A}")),
+            rows: &["a", "b"],
+            failures: &[DISPATCH, DISPATCH],
+            counts: [0, 0, 0, 2],
+        },
+        Fixture {
+            old: startup("", A),
+            new: init,
+            rows: &["b", "a"],
+            failures: &[DISPATCH, DISPATCH, "@__cxx_global_var_init.1"],
+            counts: [0, 1, 0, 2],
+        },
+        Fixture {
+            old: EMPTY.into(),
+            new: format!("$ctor = comdat any\n%T = type {{ i32 }}\n{VTABLE}{CTOR}{USE}"),
+            rows: &["k", "ctor"],
+            failures: &["@k", "@k", "@ctor", "@vt"],
+            counts: [2, 2, 0, 0],
+        },
+        Fixture {
+            old: String::new(),
+            new: "@x = global i32 1".into(),
+            rows: &["x"],
+            failures: &["@x"],
+            counts: [0, 0, 0, 1],
+        },
+        Fixture {
+            old: "module asm \"a\"\n%T = type { i32 }".into(),
+            new: "module asm \"b\"\n%T = type { i64 }".into(),
+            rows: &[],
+            failures: &["module", "module", "%T", "%T"],
+            counts: [0, 0, 0, 4],
+        },
+        Fixture {
+            old: string.into(),
+            new: string.replace("a\\00", "b\\00"),
+            rows: &[],
+            failures: &[],
+            counts: [0, 0, 0, 0],
+        },
+    ]
+}
+
+fn owners(rows: &[&str], bits: usize) -> Open {
+    let mut open = Open {
+        anywhere: bits & 1 != 0,
+        start: bits & 2 != 0,
+        unit: bits & 4 != 0,
+        ..Open::default()
+    };
+    for (index, &s) in rows.iter().enumerate() {
+        if bits & (8 << index) != 0 {
+            open.symbols.insert(s.to_owned());
+        } else {
+            for side in &mut open.closed {
+                side.insert(s.to_owned());
+            }
+        }
+    }
+    open
+}
+
+#[test]
+fn opening_more_owners_never_adds_a_violation() {
+    for case in fixtures() {
+        let a = ir::items(&case.old, &Names::Same);
+        let b = ir::items(&case.new, &Names::Same);
+        let violations: Vec<BTreeSet<_>> = (0..8 << case.rows.len())
+            .map(|bits| {
+                let r = items(&owners(case.rows, bits), &a, &b);
+                r.violations.into_iter().collect()
+            })
+            .collect();
+        for (s, small) in violations.iter().enumerate() {
+            for (t, large) in violations.iter().enumerate().filter(|(t, _)| t & s == s) {
+                assert!(large.is_subset(small), "{} {s} -> {t}", case.new);
+            }
+        }
+    }
+}
+
+#[test]
+fn no_owner_and_one_owner() {
+    for case in fixtures() {
+        let a = ir::items(&case.old, &Names::Same);
+        let b = ir::items(&case.new, &Names::Same);
+        let none = items(&owners(case.rows, 0), &a, &b);
+        let mut names: Vec<_> = none.violations.iter().map(|(name, _)| name.as_str()).collect();
+        names.sort_unstable();
+        let mut expected = case.failures.to_vec();
+        expected.sort_unstable();
+        assert_eq!(names, expected, "{}", case.new);
+        let one = items(&owners(case.rows, 8), &a, &b);
+        assert_eq!(
+            [one.owned, one.reached, one.undecided, one.violations.len()],
+            case.counts,
+            "{} {one:?}",
+            case.new
+        );
+    }
+}
+
+#[test]
+fn only_the_owner_excuses_a_change_with_no_numbered_reference() {
+    for case in fixtures() {
+        let a = ir::items(&case.old, &Names::Same);
+        let b = ir::items(&case.new, &Names::Same);
+        for i in &a {
+            let Some(s) = i.name.strip_prefix('@') else { continue };
+            if !case.rows.contains(&s)
+                || !b.iter().any(|j| j.name == i.name && j.compared != i.compared)
+                || a.iter()
+                    .any(|j| j.unnamed && j.name != i.name && i.symbols.contains(&j.name[1..]))
+            {
+                continue;
+            }
+            for bits in (0..8 << case.rows.len()).step_by(2) {
+                let open = owners(case.rows, bits);
+                let r = items(&open, &a, &b);
+                assert_eq!(
+                    r.violations.iter().any(|(name, _)| name == &i.name),
+                    !open.symbols.contains(s),
+                    "{open:?} {i:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn start_unit_and_anywhere_are_distinct() {
+    for (index, bits, counts) in [
+        (1, 1, [0, 0, 2, 0]),
+        (4, 2, [2, 0, 0, 0]),
+        (8, 4, [2, 0, 0, 2]),
+        (8, 1, [0, 0, 2, 2]),
+        (8, 5, [2, 0, 2, 0]),
+    ] {
+        let case = &fixtures()[index];
+        let r = items(
+            &owners(case.rows, bits),
+            &ir::items(&case.old, &Names::Same),
+            &ir::items(&case.new, &Names::Same),
+        );
+        assert_eq!([r.owned, r.reached, r.undecided, r.violations.len()], counts, "{r:?}");
+    }
+}
+
+#[test]
+fn text_and_position_have_independent_witnesses() {
+    for bits in 0_u8..64 {
+        let [position, spelled, left, right, equal, fixed] =
+            [1, 2, 4, 8, 16, 32].map(|v| bits & v != 0);
+        let got = verdict_errors(mask(position, spelled), (left, right, equal), fixed);
+        assert_eq!(
+            got.map(|v| v.is_some()),
+            [spelled && left && right && equal, position && fixed]
+        );
+    }
+}

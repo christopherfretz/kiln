@@ -51,7 +51,7 @@ pub(super) fn check(
         unit: before.outcome.unit != after.outcome.unit,
         ..Open::default()
     };
-    let same_text = before.table && after.table && left.texts == right.texts;
+    let texts = (before.table, after.table, left.texts == right.texts);
     for (side, evidence) in [left, right].into_iter().enumerate() {
         for (symbol, index) in evidence.symbols {
             if is_equal(&c.rows[index]) {
@@ -70,7 +70,7 @@ pub(super) fn check(
     report.violations.sort();
     report.violations.dedup();
     for row in c.rows.iter().filter(|r| r.live) {
-        for why in verdict_errors(row.verdict, same_text, fixed).into_iter().flatten() {
+        for why in verdict_errors(row.verdict, texts, fixed).into_iter().flatten() {
             let entity = row.before.and_then(|d| before.outcome.entity(d));
             report.violations.push((entity.map_or("?", |e| &e.name).to_owned(), why.to_owned()));
         }
@@ -78,10 +78,14 @@ pub(super) fn check(
     Ok(report)
 }
 
-fn verdict_errors(v: RowVerdict, same_text: bool, fixed: bool) -> [Option<&'static str>; 2] {
+fn verdict_errors(
+    v: RowVerdict,
+    (left_table, right_table, equal): (bool, bool, bool),
+    fixed: bool,
+) -> [Option<&'static str>; 2] {
     let RowVerdict::EqualInCore(m) = v else { return [None; 2] };
     [
-        (same_text && m.spelled_text)
+        (left_table && right_table && equal && m.spelled_text)
             .then_some("spelled_text without a changed string token of class Text"),
         (fixed && m.position).then_some("position under an edit that moves no place"),
     ]

@@ -916,83 +916,81 @@ are an error, and so is a map whose names the check cannot read.
 
 ### Pairs equal in core
 
-7. For each of the five generators, every differing IR item of a unit
-   that is `equal-in-core` must be accounted for by a live row that is
-   itself `equal-in-core`. The worker uses the same name map and item
-   comparison as for the other assertions. With the builtin literal table
-   it also checks the kind of change, as described below.
+A unit reads `equal-in-core` when something in it differs in a component
+only: a live row, the order of initialization, or the unit's own items. A
+caller that accepts such a unit trusts everything else in it to be unchanged.
+Assertion 7 holds the IR to that, for every generator:
 
-An item is accounted for in the following cases.
+7. In a pair that reads `equal-in-core`, an IR item that differs between the
+   two sides, and that assertion 2 does not already hold, is the item of
+   something that does not read `equal`, or names such a thing. Any other
+   differing item is a violation.
 
-- The item has the row's symbol. For a private constant, follow its
-  references back to the first live rows that own it. All must account
-  for the change. For example, a change to the string in `order_table`
-  in `tests/outcome/x-table-pieces` changes a private constant.
-- The item belongs to an entity inside such a row. For example, in
-  `dcl.fct.def.general/predefined-enclosing-params-written-run.cpp` the
-  local member `L::m` is inside `fp`.
-- An equal row's item changes only through its references to such items.
-  The worker matches the item that supplied a content hash before it
-  accepts the changed reference. In
-  `dcl.fct.def.general/predefined-class-scope-args.cpp` this happens in
-  `main` after a change to the names printed by its callees.
-- A changed annotation line belongs to the annotated declaration.
-  For a field, the worker checks the line operand of
-  `llvm.ptr.annotation` against the annotation text and the presumed
-  declaration line on each side. They must identify the same field of a
-  live class row that differs in `position`. In
-  `dcl.attr/clang-attr-valid-forms-run.cpp`, shifting the source moves
-  the annotation on `AC::x` from line 42 to 45. The constructor row
-  is equal and the class row differs in `position`. In
-  `dcl.attr/annotate-run-O2.cpp` field accesses in `main` carry the lines.
-- A dynamic initializer `__cxx_global_var_init*` belongs to the variable
-  it stores into. The worker requires a unique global target, following
-  a thread-local address back to its variable. A dispatcher such as
-  `_GLOBAL__sub_I_*` may change only through references to the checked
-  initializers. A static local's initialization inside a function is
-  checked with that function.
+What a row that is not `equal` changed inside its own items is not examined:
+a value computed from a text or from a position can change any instruction of
+the code that computes it. That such a row is not `different` is held by the
+pinned verdicts of `tests/outcome` and of the worker's tests, not by the IR.
 
-The worker compares anonymous strings once per use, matching equal
-copies by reader. This includes a shared string that splits into two
-constants on one side of an edit and two that merge into one.
+An item is accounted for as follows. The worker uses the same name map and
+item comparison as for the other assertions.
 
-By default both parses use `-fkiln-builtin-literals`. If a live row
-differs in `spelled_text`, the unit must have a changed string token of
-class `Text`. The token may be written in a template pattern, a default
-argument or a default member initializer outside the reader's own
-declaration. The check cannot establish which expression supplied a
-folded value once the IR has lost that link.
+- It has the symbol of a live row that does not read `equal`, or of an entity
+  inside such a row (a member of a local class, a closure's call operator, a
+  static local). In `int v(){ return x + __LINE__; }`, shifting the source by
+  three lines changes the body of `v`. Its row differs in `position`.
+- It is content that the compiler numbered (a string constant, an attribute
+  group, metadata): it is compared as part of every item that refers to it,
+  never on its own. Two rows that share one string, or a string that one side
+  keeps once and the other twice, need no pairing. With `#define S(x) #x`,
+  changing `S(9)` to
+  `S(10)` in `void g(){ f(S(9)); f("9"); }` splits a shared constant.
+  Both sides count the body of `g` as owned.
+- It has no row and names such a symbol: the initialization function of a
+  variable, a list of symbols. An item that has a row which reads `equal` is
+  accounted for by a reference only when what it refers to is numbered
+  content, such as a closure. For
+  `struct A{ A(const char*); }; A a(S(9));`, the same edit changes the
+  initialization function that names `a` and the dispatcher that calls it.
+- It is the unit's start-up function or its list of constructors: the order
+  of initialization differs, or an initialization function differs and both
+  sides have the same number of them.
+- It is module-level assembly or named metadata, and the unit's own items
+  differ.
+- It exists on one side only, the unit holds it only for a use (a
+  declaration, a definition with `linkonce` linkage, an internal one), and an
+  item that is accounted for on that side names it. A definition that the
+  unit emits whatever uses it and that exists on one side only is a
+  violation. A one-sided function held for a use and judged by assertion 2
+  passes on references when reached this way, without being counted or
+  reported again by assertion 7.
 
-A direct string change must match a changed `Text` token for
-`spelled_text` or a name changed by the rename generator for `name_text`.
-The worker decodes the bytes and compares the changed part after
-removing the common prefix and suffix on each pair. For `position` the
-worker checks file strings, line and column operands against the unit's
-recorded places. It also checks source location metadata on assembly
-statements. A folded number can coincide with a recorded place.
+Beside a type or a constant that does not read `equal` (a class, an
+enumeration, a member initializer, a constexpr function, a const or reference
+variable) any code may have read it, and the worker cannot tell which did. An
+item that only this could explain is counted as undecided and does not fail
+the run. For each generator the run counts items on each side as owned,
+reached by a reference, or undecided.
 
-Each generator counts a pair once if an accounted item has a **value
-computed from a component**. This includes other changes under text
-components and changed string or integer constants computed from a
-position. For example, stringizing `9` and then `10` can change
-`__builtin_strlen` from 1 to 2 or select `"many"` in place of `"few"`.
-Shifting `__LINE__ + 1` can also change a computed value. The count is
-conservative. A printed function name that gains the wrapper namespace
-also falls in this group because the edit is a wrap.
-`xtask/outcome-diff-computed.txt` pins the file, generator, edit and
-components for each such pair. A missing or stale entry fails the run.
-A listed pair still has to pass the ownership check.
+Two rules look at the verdict alone:
 
-With `--plain` the driver does not add the table. A file that requests
-it in its own arguments keeps it and gets the same checks as above.
-Without a table only ownership is checked. In that case `spelled_text`
-also covers values made by builtin macros or pasted tokens. Measured
-with `#define JOIN(a,b) a##b`, editing `JOIN(1,2)` to `JOIN(2,2)`
-changes `ret i32 12` to `ret i32 22` and gives `equal-in-core` with
-`spelled_text`. Shifting `return __LINE__;` by three lines gives the same
-verdict. With the table, the first pair is different and the second
-differs only in `position`. Both modes use `-fkiln-reproducible-time`
-so that the clock cannot change between the two parses.
+- With the builtin literal table on both sides, a live row may differ in
+  `spelled_text` only when a token of class `Text` of the unit changed. The
+  token may be written anywhere in the unit (a template pattern, a default
+  argument, a default member initializer). Measured: with
+  `#define JOIN(a,b) a##b`, the edit of `JOIN(1,2)` to `JOIN(2,2)` reads
+  `different` with the table and `equal-in-core` with `spelled_text` without
+  it.
+- A `rename`, and a `literal` edit that keeps the length of its token, move no
+  place: no live row may then differ in `position`.
+
+Stated limits. An initialization function that names two variables is
+accounted for by either. A list of symbols is one item. A function that has
+its own row is held by assertion 2, with that assertion's allowance.
+
+With `--plain` the driver does not add the table; a file that requests it in
+its own arguments keeps it. Without a table the rule on `Text` tokens does
+not apply. Both modes use `-fkiln-reproducible-time`, so that the clock
+cannot change between the two parses.
 
 ### Reports and known results
 
