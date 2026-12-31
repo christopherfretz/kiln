@@ -316,6 +316,22 @@ impl Sema<'_, '_> {
         self.inst.pending.push_back(PendingInst { decl, poi, origin });
     }
 
+    /// Correlate first requests with the definitions handed to codegen
+    /// at the drain. A fold can satisfy a request before the drain.
+    #[cfg(debug_assertions)]
+    pub(super) fn trace_held_constexpr(&self, f: DeclId, event: &str) {
+        if std::env::var_os("KILN_TRACE_HELD_CONSTEXPR").is_none() {
+            return;
+        }
+        let Some(loc) = self.held_constexpr_request(f) else { return };
+        #[expect(clippy::disallowed_methods, reason = "position: debug trace")]
+        let at = self.diags.sm().presumed_line_col(loc).map_or_else(
+            || format!("{loc:?}"),
+            |p| format!("{}:{}:{}", p.file_name, p.line, p.col),
+        );
+        eprintln!("held constexpr {event} {f:?} {} at {at}", self.qualified_decl_name(f));
+    }
+
     /// Instantiates every queued definition, including the ones queued
     /// while draining ([temp.point]/7: the end of the TU is a point of
     /// instantiation of every specialization).
@@ -531,6 +547,8 @@ impl Sema<'_, '_> {
                 return Some(p.decl);
             }
             self.ast.templates.add_end_of_tu_def(p.decl);
+            #[cfg(debug_assertions)]
+            self.trace_held_constexpr(p.decl, "defined-at-end");
         } else if self.inst.quiet_pending.contains(&p.decl) {
             // A variable that may be usable in constant expressions,
             // queued only for the end-of-TU point of instantiation

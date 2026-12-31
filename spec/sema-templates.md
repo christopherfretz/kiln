@@ -3568,7 +3568,7 @@ errors.
 | non-static data member | declaration with the substituted type (it must be complete) | — |
 | NSDMI | not instantiated | a constructor or aggregate initialization uses it (§4.9) |
 | static data member | declaration (type only) | it is odr-used, or its value is needed for constant evaluation (§4.11) |
-| member function | declaration: signature; exception spec `Deferred`; default args deferred | it is odr-used (§6.5); for `constexpr`, `consteval` and deduced-return functions, immediately at the reference |
+| member function | declaration: signature; exception spec `Deferred`; default args deferred | it is odr-used (§6.5); immediate and deduced-return functions at the reference, fixed-result `constexpr` functions subject to the completeness assertion rule of §6.5 |
 | member class | declaration (a `Record` with `MemberOfSpecialization`) | it must be complete |
 | unscoped member enum | **definition** | — |
 | scoped member enum | declaration | it must be complete, or an enumerator is named |
@@ -8434,10 +8434,67 @@ after selection and on any odr-use:
   (`temp.inst/discarded-generic-lambda-default-arg-run.cpp`). A conversion
   alone to a function pointer can still leave a non-constexpr call operator
   uninstantiated (WP-5982, `temp.inst/discarded-generic-lambda-converted-run.cpp`).
-- **`constexpr`, `consteval` or deduced-return specializations** are
-  instantiated **immediately**, under the frame `TemplateInstantiation`
-  with poi `loc`. This keeps clang's diagnostic order and makes the body
-  ready for the Oven (Q7). A specialization whose definition is already
+- **Immediate and deduced-return functions** need their definitions at
+  the reference. A fixed-result `constexpr` specialization normally
+  does too ([temp.inst]/5, /8, [temp.point]/7, WP-6967). Kiln makes
+  one exception for a function template or a member of a class
+  template whose definition it would instantiate here. The function
+  must have a declared result type. Constructors, destructors and
+  conversion functions keep their usual point of instantiation.
+
+  The pattern body may contain only static assertions, null statements
+  and `delete p;` or `delete[] p;` where `p` names a pointer parameter.
+  At least one assertion must use `sizeof(P)` for a type parameter of
+  the function or an enclosing class template. Kiln recognizes that
+  condition through parentheses, built-in operators, implicit conversions
+  and literals. It reads the argument for that parameter from the
+  substitution arguments. After removing cv-qualification, the argument
+  itself must be a class with no definition available at the reference.
+  Array, pointer and reference arguments do not qualify.
+
+  The class argument must be non-templated. A specialization, even
+  an explicit specialization with only a declaration, does not qualify.
+  Neither does a member or local class within a template or specialization
+  at any depth. For example, a partial specialization of a member template
+  can supply the definition of `O<int>::I<char*>` even when the primary
+  has no definition. Kiln keeps the original point of instantiation
+  without trying to match partial specializations. A non-template friend
+  defined in a class template also keeps its original point. It is a
+  namespace function.
+
+  Kiln makes the body at the first constant evaluation that needs it
+  or at the end of the translation unit. Its diagnostics come then,
+  with notes for the first request. At the end of the unit the notes
+  include the instantiation frames that led to that request, including
+  those saved in a precompiled preamble. A pattern missing at the
+  reference keeps the rule of §4.11. Explicit instantiation definitions
+  keep their own point. During constant or immediate evaluation, a
+  dependent cast check, a discarded default or a trait hold (§4.4),
+  kiln checks the body immediately. At level 19 the default argument
+  of a discarded call has its own context (§4.4). A request from that
+  argument can wait and is still drained, even if the call emits no code.
+  See `temp.inst/constexpr-assert-discard-19.cpp`.
+
+  Measured, for example, in `temp.point/constexpr-assert-unused.cpp`:
+  substituting `f<P>` for `constexpr int k = f<P>(nullptr);` precedes
+  evaluation of the initializer. The body calls the deleter only for
+  a non-null argument. The call with null needs no deleter body during
+  evaluation, so its assertion waits for the later definition of `P`.
+  With `&obj` for an `extern P obj;` the evaluation enters the deleter
+  and diagnoses the incomplete type.
+
+  Measured at `-std=gnu++23` with libstdc++ 13 and 14, an inline
+  constructor of an owner of `std::unique_ptr<Impl>` or
+  `std::vector<std::unique_ptr<Impl>>` before the definition of `Impl`
+  instantiates the destructors at the reference. Only the call operator
+  of `std::default_delete<Impl>` waits. A default argument
+  `std::unique_ptr<B> b = nullptr` works when `B` is defined later
+  in the unit. Without that definition the assertion in the deleter
+  is diagnosed even if no call uses the default. See
+  `docs/status/deviations.md`.
+
+  An immediate instantiation runs under the frame `TemplateInstantiation`
+  with poi `loc` (Q7). A specialization whose definition is already
   being instantiated further up the instantiation stack (mutually
   recursive constexpr templates, one forward-declared, as libc++'s
   `__stable_sort` and `__stable_sort_move`) is not instantiated again:
@@ -13980,9 +14037,8 @@ Each question has a recommendation (R).
 6. **Q6: Hash-consed frozen values (R-OVEN-2)** for class-type NTTP
    identity. **R:** required in WP-061b's heap design.
 7. **Q7: When constexpr function templates are instantiated.** **R:**
-   immediately at odr-use, as clang (§6.5). Deferring them to
-   `ensure_body` would change the order of diagnostics against the
-   goldens.
+   at the reference except for the completeness assertion in §6.5. Evaluation
+   can force a held definition.
 8. **Q8: Split WP-070** into 070a and 070b (§12). **R:** yes. Also move
    CTAD out of 071 into a small WP-071b if 071 has more than 5
    deliverables.
@@ -14036,7 +14092,7 @@ Each question has a recommendation (R).
 | Q4 | Dedicated sema thread (up to 1 GiB by default, reduced under finite Linux address-space limits as described in §10.3, `-fkiln-stack-size`, `std::thread::Builder::stack_size`) plus `StackGuard` with a 1 MiB red zone. The whole front end (parser + sema + Oven) runs on that thread, since the parser calls sema. No segmented stacks, no `unsafe`. |
 | Q5 | R-OVEN-1 accepted: the Oven supports nested `evaluate` from bridge callbacks (a stack of `EvalContext`s; the frame space uses marks per context and is reset only when the outermost context ends; budget shared, `depth` counts nested contexts). It lands in **WP-061b** (which already reworks `mem.rs` reset) with `EvalKind::Constraint`; `ensure_body(&mut self, f, oven: &mut Oven)` is the contract. No fallback. |
 | Q6 | R-OVEN-2 accepted: frozen values are hash-consed by content in `ConstStore` (WP-061b, `frozen_bytes` counts only new values). |
-| Q7 | Constexpr function templates are instantiated immediately at odr-use, as clang. |
+| Q7 | At the reference, subject to the completeness assertion rule of §6.5, including in defaults. |
 | Q8 | WP-070 splits into 070a/070b as §12; CTAD moves to WP-071b. BACKLOG edited. |
 | Q9 | WP-069 needs WP-064. BACKLOG edited. |
 | Q10 | `__has_builtin` answers from `TABLE`'s implemented column; WP-081 requires every §9 row implemented. |

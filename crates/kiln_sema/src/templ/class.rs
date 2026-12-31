@@ -2881,7 +2881,11 @@ impl Sema<'_, '_> {
     /// `TSK_ExplicitInstantiationDeclaration` unless the pattern
     /// `isInlined()` or its return type contains `auto`). A constexpr or
     /// consteval function is inline ([dcl.constexpr]/1).
-    fn suppressed_by_explicit_inst_declaration(&self, f: DeclId, pattern: DeclId) -> bool {
+    pub(super) fn suppressed_by_explicit_inst_declaration(
+        &self,
+        f: DeclId,
+        pattern: DeclId,
+    ) -> bool {
         if self.ast.governing_explicit_inst_kind_compat(f, self.clang_compat)
             != Some(SpecKind::ExplicitInstantiationDeclaration)
         {
@@ -3755,19 +3759,40 @@ impl Sema<'_, '_> {
         true
     }
 
-    /// Whether an odr-use of function `f` instantiates its definition at
-    /// the use (constexpr, or a deduced return type), not at the end of
-    /// the translation unit.
+    /// Whether an odr-use of `f` normally instantiates its definition
+    /// immediately, subject to the exception in `note_used_for_instantiation_inner`.
     fn instantiated_at_use(&self, f: DeclId) -> bool {
         self.ast.decls.function(f).is_some_and(|x| {
             x.spec.constexpr_kind() != kiln_ast::decl::ConstexprKind::None
-                || self.is_undeduced_auto(
-                    self.ast
-                        .types
-                        .proto(self.ast.decls.get(f).ty().unwrap_or(QualType::ERROR))
-                        .map_or(QualType::ERROR, kiln_ast::types::FuncProto::ret),
-                )
+                || self.undeduced_function_result(f)
         })
+    }
+
+    pub(super) fn undeduced_function_result(&self, f: DeclId) -> bool {
+        self.is_undeduced_auto(
+            self.ast
+                .types
+                .proto(self.ast.decls.get(f).ty().unwrap_or(QualType::ERROR))
+                .map_or(QualType::ERROR, kiln_ast::types::FuncProto::ret),
+        )
+    }
+
+    /// A discarded initializer or cast trial can throw away its uses.
+    /// A trait can put back a computation of an exception specification.
+    /// Keep the eager check in all three, including its diagnostic frames.
+    fn can_hold_constexpr_here(&self) -> bool {
+        !self.in_immediate_or_const_eval()
+            && !self.in_unevaluated_constant()
+            && self.inst.eval_loc.is_none()
+            && !self.inst.dependent_cast
+            && !self.default_use_discarded()
+            && self.subst_ledger.borrow().trait_hold.is_none()
+    }
+
+    /// A fold may need a body even without a manifestly constant evaluation
+    /// location. Use the first request as its point of instantiation.
+    pub(crate) fn held_constexpr_request(&self, f: DeclId) -> Option<Loc> {
+        self.inst.stack.held_request(f)
     }
 
     pub(crate) fn inst_owner(&self, f: DeclId) -> Option<DeclId> {
@@ -3781,10 +3806,8 @@ impl Sema<'_, '_> {
         None
     }
 
-    /// `f`, a function, was odr-used at `loc` ([temp.inst]/5): a member
-    /// of a class template specialization is instantiated now when it
-    /// is constexpr (constant evaluation may need it), else queued for
-    /// the end of the translation unit ([temp.point]/7).
+    /// `f` was odr-used at `loc` ([temp.inst]/5). Only a completeness
+    /// assertion over a still unavailable class can wait ([temp.point]/7).
     pub(crate) fn note_used_for_instantiation(&mut self, f: DeclId, loc: Loc) {
         let f = self.member_redecl_instance(f);
         self.note_used_for_instantiation_inner(f, loc);
@@ -3831,10 +3854,22 @@ impl Sema<'_, '_> {
             return;
         }
         if self.instantiated_at_use(f) {
-            // Instantiated now, so the evaluator never has to (clang's
-            // `MarkFunctionReferenced`); if its pattern is not defined
-            // yet, it is retried at end of TU (and stays undefined for
-            // constant evaluation, spec/sema-templates.md §4.11).
+            if self.can_hold_constexpr_here() {
+                // A later ordinary use does not move the first request.
+                if self.held_constexpr_request(f).is_some() {
+                    return;
+                }
+                if self.constexpr_can_wait(f) {
+                    self.inst.stack.hold_constexpr(f, loc);
+                    #[cfg(debug_assertions)]
+                    self.trace_held_constexpr(f, "queued");
+                    self.queue_instantiation(f, loc);
+                    return;
+                }
+            }
+            // A pattern not yet defined is retried at the end of the TU
+            // (spec/sema-templates.md §4.11).
+            let loc = self.held_constexpr_request(f).unwrap_or(loc);
             self.key_scopes.constexpr_eval_instantiations += 1;
             self.instantiate_function_definition(f, loc);
             self.key_scopes.constexpr_eval_instantiations -= 1;

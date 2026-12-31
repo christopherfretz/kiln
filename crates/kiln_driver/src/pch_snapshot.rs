@@ -600,7 +600,9 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// the schema hash has every field.
 /// Version 417 (WP-6958) adds `DiagId::lex_reserved_macro_suffix`, changing
 /// the diagnostic table's schema hash.
-pub(crate) const FORMAT_VERSION: u32 = 417;
+/// Version 418 (WP-6967) carries the first requests and their diagnostic
+/// frames for deferred constexpr checks. The pattern cache is rebuilt.
+pub(crate) const FORMAT_VERSION: u32 = 418;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 

@@ -16,6 +16,7 @@ pub mod args;
 pub mod auto;
 pub mod builtins;
 pub mod class;
+mod completeness;
 pub mod concepts;
 pub mod ctad;
 pub(crate) mod ctad_site;
@@ -903,6 +904,10 @@ pub struct InstState {
     pub(crate) selecting: Vec<DeclId>,
     /// The members already queued in `pending` (no duplicates).
     pub(crate) queued: kiln_source::fx::FxHashSet<DeclId>,
+    /// Rebuildable from the pattern statement. Never cache availability:
+    /// a later declaration can complete the argument of the same pattern.
+    #[snap(skip)]
+    pub(crate) completeness_params: kiln_source::fx::FxHashMap<kiln_ast::StmtId, Vec<(u16, u16)>>,
     /// While the end-of-TU drain instantiates one pending definition:
     /// the stack depth it started at, and the last frame popped back to
     /// that depth (the definition's own), which the drain keeps active
