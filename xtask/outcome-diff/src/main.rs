@@ -12,7 +12,7 @@
 //!
 //! ```text
 //! pair <label> <verdict> <reasons> <ir> <functions> <undecided>
-//! computed <label> (<components>)
+//! accounted <label> <owned> <reached> <undecided>
 //! violation <assertion> <row> <label> <detail>
 //! unequal <label> <verdict and row>...
 //! ```
@@ -391,17 +391,29 @@ fn pair(
         );
         violations.push([assertion.to_owned(), row, detail]);
     }
+    let f = functions(&c, before, &after, &edit.map, (&items, &new_items));
     if c.unit == UnitVerdict::EqualInCore {
-        let result =
-            components::check(&c, unit, source, &edit.map, (before, &after), (&items, &new_items))?;
-        if !result.computed.is_empty() {
-            let names = result.computed.into_iter().collect::<Vec<_>>().join(",");
-            report(&[&["computed", &format!("{label} ({names})")]])?;
-        }
+        let fixed = matches!(generator, Generator::Rename)
+            || matches!(generator, Generator::Literal) && source.len() == edit.text.len();
+        let result = components::check(
+            &c,
+            unit,
+            source,
+            &edit.map,
+            (before, &after),
+            (&items, &new_items),
+            (f.judged, fixed),
+        )?;
+        report(&[&[
+            "accounted",
+            label,
+            &result.owned.to_string(),
+            &result.reached.to_string(),
+            &result.undecided.to_string(),
+        ]])?;
         violations
             .extend(result.violations.into_iter().map(|(row, why)| ["7".to_owned(), row, why]));
     }
-    let f = functions(&c, before, &after, &edit.map, (&items, &new_items));
     violations.extend(f.wrong.into_iter().map(|(row, detail)| ["2".to_owned(), row, detail]));
     let (verdict, reasons) = verdict(&c);
     let ir = if differs { "differs" } else { "same" };
@@ -489,6 +501,7 @@ fn unequal(c: &Comparison, before: &Side, after: &Side) -> Vec<String> {
 
 #[derive(Default)]
 struct Functions {
+    judged: BTreeSet<String>,
     checked: usize,
     /// An item differs under an equal row, beside a row that is not equal
     /// and that the function may refer to.
@@ -535,6 +548,7 @@ fn functions(
         let Some(f) = p.before.and_then(|d| before.facts.get(&d)) else { continue };
         for s in &f.symbols {
             let Some(&item) = by_symbol.get(format!("@{}", new_name(s)).as_str()) else { continue };
+            out.judged.insert(item.compared_name.clone());
             let same = by_name.get(item.compared_name.as_str()).unwrap_or(&NONE);
             if same.iter().any(|a| a.compared == item.compared) {
                 out.checked += 1;

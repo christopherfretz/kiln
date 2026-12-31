@@ -5,7 +5,7 @@
 //! and holds the digest's verdicts against the IR of both sides. A sixth
 //! pass, `touched`, edits nothing: it holds what code generation touched in
 //! each file against the digest's live rows. This module picks the files and
-//! judges the findings by four pinned lists.
+//! judges the findings by three pinned lists.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -35,8 +35,6 @@ options:
   --filter <substr>      only the files whose path contains <substr>
   --worker <program>     the worker to run (default: build kiln_outcome_diff)
   --plain                do not add the builtin literal table to the file's options
-  --computed <file>      pairs with a value computed from a component
-                         (default: xtask/outcome-diff-computed.txt)
   --known <file>         the known violations (default: xtask/outcome-diff-known.txt)
   --misses <file>        the shift and rename pairs known not to be equal
                          (default: xtask/outcome-diff-misses.txt)
@@ -51,7 +49,6 @@ const TOUCHED_PASS: &str = "touched";
 const GENERATORS: [&str; 6] = ["shift", "rename", "swap", "literal", "wrap", TOUCHED_PASS];
 const DEFAULT_INPUT: &str = "tests/conformance";
 const KNOWN: &str = "xtask/outcome-diff-known.txt";
-const COMPUTED: &str = "xtask/outcome-diff-computed.txt";
 const MISSES: &str = "xtask/outcome-diff-misses.txt";
 const TOUCHED: &str = "xtask/outcome-diff-touched.txt";
 /// What is wrong with an exception specification in that list.
@@ -69,7 +66,6 @@ struct Options {
     filter: Option<String>,
     worker: Option<PathBuf>,
     plain: bool,
-    computed: Option<PathBuf>,
     known: Option<PathBuf>,
     misses: Option<PathBuf>,
     touched: Option<PathBuf>,
@@ -104,7 +100,6 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Option<Options>,
             "--known" => o.known = Some(value()?.into()),
             "--misses" => o.misses = Some(value()?.into()),
             "--plain" => o.plain = true,
-            "--computed" => o.computed = Some(value()?.into()),
             "--touched" => o.touched = Some(value()?.into()),
             "-j" | "--jobs" => {
                 let v = value()?;
@@ -312,7 +307,7 @@ struct Findings {
     no_pairs: Option<String>,
     pairs: Vec<Pair>,
     violations: Vec<Violation>,
-    computed: Vec<String>,
+    accounted: [usize; 3],
     /// Shift and rename pairs that are not equal: the edit, and its first
     /// rows.
     misses: Vec<(String, String)>,
@@ -385,7 +380,11 @@ fn parse_findings(text: &str) -> Result<Findings, String> {
                     undecided: count(undecided)?,
                 });
             }
-            ["computed", edit] => out.computed.push(edit.to_owned()),
+            ["accounted", _, owned, reached, undecided] => {
+                for (total, n) in out.accounted.iter_mut().zip([owned, reached, undecided]) {
+                    *total += n.parse::<usize>().map_err(|_| format!("bad count in `{line}`"))?;
+                }
+            }
             ["violation", assertion, row, edit, detail] => out.violations.push(Violation {
                 assertion: assertion.to_owned(),
                 row: row.to_owned(),
@@ -450,7 +449,7 @@ struct Totals {
     /// and by verdict and attribute.
     attributes: BTreeMap<String, usize>,
     attribute_names: BTreeMap<(String, String), usize>,
-    computed: usize,
+    accounted: [usize; 3],
     violations: usize,
     known: usize,
     misses: usize,
@@ -474,7 +473,6 @@ const SKIPPED: [&str; 3] = ["errors", "no-ir", "map-refused"];
 /// The pinned lists.
 #[derive(Debug, Default)]
 struct Lists {
-    computed: BTreeMap<Key, String>,
     known: BTreeMap<Key, String>,
     misses: BTreeMap<Key, String>,
     touched: BTreeMap<Key, String>,
@@ -486,13 +484,12 @@ struct Lists {
 /// well.
 fn judge(
     results: &[(&str, &str, Findings)],
-    Lists { known, misses, computed, touched }: &Lists,
+    Lists { known, misses, touched }: &Lists,
     verbose: bool,
 ) -> Report {
     let mut totals: BTreeMap<&str, Totals> = BTreeMap::new();
     let (mut bad, mut notes) = (Vec::new(), Vec::new());
     let mut met: BTreeSet<Key> = BTreeSet::new();
-    let mut values = BTreeSet::new();
     let mut seen: BTreeSet<Key> = BTreeSet::new();
     let mut unreached: BTreeSet<Key> = BTreeSet::new();
     let mut ran: BTreeSet<(&str, &str)> = BTreeSet::new();
@@ -523,14 +520,8 @@ fn judge(
                 exact.1
             ));
         }
-        for edit in &f.computed {
-            t.computed += 1;
-            values.insert(key(edit));
-            if !computed.contains_key(&key(edit)) {
-                bad.push(format!(
-                    "computed: {file} {generator} {edit} # value computed from a component"
-                ));
-            }
+        for (total, n) in t.accounted.iter_mut().zip(f.accounted) {
+            *total += n;
         }
         for (edit, rows) in &f.misses {
             t.misses += 1;
@@ -560,9 +551,6 @@ fn judge(
     let in_run = |k: &Key| ran.contains(&(k.0.as_str(), k.1.split(':').next().unwrap_or(&k.1)));
     for (file, generator, row) in known.keys().filter(|k| in_run(k) && !met.contains(*k)) {
         bad.push(format!("no longer: {file} {generator} {row}: remove it from {KNOWN}"));
-    }
-    for (file, generator, edit) in computed.keys().filter(|k| in_run(k) && !values.contains(*k)) {
-        bad.push(format!("no longer: {file} {generator} {edit}: remove it from {COMPUTED}"));
     }
     for (file, generator, edit) in misses.keys().filter(|k| in_run(k) && !seen.contains(*k)) {
         bad.push(format!("no longer: {file} {generator} {edit}: remove it from {MISSES}"));
@@ -689,8 +677,11 @@ fn write_totals(text: &mut String, generator: &str, t: &Totals) {
         verdict("different"),
         verdict("unknown"),
     );
-    let _ =
-        writeln!(text, "{generator}: {} pairs with a value computed from a component", t.computed);
+    let [owned, reached, undecided] = t.accounted;
+    let _ = writeln!(
+        text,
+        "{generator}: items in pairs equal in core: {owned} owned, {reached} reached, {undecided} undecided"
+    );
     for (why, n) in &t.no_pairs {
         let _ = writeln!(text, "{generator}: no pair of {n} files: {why}");
     }
@@ -763,27 +754,20 @@ fn write_touched(text: &mut String, t: &Totals) {
     );
 }
 
-/// Plain mode leaves the file's own choice of literal table intact. The
-/// computed list is exact only for files that run with the table.
-fn configure(units: &mut [Unit], plain: bool, computed: &mut BTreeMap<Key, String>) {
+/// Plain mode leaves the file's own choice of literal table intact.
+fn configure(units: &mut [Unit], plain: bool) {
     const TABLE: &str = "-fkiln-builtin-literals";
-    let mut with_table = BTreeSet::new();
     for unit in units {
         unit.args.push("-fkiln-reproducible-time".to_owned());
         let requested = unit.args.iter().any(|arg| arg == TABLE);
         if !requested && !plain {
             unit.args.push(TABLE.to_owned());
         }
-        if requested || !plain {
-            with_table.insert(unit.name.as_str());
-        }
     }
-    computed.retain(|(file, _, _), _| with_table.contains(file.as_str()));
 }
 
 fn execute(root: &Path, opts: &Options) -> Result<Report, String> {
-    let mut lists = Lists {
-        computed: read_list(root, opts.computed.as_ref(), COMPUTED)?,
+    let lists = Lists {
         known: read_list(root, opts.known.as_ref(), KNOWN)?,
         misses: read_list(root, opts.misses.as_ref(), MISSES)?,
         touched: read_list(root, opts.touched.as_ref(), TOUCHED)?,
@@ -803,7 +787,7 @@ fn execute(root: &Path, opts: &Options) -> Result<Report, String> {
     if units.is_empty() {
         return Err("no file to edit".to_owned());
     }
-    configure(&mut units, opts.plain, &mut lists.computed);
+    configure(&mut units, opts.plain);
     let worker = match &opts.worker {
         // A relative path is the caller's; the worker runs in the root.
         Some(w) => std::path::absolute(w).map_err(|e| format!("{}: {e}", w.display()))?,
@@ -893,12 +877,7 @@ unequal\tM\tunknown NoKey function f
     }
 
     fn lists(known: &str, misses: &str, touched: &str) -> Lists {
-        Lists {
-            computed: BTreeMap::new(),
-            known: list(known),
-            misses: list(misses),
-            touched: list(touched),
-        }
+        Lists { known: list(known), misses: list(misses), touched: list(touched) }
     }
 
     fn judged(said: &str, known: &str, misses: &str) -> Report {
@@ -914,13 +893,10 @@ unequal\tM\tunknown NoKey function f
                 Unit { name: "a.cpp".into(), args: vec![table.clone()] },
                 Unit { name: "b.cpp".into(), args: vec![] },
             ];
-            let mut computed = list("a.cpp literal A # length\nb.cpp literal B # length\n");
-            configure(&mut units, plain, &mut computed);
+            configure(&mut units, plain);
             assert!(units.iter().all(|u| u.args.iter().any(|a| a == "-fkiln-reproducible-time")));
             assert_eq!(units[0].args.iter().filter(|&a| a == &table).count(), 1);
             assert_eq!(units[1].args.contains(&table), !plain);
-            assert!(computed.keys().any(|k| k.0 == "a.cpp"));
-            assert_eq!(computed.keys().any(|k| k.0 == "b.cpp"), !plain);
         }
     }
 
@@ -934,14 +910,13 @@ unequal\tM\tunknown NoKey function f
     }
 
     #[test]
-    fn computed_text_is_listed_by_pair_in_both_directions() {
-        let mut lists = lists("", "", "");
-        let said = [("a.cpp", "literal", parse_findings("computed\t2 #1\n").unwrap())];
-        assert!(judge(&said, &lists, false).failed);
-        lists.computed = list("a.cpp literal 2 #1 # folded length\n");
-        let r = judge(&said, &lists, false);
-        assert!(!r.failed && r.text.contains("1 pairs with a value computed"), "{}", r.text);
-        assert!(judge(&[("a.cpp", "literal", Findings::default())], &lists, false).failed);
+    fn accounted_items_add_across_edits_and_files() {
+        let a = parse_findings("accounted\ta\t1\t2\t3\naccounted\tb\t3\t0\t1\n").unwrap();
+        let b = parse_findings("accounted\tc\t2\t1\t4\n").unwrap();
+        let r =
+            judge(&[("a.cpp", "literal", a), ("b.cpp", "literal", b)], &lists("", "", ""), false);
+        assert!(!r.failed && r.text.contains("6 owned, 3 reached, 8 undecided"), "{}", r.text);
+        assert!(parse_findings("accounted\ta\t1\t?\t3\n").is_err());
     }
 
     #[test]

@@ -1,15 +1,12 @@
 //! Evidence independent of the verdict. Only pairs equal in core need
 //! the extra parse with declaration extents.
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap};
 
-use kiln_ast::attr::AttrKind;
-use kiln_ast::builtin_literals::{PlaceMacro, TokenClass};
-use kiln_ast::decl::DeclKind;
+use kiln_ast::ExprId;
+use kiln_ast::builtin_literals::TokenClass;
 use kiln_ast::expr::ExprKind;
-use kiln_ast::ids::RawId;
-use kiln_ast::{AttrId, DeclId, ExprId};
 use kiln_driver::front_end::FrontEnd;
-use kiln_driver::outcome::{Comparison, RowVerdict};
+use kiln_driver::outcome::Comparison;
 use kiln_lex::{LexOptions, Lexer, Std};
 use kiln_source::Loc;
 
@@ -20,12 +17,6 @@ pub(super) struct Evidence {
     // Indices in Comparison::rows, common to both parses.
     pub symbols: HashMap<String, usize>,
     pub texts: Vec<String>,
-    pub rename: Option<(String, String)>,
-    pub lines: BTreeSet<u32>,
-    pub columns: BTreeSet<u32>,
-    pub files: BTreeSet<String>,
-    // Annotated field, by the line and literal that codegen emits.
-    pub fields: BTreeMap<(u32, String), BTreeSet<(usize, String)>>,
 }
 
 fn spelling(fe: &FrontEnd<'_, '_>, loc: Loc) -> Option<String> {
@@ -49,15 +40,10 @@ impl Evidence {
         if side.table {
             out.sites(fe);
         }
-        if let Map::Rename { from, to } = map {
-            out.rename = from.last().cloned().zip(to.last().cloned());
-        }
         let mut rows = HashMap::new();
         let symbol = |s: &str| match map {
-            Map::Rename { from, to } => {
-                format!("@{}", ir::renamed(s, &from[from.len() - 1], &to[to.len() - 1]))
-            }
-            _ => format!("@{s}"),
+            Map::Rename { from, to } => ir::renamed(s, &from[from.len() - 1], &to[to.len() - 1]),
+            _ => s.to_owned(),
         };
         for (i, row) in c.rows.iter().enumerate().filter(|(_, r)| r.live) {
             let d = row
@@ -76,22 +62,6 @@ impl Evidence {
         // separate row. Follow the same owners as the touched check.
         let mut ids = AnonIds::new().with_clang_compat(fe.parse_options.clang_compat);
         for d in ast.decls.ids() {
-            let n = ast.decls.get(d);
-            if ast
-                .lists
-                .iter::<AttrId>(ast.attrs.of_decl(d))
-                .any(|a| ast.attrs.get(a).kind == AttrKind::ANNOTATE)
-                && let Some(p) = fe.sm.presumed_line_col(n.loc())
-            {
-                out.lines.insert(p.line);
-            }
-            if n.kind() == DeclKind::Field
-                && let Some(owner) = ast.semantic_parent(d)
-                && let Some(&i) = rows.get(&ast.first(owner))
-                && matches!(c.rows[i].verdict, RowVerdict::EqualInCore(m) if m.position)
-            {
-                out.field(fe, d, i);
-            }
             if rows.contains_key(&ast.first(d))
                 || ast.is_block_scope_extern(d)
                 || !(ast.decls.function(d).is_some_and(|f| f.body.is_some())
@@ -123,68 +93,19 @@ impl Evidence {
         // The writer of a token and the row using it may be different
         // entities. Count the written token once even after instantiation.
         let mut seen = BTreeSet::new();
-        for (_, site) in ast.contract_sites.iter() {
-            self.lines.insert(site.line);
-            self.columns.insert(site.column);
-        }
         for index in 1..=u32::try_from(ast.exprs.len()).expect("expression index") {
             let e = ExprId::new(index);
             let n = ast.exprs.get(e);
-            if let Some(v) = ast.exprs.source_loc_values(e) {
-                self.lines.insert(v.line);
-                self.columns.insert(v.column);
-            }
             if n.kind() == ExprKind::StringLiteral {
                 for loc in ast.string_token_locs(e) {
-                    if let Some(t) = ast.builtin_literals.token(loc) {
-                        match t.class() {
-                            TokenClass::Text => {
-                                if seen.insert(loc)
-                                    && let Some(token) = spelling(fe, loc)
-                                {
-                                    self.texts.push(token);
-                                }
-                            }
-                            TokenClass::Place(_, _) => {
-                                self.files.insert(
-                                    String::from_utf8_lossy(
-                                        ast.strings.bytes(ast.exprs.string_lit(e)),
-                                    )
-                                    .into_owned(),
-                                );
-                            }
-                            TokenClass::Core => {}
-                        }
+                    if let Some(t) = ast.builtin_literals.token(loc)
+                        && matches!(t.class(), TokenClass::Text)
+                        && seen.insert(loc)
+                        && let Some(token) = spelling(fe, loc)
+                    {
+                        self.texts.push(token);
                     }
                 }
-            } else if let Some(t) = ast.builtin_literals.token(n.loc())
-                && matches!(t.class(), TokenClass::Place(PlaceMacro::Line, _))
-                && let Some(line) = spelling(fe, n.loc()).and_then(|s| s.parse::<u32>().ok())
-            {
-                self.lines.insert(line);
-            }
-        }
-    }
-
-    fn field(&mut self, fe: &FrontEnd<'_, '_>, d: DeclId, row: usize) {
-        let ast = fe.ast;
-        let n = ast.decls.get(d);
-        for a in ast.lists.iter::<AttrId>(ast.attrs.of_decl(d)) {
-            let attr = ast.attrs.get(a);
-            if attr.kind != AttrKind::ANNOTATE {
-                continue;
-            }
-            let Some(e) = ExprId::from_raw(attr.a) else { continue };
-            if ast.exprs.get(e).kind() == ExprKind::StringLiteral
-                && let Some(p) = fe.sm.presumed_line_col(n.loc())
-                && let Some(name) = n.name().as_ident()
-            {
-                let bytes = ast.strings.bytes(ast.exprs.string_lit(e));
-                let key = (p.line, String::from_utf8_lossy(bytes).into_owned());
-                self.fields
-                    .entry(key)
-                    .or_default()
-                    .insert((row, ast.symbols().as_str(name).to_string()));
             }
         }
     }
