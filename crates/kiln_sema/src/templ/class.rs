@@ -3863,6 +3863,7 @@ impl Sema<'_, '_> {
                 }
                 if self.constexpr_can_wait(f) {
                     let r = self.func.as_ref().map(|s| self.ast.first(s.decl));
+                    // An earlier queue entry has no recorded referrer.
                     let queued = self.inst.queued.contains(&f);
                     self.queue_instantiation(f, loc);
                     self.inst.stack.hold_constexpr(f, loc, if queued { None } else { r });

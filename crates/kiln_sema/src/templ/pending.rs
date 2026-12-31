@@ -51,6 +51,8 @@ fn place_in_text(sm: &SourceManager, mut loc: Loc) -> Vec<Loc> {
 impl Sema<'_, '_> {
     /// Queues `decl`'s definition for instantiation at end of TU.
     pub(crate) fn queue_instantiation(&mut self, decl: DeclId, poi: Loc) {
+        // A separate queue request can require a check even if every
+        // recorded caller stays unused. Count it before deduplication.
         self.inst.stack.note_held_reference(decl, None);
         self.note_need(decl, poi);
         if self.inst.queued.insert(decl) {

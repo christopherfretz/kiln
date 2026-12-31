@@ -31,7 +31,22 @@ impl Sema<'_, '_> {
         if self.ast.decls.var_is_retired(target) {
             return;
         }
-        debug_assert!(!self.ast.templates.skipped_referrers().any(|d| d == self.ast.first(target)));
+        // Any mark after publication invalidates the proof, even when the
+        // caller will never request object code.
+        if self.ast.templates.has_skipped_checks()
+            && let Some((_, check)) = self.ast.templates.skipped_for(self.ast.first(target))
+        {
+            let note =
+                self.diag(DiagId::note_instantiation_required_here, check.request).arg(0_u32);
+            let error = self
+                .diag(DiagId::sema_sizeof_incomplete, check.at)
+                .arg("sizeof")
+                .arg(check.ty.clone())
+                .with_note(note);
+            // This check belongs to the completed unit, outside any
+            // substitution or speculative diagnostic capture.
+            error.emit(self.diags);
+        }
         self.ast.decls.set_flags(target, DeclFlags::USED);
         if self.ast.odr_uses.is_on() {
             let f = self.ast.first(target);
@@ -483,4 +498,54 @@ pub(crate) struct PatternVar {
     holder: Option<DeclId>,
     unit: Option<DeclId>,
     kind: OdrUseKind,
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use kiln_ast::decl::{DeclKind, FnSpec};
+    use kiln_ast::names::DeclName;
+    use kiln_ast::templates::SkippedCheck;
+    use kiln_ast::types::{ExcSpec, FuncInfo, TargetTypes, TypeContext};
+    use kiln_ast::{Ast, DeclHead, QualType};
+    use kiln_diag::{DiagEngine, DiagOptions, MemorySink};
+    use kiln_source::SourceManager;
+    use kiln_source::symbol::Interner;
+
+    use super::*;
+
+    #[test]
+    fn a_mark_after_the_final_drain_requires_the_check() {
+        let sm = SourceManager::new();
+        let sink = MemorySink::new();
+        let engine = DiagEngine::new(&sm, &DiagOptions::default(), sink.clone());
+        let target = TargetTypes::default();
+        let ast = Ast::new(Arc::new(Interner::new()), TypeContext::new(target.clone()));
+        let mut sema = Sema::new(ast, &engine, target);
+        let tu = sema.ast.tu;
+        let ty = sema.ast.types.function(QualType::VOID, &[], FuncInfo::new(), ExcSpec::None);
+        let [leaf, caller] = ["check", "caller"].map(|name| {
+            let symbol = sema.ast.symbols().intern(name);
+            sema.builder().function(
+                DeclHead::new(tu, DeclName::ident(symbol), Loc::INVALID),
+                DeclKind::Function,
+                ty,
+                FnSpec::new(),
+                None,
+            )
+        });
+        let check = SkippedCheck {
+            at: Loc::INVALID,
+            request: Loc::INVALID,
+            ty: "'B'".into(),
+            referrers: vec![caller],
+        };
+        sema.ast.templates.set_skipped_checks([(leaf, check)].into_iter().collect());
+        sema.mark_used_as(caller, None, OdrUseKind::Implicit);
+        let errors = sink.take();
+        assert_eq!(errors.len(), 1);
+        assert_eq!(errors[0].message, "invalid application of 'sizeof' to an incomplete type 'B'");
+        assert!(sema.ast.decls.get(caller).has(DeclFlags::USED));
+    }
 }

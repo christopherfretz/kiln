@@ -3,6 +3,9 @@
 
 use super::{Command, kiln_in, scratch, text};
 
+#[path = "check_uses.rs"]
+mod check_uses;
+
 const HEADER: &str =
     include_str!("../../../../tests/conformance/dcl.fct.default/Inputs/unused-check.h");
 const MEMORY: &str =

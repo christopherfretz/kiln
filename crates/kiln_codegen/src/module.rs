@@ -636,7 +636,9 @@ impl<'a> Cg<'a> {
         mut self,
     ) -> (R<Module>, Vec<Diag>, Option<crate::MasonDefStats>, Option<Touched>) {
         let r = self.run_tu();
-        debug_assert!(!self.ast.templates.skipped_referrers().any(|r| self.fns.contains_key(&r)));
+        if (self.opts.verify_use_marks || self.opts.verify_odr_uses) && r.is_ok() {
+            self.verify_use_marks();
+        }
         if self.opts.verify_odr_uses && r.is_ok() {
             self.verify_odr_uses();
         }
@@ -3442,9 +3444,9 @@ impl<'a> Cg<'a> {
 
     /// Even if a use was missed, never leave an undefined symbol for a
     /// completeness check. Diagnose the original assertion once.
-    fn check_skipped(&mut self, first: DeclId) {
-        if let Some(check) = self.ast.templates.skipped_check(first)
-            && self.reported_checks.insert(first)
+    pub(crate) fn check_skipped(&mut self, first: DeclId) {
+        if let Some((leaf, check)) = self.ast.templates.skipped_for(first)
+            && self.reported_checks.insert(leaf)
         {
             let note =
                 Diag::new(DiagId::note_instantiation_required_here, Span::empty(check.request))
@@ -3466,7 +3468,6 @@ impl<'a> Cg<'a> {
         if let Some(&f) = self.fns.get(&first) {
             return Ok(f);
         }
-        self.check_skipped(first);
         // WP-1745: a multiversioned function is called and addressed
         // through its resolver (clang `GetOrCreateLLVMFunction`).
         if self.is_x86_multiversion(first) {
@@ -3663,7 +3664,6 @@ impl<'a> Cg<'a> {
     }
 
     pub(crate) fn declare_fn(&mut self, name: &str, first: DeclId, sig: &Sig) -> R<FuncId> {
-        self.check_skipped(first);
         let ast = self.ast;
         // spec/codegen.md "One global per symbol" (WP-1663): a symbol
         // another entity's variable, alias or function already holds (a

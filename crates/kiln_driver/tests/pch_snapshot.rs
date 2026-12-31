@@ -1766,6 +1766,47 @@ int main() {
         }
     }
 
+    /// The destructor use must survive either split. The pattern can
+    /// already exist when the default is parsed, or be parsed on restore.
+    #[test]
+    fn an_extended_temporary_requests_the_check_across_a_preamble() {
+        let header =
+            include_str!("../../../tests/conformance/dcl.fct.default/Inputs/unused-check.h");
+        let (types, _) = header.split_once("void f(").unwrap();
+        let default = "void f(U<B> b = nullptr);";
+        let pattern = "U<B> mk(); template<class X> void t() { auto&& r = mk(); }";
+        for (prefix, rest) in [(pattern, default), (default, pattern)] {
+            let d = scratch("extended-temporary");
+            std::fs::write(d.join("h.h"), format!("{types}{prefix}\n")).unwrap();
+            std::fs::write(d.join("t.cpp"), format!("{rest}\nvoid h() {{ t<int>(); }}\n")).unwrap();
+            for level in ["-fclang-compat=19", "-fclang-compat=22"] {
+                let flags = [level, "-std=gnu++23"];
+                let build = ok(
+                    &d,
+                    &[&flags[..], &["-v", "-x", "c++-header", "h.h", "-o", "h.pch"]].concat(),
+                );
+                assert_eq!(note(&build), "written", "{}", build.stderr);
+                for mode in ["-fsyntax-only", "-c"] {
+                    let run =
+                        |inc: &[&str]| kiln(&d, &[&flags[..], inc, &[mode, "t.cpp"]].concat());
+                    let verbose = run(&["-v", "-include-pch", "h.pch"]);
+                    assert_eq!(note(&verbose), USED, "{}", verbose.stderr);
+                    let restored = run(&["-include-pch", "h.pch"]);
+                    let plain = run(&["-include", "h.h"]);
+                    assert_eq!(restored.code, 1, "{}", restored.stderr);
+                    assert_eq!(plain.code, restored.code);
+                    assert_eq!(restored.stderr, plain.stderr);
+                    assert!(
+                        restored.stderr.contains("invalid application of 'sizeof'"),
+                        "{}",
+                        restored.stderr
+                    );
+                    assert!(restored.stderr.contains("U<B>::~U"), "{}", restored.stderr);
+                }
+            }
+        }
+    }
+
     /// A header can end with a check whose only request is a default.
     /// Restore its direct referrer and look up its final use mark.
     #[test]

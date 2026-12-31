@@ -31,6 +31,7 @@ mod pch_diff;
 pub use pch_diff::{ProducerShapes, SyntheticPchs};
 
 const VERIFY_HELD_VARS: &str = "KILN_VERIFY_HELD_VARS";
+const VERIFY_USE_MARKS: &str = "KILN_VERIFY_USE_MARKS";
 
 /// Switches the held-variable check (spec/ast.md §5.1), whose faults are
 /// errors, on for `cmd`, a kiln++ the harness runs, unless its variable is
@@ -41,9 +42,14 @@ pub(super) fn verify_held_vars_unless(cmd: &mut Command, set: bool) {
     }
 }
 
-/// [`verify_held_vars_unless`], as the harness's environment has the variable.
+/// Enable the held-variable and use-mark checks unless the caller has
+/// already set their respective environment variables.
 pub(super) fn verify_held_vars(cmd: &mut Command) {
     verify_held_vars_unless(cmd, std::env::var_os(VERIFY_HELD_VARS).is_some());
+    // Test on-use instantiations without turning on odr-use recording.
+    if std::env::var_os(VERIFY_USE_MARKS).is_none() {
+        cmd.env(VERIFY_USE_MARKS, "1");
+    }
 }
 
 /// Everything a worker needs; shared read-only between threads.

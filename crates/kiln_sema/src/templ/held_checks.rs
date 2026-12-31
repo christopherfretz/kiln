@@ -40,6 +40,10 @@ impl Sema<'_, '_> {
             if ast.redecls_of(r).any(|d| ast.decls.get(d).has(DeclFlags::USED)) {
                 return Err("used referrer");
             }
+            // The codegen audit (verify_use_marks) checks precisely
+            // the on-use instantiations allowed as referrers here.
+            // Virtual dispatch can request a symbol through a vtable.
+            // Allocation and deallocation can be selected implicitly.
             if ast.instantiated_from(r).is_none()
                 || is_virtual(ast, r)
                 || matches!(

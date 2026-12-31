@@ -542,6 +542,9 @@ pub struct TemplateTables {
     end_of_tu_defs: Vec<DeclId>,
     /// First declarations of checks omitted at the end of the unit.
     skipped_checks: FxHashMap<DeclId, SkippedCheck>,
+    /// Derived from the final decisions. Rebuild on a restored AST too.
+    #[snap(skip)]
+    skipped_by_referrer: std::sync::OnceLock<FxHashMap<DeclId, DeclId>>,
     /// The variable definitions instantiated at a reference while the
     /// translation unit is parsed ([temp.point]/1, [temp.inst]/7; clang
     /// `DoMarkVarDeclReferenced` instantiates a variable usable in
@@ -730,6 +733,7 @@ impl Default for TemplateTables {
             explicit_member_insts: FxHashMap::default(),
             end_of_tu_defs: Vec::new(),
             skipped_checks: FxHashMap::default(),
+            skipped_by_referrer: std::sync::OnceLock::new(),
             ref_var_insts: Vec::new(),
             moved_class_insts: FxHashSet::default(),
             written_args: FxHashMap::default(),
@@ -806,6 +810,7 @@ impl TemplateTables {
             explicit_member_insts: _,
             end_of_tu_defs: _,
             skipped_checks: _,
+            skipped_by_referrer: _,
             ref_var_insts: _,
             moved_class_insts: _,
             written_args: _,
@@ -1140,6 +1145,45 @@ impl TemplateTables {
     /// Records the final decision after all queued definitions have run.
     pub fn set_skipped_checks(&mut self, checks: FxHashMap<DeclId, SkippedCheck>) {
         self.skipped_checks = checks;
+        self.skipped_by_referrer = std::sync::OnceLock::new();
+        if !self.skipped_checks.is_empty() {
+            self.checks_by_referrer();
+        }
+    }
+
+    fn checks_by_referrer(&self) -> &FxHashMap<DeclId, DeclId> {
+        self.skipped_by_referrer.get_or_init(|| {
+            let mut index = FxHashMap::default();
+            for (&check, record) in &self.skipped_checks {
+                for &caller in &record.referrers {
+                    // A caller may name several checks. Choose in declaration
+                    // order so the diagnostic is independent of map order.
+                    let d = index.entry(caller).or_insert(check);
+                    if check.index() < d.index() {
+                        *d = check;
+                    }
+                }
+            }
+            index
+        })
+    }
+
+    /// Whether the final drain left any check unmade.
+    pub fn has_skipped_checks(&self) -> bool {
+        !self.skipped_checks.is_empty()
+    }
+
+    /// The unmade check made necessary by a use of this function (itself
+    /// or a direct referrer). The first declaration keys the diagnostic.
+    pub fn skipped_for(&self, first: DeclId) -> Option<(DeclId, &SkippedCheck)> {
+        if self.skipped_checks.is_empty() {
+            return None;
+        }
+        if let Some(check) = self.skipped_check(first) {
+            return Some((first, check));
+        }
+        let &leaf = self.checks_by_referrer().get(&first)?;
+        Some((leaf, &self.skipped_checks[&leaf]))
     }
 
     /// A check left uninstantiated. Nothing emitted may name it.
@@ -4036,6 +4080,26 @@ impl AstBuilder<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn skipped_functions_follow_the_final_checks() {
+        let mut tables = TemplateTables::default();
+        let (leaf, caller) = (DeclId::new(1), DeclId::new(2));
+        assert!(tables.skipped_for(caller).is_none());
+        let check = SkippedCheck {
+            at: Loc::from_raw(4),
+            request: Loc::from_raw(7),
+            ty: "'B'".into(),
+            referrers: vec![caller],
+        };
+        tables.set_skipped_checks([(leaf, check)].into_iter().collect());
+        for d in [leaf, caller] {
+            assert_eq!(tables.skipped_for(d).unwrap().0, leaf);
+        }
+        tables.set_skipped_checks(FxHashMap::default());
+        assert!(tables.skipped_for(caller).is_none());
+        assert!(tables.skipped_for(leaf).is_none());
+    }
 
     #[test]
     fn spec_written_args_partial_eq_compares_slice_contents() {
