@@ -16581,34 +16581,42 @@ to what code generation asks about a place beside that:
 - what an explicit instantiation definition instantiates, and a live variable
   instantiated at a reference, is emitted before the top-level block around it:
   each with the number of declarations before that block;
-- an early name of an internal `constexpr` instantiation, with the same
-  count, only when a literal symbol spelling or assembly can observe the
-  number (below). If two such entries have no key and are not live, the
-  sequence is unknown;
+- an early name of an internal `constexpr` instantiation whose mangling
+  takes a number in order of first use (`$_N` or `__kiln_const_N`). The
+  entry holds its key and the number of steps before the top-level block
+  in which it was instantiated. A declaration or definition above counts
+  as a step except for a non-defining class or enumeration declaration.
+  Each hand-over (`Directive`, `AtReference`, `Late`) also counts as a step.
+  Reserving a name without a first-use number changes no numbering and
+  adds no entry. Two numbered entries without keys for entities that are
+  not live make the sequence unknown.
 - the live instantiations made at the end of the unit, in order: a function
   that nothing uses can have asked for them first;
 - each emitted function or variable with each class that it, or something that
   it names, names and that is not complete where the top-level block around it
   ends. The type of a function that returns such a class is written another way.
 
-Numbers in compiler-generated internal names (`$_N`) are outside the claim.
-Two units differing only in those numbers read equal. A literal reference
-to such a name can select another body. Kiln therefore keeps the early
-names when an identifier or symbol spelling written by the walk contains
-`$_` or `__kiln_const_`, including an asm label, an alias, an `ifunc`, a
-`weakref` or a label from `#pragma redefine_extname`. The driver includes
-the targets of recorded `weak` and `redefine_extname` pragmas even when
-they attached no attribute. Any file-scope assembly
-or assembly in a live statement also keeps them. The assembler can build
-a name from pieces. Measured on AArch64 with C++26 defaults, of 73
-conformance inputs spelling an assembly keyword directly, 20 reached the
-assembly check and none of those also took an early name.
+The sequence tracks which entity gets each first-use number so that a
+symbol spelled in the program still names the same body. In
+`sequence-sink-stay`, keeping `Sink` in `lib` puts the enumeration that
+calls `f(2)` in a new block in `app`. The name of `f<int>` takes no
+number. In `sequence-number-sink` the name of `t<B>` takes a number,
+but only `class Sink;` stands between the two places of the block.
+Both edits give equal units. In `sequence-name-asm-label` a definition
+of `h<A>` stands between those places. The label of `r` names another
+specialization, the programs return 2 and 1 and the comparison reports
+unknown.
 
-In `sequence-sink-stay`, keeping `Sink` in `lib` puts the enumeration
-that calls `f(2)` in a new block in `app`. The sequences and units are
-equal. In `sequence-name-asm-label`, opening the namespace again changes
-which specialization the label of `r` names. The programs return 2 and 1
-and the comparison reports unknown.
+Measured with `-g` in `sequence-number-using` and `sequence-number-using-free`,
+the function imported by a using-declaration gets its linkage name
+after the member walk on both sides. The names agree and the units
+are equal. In `sequence-number-alias` and `sequence-number-alias-free`
+a number is taken at the closure type of an alias-declaration, which
+has no place in the sequence. The local class's method does have a
+place. Its definition changes order with the enumeration and the
+comparison reports unknown. In `block-forced-alias` the closure type
+also takes a number without a place. The unit is unknown because
+no row holds the block-scope definition it emits.
 
 When two or more entities have a local class that was made by instantiation and
 has a member that is `used`, `constructor` or `destructor`, `sequence` is

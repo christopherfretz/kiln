@@ -4,22 +4,25 @@ use std::sync::Arc;
 
 use kiln_ast::decl::DeclKind;
 use kiln_ast::{Ast, DeclId};
+use kiln_source::fx::FxHashMap;
 use kiln_source::{Loc, SourceManager};
 
 use super::place::Places;
-use super::{OrderEventKind, OutcomeConfig, OutcomeMap, UnknownReason, rows};
+use super::{OrderEventKind, OutcomeConfig, OutcomeMap, RowKind, UnknownReason, rows};
 
 /// The fields compared for one event. No source position or arena id counts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct OrderEvent {
     /// What was written.
     pub kind: OrderEventKind,
-    /// The mapped declaration key, or the row key of the user for a
-    /// completeness pair. Absent when only the kind is known.
+    /// The declaration key under the map. For the corresponding row key
+    /// see [`OrderStep::row`]. A completeness pair uses the user's row key
+    /// here as well. Absent when only the kind is known.
     pub key: Option<u128>,
     /// The declaration kind at a declaration or definition.
     pub declaration: Option<DeclKind>,
-    /// The count before the open block when that count is written.
+    /// The count before the open block, when written. A [`OrderEventKind::Name`]
+    /// counts numbering steps. Other events count declarations.
     pub before: Option<u64>,
     /// An end-of-unit instantiation held inside another row.
     pub embedded: bool,
@@ -43,6 +46,9 @@ pub struct OrderPosition {
 pub struct OrderStep {
     /// The fields the digest compares.
     pub event: OrderEvent,
+    /// The key of this entity's row in the outcome under the same map, if
+    /// it has one. [`first_order_difference`] ignores it.
+    pub row: Option<u128>,
     /// Where the event comes from, if the source is available.
     pub position: Option<OrderPosition>,
 }
@@ -102,6 +108,20 @@ pub fn order_sequence(
     if let Some(r) = unit.unknown.or(unit.order.sequence.unknown()) {
         return Err(r);
     }
+    // Rows exist only where the outcome needs them. A difference in that
+    // set must not change the declaration keys compared by the sequence.
+    let keys: FxHashMap<_, _> = unit.rows.iter().map(|(&key, r)| ((r.decl, r.kind), key)).collect();
+    let row_for = |d| {
+        let first = ast.first(d);
+        let kind = match ast.decls.get(first).kind() {
+            k if k.is_function() => RowKind::Function,
+            DeclKind::Var | DeclKind::VarTemplateSpecialization => RowKind::Variable,
+            DeclKind::CXXRecord | DeclKind::ClassTemplateSpecialization => RowKind::Class,
+            DeclKind::Enum => RowKind::Enumeration,
+            _ => return None,
+        };
+        keys.get(&(first, kind)).or_else(|| keys.get(&(first, RowKind::Declared))).copied()
+    };
     let mut places = Places::new(sm);
     let events = recording
         .into_iter()
@@ -109,7 +129,12 @@ pub fn order_sequence(
             // Completeness pairs are sorted and deduplicated by row keys.
             let source = d.or_else(|| unit.rows.get(&event.key?).map(|r| r.decl));
             let position = source.and_then(|d| places.order_position(location(ast, d, event.kind)));
-            OrderStep { event, position }
+            let row = if event.kind == OrderEventKind::Completeness {
+                event.key
+            } else {
+                d.and_then(row_for)
+            };
+            OrderStep { event, row, position }
         })
         .collect();
     Ok(OrderSequence { events })

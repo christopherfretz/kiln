@@ -1177,6 +1177,7 @@ fn the_first_order_difference_in_the_pair_directories() {
     assert!(d.before.is_none());
     let right_step = d.after.unwrap();
     check_step(&right_step, K::Completeness, "after.cpp", 4, 6);
+    assert_eq!(right_step.row, right_step.event.key);
     assert_eq!(b.0.rows[&right_step.event.key.unwrap()].kind, RowKind::Variable);
     assert_eq!(b.0.rows[&right_step.event.class.unwrap()].kind, RowKind::Class);
 }
@@ -1204,4 +1205,68 @@ fn unnumbered_reservations_stay_out_even_with_symbol_text_or_assembly() {
         assert!(order_diff(&a, &b).is_none(), "{item}");
         assert!(a.1.events.iter().all(|s| s.event.kind != OrderEventKind::Name));
     }
+}
+
+#[test]
+fn order_steps_link_to_rows_without_comparing_the_links() {
+    use OrderEventKind as K;
+    let s = Scratch::new("order-rows");
+    for (text, map, expected) in [
+        (
+            "namespace old {\nint f();\nint f() { return 1; }\nint x = f();\n}",
+            OutcomeMap::Namespace(OLD_TO_APP),
+            &[2, 2, 4][..],
+        ),
+        (
+            "struct S { int a; };\nextern int x;\nint g(S s) { return x + s.a; }",
+            OutcomeMap::Identity,
+            &[1, 2, 3],
+        ),
+        (
+            "template<class T> static constexpr int f(T x) { return x; }\nnamespace lib {\nclass Sink;\nenum Mode { A = f(2) };\n}",
+            OutcomeMap::Identity,
+            &[0, 4],
+        ),
+    ] {
+        let file = s.write("rows.cpp", text);
+        on(&["-std=c++20", &file], FrontEndOptions::default(), |fe| {
+            let out = unit_outcome(fe, map);
+            let seq = order_sequence(fe, map).unwrap();
+            let mut lines = Vec::new();
+            for step in &seq.events {
+                if step.event.kind == K::Completeness {
+                    assert_eq!(step.row, step.event.key);
+                    continue;
+                }
+                let Some(key) = step.row else {
+                    lines.push(0);
+                    continue;
+                };
+                let row = &out.rows[&key];
+                assert_eq!(row.decl, fe.ast.first(row.decl));
+                let loc = fe.ast.decls.get(row.decl).loc();
+                lines.push(fe.sm.line_col(loc).unwrap().line);
+                if step.event.declaration == Some(DeclKind::Enum) {
+                    assert_eq!(row.kind, RowKind::Enumeration);
+                    assert_ne!(Some(key), step.event.key);
+                    row_stream(fe, map, key).unwrap();
+                }
+            }
+            assert_eq!(lines, expected, "{text}: {:?}", seq.events);
+            let mut without = seq.clone();
+            for step in &mut without.events {
+                step.row = None;
+            }
+            assert!(first_order_difference(&seq, &without).is_none());
+        });
+    }
+    let keyless = listed(
+        concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../tests/outcome/sequence-number-using-free/before.cpp"
+        ),
+        OutcomeMap::Identity,
+    );
+    let name = keyless.1.events.iter().find(|s| s.event.kind == K::Name).unwrap();
+    assert_eq!((name.event.key, name.row), (None, None));
 }

@@ -3778,24 +3778,34 @@ call `order_sequence` on each parse with the same map as for its outcome.
 Only this call keeps the events. They are owned data and do not enter
 the byte form. An unknown unit or sequence gives its reason instead.
 `first_order_difference` compares the events in sequence order, ignoring
-positions. It returns `None` for equal sequences. Otherwise it gives the
-zero-based `index` and an `OrderStep` on each side (`before`, `after`),
-absent where the shorter sequence ended.
+positions and row links. It returns `None` for equal sequences. Otherwise
+it gives the zero-based `index` and an `OrderStep` on each side (`before`,
+`after`), absent where the shorter sequence ended.
 
-Each step has an `event` and an optional physical `position` (file,
-one-based line and byte column, at the macro expansion). The event holds
-the mapped declaration key when available and its `kind`:
+Each step has an `event`, an optional `row` and an optional physical
+`position` (file, one-based line and byte column, at the macro expansion).
+The `row` is the key of the entity's row in the outcome under the same
+map, when it has one. Use it with `row_stream`. The event's `key` is the
+mapped declaration key when available. Only `Completeness` uses a row key
+there. The event's `kind` determines its other fields.
 
 - `Declaration` and `Definition` carry the declaration kind, even without
   a key. An explicit instantiation definition also carries the count
   before the open block.
-- `Directive`, `AtReference`, `Late` and `Name` carry that count in
-  `before`. The position is the explicit directive when recorded,
-  otherwise the point of instantiation or the declaration.
+- `Directive`, `AtReference` and `Late` carry the declaration count in
+  `before`. For `Name` it counts numbering steps before the open block
+  (spec/sema.md, “The order of emission”). The position is the explicit
+  directive when recorded, otherwise the point of instantiation or the
+  declaration.
 - `AtEnd` gives the `embedded` bit. The key may be that of the holder of
   an embedded definition.
 - `Completeness` gives the user's row key and the incomplete class's
   row key in `class`. Its position is the user's declaration.
+
+The code generation record from `ParsedUnit::touched_set` counts early
+reservations that took at least one new number in `numbered_early`.
+Its `unplaced_numbers` lists the members of the parse that took a number
+without a corresponding numbering step.
 
 **First difference.** `row_stream` walks one row again, by its key, and
 keeps the bytes that its digest is the hash of with the node that wrote each
