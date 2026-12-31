@@ -597,6 +597,13 @@ impl<'a> IdentityCx<'a> {
             // A stay or a member-list move selects the variable. Resolve
             // its placement afresh, even when reached through a member.
             self.out.extend_from_slice(&[b'V', ast.decls.get(canonical).kind() as u8]);
+            // A C-linkage variable's key omits its namespace. The type
+            // still belongs to that namespace, placed with the variable.
+            if ast.language_linkage(variable) == LanguageLinkage::C {
+                let parent = ast.semantic_parent(variable)?;
+                let placed = self.identity_placement(variable, None)?;
+                self.work.push(Work::Ent { d: parent, moved: placed });
+            }
             self.work.push(Work::Ent { d: variable, moved: None });
         } else if is_shadow {
             self.push_identity_decl(canonical, moved)?;
