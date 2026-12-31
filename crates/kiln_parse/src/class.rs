@@ -1384,7 +1384,7 @@ impl Parser<'_, '_> {
         )
     }
 
-    /// A base or mem-initializer can name a type template even when
+    /// A base-specifier can name a type template even when
     /// ordinary lookup found a function template first. Lookahead does
     /// not diagnose the name.
     fn at_base_template_name(&self) -> bool {
@@ -1399,7 +1399,7 @@ impl Parser<'_, '_> {
     }
 
     fn parse_mem_initializer(&mut self) -> (Option<MemInitInfo>, bool) {
-        if self.at_base_template_name() {
+        if self.at_template_type_name(DeclaratorContext::TypeName) {
             return self.parse_template_mem_initializer();
         }
         // `[typename] [: r :] (args)`: a splice-type-specifier names the

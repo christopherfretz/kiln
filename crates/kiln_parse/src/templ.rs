@@ -1500,6 +1500,7 @@ impl Parser<'_, '_> {
                         NameClass::VarTemplate(d) | NameClass::Concept(d)
                             if self.s.ttp_kind(p) != TtpKind::Type =>
                         {
+                            self.s.check_template_name_access(n, qual.map(|q| q.ctx), d, nl);
                             Some(self.s.template_name_for(d))
                         }
                         NameClass::VarTemplate(d) | NameClass::Concept(d)
@@ -2043,11 +2044,8 @@ impl Parser<'_, '_> {
                 .template_name(TemplateName::DependentIdentifier { nns: qual.nns, name: n });
             return Some(TemplateArg::template(tn));
         };
-        // [class.access]/4: a class or alias template named as the
-        // argument is access-checked where it is written.
-        if matches!(class, NameClass::TypeTemplate(_))
-            && let Some(n) = self.ident_of(self.tok_at(end - 1))
-        {
+        // Check the resolved template name where the argument is written.
+        if let Some(n) = self.ident_of(self.tok_at(end - 1)) {
             let at = self.tok_at(end - 1).span.lo;
             self.s.check_template_name_access(n, qual, d, at);
         }
@@ -2780,10 +2778,20 @@ impl Parser<'_, '_> {
 
     /// The committed unqualified class-name of a base, mem-initializer
     /// or elaborated type ([class.derived.general], [class.base.init],
-    /// [basic.lookup.elab]). Use type-only lookup for both selection and
-    /// diagnosis. Injected names of one template denote it [temp.local]/4.
-    pub(crate) fn class_template_name(&mut self, name: Symbol, loc: Loc) -> NameClass {
-        let class = self.s.classify_base_class_name(name, None);
+    /// [basic.lookup.elab]). A mem-initializer uses ordinary lookup for
+    /// selection so a member can hide the template. Only type templates
+    /// compete here. Injected names of one template denote it [temp.local]/4.
+    pub(crate) fn class_template_name(
+        &mut self,
+        name: Symbol,
+        loc: Loc,
+        type_only: bool,
+    ) -> NameClass {
+        let class = if type_only {
+            self.s.classify_base_class_name(name, None)
+        } else {
+            self.s.classify_name(name, None)
+        };
         if matches!(class, NameClass::TypeTemplate(_))
             && self.s.ambiguous_injected_class(name).is_none()
         {
@@ -2816,7 +2824,7 @@ impl Parser<'_, '_> {
                 let name_span = self.bump().span;
                 let name_loc = name_span.lo;
                 let class = if self.base_type_name {
-                    self.class_template_name(name, name_loc)
+                    self.class_template_name(name, name_loc, self.base_specifier)
                 } else {
                     self.s.classify_name(name, None)
                 };

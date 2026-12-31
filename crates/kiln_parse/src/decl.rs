@@ -3446,7 +3446,7 @@ impl Parser<'_, '_> {
             && self.at(Punct::Less)
             && let Some((n, nloc)) = name
             && let NameClass::TypeTemplate(t) = match qualifier {
-                None => self.class_template_name(n, nloc),
+                None => self.class_template_name(n, nloc, true),
                 Some(_) => self.s.classify_name(n, qualifier),
             }
             && self.s.ast.decls.get(t).kind() == kiln_ast::decl::DeclKind::ClassTemplate

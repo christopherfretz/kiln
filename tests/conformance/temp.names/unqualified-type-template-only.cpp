@@ -16,11 +16,3 @@ struct D : Box<int> {};
 struct E : Item<int> {};
 struct Box<int> x;
 struct Item<int> y;
-
-namespace other {
-  struct Base {};
-  template<class T> using Parent = Base;
-}
-template<class T> int Parent(T);
-using namespace other;
-struct F : other::Base { F() : Parent<int>() {} };

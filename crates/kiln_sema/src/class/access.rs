@@ -1007,7 +1007,7 @@ impl Sema<'_, '_> {
         self.check_name_access_as(name, Some(qualifier), d, loc, LookupKind::Ordinary);
     }
 
-    /// The access check of class or alias template name `name`
+    /// Check lookup of a template name `name` and access for a class or alias
     /// (classified as `d`, after the nested-name-specifier naming
     /// `qualifier`, if any) used as a template template argument or a
     /// template template parameter's default ([class.access]/4: the name
@@ -1025,7 +1025,9 @@ impl Sema<'_, '_> {
         if qualifier.is_none() && self.diagnose_ambiguous_template_name(name, loc) {
             return;
         }
-        self.check_name_access_as(name, qualifier, d, loc, LookupKind::Ordinary);
+        if !matches!(self.kind_of(d), DeclKind::VarTemplate | DeclKind::Concept) {
+            self.check_name_access_as(name, qualifier, d, loc, LookupKind::Ordinary);
+        }
     }
 
     /// [`Sema::check_type_name_access`] for a name `d` found by a lookup
