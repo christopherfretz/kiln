@@ -1,0 +1,5 @@
+# The declaration passes syntax checking. The missing target is not a weak reference.
+identity
+args -std=gnu++23
+unit unknown
+unknown SymbolNameString ref()

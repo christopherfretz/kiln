@@ -1,0 +1,6 @@
+# A separate alias supplies the weak reference’s target.
+move legacy -> acme
+args -std=gnu++23
+unit equal
+equal ref
+equal legacy::run

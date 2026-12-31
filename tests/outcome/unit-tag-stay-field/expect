@@ -1,0 +1,7 @@
+move lib -> app
+stay a
+unit different
+equal lib::a
+equal lib::b
+different lib::f
+different lib::(unnamed struct at before.cpp:3:8)

@@ -2642,6 +2642,10 @@ internal check failed (KILN_VERIFY_HELD_VARS): ...`, which fails the test
 as an unexpected error. So the corpus steps of CI are the check's lane.
 `KILN_VERIFY_HELD_VARS=0 cargo xtask test` runs without it.
 
+The same compiles set `KILN_VERIFY_USE_MARKS=1` unless the calling
+environment sets it. Code generation checks the use marks of on-use
+instantiations (spec/codegen.md §11).
+
 ## The ODR oracle
 
 `scripts/mason/odr_oracle.py` (WP-1581; Python 3 standard library only;

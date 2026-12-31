@@ -8463,7 +8463,8 @@ after selection and on any odr-use:
   namespace function.
 
   Kiln makes the body at the first constant evaluation that needs it
-  or at the end of the translation unit. Its diagnostics come then,
+  or, subject to the unused-referrer rule below, at the end of the
+  translation unit. Its diagnostics come then,
   with notes for the first request. At the end of the unit the notes
   include the instantiation frames that led to that request, including
   those saved in a precompiled preamble. A pattern missing at the
@@ -8489,9 +8490,64 @@ after selection and on any odr-use:
   instantiates the destructors at the reference. Only the call operator
   of `std::default_delete<Impl>` waits. A default argument
   `std::unique_ptr<B> b = nullptr` works when `B` is defined later
-  in the unit. Without that definition the assertion in the deleter
-  is diagnosed even if no call uses the default. See
-  `docs/status/deviations.md`.
+  in the unit.
+
+  **Unused referrers** ([dcl.fct.default], WP-6973). A held completeness
+  check whose class is still undefined can remain uninstantiated at the
+  end of the unit. Kiln records the function being defined at each
+  reference to the check. It omits the body only under all the following
+  conditions.
+
+  - Every reference occurred in a function definition. There are at most
+    eight distinct direct referrers and no independent request for the
+    check.
+  - The check is non-virtual and has emission `OnUse(ImplicitInstantiation)`
+    (spec/abi.md, "Emission query").
+  - Each referrer is an instantiation with on-use emission. It is
+    non-virtual, is neither an allocation nor a deallocation function
+    and has no redeclaration marked used (§29.6 of spec/ast.md).
+  - The unit is outside modules and has neither an `alias` nor an
+    `ifunc` attribute.
+
+  Kiln checks these conditions when it reaches the request in the queue
+  and again when pending instantiations and virtual table uses run out.
+  A failed check goes through ordinary instantiation, with the notes of
+  the first reference. A newly discovered use can therefore cause a
+  diagnostic later in the drain. A precompiled preamble preserves the
+  direct referrers. The use in the referring body remains recorded.
+  Kiln omits `-Wundefined-inline` for the skipped check. A later use
+  mark on the check or on a recorded referrer, or the creation of a
+  function symbol for either (§11 of spec/codegen.md), diagnoses the
+  incomplete type at the original `sizeof` with a note at the request.
+
+  The proof reads the use flag on declarations. A pattern witness
+  alone can answer “used” in the odr-use query (§29.6 of spec/ast.md).
+  Instantiating a reference variable that extends a temporary checks
+  and requests its destructor. Instantiating a variable with a checked
+  `cleanup` attribute marks the cleanup function even when the pattern
+  already named that same function.
+
+  Four conditions remain as guards with no distinguishing program
+  known. Virtual dispatch can reach a referrer through a vtable.
+  Allocation and deallocation functions can be selected implicitly.
+  A request queued before the hold has no recorded referrer. A separate
+  queue request after the hold also requires the body, even if the
+  queue already contains the function.
+
+  Measured at `-std=gnu++23` with libstdc++ 13, the unused declaration
+  `struct B; void f(std::unique_ptr<B> b = nullptr);` leaves the
+  deleter uninstantiated. The header-free example in
+  `dcl.fct.default/Inputs/unused-check.h` has the same result. Neither
+  emits a reference to the deleter or warns about it. Calling `f()`
+  without completing `B` diagnoses `sizeof(B)`. With a default of
+  `std::vector<std::unique_ptr<B>> v = {}`, the destructor of the
+  pointer is itself marked used and the check runs even without a call.
+  With the same header-free default, `template<class T> void t() { U<B> u; }`
+  compiles when never instantiated. Instantiating a template containing
+  `auto&& r = mk();` with `U<B> mk();` requires the check. In
+  `codegen::default_checks::check_uses`, only the called generic lambda
+  uses its cleanup function. A default after `extern template struct U<B>;`
+  still requires the check. See `docs/status/deviations.md`.
 
   An immediate instantiation runs under the frame `TemplateInstantiation`
   with poi `loc` (Q7). A specialization whose definition is already

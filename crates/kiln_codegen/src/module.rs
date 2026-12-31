@@ -154,6 +154,7 @@ pub(crate) struct Cg<'a> {
     pub m: Module,
     /// First declaration → function.
     pub fns: FxHashMap<DeclId, FuncId>,
+    reported_checks: FxHashSet<DeclId>,
     /// The C redeclaration whose own type a function was created with
     /// ([`Cg::decl_sig_at`]); its definition keeps those parameter
     /// attributes (clang sets them once, in `GetOrCreateLLVMFunction`).
@@ -462,6 +463,7 @@ impl<'a> Cg<'a> {
                 m
             },
             fns: FxHashMap::default(),
+            reported_checks: FxHashSet::default(),
             c_sig_decl: FxHashMap::default(),
             nounwind: FxHashMap::default(),
             optnone_fns: FxHashSet::default(),
@@ -634,6 +636,9 @@ impl<'a> Cg<'a> {
         mut self,
     ) -> (R<Module>, Vec<Diag>, Option<crate::MasonDefStats>, Option<Touched>) {
         let r = self.run_tu();
+        if (self.opts.verify_use_marks || self.opts.verify_odr_uses) && r.is_ok() {
+            self.verify_use_marks();
+        }
         if self.opts.verify_odr_uses && r.is_ok() {
             self.verify_odr_uses();
         }
@@ -3448,6 +3453,24 @@ impl<'a> Cg<'a> {
     }
 
     // ---- functions -----------------------------------------------------
+
+    /// Even if a use was missed, never leave an undefined symbol for a
+    /// completeness check. Diagnose the original assertion once.
+    pub(crate) fn check_skipped(&mut self, first: DeclId) {
+        if let Some((leaf, check)) = self.ast.templates.skipped_for(first)
+            && self.reported_checks.insert(leaf)
+        {
+            let note =
+                Diag::new(DiagId::note_instantiation_required_here, Span::empty(check.request))
+                    .arg(0_u32);
+            self.diags.push(
+                Diag::new(DiagId::sema_sizeof_incomplete, Span::empty(check.at))
+                    .arg("sizeof")
+                    .arg(check.ty.clone())
+                    .with_note(note),
+            );
+        }
+    }
 
     /// The (possibly declaration-only) function for `d` (clang
     /// `GetOrCreateLLVMFunction`).

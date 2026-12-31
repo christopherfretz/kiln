@@ -403,11 +403,22 @@ impl RequestFrame {
     }
 }
 
+/// A held completeness assertion and the definitions referring to it.
+/// A request outside a definition, or one too many distinct referrers,
+/// requires the ordinary end-of-unit instantiation.
+#[derive(Debug, kiln_snap::Snap)]
+pub(super) struct Held {
+    pub(super) at: Loc,
+    callers: Vec<RequestFrame>,
+    pub(super) referrers: Vec<DeclId>,
+    pub(super) unconditional: bool,
+}
+
 /// The frames, innermost last (§10.1).
 #[derive(Debug, Default, kiln_snap::Snap)]
 pub struct InstantiationStack {
     /// First reference and its callers for each deferred completeness check.
-    held_constexpr: kiln_source::fx::FxHashMap<DeclId, (Loc, Vec<RequestFrame>)>,
+    held_constexpr: kiln_source::fx::FxHashMap<DeclId, Held>,
     /// Not in a snapshot: transient, empty at a snapshot point (`Sema::snapshot_ready`).
     #[snap(skip)]
     pub(crate) frames: Vec<InstFrame>,
@@ -461,7 +472,7 @@ pub struct InstantiationStack {
 }
 
 impl InstantiationStack {
-    pub(super) fn hold_constexpr(&mut self, f: DeclId, loc: Loc) {
+    pub(super) fn hold_constexpr(&mut self, f: DeclId, loc: Loc, referrer: Option<DeclId>) {
         let callers = self
             .frames
             .iter()
@@ -474,11 +485,26 @@ impl InstantiationStack {
                 args: fr.args,
             })
             .collect();
-        self.held_constexpr.insert(f, (loc, callers));
+        self.held_constexpr
+            .insert(f, Held { at: loc, callers, referrers: Vec::new(), unconditional: false });
+        self.note_held_reference(f, referrer);
+    }
+
+    pub(super) fn note_held_reference(&mut self, f: DeclId, referrer: Option<DeclId>) {
+        let Some(h) = self.held_constexpr.get_mut(&f) else { return };
+        match referrer {
+            Some(r) if h.referrers.contains(&r) => {}
+            Some(r) if h.referrers.len() < 8 => h.referrers.push(r),
+            _ => h.unconditional = true,
+        }
+    }
+
+    pub(super) fn held(&self, f: DeclId) -> Option<&Held> {
+        self.held_constexpr.get(&f)
     }
 
     pub(super) fn held_request(&self, f: DeclId) -> Option<Loc> {
-        self.held_constexpr.get(&f).map(|r| r.0)
+        self.held(f).map(|r| r.at)
     }
 
     /// A pending instantiation or a vtable use requested by the chain
@@ -776,8 +802,8 @@ impl InstantiationStack {
                 if !matches!(f.kind, FrameKind::FunctionSpec | FrameKind::MemberFunction) {
                     return None;
                 }
-                let (at, callers) = self.held_constexpr.get(&f.entity)?;
-                (*at == f.poi).then_some((i, callers))
+                let held = self.held(f.entity)?;
+                (held.at == f.poi).then_some((i, &held.callers))
             })
         {
             order.truncate(i + 1);

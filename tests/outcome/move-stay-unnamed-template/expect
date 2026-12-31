@@ -1,0 +1,4 @@
+move lib -> app
+stay (anonymous namespace)::get
+unit equal
+equal lib::(anonymous namespace)::get<int>(int)

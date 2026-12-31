@@ -98,3 +98,17 @@ fn no_call_no_error() {
         assert_eq!((code, err.as_str()), (0, ""), "{flags:?}");
     }
 }
+
+/// The template is empty but a constraint can still fail in the back end.
+/// LLVM prints the source cookie as a line number.
+#[test]
+fn empty_asm_with_an_invalid_input_reports_its_place() {
+    let src = r#"void f(int x) { __asm__ volatile ("" : : "i"(x) : "memory"); }"#;
+    let place = src.find('"').unwrap() + 2;
+    for flags in llvms() {
+        let d = scratch("asm-constraint");
+        let (code, err) = compile(&d, src, flags);
+        assert_ne!(code, 0);
+        assert!(err.contains(&format!("constraint 'i' at line {place}")), "{flags:?}: {err}");
+    }
+}

@@ -1,3 +1,0 @@
-move old -> app: pkg
-stay pkg::(anonymous namespace)::local()
-unit refused StayInUnnamedNamespace

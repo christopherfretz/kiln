@@ -1,0 +1,5 @@
+move legacy -> acme
+unit equal
+equal legacy::pick<2>
+equal legacy::pick<3>
+equal main

@@ -682,7 +682,7 @@ impl Walker<'_, '_> {
         self.attrs_of(after, AttrNode::INHERITED)?;
         for kind in PATTERN_ATTRS {
             match ast.inherited_attr(def, kind) {
-                Some(n) => self.attr_node(n)?,
+                Some(n) => self.attr_node(n, None)?,
                 None => self.none(),
             }
         }

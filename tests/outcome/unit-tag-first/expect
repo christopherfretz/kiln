@@ -1,0 +1,12 @@
+# The shared type takes its key from the first declarator. Only the second is read.
+identity
+unit different
+non-live-unequal 2
+added (unnamed struct at after.cpp:1:8)
+added (unnamed struct at after.cpp:1:8)::(unnamed struct at after.cpp:1:8)()
+removed (unnamed struct at before.cpp:1:8)
+removed (unnamed struct at before.cpp:1:8)::(unnamed struct at before.cpp:1:8)()
+different f
+removed one
+added other
+different two

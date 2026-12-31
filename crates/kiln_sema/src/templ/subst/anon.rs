@@ -663,6 +663,12 @@ impl Substituter<'_, '_, '_> {
                         continue;
                     }
                     self.sema.mark_function_referenced(x, at);
+                }
+                // A nested template (e.g. a generic lambda) may already
+                // name the concrete cleanup function. That earlier copy
+                // records a pattern use only. Mark the call on scope exit
+                // when instantiating the body, even if the name stays put.
+                if x != f || !self.sema.in_template() {
                     self.sema.mark_used_at(x, at, kiln_ast::odr_uses::OdrUseKind::Implicit);
                 }
                 out.push(self.sema.ast.attrs.push(AttrNode { a: x.raw(), ..node }));

@@ -1502,6 +1502,11 @@ const PP_ERROR_BIT: u8 = 1 << 5;
 /// what it would include were never preprocessed (WP-5422).
 const STOPPED_EARLY_BIT: u8 = 1 << 6;
 
+/// Status bit in `SharedFlags` (above `RecordFlags::GAPS_MASK`): the unit is
+/// lexed with trigraphs, so `??/` before a newline is a line splice for the
+/// written ranges too.
+const TRIGRAPHS_BIT: u8 = 1 << 7;
+
 /// [`RecordFlags`] that the preprocessor may set through a shared
 /// reference ([`PpRecord::set_plain_flag`]) while queries read them from
 /// any thread, plus private record-level validity bits above `GAPS_MASK`.
@@ -1754,6 +1759,19 @@ record_methods! {
     /// input (WP-5422).
     pub(crate) fn mark_stopped_early(&self) {
         self.flags.insert_status(STOPPED_EARLY_BIT);
+    }
+
+    /// Tells the record whether the unit is lexed with trigraphs. The
+    /// preprocessor says so when it makes the record and when it restores
+    /// one, so the answer is never that of a snapshot's options.
+    pub(crate) fn set_trigraphs(&mut self, on: bool) {
+        let flags = self.flags.0.get_mut();
+        *flags = if on { *flags | TRIGRAPHS_BIT } else { *flags & !TRIGRAPHS_BIT };
+    }
+
+    /// Whether the unit is lexed with trigraphs.
+    fn trigraphs(&self) -> bool {
+        self.flags.raw() & TRIGRAPHS_BIT != 0
     }
 
     /// Installs `file` as the record's main file, returning any prior main file

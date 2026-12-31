@@ -15,7 +15,7 @@ use kiln_ast::exact_map::is_before_in_tu;
 use kiln_ast::names::DeclName;
 use kiln_ast::ns_lookup::NsRef;
 use kiln_ast::written_refs::{QualLink, RefRole, WrittenRefId};
-use kiln_lex::{Lexer, Punct, TokFlags, TokKind, Token};
+use kiln_lex::{Lexer, Punct, TokFlags, TokKind, Token, skip_line_splices};
 use kiln_parse::keywords::alternative_token;
 use kiln_pp::{
     Carried, DefEnd, DefIx, DefSource, DeliveredBefore, ExpIx, Fate, MadeKind, NoWritten, Origin,
@@ -465,7 +465,30 @@ pub(super) fn written_refusal(error: NoWritten) -> RequalReason {
 fn written_site(session: &RequalSession<'_, '_>, edit: &EditExtent) -> Result<Written, NoWritten> {
     match session.pp.written_range(session.sm, edit.span) {
         Err(NoWritten::Made) => prefix_before_paste(session, edit).ok_or(NoWritten::Made),
-        result => result,
+        result => result.map(|site| with_leading_splices(session, site, edit.span.lo)),
+    }
+}
+
+/// `site` with the line splices directly before the token at `first`, its
+/// first one. A written range starts after them, but the token's location,
+/// by which its fates are found and its text is lexed, is at the first of
+/// them, and a certificate refuses an extent with a splice.
+pub(super) fn with_leading_splices(
+    session: &RequalSession<'_, '_>,
+    site: Written,
+    first: Loc,
+) -> Written {
+    let sm = session.sm;
+    let trigraphs = session.ast.placement_lex_options.is_some_and(|o| o.trigraphs);
+    match sm.offset_of(sm.spelling_loc(first)) {
+        Some((file, at))
+            if file == site.file
+                && at < site.lo
+                && skip_line_splices(sm.text(file), at as usize, trigraphs) == site.lo as usize =>
+        {
+            Written { lo: at, ..site }
+        }
+        _ => site,
     }
 }
 
@@ -497,6 +520,7 @@ fn prefix_before_paste(session: &RequalSession<'_, '_>, edit: &EditExtent) -> Op
     let end = separator.with_offset(len);
     sm.same_entry_distance(separator, end)?;
     let site = pp.written_range(sm, Span::new(edit.span.lo, end)).ok()?;
+    let site = with_leading_splices(session, site, edit.span.lo);
     matches!(site.place, Place::Body { def, .. } if pp.exp(exp).def == def).then_some(site)
 }
 
@@ -1027,6 +1051,18 @@ fn harmless_retained_enclosing_ns(
     arg_only && non_shadowing(root.decl)
 }
 
+/// `PpRecord::body_tokens` of the tokens `first..=last`, from the first
+/// one's location on ([`with_leading_splices`]).
+pub(super) fn body_run(
+    session: &RequalSession<'_, '_>,
+    def: DefIx,
+    (first, last): (u32, u32),
+) -> Option<Written> {
+    let run = session.pp.body_tokens(session.sm, def, first, last)?;
+    let token = session.pp.def(def).def.body().nth(first as usize)?;
+    Some(with_leading_splices(session, run, token.span.lo))
+}
+
 /// `QualifierGlues` at a replacement-list site: the previous body token on
 /// the define line (body token 0 follows the macro name or `)`, which an
 /// added or removed `::` never joins).
@@ -1046,7 +1082,7 @@ fn body_boundary(
         return Ok(());
     }
     let sm = session.sm;
-    let bytes = session.pp.body_tokens(sm, def, prev_tok, first).ok_or(R::NoEvidence)?;
+    let bytes = body_run(session, def, (prev_tok, first)).ok_or(R::NoEvidence)?;
     let opts = session.ast.placement_lex_options.ok_or(R::NoEvidence)?;
     let mut lexer =
         Lexer::new_in_range(sm, session.ast.symbols(), bytes.file, bytes.lo..bytes.hi, base, opts);

@@ -1,0 +1,7 @@
+# Only the target spelling changes.
+identity
+args -std=c++17
+unit different
+different __gthrw___pthread_key_create
+equal active
+ir differs

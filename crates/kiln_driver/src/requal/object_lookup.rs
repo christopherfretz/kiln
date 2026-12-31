@@ -387,7 +387,7 @@ pub(super) fn token_before(session: &RequalSession<'_, '_>, mut at: Loc) -> Opti
             Origin::Arg { from, .. } => at = from,
             Origin::Body { exp, tok } => {
                 let before = tok.checked_sub(1)?;
-                let before = pp.body_tokens(sm, pp.exp(exp).def, before, before)?;
+                let before = landing::body_run(session, pp.exp(exp).def, (before, before))?;
                 let at = sm.spelling_loc(at);
                 let (_, offset) = sm.offset_of(at).filter(|&(file, _)| file == before.file)?;
                 let base = Loc::from_raw(at.to_raw() - offset);
@@ -598,6 +598,21 @@ mod tests {
         .unwrap();
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(report.errors, 0, "{:?}", report.first_error);
+    }
+
+    /// The returned location is used to step back again. It must point
+    /// to the start of the token's run, including a leading splice.
+    #[test]
+    fn the_token_before_a_qualifier_starts_at_its_splice() {
+        let src = "namespace lib { int f(); }\n\
+                   #define CALL return \\\n+ lib::f()\n\
+                   int g() { CALL; }\n";
+        with_session("spliced-before", src, |s| {
+            let (_, row) = s.ast.written_refs.iter().find(|(_, r)| r.role == RefRole::Nns).unwrap();
+            let (at, kind) = token_before(s, row.range.lo).unwrap();
+            assert_eq!(kind, TokKind::Punct(Punct::Plus));
+            assert_eq!(s.sm.offset_of(at).unwrap().1 as usize, src.find('\\').unwrap());
+        });
     }
 
     /// No program is known to lead here with an unknown base: the callers
