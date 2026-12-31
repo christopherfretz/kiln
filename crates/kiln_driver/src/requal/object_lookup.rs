@@ -387,7 +387,7 @@ pub(super) fn token_before(session: &RequalSession<'_, '_>, mut at: Loc) -> Opti
             Origin::Arg { from, .. } => at = from,
             Origin::Body { exp, tok } => {
                 let before = tok.checked_sub(1)?;
-                let before = pp.body_tokens(sm, pp.exp(exp).def, before, before)?;
+                let before = landing::body_run(session, pp.exp(exp).def, (before, before))?;
                 let at = sm.spelling_loc(at);
                 let (_, offset) = sm.offset_of(at).filter(|&(file, _)| file == before.file)?;
                 let base = Loc::from_raw(at.to_raw() - offset);

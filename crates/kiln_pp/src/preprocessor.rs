@@ -963,10 +963,9 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
             pp.builtin_lits = Some(Box::default());
         }
         if pp.opts.pp_record {
-            pp.record = Some(Box::new(crate::record::PpRecord::new(
-                pp.syms.va_opt,
-                pp.opts.pp_record_scope,
-            )));
+            let mut record = crate::record::PpRecord::new(pp.syms.va_opt, pp.opts.pp_record_scope);
+            record.set_trigraphs(pp.opts.trigraphs);
+            pp.record = Some(Box::new(record));
         }
         pp.modules = pp.opts.modules.clone().map(|o| Box::new(crate::modules::ModState::new(o)));
         if pp.modules.as_ref().is_some_and(|m| m.opts.image) {

@@ -397,6 +397,7 @@ impl Preprocessor<'_, '_> {
         rec.rebuild_indexes();
         rec.restore_shadow(self.record.as_deref_mut().and_then(|r| r.shadow.take()));
         rec.set_skipped_include_lookup(self.resolver.skipped_include_lookup());
+        rec.set_trigraphs(self.opts.trigraphs);
         self.record = Some(Box::new(rec));
         Ok(RecordCarry::Restored)
     }

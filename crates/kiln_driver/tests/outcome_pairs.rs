@@ -25,7 +25,7 @@
 //! unit unknown                 the unit verdict: equal, equal-in-core,
 //!                              unknown, different, or `refused` and the
 //!                              error that the move gives
-//! unit refused StayInUnnamedNamespace   a rejected move instead of a verdict
+//! unit refused InvalidStay     a rejected move instead of a verdict
 //! different old::emit<int>     a row's verdict, by the entity's name, with
 //! added app::put(int)          its parameters where the name is not enough
 //! equal old::f
@@ -1702,6 +1702,30 @@ fn a_move_can_leave_plain_declarations_behind() {
     }
 }
 
+#[test]
+fn moving_an_unnamed_stayer_changes_the_sequence_and_any_live_use() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/outcome");
+    for suffix in ["", "-live"] {
+        let dir = root.join(format!("move-stay-unnamed-violated{suffix}"));
+        let e = expect_of(&dir);
+        let (p, q) = inputs(&dir, &e);
+        let before = side(&p, &e.map).unwrap().outcome;
+        let mut after = side(&q, &Map::Identity).unwrap().outcome;
+        let actual = compare(&before, &after);
+        assert_ne!(before.order.sequence, after.order.sequence);
+        // Isolate the rows. The unused local alone cannot decide the unit.
+        after.order.sequence = before.order.sequence;
+        let rows_only = compare(&before, &after);
+        if suffix.is_empty() {
+            assert!(only_order_differs(&actual));
+            assert_eq!(rows_only.unit, UnitVerdict::Equal);
+        } else {
+            assert_eq!(actual.unit, UnitVerdict::Different);
+            assert_eq!(rows_only.unit, UnitVerdict::Different);
+        }
+    }
+}
+
 /// The macros of the generated pairs, and the names they can make.
 const MADE: &str = "\
 #define S2(x) #x
@@ -2878,18 +2902,21 @@ fn the_live_rows_without_a_digest_are_counted() {
         let unkeyed = o.unkeyed.iter().filter(|r| r.live).count();
         (o.live_unknown(), unkeyed)
     };
-    // Internal names and pointers have keys and values here. An unnamed
-    // class has no key, and the variable that names it has no digest.
+    // Internal names, pointers and the unnamed class declared with
+    // `obj` have keys and values here.
     assert_eq!(count("int o; int g() { return o; }"), (0, 0));
     assert_eq!(count("int o; int *v = &o;"), (0, 0));
     assert_eq!(count("__attribute__((used)) static void s() {}"), (0, 0));
     assert_eq!(count("unsigned long f() { return sizeof([] { return 1; }); }"), (1, 0));
     let used = "struct { int a; } obj __attribute__((used));";
-    assert_eq!(count(used), (2, 1));
+    assert_eq!(count(used), (0, 0));
     assert_eq!(
         count(&format!("{used} unsigned long f() {{ return sizeof([] {{ return 1; }}); }}")),
-        (3, 1)
+        (1, 0)
     );
+    // An anonymous union still has no declarator to give it a key.
+    let union = "static union { int u; long q; }; int get() { return u; }";
+    assert_eq!(count(union), (2, 1));
     assert_eq!(count("int o; int *v = &o; static void s() {} void f() { s(); }"), (0, 0));
     assert_eq!(count("static void t() {}"), (0, 0));
 }
@@ -4801,15 +4828,12 @@ fn an_unnamed_member_type_moves_with_its_class() {
 }
 
 #[test]
-fn a_namespace_variable_does_not_name_its_type_for_linkage() {
+fn a_namespace_variable_names_its_type_in_unit_keys() {
     for text in [
         "struct { int a; } obj; int f() { return obj.a; }",
         "static union { int a; long b; } u; int f() { return u.a; }",
     ] {
-        assert_eq!(
-            verdict_text(verdicts(&[(text, text)])[0]),
-            "unknown RefersToUnkeyable(UnnamedClass)"
-        );
+        assert_eq!(verdicts(&[(text, text)])[0], RowVerdict::Equal);
     }
 }
 

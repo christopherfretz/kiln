@@ -1,0 +1,5 @@
+# P names a pointer. It cannot supply the key of the pointed-to class.
+identity
+unit unknown
+unknown Unkeyable(UnnamedClass)
+unknown RefersToUnkeyable(UnnamedClass) f

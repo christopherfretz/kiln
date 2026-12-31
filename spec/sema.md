@@ -16391,6 +16391,32 @@ against the edited parse even when the plan succeeds.
 A digest has the components `core`, `position`, `name_text` and
 `spelled_text`; section 8d says what the last three hold.
 
+**Unnamed types declared with a variable (WP-6962).** At namespace
+scope the first variable can supply the unit key of its unnamed type
+(spec/ast.md §18.12.10). In `tests/outcome/unit-tag-table`, moving
+`static struct { int a; int b; } table[4];` with the function that
+writes `table[0].a` gives *unit equal*. The same holds for an empty
+enumeration read by a function in `unit-tag-empty-enum`. In
+`static struct { struct Q *p; } x;` with a reader of `x.p`, the unit
+compared with itself reads *unknown* if the field first declares `Q`
+and *equal* if `struct Q;` precedes the declaration of `x`.
+
+In `unit-tag-c-typeid`, changing the namespace of
+`extern "C" struct { int n; } x;` from `lib` to `app` changes the type
+name read by `typeid`. The variable has C linkage, so its key omits the
+namespace. The type key records the namespace as placed by the map for
+`x`. In `unit-tag-c-partial` moving both `x` and its reader `g` when the
+map selects only `g` reads *different*. Selecting both reads *equal* in
+`unit-tag-c-select`.
+
+In `unit-tag-stay`, two declarations of the form
+`static struct { int n; } a;` name separate types. The first variable
+stays and the second, `b`, moves with its own definition. The unit reads
+*equal*. Giving `b` the type `decltype(lib::a)` instead removes the second
+class row and changes the variable row. Changing its field to `long`
+changes the class row. Exchanging two fields in `unit-tag-order` also
+changes the class row even though the reader's row stays equal.
+
 **Anonymous member objects (WP-6921).** A unit key identifies an anonymous
 union or struct in a class by its enclosing class and its position among
 unnamed member tags (spec/ast.md §18.12.10). The implicit object shares the

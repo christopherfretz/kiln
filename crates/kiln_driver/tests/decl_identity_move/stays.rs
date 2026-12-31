@@ -19,7 +19,7 @@ fn checked<'a>(
     retained: &[DeclId],
 ) -> Result<DeclIdentityMove<'a>, Error> {
     let ast = fe.ast;
-    let plan = DeclIdentityMove::with_stays(ast, fe.sm, RENAME, moved, stays, retained)?;
+    let plan = super::with_stays_checked(fe, RENAME, moved, stays, retained)?;
     // In these programs the first namespace component in a key is the
     // declaration's own. Later components can belong to signature types
     // on the other side. Local and unnamed entities can lack a key.
@@ -171,7 +171,7 @@ fn template_stays_cover_specializations_and_retained_instances_are_explicit() {
 }
 
 #[test]
-fn only_members_of_selected_named_namespaces_can_stay() {
+fn only_namespace_members_below_a_selected_namespace_can_stay() {
     let dir = scratch("move-stay-invalid");
     let text = "
 namespace legacy {
@@ -192,7 +192,9 @@ namespace legacy {
         for d in [lookup(ast, ns, "outside"), lookup(ast, class, "member")] {
             assert_eq!(refused(d), Error::InvalidStay(d));
         }
-        assert_eq!(refused(hidden), Error::StayInUnnamedNamespace(hidden));
+        let plan = checked(fe, &[pkg], &[hidden], &[]).unwrap();
+        assert_eq!(plan.declaration_key(hidden), Err(Error::Unkeyable(hidden)));
+        assert_eq!(checked(fe, &[hidden], &[], &[]).unwrap_err(), Error::InvalidSelection(hidden));
         assert_eq!(refused(pkg), Error::ConflictingSelection(pkg));
         assert_eq!(
             checked(fe, &[ns, class], &[pkg], &[]).unwrap_err(),
@@ -214,6 +216,114 @@ fn block_externs_follow_the_host_unless_a_stay_would_split_the_chain() {
         assert_eq!(plan(run).unwrap().declaration_key(data).unwrap(), plain(fe, data));
         assert_eq!(plan(data).unwrap_err(), Error::ConflictingSelection(data));
     });
+}
+
+#[test]
+fn only_an_unnamed_stay_starts_the_unnamed_block_check() {
+    let dir = scratch("move-unnamed-whole");
+    let cases = [
+        (
+            r#"extern "C" int shared();"#,
+            r#"extern "C" int shared(); int h() { int shared(); return shared(); }"#,
+        ),
+        (r#"extern "C" int cv;"#, r#"extern "C" int cv; int h() { extern int cv; return cv; }"#),
+        ("", "static_assert([] { int g(); return true; }());"),
+        ("", "template<int N = [] { int g(); return 1; }()> int t() { return N; }"),
+        ("", "struct alignas([] { int g(); return 8; }()) S {};"),
+    ];
+    for compat in [22, 19] {
+        for (global, body) in cases {
+            let text = format!(
+                "{global} namespace legacy {{ void keep(); namespace {{ int other(); {body} }} }}"
+            );
+            parse(&dir.join("test.cpp"), &text, compat, |fe| {
+                let ast = fe.ast;
+                let ns = lookup(ast, ast.tu, "legacy");
+                let block = ast.decls.ids().find(|&d| ast.is_block_scope_extern(d)).unwrap();
+                let plan = |stays: &[_]| checked(fe, &[ns], stays, &[]);
+                let expected = if global.is_empty() {
+                    Error::Unkeyable(block)
+                } else {
+                    Error::ConflictingSelection(ast.entity_key(block))
+                };
+                let unnamed = ast.decls.ids().find(|&d| ast.is_anonymous_namespace(d)).unwrap();
+                assert_eq!(plan(&[lookup(ast, unnamed, "other")]).unwrap_err(), expected, "{text}");
+                plan(&[lookup(ast, ns, "keep")]).unwrap();
+                plan(&[]).unwrap_or_else(|e| panic!("{text} at {compat}: {e:?}"));
+            });
+        }
+    }
+}
+
+#[test]
+fn block_externs_in_an_unnamed_namespace_cannot_split_from_their_chain() {
+    let dir = scratch("move-stay-unnamed-block");
+    // Stay the first declaration's owner or the second one's. In the
+    // two-block case neither host contains a namespace-scope declaration.
+    let cases = [
+        ("g", "int g() { return 1; } int h() { int g(); return g(); }"),
+        ("g", "int g = 1; int h() { extern int g; return g; }"),
+        ("a", "int a() { int g(); return g(); } int h() { int g(); return g(); }"),
+        ("g", "int g(); struct h { int m() { int g(); return g(); } };"),
+        ("g", "int g(); template<class T> int h() { int g(); return g(); }"),
+        ("g", "int g(); int h() { return [] { int g(); return g(); }(); }"),
+        ("g", "int g(); int h(int n = [] { int g(); return g(); }());"),
+        ("g", "int g(); struct h { int n = [] { int g(); return g(); }(); };"),
+        ("g", "int g(); int h() { int g(); struct L { friend int g(); }; return g(); }"),
+    ];
+    for compat in [22, 19] {
+        for (first, body) in cases {
+            for text in [
+                format!("namespace legacy {{ namespace {{ {body} }} }}"),
+                format!("namespace legacy {{ inline namespace v {{ namespace {{ {body} }} }} }}"),
+            ] {
+                parse(&dir.join("test.cpp"), &text, compat, |fe| {
+                    let ast = fe.ast;
+                    let ns = lookup(ast, ast.tu, "legacy");
+                    let unnamed = ast.decls.ids().find(|&d| ast.is_anonymous_namespace(d)).unwrap();
+                    let a = lookup(ast, unnamed, first);
+                    let h = lookup(ast, unnamed, "h");
+                    let block = ast.decls.ids().find(|&d| ast.is_block_scope_extern(d)).unwrap();
+                    let plan = |stays: &[_]| checked(fe, &[ns], stays, &[]);
+                    for stay in [a, h] {
+                        assert_eq!(
+                            plan(&[stay]).unwrap_err(),
+                            Error::ConflictingSelection(ast.entity_key(block)),
+                            "{text}, stay {stay:?}"
+                        );
+                    }
+                    plan(&[]).unwrap();
+                    plan(&[unnamed]).unwrap();
+                    plan(&[a, h]).unwrap();
+                });
+            }
+        }
+    }
+}
+
+#[test]
+fn a_block_using_is_not_a_redeclaration_and_unrelated_blocks_do_not_move() {
+    let dir = scratch("move-stay-unnamed-using");
+    let text = "
+namespace legacy { namespace {
+    int g() { return 1; }
+    int h() { using legacy::g; return g(); }
+} }
+namespace other { namespace {
+    int g() { return 2; }
+    int h() { int g(); return g(); }
+} }";
+    for compat in [22, 19] {
+        parse(&dir.join("test.cpp"), text, compat, |fe| {
+            let ast = fe.ast;
+            let ns = lookup(ast, ast.tu, "legacy");
+            let unnamed = ast.decls.ids().find(|&d| ast.is_anonymous_namespace(d)).unwrap();
+            assert_eq!(ast.decls.ids().filter(|&d| ast.is_block_scope_extern(d)).count(), 1);
+            for name in ["g", "h"] {
+                checked(fe, &[ns], &[lookup(ast, unnamed, name)], &[]).unwrap();
+            }
+        });
+    }
 }
 
 #[test]
@@ -745,8 +855,7 @@ fn whole_namespace(friend: &str, caller: &str) {
         let read = |fe: &FrontEnd<'_, '_>, old: bool| {
             let ns = lookup(fe.ast, fe.ast.tu, if old { "legacy" } else { "acme" });
             let out = if old {
-                let plan =
-                    DeclIdentityMove::with_stays(fe.ast, fe.sm, RENAME, &[ns], &[], &[]).unwrap();
+                let plan = super::with_stays_checked(fe, RENAME, &[ns], &[], &[]).unwrap();
                 unit_outcome(fe, OutcomeMap::Move(&plan))
             } else {
                 unit_outcome(fe, OutcomeMap::Identity)
@@ -828,8 +937,7 @@ fn a_friend_of_an_explicit_specialization_can_be_listed_separately() {
                 let g = named_decl(fe, DeclKind::Function, "g");
                 let ns = lookup(ast, ast.tu, "legacy");
                 let move_g = DeclIdentityMove::new(ast, fe.sm, RENAME, &[g], &[]).unwrap();
-                let stay_g =
-                    DeclIdentityMove::with_stays(ast, fe.sm, RENAME, &[ns], &[g], &[]).unwrap();
+                let stay_g = super::with_stays_checked(fe, RENAME, &[ns], &[g], &[]).unwrap();
                 [move_g, stay_g].map(|plan| plan.declaration_key(g).unwrap())
             });
             for ((class_ns, fn_ns), key) in
@@ -862,7 +970,7 @@ fn bound_friend_in(classes: &str) {
             let ns = lookup(ast, ast.tu, "legacy");
             let alone = DeclIdentityMove::new(ast, fe.sm, RENAME, &[g], &[]).unwrap();
             assert_eq!(alone.declaration_key(g).unwrap(), plain(fe, g));
-            let stay = DeclIdentityMove::with_stays(ast, fe.sm, RENAME, &[ns], &[g], &[]).unwrap();
+            let stay = super::with_stays_checked(fe, RENAME, &[ns], &[g], &[]).unwrap();
             assert_eq!(stay.declaration_key(g).unwrap(), expected);
         });
     }
@@ -966,5 +1074,142 @@ fn unnamed_namespace_members_have_no_destination_competitors() {
             };
             assert_eq!(keys(&before, true), keys(&after, false), "{item}");
         }
+    }
+}
+
+#[test]
+fn unnamed_reopenings_can_stay_together_or_split_by_entity() {
+    use kiln_driver::outcome::{OutcomeMap, unit_outcome};
+
+    let dir = scratch("move-unnamed-reopened");
+    let text = "
+namespace legacy { namespace { int a(); enum { value = 1 }; } }
+namespace legacy { namespace {
+    int a() { return value; }
+    int b() { return a(); }
+} }
+int g() { return legacy::b(); }";
+    for compat in [22, 19] {
+        parse(&dir.join("test.cpp"), text, compat, |fe| {
+            let ast = fe.ast;
+            let ns = lookup(ast, ast.tu, "legacy");
+            let openings: Vec<_> =
+                ast.decls.ids().filter(|&d| ast.is_anonymous_namespace(d)).collect();
+            let [first, second] = openings[..] else { panic!("{openings:?}") };
+            let named = |s| {
+                let name = DeclName::ident(ast.symbols().get(s).unwrap());
+                ast.decls.ids().filter(|&d| ast.decls.get(d).name() == name).collect::<Vec<_>>()
+            };
+            let [decl, def] = named("a")[..] else { panic!() };
+            let [b] = named("b")[..] else { panic!() };
+            let en = ast
+                .decls
+                .ids()
+                .find(|&d| {
+                    ast.decls.get(d).kind() == DeclKind::Enum && ast.in_anonymous_namespace(d)
+                })
+                .unwrap();
+            let keys = |map: OutcomeMap<'_>| {
+                let outcome = unit_outcome(fe, map);
+                [decl, b, en]
+                    .map(|d| *outcome.rows.iter().find(|(_, row)| row.decl == d).unwrap().0)
+            };
+            let original = keys(OutcomeMap::Identity);
+            let moved = keys(OutcomeMap::Namespace(RENAME));
+            for (old, new) in original.iter().zip(moved) {
+                assert_ne!(*old, new);
+            }
+            for (stays, expected) in [
+                (vec![], moved),
+                (vec![first], original),
+                (vec![second], original),
+                (vec![decl, en], [original[0], moved[1], original[2]]),
+                (vec![def, en], [original[0], moved[1], original[2]]),
+            ] {
+                let plan = checked(fe, &[ns], &stays, &[]).unwrap();
+                for d in [first, second, decl, def, b, en] {
+                    assert_eq!(plan.declaration_key(d), Err(Error::Unkeyable(d)));
+                }
+                assert_eq!(keys(OutcomeMap::Move(&plan)), expected, "{stays:?}");
+            }
+        });
+    }
+}
+
+#[test]
+fn unnamed_members_still_need_a_selected_namespace_and_namespace_scope() {
+    let dir = scratch("move-unnamed-invalid");
+    let text = "
+namespace legacy { namespace {
+    struct A { void method(); };
+    void f() { int local; }
+    template<class T> struct C {};
+    template<> struct C<int> {};
+} }
+namespace other { namespace { int outside; } }";
+    for compat in [22, 19] {
+        parse(&dir.join("test.cpp"), text, compat, |fe| {
+            let ast = fe.ast;
+            let ns = lookup(ast, ast.tu, "legacy");
+            let refused = |d| checked(fe, &[ns], &[d], &[]).unwrap_err();
+            for s in ["method", "local", "outside"] {
+                let name = DeclName::ident(ast.symbols().get(s).unwrap());
+                let d = ast.decls.ids().find(|&d| ast.decls.get(d).name() == name).unwrap();
+                assert_eq!(refused(d), Error::InvalidStay(d));
+            }
+            let spec = ast
+                .decls
+                .ids()
+                .find(|&d| ast.in_anonymous_namespace(d) && ast.spec_info(d).is_some())
+                .unwrap();
+            assert_eq!(refused(spec), Error::StayIsSpecialization(spec));
+            assert_eq!(
+                checked(fe, &[ns], &[], &[spec]).unwrap_err(),
+                Error::InvalidRetainedSpecialization(spec)
+            );
+        });
+    }
+}
+
+#[test]
+fn c_linkage_keeps_one_global_key_across_an_unnamed_stay() {
+    let dir = scratch("move-unnamed-c");
+    let text = r#"
+namespace legacy { namespace { extern "C" { int f(int); extern int x; } } }
+extern "C" { int f(int a) { return a; } int x = 1; }"#;
+    for compat in [22, 19] {
+        parse(&dir.join("test.cpp"), text, compat, |fe| {
+            let ast = fe.ast;
+            let ns = lookup(ast, ast.tu, "legacy");
+            for s in ["f", "x"] {
+                let name = DeclName::ident(ast.symbols().get(s).unwrap());
+                let ids: Vec<_> =
+                    ast.decls.ids().filter(|&d| ast.decls.get(d).name() == name).collect();
+                let [first, last] = ids[..] else { panic!("{ids:?}") };
+                assert!(ast.extern_c_escapes_unnamed_namespace(first));
+                assert_eq!(ast.first(last), first);
+                for d in ids {
+                    let plan = checked(fe, &[ns], &[d], &[]).unwrap();
+                    assert_eq!(plan.declaration_key(first).unwrap(), plain(fe, last));
+                }
+            }
+        });
+    }
+}
+
+#[test]
+fn moving_a_caller_does_not_rewrite_its_unqualified_use() {
+    use kiln_driver::outcome::{OutcomeMap, UnknownReason, unit_outcome};
+
+    let dir = scratch("move-unnamed-unqualified");
+    let after = "
+namespace legacy { namespace { int a() { return 1; } } }
+namespace acme { namespace { int b() { return a(); } } }";
+    for compat in [22, 19] {
+        let report = super::parse_report(&dir.join("test.cpp"), after, compat, |fe| {
+            unit_outcome(fe, OutcomeMap::Identity)
+        });
+        assert!(report.errors > 0);
+        assert_eq!(report.value.unwrap().unknown, Some(UnknownReason::UnitHasErrors));
     }
 }

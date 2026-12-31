@@ -1073,9 +1073,11 @@ among the enclosing class's unnamed member tags.
 An unnamed namespace is a unit-scope key
 (3.3). A class without a name that has a typedef name for linkage, and an
 unnamed enumeration with an enumerator, have keys today
-(`identity/written.rs`, `step_written_name`). Any other unnamed class at
-namespace scope is `Unkeyable(UnnamedClass)`, and so is every row that
-refers to it. How often that occurs is an open measurement (section 11).
+(`identity/written.rs`, `step_written_name`). For other unnamed types at
+namespace scope the unit key can use the first variable declared with
+the type, including a pointer or an array (spec/ast.md §18.12.10).
+A namespace-scope anonymous union without a declarator still has no
+key (`Unkeyable(UnnamedClass)`).
 
 ### 6.6 C
 
