@@ -19128,9 +19128,11 @@ applies the same rule with exceptions. With empty `stays` it is exactly
 It keeps its placement, including its nested declarations and its own
 specializations. For example, moving `old::pkg` can leave
 `old::pkg::detail::Keep` and its members behind. An unnamed namespace
-inside `pkg` follows the move, even though it has no selectable path.
-A declaration in an unnamed namespace has no namespace path to check
-at the destination. In
+inside `pkg` follows the move by default. A stay can name that namespace
+by any opening, keeping its entire subtree, or name one of its members.
+This also works through nested unnamed and inline namespaces. The check
+uses the declaration's namespace ancestors. No destination path is
+compared through an unnamed namespace. In
 `namespace legacy { namespace { struct X { friend int g(X) { return 1; } }; } }`
 moving `legacy` to `acme` gives every declaration the key found in the
 edited parse. The friend has no key on either side. The same holds
@@ -19140,14 +19142,26 @@ friend of a class template and a friend in a nested class.
 Likewise, retaining `f(char)` leaves `f(int)` and `f(unsigned char)`
 moving. This changes placement only, not which declarations admit keys.
 
+For example, in `namespace lib { namespace { int a(); int b(); } }`,
+a move from `lib` to `app` with a stay for `a` keeps the unit key of
+`a` and gives `b` its key under `app`. Neither function has a cross-unit
+key. If `b` calls `a()`, the caller can write `lib::a()` in the edit.
+In `move-stay-unnamed-overload`, leaving `helper(int)` behind changes
+the call `helper(1)` to use `helper(long)`. The digest reports a different
+caller. In `move-stay-unnamed-c-function` and `move-stay-unnamed-c-variable`,
+the declarations in the unnamed namespace have C linkage. The edited
+uses still name the global C entities and the units compare equal.
+
 A stay outside a selected namespace or of a class member alone gives
 `InvalidStay`. A friend declared in the class and defined in the namespace may stay
-independently. An unnamed namespace or a declaration inside one gives
-`StayInUnnamedNamespace`. Selecting the same entity to move and stay,
+independently. Selecting the same entity to move and stay,
 including through redeclarations, or moving part of a staying namespace
 gives `ConflictingSelection`. Individual specializations belong in
 `retained_specializations` as before (`StayIsSpecialization` if passed
-in `stays`).
+in `stays`). In the measured case of an explicit specialization of
+`C<int>` inside an unnamed namespace, listing it in
+`retained_specializations` gives `InvalidRetainedSpecialization`.
+Leave that specialization unlisted.
 
 `DeclIdentityMove::new` keeps its single-error
 `DeclIdentityMoveError::SpecializationWithoutTemplate(DeclId)` result
@@ -19253,10 +19267,35 @@ the innermost namespace enclosing its host. Moving the host moves that
 declaration under the anchor and host rules of spec/abi.md,
 “Namespace identities (WP-5356)”. The plan
 checks its destination even though the declaration introduces no binding
-in namespace lookup. A plan that would separate two block declarations
-of one entity, or a block declaration from a namespace redeclaration,
-fails with `ConflictingSelection` because one projected key cannot
-describe both resulting entities.
+in namespace lookup. When the check finds two block declarations of
+one entity, or a block declaration and a namespace redeclaration, that
+would be separated by the move, it gives `ConflictingSelection`. One
+projected key cannot describe both resulting entities.
+
+Inside an unnamed namespace the check runs only when a stay names an
+unnamed namespace or an entity first declared inside one. Stays elsewhere
+and retained specializations do not start it. Measured in
+`namespace lib { namespace { int g(); int h() { int g(); return g(); } } }`,
+a stay for only `g` or only `h` splits the declarations of `g` and gives
+`ConflictingSelection`. A stay for both or for the unnamed namespace
+succeeds.
+
+Once started, the check covers every unnamed namespace below the source.
+It can refuse a move for a declaration the stay does not touch. Measured
+in `namespace legacy { void keep(); namespace { int other(); ... } }`
+with a stay for `other`, a block declaration that redeclares a global
+C-linkage function or variable gives `ConflictingSelection`. A lambda
+containing `int g();` in a `static_assert`, a default template argument
+or an `alignas` gives `Unkeyable`. All five programs are accepted with
+no stay, with a stay for `keep` alone and with only a retained `C<int>`
+of a class template in `legacy`.
+
+In the measured case
+`namespace legacy { extern "C" int shared(); namespace { extern "C" int shared(); int h() { int shared(); return shared(); } } }`,
+a stay naming either namespace declaration of `shared` is accepted.
+The first declaration is in `legacy`, so this stay alone does not start
+the check inside the unnamed namespace.
+
 Overload correspondence uses the selectively encoded signature, including
 the actual parameter types, template head and return type where overload
 identity uses them, and associated constraints ([basic.scope.scope],
@@ -19406,8 +19445,9 @@ when a member stays. If neither lookup finds a namespace, the edited
 unit opens a new one. Using-directives are not consulted. Measured, with `inline namespace v { namespace sub {} }` in
 `acme`, a later `namespace acme { namespace sub { int q; } }` declares
 `acme::v::sub::q`. Omitting `inline` when reopening an inline namespace is
-allowed. Two unnamed namespaces merge without a comparison: nothing in
-them has a key.
+allowed. Two unnamed namespaces merge without comparing their members.
+An internal name in either has no cross-unit key. A function or variable
+with C language linkage keeps its global C key.
 
 **Measured exception for a stay.** In
 `namespace acme { inline namespace v { namespace sub { void keep(); int q; } } }`,

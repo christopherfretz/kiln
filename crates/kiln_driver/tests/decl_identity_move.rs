@@ -16,7 +16,7 @@ use kiln_ast::templates::SpecKind;
 use kiln_ast::written_refs::{RefLookup, WrittenRefId};
 use kiln_ast::{Ast, DeclId};
 use kiln_driver::DestinationCollisionKind::Clash;
-use kiln_driver::front_end::{FrontEnd, FrontEndOptions, run_front_end};
+use kiln_driver::front_end::{FrontEnd, FrontEndOptions, FrontEndReport, run_front_end};
 use kiln_driver::{
     DeclIdentityMove, DeclIdentityMoveError, DefinitionCandidates, NamespaceRename,
     decl_identity_key, definition_candidate_row, definition_candidates,
@@ -27,12 +27,43 @@ use scratch::scratch;
 
 const RENAME: NamespaceRename<'_> = NamespaceRename { from: &["legacy"], to: &["acme"] };
 
+fn with_stays_checked<'a>(
+    fe: &'a FrontEnd<'_, '_>,
+    rename: NamespaceRename<'a>,
+    moved: &[DeclId],
+    stays: &[DeclId],
+    retained: &[DeclId],
+) -> Result<DeclIdentityMove<'a>, DeclIdentityMoveError> {
+    let now = DeclIdentityMove::with_stays(fe.ast, fe.sm, rename, moved, stays, retained);
+    let old = DeclIdentityMove::with_stays_refusing_unnamed(
+        fe.ast, fe.sm, rename, moved, stays, retained,
+    );
+    match (&old, &now) {
+        (Err(DeclIdentityMoveError::StayInUnnamedNamespace(_)), _) => {}
+        (Ok(a), Ok(b)) => assert!(a.same_placement(b), "placement changed without an unnamed stay"),
+        (Err(a), Err(b)) => assert_eq!(a, b),
+        _ => panic!("answer changed without an unnamed stay: {:?} / {:?}", old.err(), now.err()),
+    }
+    now
+}
+
 fn parse<T: Send>(
     path: &Path,
     text: &str,
     compat: u8,
     check: impl FnOnce(&FrontEnd<'_, '_>) -> T + Send,
 ) -> T {
+    let report = parse_report(path, text, compat, check);
+    assert_eq!(report.errors, 0, "{:?} in {}", report.first_error, path.display());
+    report.value.unwrap()
+}
+
+fn parse_report<T: Send>(
+    path: &Path,
+    text: &str,
+    compat: u8,
+    check: impl FnOnce(&FrontEnd<'_, '_>) -> T + Send,
+) -> FrontEndReport<T> {
     std::fs::write(path, text).unwrap();
     let args = [
         "-std=c++20".to_owned(),
@@ -43,9 +74,7 @@ fn parse<T: Send>(
     let mut opts = FrontEndOptions::default();
     opts.written_refs = true;
     opts.decl_extents = true;
-    let report = run_front_end("kiln++", &args, opts, check).unwrap();
-    assert_eq!(report.errors, 0, "{:?} in {}", report.first_error, path.display());
-    report.value.unwrap()
+    run_front_end("kiln++", &args, opts, check).unwrap()
 }
 
 fn lookup(ast: &Ast, owner: DeclId, name: &str) -> DeclId {
@@ -1174,3 +1203,6 @@ mod claim;
 
 #[path = "decl_identity_move/friend_grid.rs"]
 mod friend_grid;
+
+#[path = "decl_identity_move/unnamed_grid.rs"]
+mod unnamed_grid;

@@ -342,6 +342,7 @@ pub(crate) fn unit_codegen_options(
             )
         },
         verify_odr_uses: a.verify_odr_uses(),
+        verify_use_marks: crate::env::verify_use_marks(&a.env),
         ..codegen_flag_options(a, feats.cpu.clone(), x86)
     };
     // WP-941: coverage, and the debug locations gcov needs (clang

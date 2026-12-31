@@ -610,6 +610,7 @@ fn code_generation(s: &mut Settings, o: &CodegenOptions) {
         // Checks of kiln itself.
         check_start_order: _,
         verify_odr_uses: _,
+        verify_use_marks: _,
         record_touched: _,
     } = o;
     read!(s: c, exceptions, bad_array_new_length, rtti_local_name_marker, check_new);

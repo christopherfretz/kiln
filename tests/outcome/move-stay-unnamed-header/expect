@@ -1,0 +1,8 @@
+# Reduced from real code. The included declarations stay.
+move lib -> app
+stay (anonymous namespace)::k, (anonymous namespace)::helper(), R
+unit equal
+not-live lib::(anonymous namespace)::k
+not-live lib::(anonymous namespace)::helper()
+equal lib::R
+equal lib::f()

@@ -25,7 +25,7 @@
 //! unit unknown                 the unit verdict: equal, equal-in-core,
 //!                              unknown, different, or `refused` and the
 //!                              error that the move gives
-//! unit refused StayInUnnamedNamespace   a rejected move instead of a verdict
+//! unit refused InvalidStay     a rejected move instead of a verdict
 //! different old::emit<int>     a row's verdict, by the entity's name, with
 //! added app::put(int)          its parameters where the name is not enough
 //! equal old::f
@@ -1699,6 +1699,30 @@ fn a_move_can_leave_plain_declarations_behind() {
     ] {
         write_pair(&s, &[("expect", &format!("{map}\n{rows}"))]);
         assert_eq!(pair(&s, &expect_of(&s)).unwrap(), "", "{map}");
+    }
+}
+
+#[test]
+fn moving_an_unnamed_stayer_changes_the_sequence_and_any_live_use() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/outcome");
+    for suffix in ["", "-live"] {
+        let dir = root.join(format!("move-stay-unnamed-violated{suffix}"));
+        let e = expect_of(&dir);
+        let (p, q) = inputs(&dir, &e);
+        let before = side(&p, &e.map).unwrap().outcome;
+        let mut after = side(&q, &Map::Identity).unwrap().outcome;
+        let actual = compare(&before, &after);
+        assert_ne!(before.order.sequence, after.order.sequence);
+        // Isolate the rows. The unused local alone cannot decide the unit.
+        after.order.sequence = before.order.sequence;
+        let rows_only = compare(&before, &after);
+        if suffix.is_empty() {
+            assert!(only_order_differs(&actual));
+            assert_eq!(rows_only.unit, UnitVerdict::Equal);
+        } else {
+            assert_eq!(actual.unit, UnitVerdict::Different);
+            assert_eq!(rows_only.unit, UnitVerdict::Different);
+        }
     }
 }
 
