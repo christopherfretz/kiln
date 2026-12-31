@@ -269,6 +269,7 @@ fn unidentifiable_arm_records_agreement() {
             .map(str::to_owned)
             .collect();
         let res = run_front_end("kiln++", &argv, opts, |fe| {
+            super::wp6968::front(fe);
             let main = fe.main_file.unwrap();
             assert_eq!(fe.sm.file_name(main), "<stdin>", "{compat}");
             let file = file_of(fe, "h.h").unwrap();

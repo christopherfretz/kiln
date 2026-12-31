@@ -423,6 +423,7 @@ fn wp5386_split_macro_header_rescanned_by_skipped_include_admits_and_controls() 
                 "unit.cpp".to_owned(),
             ];
             let report = kiln_driver::front_end::run_front_end("kiln++", &argv, opts, |fe| {
+                super::wp6968::front(fe);
                 let root = find_ns_opening(fe.ast, "legacy");
                 let sub = find_ns_opening(fe.ast, "sub");
                 let main = fe.main_file.unwrap();

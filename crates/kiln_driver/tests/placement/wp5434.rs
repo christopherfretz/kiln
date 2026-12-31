@@ -80,6 +80,7 @@ fn answer(
         ];
         let ctx = format!("{name} {compat}");
         let res = kiln_driver::front_end::run_front_end("kiln++", &argv, fe_opts, |fe| {
+            super::wp6968::front(fe);
             let main = fe.main_file.unwrap();
             let pp = fe.pp.record().unwrap();
             let at = u32::try_from(before(unit, "int move() {")).unwrap();

@@ -26,6 +26,7 @@ use super::{
 
 #[derive(Default)]
 struct Caches {
+    tables: super::cuts::Tables,
     strict: OnceLock<ConfigScopeIndex>,
     paste: OnceLock<ConfigScopeIndex>,
     observed: OnceLock<ConfigScopeIndex>,
@@ -33,6 +34,10 @@ struct Caches {
     cond_arms: OnceLock<super::CondArmMap>,
     skipped_pragmas: OnceLock<super::CachedSkippedPragmas>,
     stdint_closure: OnceLock<Mutex<super::StdintClosureCache>>,
+}
+
+pub(super) fn tables(index: &PlacementIndex) -> &super::cuts::Tables {
+    &index.config_scope(Caches::default).tables
 }
 
 pub(super) fn scope<'a>(
