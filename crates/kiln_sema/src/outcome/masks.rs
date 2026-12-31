@@ -387,10 +387,12 @@ fn symbols(ast: &Ast) -> FxHashMap<Box<[u8]>, Option<Symbol>> {
 }
 
 /// A mangled name can denote a static local or another unlisted entity.
-/// Admit only plain identifiers, excluding compiler-generated suffixes too.
+/// A regcall alias can acquire a prefix even with C linkage. Exclude
+/// that prefix as well as mangled names and compiler-generated suffixes.
 fn plain_target(bytes: &[u8]) -> bool {
     bytes.is_ascii()
         && !bytes.starts_with(b"_Z")
+        && !bytes.starts_with(b"__regcall")
         && std::str::from_utf8(bytes).is_ok_and(kiln_lex::is_identifier)
 }
 

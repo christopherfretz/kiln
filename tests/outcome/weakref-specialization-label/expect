@@ -1,0 +1,5 @@
+# Known limit: kiln does not apply this label to the specialization.
+# With no symbol T in the unit, the weak target is compared by spelling.
+identity
+unit equal
+equal w

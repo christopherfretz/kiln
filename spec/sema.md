@@ -17138,10 +17138,14 @@ For `alias`, `ifunc` and `weakref`, a unique function or variable in
 constructor or destructor, the variant. The table can omit a definition.
 For a missing entry, kiln writes the target bytes in the core under a
 separate tag only for a `weakref` to a plain ASCII identifier that does
-not start with `_Z`, passes the assembly text check and matches neither
-an unmangled identifier nor an assembly label of a function or variable
-in the unit. Ambiguous entries and all other unresolved targets give
-`SymbolNameString`.
+not start with `_Z` or `__regcall`, passes the assembly text check and
+matches neither an unmangled identifier nor an assembly label that kiln
+applies to a function or variable of the unit. Ambiguous entries and
+all other unresolved targets give `SymbolNameString`.
+
+In `weakref-specialization-label`, kiln does not apply the label on the
+explicit specialization `template<> int v<int> asm("T") = 2;`. The
+digest writes the spelling of the `weakref` target `T`.
 
 In `weakref-absent-move`, moving `legacy` to `acme` reads equal when
 neither side declares `__pthread_key_create`. Changing the spelling in
