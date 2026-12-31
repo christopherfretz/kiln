@@ -236,7 +236,7 @@ fn a_skipped_default_check_cannot_become_an_undefined_symbol() {
     tu.ast.templates.set_skipped_default_checks([check].into_iter().collect());
     let out =
         emit_recording(&mut tu.ast, &mut tu.oven, &target, &CodegenOptions::default(), Some(&sm));
-    let error = out.module.err().expect("an emitted call to a skipped function");
+    let error = out.module.expect_err("an emitted call to a skipped function");
     assert!(
         error.msg.contains("completeness check skipped for an unused default"),
         "{}",
