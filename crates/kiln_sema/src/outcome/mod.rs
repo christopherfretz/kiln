@@ -95,6 +95,8 @@ pub struct OutcomeConfig {
     /// that `__LINE__` is told from `#` and `##`. Without it every literal
     /// the preprocessor made is in [`Digest::spelled_text`].
     pub literal_table: bool,
+    /// How reflections are written in a reserved name.
+    pub reflection_mangling: kiln_abi::mangle::ReflectionMangling,
     /// The command line makes code generation write the place of nodes that
     /// have no record of it, as the `UBSan` checks that report, a coverage
     /// mapping and the link-time metadata do. The unit is then
@@ -412,19 +414,7 @@ pub fn unit_outcome(
     cfg: &OutcomeConfig,
     map: OutcomeMap<'_>,
 ) -> UnitOutcome {
-    unit_outcome_with_pragmas(ast, sm, cfg, map, &[])
-}
-
-/// Like [`unit_outcome`], with the ordered pragmas the caller adds to
-/// the unit items. Their literal targets can observe early symbol numbers.
-pub fn unit_outcome_with_pragmas(
-    ast: &Ast,
-    sm: &SourceManager,
-    cfg: &OutcomeConfig,
-    map: OutcomeMap<'_>,
-    pragmas: &[crate::OrderedPragmaEvent],
-) -> UnitOutcome {
-    let (mut out, _, _) = rows::record_unit(ast, sm, *cfg, map, pragmas, None);
+    let (mut out, _, _) = rows::unit(ast, sm, *cfg, map);
     out.entities = place::entities(ast, sm, &out);
     out
 }

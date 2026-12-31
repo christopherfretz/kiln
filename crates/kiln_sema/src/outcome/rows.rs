@@ -41,7 +41,7 @@ pub(super) fn unit(
     cfg: OutcomeConfig,
     map: OutcomeMap<'_>,
 ) -> (UnitOutcome, Cover, u64) {
-    record_unit(ast, sm, cfg, map, &[], None)
+    record_unit(ast, sm, cfg, map, None)
 }
 
 pub(super) fn record_unit(
@@ -49,7 +49,6 @@ pub(super) fn record_unit(
     sm: &SourceManager,
     cfg: OutcomeConfig,
     map: OutcomeMap<'_>,
-    pragmas: &[crate::OrderedPragmaEvent],
     recording: Option<&mut super::events::Recording>,
 ) -> (UnitOutcome, Cover, u64) {
     let unknown = unit_unknown(ast, cfg, map);
@@ -74,17 +73,6 @@ pub(super) fn record_unit(
     }
     let queries = Queries::new(ast, cfg);
     let mut names = Names::new(ast, &queries, map, Sites::new(ast, sm, cfg));
-    // The driver also writes ordered pragma targets that attached no attribute.
-    for pragma in pragmas {
-        match pragma.kind {
-            crate::OrderedPragmaKind::Weak | crate::OrderedPragmaKind::RedefineExtname => {
-                for target in &pragma.targets {
-                    names.note_symbol(target.as_bytes());
-                }
-            }
-            crate::OrderedPragmaKind::Unused => {}
-        }
-    }
     let items = unit_items(&queries, &mut names, cfg);
     let mut emitted = Vec::new();
     // What the keys of the items name is no row's, but their symbol names
@@ -140,8 +128,15 @@ pub(super) fn record_unit(
         let state = RowState::NotLive;
         add(&mut out, &mut names, Row { kind, decl: d, live: false, state });
     }
-    let (sequence, positions) =
-        sequence(queries.emit, &mut names, cover.rows(), &emitted, recording);
+    let (sequence, positions) = sequence(
+        queries.emit,
+        &mut names,
+        cover.rows(),
+        &emitted,
+        recording,
+        kiln_abi::mangle::AnonIds::with_reflection_mangling(cfg.reflection_mangling)
+            .with_clang_compat(queries.clang_compat),
+    );
     let effects = positions.and_then(|p| order(queries.emit, &emitted, cover.rows(), &p));
     out.order = Order { sequence, effects: state(effects) };
     cover.reconcile(queries.emit, &forced, &mut out);
@@ -282,6 +277,7 @@ pub(super) fn stream(
 fn config(ast: &Ast, cfg: OutcomeConfig) -> u128 {
     let OutcomeConfig {
         literal_table,
+        reflection_mangling,
         // With it the unit has no rows.
         node_places: _,
         ordered_pragmas,
@@ -292,6 +288,7 @@ fn config(ast: &Ast, cfg: OutcomeConfig) -> u128 {
     let mut s = Stream::new();
     s.bytes(&[u8::from(literal_table), u8::from(ordered_pragmas)]);
     s.text(format!("{visibility:?} {emission:?} {static_destructors:?}").as_bytes());
+    s.text(format!("{reflection_mangling:?}").as_bytes());
     s.bytes(&[u8::from(ast.freestanding), ast.contract_semantic as u8]);
     s.finish()
 }
@@ -351,7 +348,6 @@ fn unit_item(queries: &Queries<'_>, names: &mut Names<'_>, d: DeclId, s: &mut St
             .filter(|&e| ast.exprs.get(e).kind() == ExprKind::StringLiteral)
             .ok_or(UnknownReason::ErrorNode)?;
         // As for statement assembly, no attempt to parse symbol references.
-        names.numbering_observable = true;
         s.byte(tag::UNIT_ASM);
         let lit = ast.exprs.string_lit(text);
         names.check_asm_text(ast.strings.bytes(lit))?;

@@ -1644,14 +1644,7 @@ impl<'a> Cg<'a> {
             && self.fn_internal(m)
         {
             let first = ast.first(m);
-            let _ = if matches!(
-                ast.decls.get(m).kind(),
-                DeclKind::CXXConstructor | DeclKind::CXXDestructor
-            ) {
-                mangle::mangle_structor(ast, &mut self.anon, first, mangle::Structor::Base)
-            } else {
-                mangle::mangle_decl(ast, &mut self.anon, first)
-            };
+            let _ = mangle::reserved_name(ast, &mut self.anon, first);
         }
     }
 

@@ -48,6 +48,7 @@ fn row_of_f(
 fn plain() -> OutcomeConfig {
     OutcomeConfig {
         literal_table: false,
+        reflection_mangling: Default::default(),
         node_places: false,
         ordered_pragmas: false,
         visibility: VisibilityOptions::default(),

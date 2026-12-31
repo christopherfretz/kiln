@@ -86,8 +86,7 @@ pub fn first_order_difference(
 pub(super) type Recording = Vec<(OrderEvent, Option<DeclId>)>;
 
 /// Lists the events written by [`super::unit_outcome`] into the sequence.
-/// Use the same configuration and name map as for that call, and the
-/// ordered pragmas of [`super::unit_outcome_with_pragmas`] or an empty slice.
+/// Use the same configuration and name map as for that call.
 ///
 /// # Errors
 ///
@@ -97,10 +96,9 @@ pub fn order_sequence(
     sm: &SourceManager,
     cfg: &OutcomeConfig,
     map: OutcomeMap<'_>,
-    pragmas: &[crate::OrderedPragmaEvent],
 ) -> Result<OrderSequence, UnknownReason> {
     let mut recording = Vec::new();
-    let (unit, _, _) = rows::record_unit(ast, sm, *cfg, map, pragmas, Some(&mut recording));
+    let (unit, _, _) = rows::record_unit(ast, sm, *cfg, map, Some(&mut recording));
     if let Some(r) = unit.unknown.or(unit.order.sequence.unknown()) {
         return Err(r);
     }

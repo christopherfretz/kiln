@@ -24,7 +24,7 @@ pub use kiln_sema::outcome::{
     Uncovered, UnitOutcome, UnitVerdict, UnknownReason, Use, compare, first_difference,
     first_order_difference,
 };
-use kiln_sema::outcome::{OutcomeConfig, check_touched, unit_outcome_with_pragmas as walk};
+use kiln_sema::outcome::{OutcomeConfig, check_touched, unit_outcome as walk};
 
 use crate::args::{Args, PredefArgs};
 use crate::constexpr_opts::ConstexprOpts;
@@ -65,7 +65,7 @@ pub fn unit_outcome(fe: &FrontEnd<'_, '_>, map: OutcomeMap<'_>) -> UnitOutcome {
             },
         };
     }
-    let mut out = walk(fe.ast, fe.sm, &walker_config(fe, &options), map, fe.ordered_pragmas);
+    let mut out = walk(fe.ast, fe.sm, &walker_config(fe, &options), map);
     // What the walker's holds is in this one.
     out.config = config;
     if let RowState::Digest(items) = &mut out.unit {
@@ -91,7 +91,7 @@ pub fn order_sequence(
         return Err(r);
     }
     let cfg = walker_config(fe, &codegen_options(fe));
-    kiln_sema::outcome::order_sequence(fe.ast, fe.sm, &cfg, map, fe.ordered_pragmas)
+    kiln_sema::outcome::order_sequence(fe.ast, fe.sm, &cfg, map)
 }
 
 /// The stream of one row of `fe` under `map`, by its key
@@ -217,6 +217,7 @@ pub(crate) fn walker_config(fe: &FrontEnd<'_, '_>, options: &CodegenOptions) -> 
     let reports = kinds.intersect(SanitizerSet::TRAPPING_SUPPORTED).without(trap);
     OutcomeConfig {
         literal_table: fe.args.builtin_literals,
+        reflection_mangling: options.reflection_mangling,
         // The metadata's options are not in `options`: code generation gets
         // them from the end of the parse.
         node_places: !reports.is_empty()
@@ -298,6 +299,7 @@ fn config(fe: &FrontEnd<'_, '_>, options: &CodegenOptions) -> u128 {
         ordered_pragmas,
         // From `options`, which `code_generation` reads.
         visibility: _,
+        reflection_mangling: _,
         emission: _,
         static_destructors: _,
     } = walker_config(fe, options);

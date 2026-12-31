@@ -11,15 +11,16 @@
 //!   instantiated at a reference, at once, which is before the block that is
 //!   still open there (`emit_parse_time_defs`): an entry with the number of
 //!   events before the block;
-//! - only if a symbol spelling or assembly can observe its numbering, the
-//!   early name of an internal instantiation (`reserve_eager_function_name`);
+//! - the early name of an internal instantiation, if it takes a first-use
+//!   number, with the count of numbering steps before its open block;
 //! - an implicit instantiation after all of the unit, in the order in which
 //!   they were made (`emit_end_of_tu_instantiations`). Something that no live
 //!   row holds can have asked for it;
 //! - and a class is complete or not to what is emitted when a block ends
 //!   (`class_incomplete_now`): the uses that can tell.
 
-use kiln_abi::emission::Emit;
+use kiln_abi::emission::{Emit, has_numbering_step};
+use kiln_abi::mangle::{AnonIds, takes_first_use_number};
 use kiln_ast::attr::AttrKind;
 use kiln_ast::decl::{ConstexprKind, DeclFlags, DeclKind as K};
 use kiln_ast::templates::SpecKind;
@@ -77,12 +78,13 @@ pub(super) fn sequence<'a>(
     rows: &[Written],
     emitted: &[Emitted],
     recording: Option<&mut Recording>,
+    mut scratch: AnonIds,
 ) -> (RowState, Result<Positions, UnknownReason>) {
     // The keys asked for here are no row's: a map that they reject is not
     // rejected for the rows.
     let rejected = names.rejected;
     let mut walk = Walk::new(emit, names, rows, recording);
-    walk.unit();
+    walk.unit(&mut scratch);
     let positions = walk.positions(rows, emitted);
     let Walk { out, .. } = walk; // outcome: open ok: the walk is over
     let clean = names.rejected == rejected;
@@ -145,6 +147,8 @@ struct Walk<'w, 'a> {
     out: Stream,
     /// How many events are written.
     events: u64,
+    /// Events and hand-overs at which a name can take a number.
+    steps: u64,
     /// How many there were before the top-level declaration being walked.
     before: u64,
     /// How many classes are complete to what is emitted now.
@@ -182,6 +186,7 @@ impl<'w, 'a> Walk<'w, 'a> {
             live: rows.iter().map(|r| r.decl).collect(),
             out: Stream::new(),
             events: 0,
+            steps: 0,
             before: 0,
             epoch: u32::MAX,
             declared: FxHashMap::default(),
@@ -199,19 +204,19 @@ impl<'w, 'a> Walk<'w, 'a> {
     }
 
     /// The whole unit, as `run_tu` walks it.
-    fn unit(&mut self) {
+    fn unit(&mut self, scratch: &mut AnonIds) {
         let ast = self.ast;
         let members: Vec<DeclId> = ast.decls.members(ast.tu).collect();
         let ends = top_level(ast, &members);
-        // Each top-level declaration, with the events before it.
+        // Each top-level declaration, with the numbering steps before it.
         let mut starts: Vec<(usize, u64)> = Vec::new();
         self.directives_after(ast.tu);
         self.epoch = ends.first().map_or(u32::MAX, |e| e.1);
         self.at_reference(ast.tu, true);
         for (i, (&d, &(end, epoch))) in members.iter().zip(&ends).enumerate() {
             self.epoch = epoch;
-            if self.names.numbering_observable && starts.last().is_none_or(|s| s.0 != end) {
-                starts.push((end, self.events));
+            if starts.last().is_none_or(|s| s.0 != end) {
+                starts.push((end, self.steps));
             }
             self.before = self.events;
             self.at_reference(d, false);
@@ -230,9 +235,7 @@ impl<'w, 'a> Walk<'w, 'a> {
             self.hand_over(Entry::Late, ast.first(d));
         }
         self.lose(OrderReason::NoPlace, self.directives != 0);
-        if self.names.numbering_observable {
-            self.taken_names(&starts);
-        }
+        self.taken_names(&starts, scratch);
     }
 
     /// Declaration `top` and what is in it. The walk has a stack of its own.
@@ -290,6 +293,7 @@ impl<'w, 'a> Walk<'w, 'a> {
         }
         let entry = if defines { Entry::Definition } else { Entry::Declaration };
         self.events += 1;
+        self.steps += u64::from(has_numbering_step(ast, d));
         let explicit = spec_kind(ast, d) == Some(SpecKind::ExplicitInstantiationDefinition);
         self.entry(entry, Some(kind), d, explicit.then_some(self.before));
     }
@@ -314,6 +318,7 @@ impl<'w, 'a> Walk<'w, 'a> {
 
     /// Something emitted before the top-level declaration that is open.
     fn hand_over(&mut self, entry: Entry, first: DeclId) {
+        self.steps += 1;
         self.handed.entry(first).or_insert(self.epoch);
         self.entry(entry, None, first, Some(self.before));
     }
@@ -335,11 +340,11 @@ impl<'w, 'a> Walk<'w, 'a> {
 
     /// The names taken when a top-level declaration ends, before anything in
     /// it is emitted. They number the types without a name.
-    fn taken_names(&mut self, starts: &[(usize, u64)]) {
+    fn taken_names(&mut self, starts: &[(usize, u64)], scratch: &mut AnonIds) {
         let ast = self.ast;
         let mut unkeyed = 0;
         for &(f, end) in ast.decls.fn_def_insts() {
-            if !takes_a_name(self.emit, f) {
+            if !takes_a_name(self.emit, f) || !takes_first_use_number(ast, scratch, ast.first(f)) {
                 continue;
             }
             // A live one makes the unit unknown. Two others cannot be told
@@ -349,7 +354,7 @@ impl<'w, 'a> Walk<'w, 'a> {
                 self.lose(OrderReason::NamesWithoutKey, unkeyed > 1);
             }
             let at = starts.partition_point(|s| s.0 < end as usize);
-            let before = starts.get(at).map_or(self.events, |s| s.1);
+            let before = starts.get(at).map_or(self.steps, |s| s.1);
             self.entry(Entry::Name, None, f, Some(before));
         }
     }

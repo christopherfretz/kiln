@@ -83,15 +83,6 @@ pub struct NameTrace {
 const ANONYMOUS_PREFIX: &str = "$_";
 const CONST_OBJECT_PREFIX: &str = "__kiln_const_";
 
-/// Could a literal symbol name observe a number assigned on first mangling?
-/// Check the prefixes anywhere in the name, including in template arguments.
-#[must_use]
-pub fn may_name_numbered_local(text: &[u8]) -> bool {
-    [ANONYMOUS_PREFIX, CONST_OBJECT_PREFIX]
-        .iter()
-        .any(|prefix| text.windows(prefix.len()).any(|w| w == prefix.as_bytes()))
-}
-
 /// The ids of unnamed classes that have no mangling number (`$_N`; clang
 /// `getAnonymousStructId`), handed out in first-mangle order: per function
 /// for a class whose context is a function, else from one module-wide
@@ -379,6 +370,11 @@ impl AnonIds {
     /// An empty table.
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Number of first-use assignments so far, including per-function ones.
+    pub fn numbers_taken(&self) -> usize {
+        self.ids.len() + self.const_objects.len()
     }
 
     /// End one independent linkage-name query. Return whether the query
@@ -1981,6 +1977,23 @@ fn suppressed_tags(ast: &Ast, d: DeclId) -> &[u32] {
         Some(list) => ast.lists.get(list),
         None => &[],
     }
+}
+
+/// The name code generation reserves before it emits the definition.
+pub fn reserved_name(ast: &Ast, anon: &mut AnonIds, first: DeclId) -> String {
+    if matches!(ast.decls.get(first).kind(), DeclKind::CXXConstructor | DeclKind::CXXDestructor) {
+        mangle_structor(ast, anon, first, Structor::Base)
+    } else {
+        mangle_decl(ast, anon, first)
+    }
+}
+
+/// Whether reserving this name can assign a first-use number. Use a scratch
+/// table, never the table used for emission. Only declaration-order caches
+/// survive from one query to the next.
+pub fn takes_first_use_number(ast: &Ast, scratch: &mut AnonIds, first: DeclId) -> bool {
+    let _ = reserved_name(ast, scratch, first);
+    scratch.take_order_dependent_ids()
 }
 
 /// The linkage name of a function, variable or static data member (a
@@ -6591,7 +6604,7 @@ mod tests {
     /// Every counter kept between manglings is relevant to the outcome
     /// sequence until shown independent of the first use of a symbol.
     #[test]
-    fn first_mangling_counters_have_a_numbered_local_spelling() {
+    fn first_use_counters_are_counted_and_cleared_together() {
         let source = include_str!("mangle.rs");
         let (_, fields) = source.split_once("pub struct AnonIds {").unwrap();
         let fields: Vec<_> = fields
@@ -6627,10 +6640,19 @@ mod tests {
         // Only ids (including per_fn) and const_objects count in first-use
         // order. The tag tables count in declaration order. refl_literals
         // counts work and contributes no number to a symbol.
-        for prefix in [ANONYMOUS_PREFIX, CONST_OBJECT_PREFIX] {
-            assert!(may_name_numbered_local(format!("_Z3fooI{prefix}12E").as_bytes()));
-        }
-        assert!(!may_name_numbered_local(b"_ZSt21ios_base_library_initv"));
+        let mut ids = AnonIds::new();
+        assert_eq!(ids.numbers_taken(), 0);
+        assert!(!ids.take_order_dependent_ids());
+        ids.ids.insert(DeclId::new(1), 0);
+        ids.per_fn.insert(DeclId::new(2), 1);
+        assert_eq!(ids.numbers_taken(), 1);
+        assert!(ids.take_order_dependent_ids());
+        assert!(ids.per_fn.is_empty());
+        assert_eq!(ids.numbers_taken(), 0);
+        ids.const_objects.insert(ConstValueId::new(3), 0);
+        assert_eq!(ids.numbers_taken(), 1);
+        assert!(ids.take_order_dependent_ids());
+        assert_eq!(ids.numbers_taken(), 0);
     }
 
     /// WP-4286: `Vis` (`is_internal_symbol`) must memoize `TemplateParamObject`
