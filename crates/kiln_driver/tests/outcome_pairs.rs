@@ -4244,7 +4244,8 @@ fn an_internal_object_in_a_template_argument_keeps_its_row_live() {
             // The deduced pointer or reference type changes with x.
             // The type of the reflection stays the same.
             if prefix != "^^" {
-                expect += &format!(
+                let _ = write!(
+                    expect,
                     "\nremoved old::Box<{prefix}old::x>\nadded app::Box<{prefix}app::x>\n\
                      removed old::take\nadded app::take\ndifferent old::use"
                 );
