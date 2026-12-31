@@ -152,26 +152,65 @@ fn append(ranges: &mut Vec<PlacementHazardRange>, row: usize, variant: Placement
     }
 }
 
+// Only a command-wide finding can report the cut itself as its site.
+// Index its raw occurrences and completed records by the same key. The
+// site narrows the search but never substitutes for full equality.
 #[derive(Default)]
-struct Row(Vec<(PlacementHazardVariant, Arc<PlacementHazard>)>);
+struct SiteEntries {
+    raw: Vec<usize>,
+    records: Vec<usize>,
+}
+
+type SiteIndex = FxHashMap<Option<PlacementSite>, SiteEntries>;
+
+fn at_site<'a>(index: &'a mut SiteIndex, h: &PlacementHazard) -> &'a mut SiteEntries {
+    index.entry(h.raising_site.clone()).or_default()
+}
+
+fn same_record(a: &PlacementHazard, b: &PlacementHazard) -> bool {
+    #[cfg(test)]
+    steps::count(steps::Step::Compare);
+    a == b
+}
+
+#[derive(Default)]
+struct Row {
+    records: Vec<(PlacementHazardVariant, Arc<PlacementHazard>)>,
+    before: Option<usize>,
+    after: Option<usize>,
+    sites: Option<Box<SiteIndex>>,
+}
 
 impl Row {
     fn get(&self, id: PlacementHazardVariant) -> Option<&Arc<PlacementHazard>> {
-        if let PlacementHazardVariant::Explicit(i) = id {
-            return self.0.get(i).filter(|(v, _)| *v == id).map(|(_, h)| h);
-        }
-        self.0.iter().find(|(v, _)| *v == id).map(|(_, h)| h)
+        use PlacementHazardVariant::{After, Before, Explicit};
+        let i = match id {
+            Before => self.before?,
+            After => self.after?,
+            Explicit(i) => i,
+        };
+        self.records.get(i).filter(|(v, _)| *v == id).map(|(_, h)| h)
     }
 
     fn intern(&mut self, h: PlacementHazard) -> PlacementHazardVariant {
         use PlacementHazardVariant::{After, Before, Explicit};
-        if let Some((v, _)) = self.0.iter().find(|(_, old)| **old == h) {
+        let i = self.records.len();
+        if let Some(index) = self.sites.as_mut() {
+            let entries = at_site(index, &h);
+            for &j in &entries.records {
+                let (v, old) = &self.records[j];
+                if same_record(old, &h) {
+                    return *v;
+                }
+            }
+            entries.records.push(i);
+        } else if let Some((v, _)) = self.records.iter().find(|(_, old)| same_record(old, &h)) {
             return *v;
         }
         let id = match &h.observed {
             Some(o)
                 if o.order == CutOrder::Before
-                    && self.get(Before).is_none()
+                    && self.before.is_none()
                     && match &o.obligation {
                         ObservedObligation::Agreement => true,
                         ObservedObligation::ChainState(c) => c.order == CutOrder::Before,
@@ -180,12 +219,16 @@ impl Row {
                         }
                     } =>
             {
+                self.before = Some(i);
                 Before
             }
-            Some(o) if o.order == CutOrder::After && self.get(After).is_none() => After,
-            _ => Explicit(self.0.len()),
+            Some(o) if o.order == CutOrder::After && self.after.is_none() => {
+                self.after = Some(i);
+                After
+            }
+            _ => Explicit(i),
         };
-        self.0.push((id, Arc::new(h)));
+        self.records.push((id, Arc::new(h)));
         id
     }
 }
@@ -220,6 +263,9 @@ struct Data {
     rows: Vec<Row>,
     raw: Vec<Raw>,
     by_origin: FxHashMap<(bool, HazardOrigin, PlacementHazardRule), Vec<usize>>,
+    // One representative per command row. A synthetic diagnostic can
+    // put the cut in the opener too, so index that coordinate directly.
+    commands: FxHashMap<(bool, PlacementHazardRule, Option<PlacementSite>), Vec<usize>>,
     classes: FxHashMap<ClassKey, Vec<usize>>,
     children: FxHashMap<Instance, Arc<OnceLock<Vec<Event>>>>,
     spans: FxHashMap<Instance, Spans>,
@@ -237,11 +283,16 @@ struct Raw {
 
 impl Data {
     fn intern(&mut self, retry: bool, h: PlacementHazard, origin: HazardOrigin) -> usize {
-        let bucket = self.by_origin.entry((retry, origin, h.rule)).or_default();
+        let command = origin == HazardOrigin::NONE;
+        let bucket = if command {
+            self.commands.entry((retry, h.rule, h.chain_opener.clone())).or_default()
+        } else {
+            self.by_origin.entry((retry, origin, h.rule)).or_default()
+        };
         let mut row = None;
         for &id in bucket.iter() {
             let old = &self.raw[id];
-            if old.h == h {
+            if same_record(&old.h, &h) {
                 return id;
             }
             // A command-wide precheck with no witness reports the cut's
@@ -256,12 +307,22 @@ impl Data {
                 row = Some(old.row);
             }
         }
+        let id = self.raw.len();
+        if !command || row.is_none() {
+            bucket.push(id);
+        }
         let row = row.unwrap_or_else(|| {
             self.rows.push(Row::default());
             self.rows.len() - 1
         });
-        let id = self.raw.len();
-        bucket.push(id);
+        if command {
+            let sites = self.rows[row].sites.get_or_insert_with(Box::default);
+            let entries = at_site(sites, &h);
+            if let Some(&old) = entries.raw.iter().find(|&&j| same_record(&self.raw[j].h, &h)) {
+                return old;
+            }
+            entries.raw.push(id);
+        }
         self.raw.push(Raw { h, origin, row, class: None, completed: None, last: None });
         id
     }
