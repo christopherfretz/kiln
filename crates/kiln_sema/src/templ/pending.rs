@@ -51,6 +51,7 @@ fn place_in_text(sm: &SourceManager, mut loc: Loc) -> Vec<Loc> {
 impl Sema<'_, '_> {
     /// Queues `decl`'s definition for instantiation at end of TU.
     pub(crate) fn queue_instantiation(&mut self, decl: DeclId, poi: Loc) {
+        self.inst.stack.note_held_reference(decl, None);
         self.note_need(decl, poi);
         if self.inst.queued.insert(decl) {
             let first = self.ast.first(decl);
@@ -359,7 +360,7 @@ impl Sema<'_, '_> {
                     break;
                 }
                 if s.inst.pending.is_empty() {
-                    if s.vtable_uses.is_empty() {
+                    if s.vtable_uses.is_empty() && s.finish_held_checks() {
                         break;
                     }
                     continue;
@@ -518,6 +519,12 @@ impl Sema<'_, '_> {
             // A deferred inline static data member (WP-186).
             self.instantiate_static_member_init(p.decl, p.poi);
             return (!self.inst.deferred_inits.contains(&p.decl)).then_some(p.decl);
+        }
+        if self.inst.stack.held(p.decl).is_some() && self.held_check_can_stay(p.decl).is_some() {
+            #[cfg(debug_assertions)]
+            self.trace_held_constexpr(p.decl, "held-back");
+            self.inst.held_back.push(p);
+            return None;
         }
         let had = self.ast.definition(p.decl).is_some();
         let redecls = self.ast.redecls_of(p.decl).count();

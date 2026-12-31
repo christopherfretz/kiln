@@ -373,6 +373,20 @@ pub enum PatternMemInitArgs {
     List(ExprId),
 }
 
+/// A completeness assertion left uninstantiated at the end of the unit.
+/// An emitted reference would invalidate that decision.
+#[derive(Debug, kiln_snap::Snap)]
+pub struct SkippedCheck {
+    /// Location of the sizeof expression in the pattern.
+    pub at: Loc,
+    /// Type argument as printed in the diagnostic.
+    pub ty: String,
+    /// The first request for this check.
+    pub request: Loc,
+    /// First declarations of the functions that must remain unused.
+    pub referrers: Vec<DeclId>,
+}
+
 /// Template tables (spec/ast.md §8, M3).
 #[derive(Debug, kiln_snap::Snap)]
 pub struct TemplateTables {
@@ -526,6 +540,8 @@ pub struct TemplateTables {
     /// clang's `PerformPendingInstantiations` → `HandleTopLevelDecl`
     /// (spec/codegen.md §2a).
     end_of_tu_defs: Vec<DeclId>,
+    /// First declarations of checks omitted at the end of the unit.
+    skipped_checks: FxHashMap<DeclId, SkippedCheck>,
     /// The variable definitions instantiated at a reference while the
     /// translation unit is parsed ([temp.point]/1, [temp.inst]/7; clang
     /// `DoMarkVarDeclReferenced` instantiates a variable usable in
@@ -713,6 +729,7 @@ impl Default for TemplateTables {
             explicit_inst_types: FxHashMap::default(),
             explicit_member_insts: FxHashMap::default(),
             end_of_tu_defs: Vec::new(),
+            skipped_checks: FxHashMap::default(),
             ref_var_insts: Vec::new(),
             moved_class_insts: FxHashSet::default(),
             written_args: FxHashMap::default(),
@@ -788,6 +805,7 @@ impl TemplateTables {
             explicit_inst_types: _,
             explicit_member_insts: _,
             end_of_tu_defs: _,
+            skipped_checks: _,
             ref_var_insts: _,
             moved_class_insts: _,
             written_args: _,
@@ -1117,6 +1135,21 @@ impl TemplateTables {
     /// in instantiation order.
     pub fn end_of_tu_defs(&self) -> &[DeclId] {
         &self.end_of_tu_defs
+    }
+
+    /// Records the final decision after all queued definitions have run.
+    pub fn set_skipped_checks(&mut self, checks: FxHashMap<DeclId, SkippedCheck>) {
+        self.skipped_checks = checks;
+    }
+
+    /// A check left uninstantiated. Nothing emitted may name it.
+    pub fn skipped_check(&self, first: DeclId) -> Option<&SkippedCheck> {
+        self.skipped_checks.get(&first)
+    }
+
+    /// The direct referrers of checks left uninstantiated.
+    pub fn skipped_referrers(&self) -> impl Iterator<Item = DeclId> + '_ {
+        self.skipped_checks.values().flat_map(|h| h.referrers.iter().copied())
     }
 
     /// Records that variable `var`'s definition was instantiated at a

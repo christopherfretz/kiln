@@ -31,6 +31,7 @@ impl Sema<'_, '_> {
         if self.ast.decls.var_is_retired(target) {
             return;
         }
+        debug_assert!(!self.ast.templates.skipped_referrers().any(|d| d == self.ast.first(target)));
         self.ast.decls.set_flags(target, DeclFlags::USED);
         if self.ast.odr_uses.is_on() {
             let f = self.ast.first(target);

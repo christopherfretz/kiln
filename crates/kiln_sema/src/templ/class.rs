@@ -3857,13 +3857,17 @@ impl Sema<'_, '_> {
             if self.can_hold_constexpr_here() {
                 // A later ordinary use does not move the first request.
                 if self.held_constexpr_request(f).is_some() {
+                    let r = self.func.as_ref().map(|s| self.ast.first(s.decl));
+                    self.inst.stack.note_held_reference(f, r);
                     return;
                 }
                 if self.constexpr_can_wait(f) {
-                    self.inst.stack.hold_constexpr(f, loc);
+                    let r = self.func.as_ref().map(|s| self.ast.first(s.decl));
+                    let queued = self.inst.queued.contains(&f);
+                    self.queue_instantiation(f, loc);
+                    self.inst.stack.hold_constexpr(f, loc, if queued { None } else { r });
                     #[cfg(debug_assertions)]
                     self.trace_held_constexpr(f, "queued");
-                    self.queue_instantiation(f, loc);
                     return;
                 }
             }

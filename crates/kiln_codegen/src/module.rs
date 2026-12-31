@@ -154,6 +154,7 @@ pub(crate) struct Cg<'a> {
     pub m: Module,
     /// First declaration → function.
     pub fns: FxHashMap<DeclId, FuncId>,
+    reported_checks: FxHashSet<DeclId>,
     /// The C redeclaration whose own type a function was created with
     /// ([`Cg::decl_sig_at`]); its definition keeps those parameter
     /// attributes (clang sets them once, in `GetOrCreateLLVMFunction`).
@@ -462,6 +463,7 @@ impl<'a> Cg<'a> {
                 m
             },
             fns: FxHashMap::default(),
+            reported_checks: FxHashSet::default(),
             c_sig_decl: FxHashMap::default(),
             nounwind: FxHashMap::default(),
             optnone_fns: FxHashSet::default(),
@@ -634,6 +636,7 @@ impl<'a> Cg<'a> {
         mut self,
     ) -> (R<Module>, Vec<Diag>, Option<crate::MasonDefStats>, Option<Touched>) {
         let r = self.run_tu();
+        debug_assert!(!self.ast.templates.skipped_referrers().any(|r| self.fns.contains_key(&r)));
         if self.opts.verify_odr_uses && r.is_ok() {
             self.verify_odr_uses();
         }
@@ -3437,6 +3440,24 @@ impl<'a> Cg<'a> {
 
     // ---- functions -----------------------------------------------------
 
+    /// Even if a use was missed, never leave an undefined symbol for a
+    /// completeness check. Diagnose the original assertion once.
+    fn check_skipped(&mut self, first: DeclId) {
+        if let Some(check) = self.ast.templates.skipped_check(first)
+            && self.reported_checks.insert(first)
+        {
+            let note =
+                Diag::new(DiagId::note_instantiation_required_here, Span::empty(check.request))
+                    .arg(false);
+            self.diags.push(
+                Diag::new(DiagId::sema_sizeof_incomplete, Span::empty(check.at))
+                    .arg("sizeof")
+                    .arg(check.ty.clone())
+                    .with_note(note),
+            );
+        }
+    }
+
     /// The (possibly declaration-only) function for `d` (clang
     /// `GetOrCreateLLVMFunction`).
     pub fn get_fn(&mut self, d: DeclId) -> R<FuncId> {
@@ -3445,6 +3466,7 @@ impl<'a> Cg<'a> {
         if let Some(&f) = self.fns.get(&first) {
             return Ok(f);
         }
+        self.check_skipped(first);
         // WP-1745: a multiversioned function is called and addressed
         // through its resolver (clang `GetOrCreateLLVMFunction`).
         if self.is_x86_multiversion(first) {
@@ -3641,6 +3663,7 @@ impl<'a> Cg<'a> {
     }
 
     pub(crate) fn declare_fn(&mut self, name: &str, first: DeclId, sig: &Sig) -> R<FuncId> {
+        self.check_skipped(first);
         let ast = self.ast;
         // spec/codegen.md "One global per symbol" (WP-1663): a symbol
         // another entity's variable, alias or function already holds (a
