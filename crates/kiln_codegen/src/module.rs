@@ -3442,6 +3442,12 @@ impl<'a> Cg<'a> {
     pub fn get_fn(&mut self, d: DeclId) -> R<FuncId> {
         let ast = self.ast;
         let first = ast.first(d);
+        if ast.templates.skipped_default_check(first) {
+            return err(
+                Some(ast.decls.get(d).loc()),
+                "a completeness check skipped for an unused default reached code generation",
+            );
+        }
         if let Some(&f) = self.fns.get(&first) {
             return Ok(f);
         }

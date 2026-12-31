@@ -366,6 +366,7 @@ impl Sema<'_, '_> {
                 }
                 s.drain_pending_instantiations();
             }
+            s.finish_default_checks();
         });
     }
 
@@ -484,6 +485,11 @@ impl Sema<'_, '_> {
                     self.undefined_explicit_inst(p.decl, p.poi);
                 }
             }
+            return None;
+        }
+        if self.skip_default_check(p) {
+            #[cfg(debug_assertions)]
+            self.trace_held_constexpr(p.decl, "unused-default");
             return None;
         }
         let is_var = self.kind_of(p.decl) == DeclKind::Var;

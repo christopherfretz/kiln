@@ -26,6 +26,7 @@ pub mod deduce_call;
 #[cfg(feature = "op-stats")]
 pub(crate) mod deduce_stats;
 mod default_args;
+mod default_checks;
 mod equiv;
 pub(crate) mod explicit_memo;
 pub mod funcs;
@@ -912,6 +913,8 @@ pub struct InstState {
     /// was incomplete. Unlike a missing pattern, these can be instantiated
     /// by a fold even without a manifestly constant evaluation location.
     pub(crate) held_constexpr: kiln_source::fx::FxHashMap<DeclId, Loc>,
+    /// Eager definitions made only for a default and the checks they requested.
+    default_checks: default_checks::DefaultChecks,
     /// While the end-of-TU drain instantiates one pending definition:
     /// the stack depth it started at, and the last frame popped back to
     /// that depth (the definition's own), which the drain keeps active

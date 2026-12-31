@@ -1102,6 +1102,14 @@ impl Sema<'_, '_> {
     /// argument's matching names the parameter (clang
     /// `note_template_prev_declaration`).
     fn frame_extra_note(&self, f: &InstFrame) -> Option<Diag> {
+        if matches!(f.kind, FrameKind::MemberFunction | FrameKind::FunctionSpec)
+            && let Some(loc) = self.default_check_request(f.entity)
+        {
+            return Some(
+                Diag::new(DiagId::note_instantiation_required_here, kiln_source::Span::empty(loc))
+                    .arg(0u8),
+            );
+        }
         (f.kind == FrameKind::PartialOrderingTtp).then(|| {
             Diag::new(
                 DiagId::note_template_prev_declaration,

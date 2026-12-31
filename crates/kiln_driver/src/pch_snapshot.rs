@@ -602,7 +602,9 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// the diagnostic table's schema hash.
 /// Version 418 (WP-6967) carries the first requests for constexpr checks
 /// held while a class argument is incomplete. The pattern cache is rebuilt.
-pub(crate) const FORMAT_VERSION: u32 = 418;
+/// Version 419 (WP-6973) keeps the link between deferred completeness
+/// checks and the definitions made for a default argument or initializer.
+pub(crate) const FORMAT_VERSION: u32 = 419;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 

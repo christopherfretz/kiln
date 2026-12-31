@@ -526,6 +526,8 @@ pub struct TemplateTables {
     /// clang's `PerformPendingInstantiations` → `HandleTopLevelDecl`
     /// (spec/codegen.md §2a).
     end_of_tu_defs: Vec<DeclId>,
+    /// First declarations of checks omitted at the end of the unit.
+    skipped_default_checks: FxHashSet<DeclId>,
     /// The variable definitions instantiated at a reference while the
     /// translation unit is parsed ([temp.point]/1, [temp.inst]/7; clang
     /// `DoMarkVarDeclReferenced` instantiates a variable usable in
@@ -713,6 +715,7 @@ impl Default for TemplateTables {
             explicit_inst_types: FxHashMap::default(),
             explicit_member_insts: FxHashMap::default(),
             end_of_tu_defs: Vec::new(),
+            skipped_default_checks: FxHashSet::default(),
             ref_var_insts: Vec::new(),
             moved_class_insts: FxHashSet::default(),
             written_args: FxHashMap::default(),
@@ -788,6 +791,7 @@ impl TemplateTables {
             explicit_inst_types: _,
             explicit_member_insts: _,
             end_of_tu_defs: _,
+            skipped_default_checks: _,
             ref_var_insts: _,
             moved_class_insts: _,
             written_args: _,
@@ -1117,6 +1121,17 @@ impl TemplateTables {
     /// in instantiation order.
     pub fn end_of_tu_defs(&self) -> &[DeclId] {
         &self.end_of_tu_defs
+    }
+
+    /// Records the final decision after all queued definitions have run.
+    pub fn set_skipped_default_checks(&mut self, checks: FxHashSet<DeclId>) {
+        self.skipped_default_checks = checks;
+    }
+
+    /// A completeness check that only an unused default required. No
+    /// emitted function may call it or take its address.
+    pub fn skipped_default_check(&self, first: DeclId) -> bool {
+        self.skipped_default_checks.contains(&first)
     }
 
     /// Records that variable `var`'s definition was instantiated at a
