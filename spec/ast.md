@@ -7480,7 +7480,9 @@ Anything else unrecorded gives `Landing(Unrecorded)`. The record must be
 `Landing(Unrecorded)`.
 
 The site is checked once. The run's file instance must be the unique live
-one. Comments and line splices in its bytes give `TriviaInExtent`. When
+one. Comments and line splices in its bytes give `TriviaInExtent`, and so
+do line splices directly before its first token, which a written range
+leaves out. When
 the root changes, the written neighbour must not glue. A body token's
 neighbour is the previous replacement-list token. A parameter use before
 it is checked at each landing instead. A component that is an active
@@ -14211,6 +14213,11 @@ spec/source.md "Editable file ranges" maps to itself. (`editable_range`
 of the raw `range` is a different question, what editing the name's
 *use* edits, and is `None` for a name inside a macro body, as spec/source.md
 documents.)
+
+`range.lo` is the token's location, so for a name directly after a line
+splice `begin` is the splice's first byte, not the name's.
+`PpRecord::written_range(sm, e.range)` starts at the name (spec/pp.md
+"Written ranges", WP-6991).
 
 A range is measured from the token the parser consumed; where the
 parser no longer holds the token, sema re-reads the text from the
