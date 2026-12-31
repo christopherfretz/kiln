@@ -1203,3 +1203,6 @@ mod claim;
 
 #[path = "decl_identity_move/friend_grid.rs"]
 mod friend_grid;
+
+#[path = "decl_identity_move/unnamed_grid.rs"]
+mod unnamed_grid;

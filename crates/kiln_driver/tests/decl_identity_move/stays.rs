@@ -219,7 +219,7 @@ fn block_externs_follow_the_host_unless_a_stay_would_split_the_chain() {
 }
 
 #[test]
-fn unnamed_block_declarations_need_no_placement_without_exceptions() {
+fn only_an_unnamed_stay_starts_the_unnamed_block_check() {
     let dir = scratch("move-unnamed-whole");
     let cases = [
         (
@@ -233,8 +233,9 @@ fn unnamed_block_declarations_need_no_placement_without_exceptions() {
     ];
     for compat in [22, 19] {
         for (global, body) in cases {
-            let text =
-                format!("{global} namespace legacy {{ void keep(); namespace {{ {body} }} }}");
+            let text = format!(
+                "{global} namespace legacy {{ void keep(); namespace {{ int other(); {body} }} }}"
+            );
             parse(&dir.join("test.cpp"), &text, compat, |fe| {
                 let ast = fe.ast;
                 let ns = lookup(ast, ast.tu, "legacy");
@@ -245,8 +246,9 @@ fn unnamed_block_declarations_need_no_placement_without_exceptions() {
                 } else {
                     Error::ConflictingSelection(ast.entity_key(block))
                 };
-                // Even an unrelated stay requires the block placement check.
-                assert_eq!(plan(&[lookup(ast, ns, "keep")]).unwrap_err(), expected, "{text}");
+                let unnamed = ast.decls.ids().find(|&d| ast.is_anonymous_namespace(d)).unwrap();
+                assert_eq!(plan(&[lookup(ast, unnamed, "other")]).unwrap_err(), expected, "{text}");
+                plan(&[lookup(ast, ns, "keep")]).unwrap();
                 plan(&[]).unwrap_or_else(|e| panic!("{text} at {compat}: {e:?}"));
             });
         }
