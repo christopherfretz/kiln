@@ -176,6 +176,14 @@ not NFC_QC=Yes (full normalization); recording a diagnostic. `spelling()` borrow
   including inside tokens, string literals, `//` comments, block comment
   closers (`*/`), and `#error`/`#warning` text. A splice at end of file
   records `BackslashNewlineEof`. A splice is not whitespace.
+- A token's span starts at the line splices directly before the token, so
+  a caller that lexes text itself gets the token's first byte from
+  `Token::span.lo` with `kiln_lex::skip_line_splices(text, lo, trigraphs)`,
+  `trigraphs` being the unit's `LexOptions::trigraphs` (WP-6991). In
+  `x \` newline `name` the span of `name` starts at offset 2 and has 6
+  bytes, and the call gives 4, where the 4 bytes of `name` are.
+  `PpRecord::written_range` does this step itself (spec/pp.md "Written
+  ranges").
 - Splicing is not applied inside a raw string body ([lex.pptoken]/3.1): the
   body is lexed from the raw bytes.
 - Phase-2 work is not done during decoding of the common case: tokens are

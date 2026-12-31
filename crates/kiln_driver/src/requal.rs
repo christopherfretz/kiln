@@ -5624,6 +5624,7 @@ fn macro_operator_tokens(
 ) -> Result<Vec<Token>, RequalReason> {
     use RequalReason as R;
     let site = session.pp.written_range(session.sm, span).map_err(landing::written_refusal)?;
+    let site = landing::with_leading_splices(session, site, span.lo);
     if site.place == Place::File {
         return Err(R::InsideMacroInvocation);
     }

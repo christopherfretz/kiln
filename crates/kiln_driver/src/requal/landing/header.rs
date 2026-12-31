@@ -8,7 +8,8 @@ use crate::requal::in_place::skip_cxx_linkage;
 use super::{
     DeclId, ExpIx, Fate, LandingReason as L, Loc, MacroDefinitionWitness, MacroState, Place,
     RequalReason as R, RequalSession, Span, StackKind, Symbol, TokKind, Written, check_definition,
-    check_record, definition_witness, fate_end, lex_at, unique_live_site, written_refusal,
+    check_record, definition_witness, fate_end, lex_at, unique_live_site, with_leading_splices,
+    written_refusal,
 };
 
 /// The exact file site of one root opening's rename in a split session.
@@ -105,6 +106,7 @@ impl HeaderPlan {
         if site.place == Place::File {
             return Err(R::InsideMacroInvocation.into());
         }
+        let site = with_leading_splices(session, site, name.lo);
         let at = session.sm.spelling_loc(name.lo);
         if self.certify_site(session, at, site)? == 0 {
             return Err(R::Landing(L::Unrecorded).into());
@@ -133,6 +135,7 @@ impl HeaderPlan {
             .written_macro_token(session.sm, token.span)
             .map_err(written_refusal)?
             .ok_or(R::UnsupportedForm)?;
+        let site = with_leading_splices(session, site, live);
         self.certify_site(session, live, site).map_err(|refusal| refusal.reason)
     }
 

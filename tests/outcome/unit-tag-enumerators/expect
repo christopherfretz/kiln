@@ -1,0 +1,8 @@
+# The first enumerator names this enum. Renaming the variable leaves the reader of A alone.
+identity
+unit different
+equal f
+different g
+equal (unnamed enum at before.cpp:1:1)
+removed e
+added other

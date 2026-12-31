@@ -1,0 +1,6 @@
+# The type follows the placement of x, including when reached through g.
+move lib -> app
+unit equal
+equal lib::g
+equal lib::x
+equal lib::(unnamed struct at before.cpp:2:12)

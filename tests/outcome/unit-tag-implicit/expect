@@ -1,0 +1,5 @@
+# The builtin introduces an implicit declaration between the tag and x.
+identity
+unit equal
+equal x
+equal f

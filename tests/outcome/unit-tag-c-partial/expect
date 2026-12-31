@@ -1,0 +1,7 @@
+# The edit also moves x, which the member list left in lib.
+move lib -> app: g
+unit different
+different lib::g
+different lib::x
+removed lib::(unnamed struct at before.cpp:2:12)
+added app::(unnamed struct at after.cpp:2:12)
