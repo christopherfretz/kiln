@@ -241,6 +241,18 @@ fn ranges_of_written_rows_are_accepted() {
             assert_eq!(rows.len(), 3, "{rows:?}");
             let gaps = kinds(fe, file, (lo, rows[2].1), &rows, false);
             assert_eq!(gaps, Ok(vec![gap, gap]), "{between:?}");
+            // The written range of a row starts after the splice, which is
+            // then in the gap's own bytes.
+            let pp = fe.pp.record().unwrap();
+            let written = rows.iter().map(|&(lo, hi)| {
+                let span = Span::new(fe.sm.loc(file, lo), fe.sm.loc(file, hi));
+                pp.written_range(fe.sm, span).map(|w| (w.lo, w.hi)).unwrap()
+            });
+            let written: Vec<Range> = written.collect();
+            let text = |i: usize| &src[written[i].1 as usize..written[i + 1].0 as usize];
+            assert_eq!([text(0), text(1)], [format!("::{between}"), format!("::{between}")]);
+            let gaps = kinds(fe, file, (lo, written[2].1), &written, false);
+            assert_eq!(gaps, Ok(vec![gap, gap]), "{between:?}");
         });
     }
 }
