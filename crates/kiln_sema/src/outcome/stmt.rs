@@ -225,7 +225,7 @@ impl Walker<'_, '_> {
 
     fn asm(&mut self, s: StmtId, n: &StmtNode) -> Written {
         // The assembler can construct a name from fragments.
-        self.names.numbered_names = true;
+        self.names.numbering_observable = true;
         let ast = self.ast;
         // Derived: where the operands start in their arena. Locations: the
         // template and the closing parenthesis.

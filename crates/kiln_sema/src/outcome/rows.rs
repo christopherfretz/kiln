@@ -351,7 +351,7 @@ fn unit_item(queries: &Queries<'_>, names: &mut Names<'_>, d: DeclId, s: &mut St
             .filter(|&e| ast.exprs.get(e).kind() == ExprKind::StringLiteral)
             .ok_or(UnknownReason::ErrorNode)?;
         // As for statement assembly, no attempt to parse symbol references.
-        names.numbered_names = true;
+        names.numbering_observable = true;
         s.byte(tag::UNIT_ASM);
         let lit = ast.exprs.string_lit(text);
         names.check_asm_text(ast.strings.bytes(lit))?;

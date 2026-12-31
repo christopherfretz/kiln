@@ -210,7 +210,7 @@ impl<'w, 'a> Walk<'w, 'a> {
         self.at_reference(ast.tu, true);
         for (i, (&d, &(end, epoch))) in members.iter().zip(&ends).enumerate() {
             self.epoch = epoch;
-            if self.names.numbered_names && starts.last().is_none_or(|s| s.0 != end) {
+            if self.names.numbering_observable && starts.last().is_none_or(|s| s.0 != end) {
                 starts.push((end, self.events));
             }
             self.before = self.events;
@@ -230,7 +230,7 @@ impl<'w, 'a> Walk<'w, 'a> {
             self.hand_over(Entry::Late, ast.first(d));
         }
         self.lose(OrderReason::NoPlace, self.directives != 0);
-        if self.names.numbered_names {
+        if self.names.numbering_observable {
             self.taken_names(&starts);
         }
     }

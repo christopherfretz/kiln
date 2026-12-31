@@ -55,7 +55,7 @@ pub(super) struct Names<'a> {
     /// The types that [`Self::named_tag`] visited.
     tag_steps: u64,
     /// A symbol spelled as text, or assembly, can observe first-mangling order.
-    pub(super) numbered_names: bool,
+    pub(super) numbering_observable: bool,
     /// The encoder refused the map itself.
     pub(super) rejected: Option<UnkeyableReason>,
 }
@@ -108,8 +108,8 @@ impl<'a> Names<'a> {
     }
 
     pub(super) fn note_symbol(&mut self, bytes: &[u8]) {
-        if !self.numbered_names {
-            self.numbered_names = kiln_abi::mangle::may_name_numbered_local(bytes);
+        if !self.numbering_observable {
+            self.numbering_observable = kiln_abi::mangle::may_name_numbered_local(bytes);
         }
     }
 
@@ -137,7 +137,7 @@ impl<'a> Names<'a> {
             defaults: Defaults::default(),
             tags: FxHashMap::default(),
             tag_steps: 0,
-            numbered_names: false,
+            numbering_observable: false,
             rejected: None,
         }
     }

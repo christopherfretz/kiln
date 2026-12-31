@@ -1093,13 +1093,13 @@ fn order_compares_mapped_keys_and_ignores_their_positions() {
     let b = listed(&s.write("new.cpp", &edit), OutcomeMap::Identity);
     let d = order_diff(&a, &b).unwrap();
     assert_eq!(d.index, 1);
-    let (x, y) = (d.before.unwrap(), d.after.unwrap());
-    check_step(&x, OrderEventKind::Definition, "old.cpp", 3, 5);
-    check_step(&y, OrderEventKind::Definition, "new.cpp", 4, 5);
-    assert_eq!(x.event.declaration, Some(DeclKind::Var));
-    assert_ne!(x.event.key, y.event.key);
-    assert_eq!(x.event, b.1.events[2].event);
-    assert_eq!(y.event, a.1.events[2].event);
+    let (left_step, right_step) = (d.before.unwrap(), d.after.unwrap());
+    check_step(&left_step, OrderEventKind::Definition, "old.cpp", 3, 5);
+    check_step(&right_step, OrderEventKind::Definition, "new.cpp", 4, 5);
+    assert_eq!(left_step.event.declaration, Some(DeclKind::Var));
+    assert_ne!(left_step.event.key, right_step.event.key);
+    assert_eq!(left_step.event, b.1.events[2].event);
+    assert_eq!(right_step.event, a.1.events[2].event);
     let bad = s.write("bad.cpp", "int x = missing;");
     on(&[&bad], FrontEndOptions::default(), |fe| {
         assert_eq!(
@@ -1118,16 +1118,16 @@ fn directives_and_late_definitions_name_the_explicit_instantiation() {
     let b = side("b.cpp", &format!("{head}template void S<int>::b();\ntemplate void S<int>::a();"));
     let d = order_diff(&a, &b).unwrap();
     assert_eq!(d.index, 1);
-    let (x, y) = (d.before.unwrap(), d.after.unwrap());
-    check_step(&x, OrderEventKind::Directive, "a.cpp", 3, 1);
-    check_step(&y, OrderEventKind::Directive, "b.cpp", 3, 1);
-    assert_eq!(x.event.before, Some(1));
-    assert_eq!(y.event.before, Some(1));
-    assert_ne!(x.event.key, y.event.key);
-    assert_eq!(x.event.key, b.1.events[3].event.key);
-    assert_eq!(y.event.key, a.1.events[3].event.key);
+    let (left_step, right_step) = (d.before.unwrap(), d.after.unwrap());
+    check_step(&left_step, OrderEventKind::Directive, "a.cpp", 3, 1);
+    check_step(&right_step, OrderEventKind::Directive, "b.cpp", 3, 1);
+    assert_eq!(left_step.event.before, Some(1));
+    assert_eq!(right_step.event.before, Some(1));
+    assert_ne!(left_step.event.key, right_step.event.key);
+    assert_eq!(left_step.event.key, b.1.events[3].event.key);
+    assert_eq!(right_step.event.key, a.1.events[3].event.key);
     assert_eq!(a.1.events[2].event.kind, OrderEventKind::Declaration);
-    assert_eq!(a.1.events[2].event.key, x.event.key);
+    assert_eq!(a.1.events[2].event.key, left_step.event.key);
     // Only the first needs to hand over the definition at the end.
     let a = side(
         "late.cpp",
@@ -1140,10 +1140,10 @@ fn directives_and_late_definitions_name_the_explicit_instantiation() {
     let d = order_diff(&a, &b).unwrap();
     assert_eq!(d.index, 1);
     assert!(d.after.is_none());
-    let x = d.before.unwrap();
-    check_step(&x, OrderEventKind::Late, "late.cpp", 2, 1);
-    assert_eq!(x.event.before, Some(1));
-    assert_eq!(x.event.key, a.1.events[0].event.key);
+    let left_step = d.before.unwrap();
+    check_step(&left_step, OrderEventKind::Late, "late.cpp", 2, 1);
+    assert_eq!(left_step.event.before, Some(1));
+    assert_eq!(left_step.event.key, a.1.events[0].event.key);
 }
 
 #[test]
@@ -1165,20 +1165,20 @@ fn the_first_order_difference_in_the_pair_directories() {
         let [a, b] = pair(name);
         let d = order_diff(&a, &b).unwrap();
         assert_eq!(d.index, index);
-        let (x, y) = (d.before.unwrap(), d.after.unwrap());
-        check_step(&x, kind, "before.cpp", left.0, left.1);
-        check_step(&y, kind, "after.cpp", right.0, right.1);
-        assert_eq!(x.event.before.zip(y.event.before), counts);
-        assert_eq!(x.event.key == y.event.key, counts.is_some());
+        let (left_step, right_step) = (d.before.unwrap(), d.after.unwrap());
+        check_step(&left_step, kind, "before.cpp", left.0, left.1);
+        check_step(&right_step, kind, "after.cpp", right.0, right.1);
+        assert_eq!(left_step.event.before.zip(right_step.event.before), counts);
+        assert_eq!(left_step.event.key == right_step.event.key, counts.is_some());
     }
     let [a, b] = pair("split-class");
     let d = order_diff(&a, &b).unwrap();
     assert_eq!(d.index, 4);
     assert!(d.before.is_none());
-    let y = d.after.unwrap();
-    check_step(&y, K::Completeness, "after.cpp", 4, 6);
-    assert_eq!(b.0.rows[&y.event.key.unwrap()].kind, RowKind::Variable);
-    assert_eq!(b.0.rows[&y.event.class.unwrap()].kind, RowKind::Class);
+    let right_step = d.after.unwrap();
+    check_step(&right_step, K::Completeness, "after.cpp", 4, 6);
+    assert_eq!(b.0.rows[&right_step.event.key.unwrap()].kind, RowKind::Variable);
+    assert_eq!(b.0.rows[&right_step.event.class.unwrap()].kind, RowKind::Class);
 }
 
 #[test]
