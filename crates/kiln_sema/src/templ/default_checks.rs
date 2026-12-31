@@ -117,7 +117,7 @@ impl Sema<'_, '_> {
     }
 
     pub(super) fn skip_default_check(&mut self, p: PendingInst) -> bool {
-        if !self.inst.default_checks.rooted.get(&p.decl).is_some_and(|c| !c.required)
+        if self.inst.default_checks.rooted.get(&p.decl).is_none_or(|c| c.required)
             || self.ast.definition(p.decl).is_some()
             || !self.constexpr_can_wait(p.decl)
         {
