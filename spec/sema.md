@@ -17118,7 +17118,12 @@ core*, and the comparison names the components.
   initialized from `__LINE__` holds a plain integer.
 - The last four sites are the places that code generation takes from a node
   itself and writes without debug information. `!srcloc` is an offset in the
-  file, so any text put in before it changes it. An `error` attribute on a
+  file, so any text put in before it changes it. An asm statement with a
+  zero-byte template, no operands or goto labels and no clobbers other than
+  `memory` contributes no place to `position`. In `asm-empty-barrier-move`,
+  qualifying `vend::Date` shifts the invocation of `WRITE_SYNC()`, but
+  `Control::clear(int)` and the unit still compare equal. The statement and
+  its clobbers remain in the core. An `error` attribute on a
   constructor, a destructor or an allocation function makes a row that names
   it `NotCovered`: the place reported is that of a node around the call. The
   annotation of a field that a function accesses is part of the class's row,

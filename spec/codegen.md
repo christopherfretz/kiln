@@ -4678,7 +4678,12 @@ template is rewritten to LLVM syntax (`${N:mod}`, `$$`, `${:uid}`).
 Clobbers: `memory` drops `memory(read)`/`memory(none)`, `cc` is kept,
 others become `~{reg}` (normalized names); x86_64 appends
 `~{dirflag},~{fpsr},~{flags}`. The call is `call ... asm sideeffect` for
-volatile or output-less asm, is `nounwind`, and carries `!srcloc`.
+volatile or output-less asm and is `nounwind`. It carries `!srcloc` except
+when the template is empty after concatenation, there are no operands
+or goto labels and every clobber, if any, is `memory`.
+In `asm-empty-barrier-move`, clang 19 and 22 attach `!srcloc` to the
+empty memory barrier. Kiln omits it because the back end has no instruction
+or operand to diagnose.
 Multiple outputs are a struct return taken apart with `extractvalue`
 and stored with the operand's lvalue store (truncating back for
 widened results). A `FileScopeAsmDecl` becomes `module asm` lines.

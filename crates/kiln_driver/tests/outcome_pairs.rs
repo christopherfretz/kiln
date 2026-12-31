@@ -3371,6 +3371,94 @@ fn inline_pair(before: &str, after: &str, expect: &str) -> String {
     if wrong.is_empty() { wrong } else { format!("{before}\n{after}\n{wrong}\n") }
 }
 
+fn check_asm_places(dir: &Path, expect: &str, kept: bool) {
+    for target in TARGETS {
+        for level in [19, 22] {
+            for table in [false, true] {
+                let mut e = parse_expect(expect, table);
+                e.args.extend([target.to_owned(), format!("-fclang-compat={level}")]);
+                assert_eq!(pair(dir, &e).unwrap(), "", "{dir:?} {:?}", e.args);
+                let (p, q) = inputs(dir, &e);
+                let (before, after) = (ir_of(&p).unwrap(), ir_of(&q).unwrap());
+                for ir in [&before, &after] {
+                    let call = ir.lines().find(|l| l.contains(" asm ")).unwrap();
+                    // A callbr carries its metadata on its second line.
+                    assert_eq!(ir.contains("!srcloc"), kept, "{ir}");
+                    if !kept {
+                        assert!(call.contains(r#"asm sideeffect """#), "{ir}");
+                    }
+                }
+                if !kept {
+                    assert_eq!(ir_difference(&before, &after, &e.map), "");
+                }
+            }
+        }
+    }
+}
+
+/// A moved macro invocation and a shift of the same invocation under identity.
+/// The barrier itself is still in the IR and in the core.
+#[test]
+fn empty_asm_barrier_in_a_member() {
+    let dir =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/outcome/asm-empty-barrier-move");
+    let expect = std::fs::read_to_string(dir.join("expect")).unwrap();
+    let before = std::fs::read_to_string(dir.join("before/main.cpp")).unwrap();
+    let header = std::fs::read_to_string(dir.join("before/vend.h")).unwrap();
+    let pad = scratch::scratch("asm-pad");
+    write_pair(
+        &pad,
+        &[
+            ("vend.h", &header),
+            ("before.cpp", &before),
+            ("after.cpp", &before.replace("void clear", "  void clear")),
+        ],
+    );
+    check_asm_places(&dir, &expect, false);
+    check_asm_places(&pad, "identity\nunit equal\nequal legacy::proj::Control::clear(int)", false);
+}
+
+#[test]
+fn asm_statement_places_follow_the_emitted_metadata() {
+    let dir = scratch::scratch("asm-places");
+    for (stmt, kept) in [
+        (r#"asm("")"#, false),
+        (r#"asm volatile("" "" ::: "memory")"#, false),
+        (r#"SYNC("")"#, false),
+        (r#"asm("nop")"#, true),
+        (r#"asm(" ")"#, true),
+        (r#"SYNC("nop")"#, true),
+        (r#"asm("" : "=r"(x))"#, true),
+        (r#"asm("" :: "r"(x))"#, true),
+        (r#"asm("" ::: "cc")"#, true),
+        (r#"asm("" ::: "memory", "cc")"#, true),
+        (r#"asm goto("" :::: out); out: return 1"#, true),
+    ] {
+        let src = format!(
+            "#define SYNC(s) asm volatile(s ::: \"memory\")\nint f(int x) {{ {stmt}; return x; }}"
+        );
+        write_pair(&dir, &[("before.cpp", &src), ("after.cpp", &format!("  {src}"))]);
+        let verdict = if kept {
+            "unit equal-in-core\nequal-in-core f position"
+        } else {
+            "unit equal\nequal f"
+        };
+        check_asm_places(&dir, &format!("identity\n{verdict}"), kept);
+    }
+}
+
+#[test]
+fn an_empty_asm_statement_still_contributes_to_the_core() {
+    let before = r#"void f() { asm volatile("" ::: "memory"); }"#;
+    for after in [
+        r#"void f() { asm volatile("" :::); }"#,
+        r#"void f() { asm("" ::: "memory"); }"#,
+        "void f() {}",
+    ] {
+        assert_eq!(inline_pair(before, after, "identity\nunit different\ndifferent f"), "");
+    }
+}
+
 /// All declarations of a variable or function decide whether it has a row,
 /// not the first alone.
 #[test]

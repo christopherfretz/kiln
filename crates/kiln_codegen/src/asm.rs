@@ -370,16 +370,18 @@ impl Cg<'_> {
             // An `unwind` clobber may throw: an `invoke` in an EH scope.
             self.emit_call_op(fn_ty, V::C(callee), args, call_opts, ret, None, !can_throw)
         };
-        let inst = Fir::last_inst(call);
-        let mut locs = Vec::new();
-        for &raw in ast.lists.get(data.srclocs) {
-            let i64t = self.m.types.int(64);
-            let c = self.m.const_int(i64t, i128::from(raw));
-            locs.push(Some(self.m.md_const(c).map_err(|e| crate::consts::ir_err(&e))?));
+        if data.needs_srcloc(ast) {
+            let inst = Fir::last_inst(call);
+            let mut locs = Vec::new();
+            for &raw in ast.lists.get(data.srclocs) {
+                let i64t = self.m.types.int(64);
+                let c = self.m.const_int(i64t, i128::from(raw));
+                locs.push(Some(self.m.md_const(c).map_err(|e| crate::consts::ir_err(&e))?));
+            }
+            let md = self.m.md_tuple(&locs);
+            let kind = self.m.md_kind("srcloc");
+            self.f.fir.add_md(inst, kind, md);
         }
-        let md = self.m.md_tuple(&locs);
-        let kind = self.m.md_kind("srcloc");
-        self.f.fir.add_md(inst, kind, md);
 
         let out = AsmOuts { call, result_tys, trunc_tys, dests, needs_cast, is_flag };
         self.asm_stores(&out);

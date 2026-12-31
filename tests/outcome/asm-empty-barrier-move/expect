@@ -1,0 +1,6 @@
+# Reduced from real code. Qualifying vend::Date shifts WRITE_SYNC in main.cpp.
+# The empty memory barrier in clear has no diagnostic location.
+move legacy -> acme
+stay vend
+unit equal
+equal legacy::proj::Control::clear(int)
