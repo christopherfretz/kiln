@@ -141,8 +141,15 @@ fn items(open: &Open, old: &[Item], new: &[Item]) -> Report {
         for i in differing {
             let symbol = i.name.strip_prefix('@');
             let alone = !i.unnamed && !there.contains(&i.compared_name);
-            if open.left_to_2.contains(&i.compared_name)
-                || i.unnamed && !i.text.starts_with("define ")
+            if open.left_to_2.contains(&i.compared_name) {
+                // A one-sided constructor can be the only user of a
+                // vtable. Relay its uses, leaving the verdict to 2.
+                if alone && held_for_use(i) {
+                    held.push((i, true));
+                }
+                continue;
+            }
+            if i.unnamed && !i.text.starts_with("define ")
                 || alone && i.name.starts_with(['%', '$'])
             {
                 continue;
@@ -162,7 +169,7 @@ fn items(open: &Open, old: &[Item], new: &[Item]) -> Report {
             } else if let Some(s) = symbol {
                 if alone {
                     if held_for_use(i) {
-                        held.push(i)
+                        held.push((i, false))
                     } else {
                         fail("on one side only")
                     }
@@ -192,30 +199,37 @@ fn items(open: &Open, old: &[Item], new: &[Item]) -> Report {
             }
             named.extend(i.symbols.iter().cloned());
         }
-        // Follow uses to a fixed point. A cycle cannot account for itself.
-        loop {
-            let n = held.len();
-            held.retain(|i| {
-                if named.contains(&i.name[1..]) {
-                    named.extend(i.symbols.iter().cloned());
-                    report.reached += 1;
-                    false
-                } else {
-                    true
-                }
-            });
-            if held.len() == n {
-                break;
-            }
-        }
-        for i in held {
-            report.violations.push((
-                i.name.clone(),
-                "on one side only and nothing accounted for names it".to_owned(),
-            ));
-        }
+        follow(held, named, &mut report);
     }
     report
+}
+
+fn follow(mut held: Vec<(&Item, bool)>, mut named: BTreeSet<String>, report: &mut Report) {
+    // Follow uses to a fixed point. A cycle cannot account for itself.
+    loop {
+        let n = held.len();
+        held.retain(|(i, relay)| {
+            if named.contains(&i.name[1..]) {
+                named.extend(i.symbols.iter().cloned());
+                report.reached += usize::from(!relay);
+                false
+            } else {
+                true
+            }
+        });
+        if held.len() == n {
+            break;
+        }
+    }
+    for (i, relay) in held {
+        if relay {
+            continue;
+        }
+        report.violations.push((
+            i.name.clone(),
+            "on one side only and nothing accounted for names it".to_owned(),
+        ));
+    }
 }
 
 #[cfg(test)]

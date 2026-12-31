@@ -136,3 +136,37 @@ int value() { return g(2); }"#,
         );
     }
 }
+
+const USE: &str = "define void @k() {\n call void @ctor()\n ret void\n}\n";
+const EMPTY: &str = "define void @k() {\n ret void\n}\n";
+const CTOR: &str = "define linkonce_odr void @ctor() {\n store ptr @vt, ptr null\n ret void\n}\n";
+const VTABLE: &str = "@vt = external constant ptr\n";
+
+#[test]
+fn a_constructor_judged_by_two_relays_only_a_reached_one_sided_use() {
+    let open = super::Open {
+        symbols: ["k".to_owned()].into(),
+        left_to_2: ["@ctor".to_owned()].into(),
+        ..Default::default()
+    };
+    for (caller, other, reached) in [
+        (USE, EMPTY.to_owned(), true),
+        (EMPTY, USE.replace("@ctor", "@other"), false),
+        (USE, format!("{EMPTY}{}", CTOR.replace("@vt", "null")), false),
+    ] {
+        let a = ir::items(&format!("{VTABLE}{CTOR}{caller}"), &Names::Same);
+        let b = ir::items(&other, &Names::Same);
+        for (old, new) in [(&a, &b), (&b, &a)] {
+            let r = super::items(&open, old, new);
+            assert_eq!((r.owned, r.reached, r.undecided), (2, usize::from(reached), 0), "{r:?}");
+            if reached {
+                assert!(r.violations.is_empty(), "{r:?}");
+            } else {
+                assert!(
+                    matches!(&r.violations[..], [(name, why)] if name=="@vt" && why.contains("nothing accounted for")),
+                    "{r:?}"
+                );
+            }
+        }
+    }
+}
