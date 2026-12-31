@@ -70,7 +70,8 @@
 //! compared; an `equal` line says that there is such a live row. In a pair
 //! of directories a row of an entity written outside them, in a system
 //! header, may be unknown. A name is the one before the edit; an added row
-//! has only the one after it.
+//! has only the one after it. When the removed and added rows print
+//! the same name, give both lines. Each must match its own direction.
 #![forbid(unsafe_code)]
 
 #[path = "../../../xtask/outcome-diff/src/ir.rs"]
@@ -848,6 +849,18 @@ fn check(
         let as_found = may_be_unknown || verdict == "not-compared";
         let mut expected = if as_found { verdict } else { "equal" };
         for (l, used) in e.lines.iter().zip(&mut used).filter(|(l, _)| is_named(name, &l.name)) {
+            // A return type can change the key without changing the printed name.
+            let opposite = match l.verdict.as_str() {
+                "added" => Some("removed"),
+                "removed" => Some("added"),
+                _ => None,
+            };
+            if l.verdict != *verdict
+                && let Some(other) = opposite
+                && e.lines.iter().any(|line| line.name == l.name && line.verdict == other)
+            {
+                continue;
+            }
             *used = true;
             if l.verdict == "not-live" {
                 expected = verdict;
@@ -866,6 +879,29 @@ fn check(
         let _ = writeln!(wrong, "no row for: {} {}", l.verdict, l.name);
     }
     wrong
+}
+
+#[test]
+fn a_shared_printed_name_requires_both_directions() {
+    let c = Comparison {
+        unit: UnitVerdict::Different,
+        rows: Vec::new(),
+        non_live_unequal: 0,
+        init_order: RowVerdict::Equal,
+    };
+    let rows = ["added", "removed"].map(|v| ("f()".to_owned(), v.to_owned(), true));
+    let expect = |lines: &str| parse_expect(&format!("identity\nunit different\n{lines}"), false);
+    let foreign = BTreeSet::new();
+    for (i, (first, second)) in [("added", "removed"), ("removed", "added")].into_iter().enumerate()
+    {
+        let both = expect(&format!("{first} f()\n{second} f()"));
+        assert!(check(&both, &c, &rows, &foreign).is_empty());
+        let missing = check(&both, &c, &rows[i..=i], &foreign);
+        assert!(missing.contains(&format!("no row for: {second} f()")), "{missing}");
+        let one = expect(&format!("{first} f()"));
+        let mismatch = check(&one, &c, &rows, &foreign);
+        assert!(mismatch.contains(&format!("{second} f()\n    expected {first}")), "{mismatch}");
+    }
 }
 
 /// The pairs of which [`model_objects`] holds though their IR is the same.
