@@ -54,6 +54,8 @@ pub(super) struct Names<'a> {
     tags: FxHashMap<TypeId, Option<DeclId>>,
     /// The types that [`Self::named_tag`] visited.
     tag_steps: u64,
+    /// A symbol spelled as text, or assembly, can observe first-mangling order.
+    pub(super) numbered_names: bool,
     /// The encoder refused the map itself.
     pub(super) rejected: Option<UnkeyableReason>,
 }
@@ -98,14 +100,21 @@ impl<'a> Names<'a> {
     /// Even with no asm label, a C-linkage identifier can spell the
     /// symbol of another declaration. Apply the same check at every
     /// function and variable definition or declaration we write.
-    pub(super) fn check_identifier(&self, d: DeclId) -> Result<(), UnknownReason> {
+    pub(super) fn check_identifier(&mut self, d: DeclId) -> Result<(), UnknownReason> {
         if let Some(name) = self.ast.decls.get(d).name().as_ident() {
             self.check_asm_text(self.ast.symbols().as_str(name).as_bytes())?;
         }
         Ok(())
     }
 
-    pub(super) fn check_asm_text(&self, bytes: &[u8]) -> Result<(), UnknownReason> {
+    pub(super) fn note_symbol(&mut self, bytes: &[u8]) {
+        if !self.numbered_names {
+            self.numbered_names = kiln_abi::mangle::may_name_numbered_local(bytes);
+        }
+    }
+
+    pub(super) fn check_asm_text(&mut self, bytes: &[u8]) -> Result<(), UnknownReason> {
+        self.note_symbol(bytes);
         self.map.check_symbol_text(bytes)
     }
 
@@ -128,6 +137,7 @@ impl<'a> Names<'a> {
             defaults: Defaults::default(),
             tags: FxHashMap::default(),
             tag_steps: 0,
+            numbered_names: false,
             rejected: None,
         }
     }

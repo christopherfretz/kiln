@@ -596,6 +596,7 @@ impl Walker<'_, '_> {
     /// written: under the edit's map the same entity has another symbol.
     pub(super) fn symbol_name(&mut self, name: StringLitId) -> Written {
         let (_, bytes) = self.ast.strings.get(name);
+        self.names.note_symbol(bytes);
         let Some(Symbol { decl, variant }) = self.names.sites.symbol(bytes) else {
             return Err(UnknownReason::SymbolNameString);
         };

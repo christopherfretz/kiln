@@ -7110,3 +7110,53 @@ int main() {{ int x = 0; return legacy::f(&x) + user::g(&x); }}");
         }
     }
 }
+
+#[test]
+fn spelling_a_numbered_name_keeps_the_reservation_in_the_sequence() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/outcome");
+    for suffix in [
+        "alias",
+        "alias-overload",
+        "asm-label",
+        "file-asm",
+        "ifunc",
+        "redefine",
+        "statement-asm",
+        "weakref",
+    ] {
+        let dir = root.join(format!("sequence-name-{suffix}"));
+        for compat in [22, 19] {
+            let mut e = expect_of(&dir);
+            e.args.push(format!("-fclang-compat={compat}"));
+            let (p, q) = inputs(&dir, &e);
+            let before = side(&p, &e.map).unwrap().outcome;
+            let mut after = side(&q, &Map::Identity).unwrap().outcome;
+            assert_ne!(before.order.sequence, after.order.sequence, "{suffix}");
+            let actual = compare(&before, &after);
+            assert_eq!(
+                actual.unit,
+                UnitVerdict::Unknown(Some((
+                    EditSide::After,
+                    UnknownReason::NotCovered(Uncovered::Fact("order of declarations changed"))
+                ))),
+                "{suffix}"
+            );
+            after.order.sequence = before.order.sequence;
+            let rows = compare(&before, &after);
+            if matches!(suffix, "alias" | "alias-overload" | "ifunc" | "weakref") {
+                assert!(
+                    rows.rows.iter().any(|r| matches!(
+                        r.verdict,
+                        RowVerdict::Unknown(EditSide::Before, UnknownReason::SymbolNameString)
+                    )),
+                    "{suffix}"
+                );
+                assert!(matches!(rows.unit, UnitVerdict::Unknown(_)));
+            } else if suffix == "statement-asm" {
+                assert_eq!(rows.unit, UnitVerdict::EqualInCore);
+            } else {
+                assert_eq!(rows.unit, UnitVerdict::Equal);
+            }
+        }
+    }
+}

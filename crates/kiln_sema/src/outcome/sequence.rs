@@ -11,8 +11,8 @@
 //!   instantiated at a reference, at once, which is before the block that is
 //!   still open there (`emit_parse_time_defs`): an entry with the number of
 //!   events before the block;
-//! - the name of an instantiated `constexpr` function with internal linkage
-//!   before that block, too (`reserve_eager_function_name`);
+//! - only if a symbol spelling or assembly can observe its numbering, the
+//!   early name of an internal instantiation (`reserve_eager_function_name`);
 //! - an implicit instantiation after all of the unit, in the order in which
 //!   they were made (`emit_end_of_tu_instantiations`). Something that no live
 //!   row holds can have asked for it;
@@ -27,18 +27,22 @@ use kiln_ast::{Ast, DeclId};
 use kiln_source::fx::{FxHashMap, FxHashSet};
 
 use super::cover::Written;
+use super::events::{OrderEvent, Recording};
 use super::local::{embedded, holder};
 use super::names::Names;
 use super::order::{Emitted, Place};
 use super::rows::{core_only, emitted_function, emitted_variable, is_alias};
 use super::stream::{Stream, fact};
 use super::{RowKind, RowState, UnknownReason};
+use OrderEventKind as Entry;
 
 /// What an entry of the sequence is.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
-enum Entry {
+pub enum OrderEventKind {
+    /// A declaration without a definition.
     Declaration = 1,
+    /// A definition.
     Definition = 2,
     /// An explicit instantiation definition, where it is written.
     Directive = 3,
@@ -50,6 +54,8 @@ enum Entry {
     Name = 6,
     /// An instantiation made at the end of the unit.
     AtEnd = 7,
+    /// A live user paired with a class incomplete at emission.
+    Completeness = 8,
 }
 
 /// The answers to the questions about a place that the events alone do not
@@ -70,11 +76,12 @@ pub(super) fn sequence<'a>(
     names: &mut Names<'a>,
     rows: &[Written],
     emitted: &[Emitted],
+    recording: Option<&mut Recording>,
 ) -> (RowState, Result<Positions, UnknownReason>) {
     // The keys asked for here are no row's: a map that they reject is not
     // rejected for the rows.
     let rejected = names.rejected;
-    let mut walk = Walk::new(emit, names, rows);
+    let mut walk = Walk::new(emit, names, rows, recording);
     walk.unit();
     let positions = walk.positions(rows, emitted);
     let Walk { out, .. } = walk; // outcome: open ok: the walk is over
@@ -133,6 +140,7 @@ struct Walk<'w, 'a> {
     ast: &'a Ast,
     emit: Emit<'a>,
     names: &'w mut Names<'a>,
+    recording: Option<&'w mut Recording>,
     live: FxHashSet<DeclId>,
     out: Stream,
     /// How many events are written.
@@ -155,7 +163,12 @@ struct Walk<'w, 'a> {
 }
 
 impl<'w, 'a> Walk<'w, 'a> {
-    fn new(emit: Emit<'a>, names: &'w mut Names<'a>, rows: &[Written]) -> Self {
+    fn new(
+        emit: Emit<'a>,
+        names: &'w mut Names<'a>,
+        rows: &[Written],
+        recording: Option<&'w mut Recording>,
+    ) -> Self {
         let ast = emit.ast();
         let mut at_reference: FxHashMap<(DeclId, bool), Vec<DeclId>> = FxHashMap::default();
         for &(anchor, after, var) in ast.templates.ref_var_insts() {
@@ -165,6 +178,7 @@ impl<'w, 'a> Walk<'w, 'a> {
             ast,
             emit,
             names,
+            recording,
             live: rows.iter().map(|r| r.decl).collect(),
             out: Stream::new(),
             events: 0,
@@ -196,7 +210,7 @@ impl<'w, 'a> Walk<'w, 'a> {
         self.at_reference(ast.tu, true);
         for (i, (&d, &(end, epoch))) in members.iter().zip(&ends).enumerate() {
             self.epoch = epoch;
-            if starts.last().is_none_or(|s| s.0 != end) {
+            if self.names.numbered_names && starts.last().is_none_or(|s| s.0 != end) {
                 starts.push((end, self.events));
             }
             self.before = self.events;
@@ -216,7 +230,9 @@ impl<'w, 'a> Walk<'w, 'a> {
             self.hand_over(Entry::Late, ast.first(d));
         }
         self.lose(OrderReason::NoPlace, self.directives != 0);
-        self.taken_names(&starts);
+        if self.names.numbered_names {
+            self.taken_names(&starts);
+        }
     }
 
     /// Declaration `top` and what is in it. The walk has a stack of its own.
@@ -274,25 +290,32 @@ impl<'w, 'a> Walk<'w, 'a> {
         }
         let entry = if defines { Entry::Definition } else { Entry::Declaration };
         self.events += 1;
-        self.entry(entry, kind as u8, d);
-        if spec_kind(ast, d) == Some(SpecKind::ExplicitInstantiationDefinition) {
-            self.out.u64(self.before);
-        }
+        let explicit = spec_kind(ast, d) == Some(SpecKind::ExplicitInstantiationDefinition);
+        self.entry(entry, Some(kind), d, explicit.then_some(self.before));
     }
 
-    fn entry(&mut self, entry: Entry, kind: u8, d: DeclId) {
-        self.out.bytes(&[entry as u8, kind]);
-        match self.names.decl_key(d) {
-            Ok(key) => self.out.u128(key),
-            Err(_) => self.out.byte(0),
+    fn entry(&mut self, kind: Entry, declaration: Option<K>, d: DeclId, before: Option<u64>) {
+        self.out.bytes(&[kind as u8, declaration.map_or(0, |k| k as u8)]);
+        let key = self.names.decl_key(d).ok();
+        match key {
+            Some(k) => self.out.u128(k),
+            None => self.out.byte(0),
+        }
+        if let Some(count) = before {
+            self.out.u64(count);
+        }
+        if let Some(log) = &mut self.recording {
+            log.push((
+                OrderEvent { kind, key, declaration, before, embedded: false, class: None },
+                Some(d),
+            ));
         }
     }
 
     /// Something emitted before the top-level declaration that is open.
     fn hand_over(&mut self, entry: Entry, first: DeclId) {
         self.handed.entry(first).or_insert(self.epoch);
-        self.entry(entry, 0, first);
-        self.out.u64(self.before);
+        self.entry(entry, None, first, Some(self.before));
     }
 
     fn directives_after(&mut self, d: DeclId) {
@@ -325,9 +348,9 @@ impl<'w, 'a> Walk<'w, 'a> {
                 unkeyed += 1;
                 self.lose(OrderReason::NamesWithoutKey, unkeyed > 1);
             }
-            self.entry(Entry::Name, 0, f);
             let at = starts.partition_point(|s| s.0 < end as usize);
-            self.out.u64(starts.get(at).map_or(self.events, |s| s.1));
+            let before = starts.get(at).map_or(self.events, |s| s.1);
+            self.entry(Entry::Name, None, f, Some(before));
         }
     }
 
@@ -345,15 +368,33 @@ impl<'w, 'a> Walk<'w, 'a> {
                 continue;
             }
             at_end.bytes(&[Entry::AtEnd as u8, u8::from(held)]);
-            match (self.names.decl_key(first), held.then(|| holder(self.emit, first)).flatten()) {
-                (Ok(key), _) => at_end.u128(key), // outcome: open ok: the key says it all
+            let key = match (
+                self.names.decl_key(first),
+                held.then(|| holder(self.emit, first)).flatten(),
+            ) {
+                (Ok(key), _) => Some(key), // outcome: open ok: the key says it all
                 // What is in a function is instantiated in the order of its row.
-                (Err(_), Some(h)) => match self.names.decl_key(h) {
-                    Ok(key) => at_end.u128(key),
-                    Err(_) => self.lose(OrderReason::NoPlace, true),
-                },
+                (Err(_), Some(h)) => self.names.decl_key(h).ok(),
                 // A live row without a key makes the unit unknown.
-                (Err(_), None) => self.lose(OrderReason::NoPlace, held),
+                (Err(_), None) => None,
+            };
+            if let Some(k) = key {
+                at_end.u128(k);
+            } else {
+                self.lose(OrderReason::NoPlace, held);
+            }
+            if let Some(log) = &mut self.recording {
+                log.push((
+                    OrderEvent {
+                        kind: Entry::AtEnd,
+                        key,
+                        declaration: None,
+                        before: None,
+                        embedded: held,
+                        class: None,
+                    },
+                    Some(d),
+                ));
             }
         }
         let incomplete = self.incomplete(rows, emitted);
@@ -426,6 +467,19 @@ impl<'w, 'a> Walk<'w, 'a> {
         for (user, class) in uses {
             s.u128(user);
             s.u128(class);
+            if let Some(log) = &mut self.recording {
+                log.push((
+                    OrderEvent {
+                        kind: Entry::Completeness,
+                        key: Some(user),
+                        declaration: None,
+                        before: None,
+                        embedded: false,
+                        class: Some(class),
+                    },
+                    None,
+                ));
+            }
         }
         s
     }

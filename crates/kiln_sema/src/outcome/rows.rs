@@ -41,6 +41,17 @@ pub(super) fn unit(
     cfg: OutcomeConfig,
     map: OutcomeMap<'_>,
 ) -> (UnitOutcome, Cover, u64) {
+    record_unit(ast, sm, cfg, map, &[], None)
+}
+
+pub(super) fn record_unit(
+    ast: &Ast,
+    sm: &SourceManager,
+    cfg: OutcomeConfig,
+    map: OutcomeMap<'_>,
+    pragmas: &[crate::OrderedPragmaEvent],
+    recording: Option<&mut super::events::Recording>,
+) -> (UnitOutcome, Cover, u64) {
     let unknown = unit_unknown(ast, cfg, map);
     let mut out = UnitOutcome {
         scheme: SCHEME,
@@ -63,6 +74,17 @@ pub(super) fn unit(
     }
     let queries = Queries::new(ast, cfg);
     let mut names = Names::new(ast, &queries, map, Sites::new(ast, sm, cfg));
+    // The driver also writes ordered pragma targets that attached no attribute.
+    for pragma in pragmas {
+        match pragma.kind {
+            crate::OrderedPragmaKind::Weak | crate::OrderedPragmaKind::RedefineExtname => {
+                for target in &pragma.targets {
+                    names.note_symbol(target.as_bytes());
+                }
+            }
+            crate::OrderedPragmaKind::Unused => {}
+        }
+    }
     let items = unit_items(&queries, &mut names, cfg);
     let mut emitted = Vec::new();
     // What the keys of the items name is no row's, but their symbol names
@@ -118,7 +140,8 @@ pub(super) fn unit(
         let state = RowState::NotLive;
         add(&mut out, &mut names, Row { kind, decl: d, live: false, state });
     }
-    let (sequence, positions) = sequence(queries.emit, &mut names, cover.rows(), &emitted);
+    let (sequence, positions) =
+        sequence(queries.emit, &mut names, cover.rows(), &emitted, recording);
     let effects = positions.and_then(|p| order(queries.emit, &emitted, cover.rows(), &p));
     out.order = Order { sequence, effects: state(effects) };
     cover.reconcile(queries.emit, &forced, &mut out);
@@ -327,6 +350,8 @@ fn unit_item(queries: &Queries<'_>, names: &mut Names<'_>, d: DeclId, s: &mut St
             .file_scope_asm_string(d)
             .filter(|&e| ast.exprs.get(e).kind() == ExprKind::StringLiteral)
             .ok_or(UnknownReason::ErrorNode)?;
+        // As for statement assembly, no attempt to parse symbol references.
+        names.numbered_names = true;
         s.byte(tag::UNIT_ASM);
         let lit = ast.exprs.string_lit(text);
         names.check_asm_text(ast.strings.bytes(lit))?;

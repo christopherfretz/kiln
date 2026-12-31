@@ -16580,15 +16580,35 @@ to what code generation asks about a place beside that:
 
 - what an explicit instantiation definition instantiates, and a live variable
   instantiated at a reference, is emitted before the top-level block around it:
-  each with the number of declarations before that block. The name of a
-  `constexpr` instantiation with internal linkage is taken there, too, and
-  numbers the types without a name. When two of these have no key and are not
-  live, `sequence` is unknown;
+  each with the number of declarations before that block;
+- an early name of an internal `constexpr` instantiation, with the same
+  count, only when a literal symbol spelling or assembly can observe the
+  number (below). If two such entries have no key and are not live, the
+  sequence is unknown;
 - the live instantiations made at the end of the unit, in order: a function
   that nothing uses can have asked for them first;
 - each emitted function or variable with each class that it, or something that
   it names, names and that is not complete where the top-level block around it
   ends. The type of a function that returns such a class is written another way.
+
+Numbers in compiler-generated internal names (`$_N`) are outside the claim.
+Two units differing only in those numbers read equal. A literal reference
+to such a name can select another body. Kiln therefore keeps the early
+names when an identifier or symbol spelling written by the walk contains
+`$_` or `__kiln_const_`, including an asm label, an alias, an `ifunc`, a
+`weakref` or a label from `#pragma redefine_extname`. The driver includes
+the targets of recorded `weak` and `redefine_extname` pragmas even when
+they attached no attribute. Any file-scope assembly
+or assembly in a live statement also keeps them. The assembler can build
+a name from pieces. Measured on AArch64 with C++26 defaults, of 73
+conformance inputs spelling an assembly keyword directly, 20 reached the
+assembly check and none of those also took an early name.
+
+In `sequence-sink-stay`, keeping `Sink` in `lib` puts the enumeration
+that calls `f(2)` in a new block in `app`. The sequences and units are
+equal. In `sequence-name-asm-label`, opening the namespace again changes
+which specialization the label of `r` names. The programs return 2 and 1
+and the comparison reports unknown.
 
 When two or more entities have a local class that was made by instantiation and
 has a member that is `used`, `constructor` or `destructor`, `sequence` is

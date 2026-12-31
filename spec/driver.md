@@ -3640,6 +3640,10 @@ the unit after it.
 ```rust
 pub fn unit_outcome(fe: &FrontEnd<'_, '_>, map: OutcomeMap<'_>) -> UnitOutcome;
 pub fn compare(before: &UnitOutcome, after: &UnitOutcome) -> Comparison;
+pub fn order_sequence(fe: &FrontEnd<'_, '_>, map: OutcomeMap<'_>)
+    -> Result<OrderSequence, UnknownReason>;
+pub fn first_order_difference(before: &OrderSequence, after: &OrderSequence)
+    -> Option<OrderDifference>;
 pub fn row_stream(fe: &FrontEnd<'_, '_>, map: OutcomeMap<'_>, key: u128)
     -> Result<RowStream, NoRowStream>;
 pub fn first_difference(before: &RowStream, after: &RowStream)
@@ -3768,6 +3772,30 @@ off or changed (a 128-bit digest ends them), that another scheme wrote, or
 whose types another build laid out differently are an `OutcomeBytesError`,
 never an outcome. An outcome of another build whose types are the same is
 read, and its `config` makes it not comparable.
+
+**First difference in order.** For `order of declarations changed`,
+call `order_sequence` on each parse with the same map as for its outcome.
+Only this call keeps the events. They are owned data and do not enter
+the byte form. An unknown unit or sequence gives its reason instead.
+`first_order_difference` compares the events in sequence order, ignoring
+positions. It returns `None` for equal sequences. Otherwise it gives the
+zero-based `index` and an `OrderStep` on each side (`before`, `after`),
+absent where the shorter sequence ended.
+
+Each step has an `event` and an optional physical `position` (file,
+one-based line and byte column, at the macro expansion). The event holds
+the mapped declaration key when available and its `kind`:
+
+- `Declaration` and `Definition` carry the declaration kind, even without
+  a key. An explicit instantiation definition also carries the count
+  before the open block.
+- `Directive`, `AtReference`, `Late` and `Name` carry that count in
+  `before`. The position is the explicit directive when recorded,
+  otherwise the point of instantiation or the declaration.
+- `AtEnd` gives the `embedded` bit. The key may be that of the holder of
+  an embedded definition.
+- `Completeness` gives the user's row key and the incomplete class's
+  row key in `class`. Its position is the user's declaration.
 
 **First difference.** `row_stream` walks one row again, by its key, and
 keeps the bytes that its digest is the hash of with the node that wrote each

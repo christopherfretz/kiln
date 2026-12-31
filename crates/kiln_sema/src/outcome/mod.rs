@@ -17,6 +17,7 @@ mod class;
 mod compare;
 mod cover;
 mod decl;
+mod events;
 mod expr;
 mod live;
 mod local;
@@ -54,7 +55,12 @@ use crate::{DeclIdentityMove, NamespaceRename, UnkeyableReason};
 
 pub use bytes::OutcomeBytesError;
 pub use compare::{Comparison, Components, EditSide, RowPair, RowVerdict, UnitVerdict, compare};
+pub use events::{
+    OrderDifference, OrderEvent, OrderPosition, OrderSequence, OrderStep, first_order_difference,
+    order_sequence,
+};
 pub use place::{EntityInfo, Place};
+pub use sequence::OrderEventKind;
 pub use touched::{Exempt, Fault, Gap, Touch, TouchedReport, Use, check_touched};
 pub use trace::{
     NoRowStream, NodeInfo, NodeKind, RowStream, StreamDifference, StreamNode, first_difference,
@@ -406,7 +412,19 @@ pub fn unit_outcome(
     cfg: &OutcomeConfig,
     map: OutcomeMap<'_>,
 ) -> UnitOutcome {
-    let (mut out, _, _) = rows::unit(ast, sm, *cfg, map);
+    unit_outcome_with_pragmas(ast, sm, cfg, map, &[])
+}
+
+/// Like [`unit_outcome`], with the ordered pragmas the caller adds to
+/// the unit items. Their literal targets can observe early symbol numbers.
+pub fn unit_outcome_with_pragmas(
+    ast: &Ast,
+    sm: &SourceManager,
+    cfg: &OutcomeConfig,
+    map: OutcomeMap<'_>,
+    pragmas: &[crate::OrderedPragmaEvent],
+) -> UnitOutcome {
+    let (mut out, _, _) = rows::record_unit(ast, sm, *cfg, map, pragmas, None);
     out.entities = place::entities(ast, sm, &out);
     out
 }

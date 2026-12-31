@@ -16,9 +16,10 @@ use kiln_ast::expr::ExprKind;
 use kiln_ast::stmt::StmtKind;
 use kiln_driver::front_end::{FrontEnd, FrontEndOptions, UnitEnd, run_front_end};
 use kiln_driver::outcome::{
-    Comparison, EditSide, EntityInfo, NoRowStream, NodeInfo, NodeKind, OutcomeBytesError,
-    OutcomeMap, RowKind, RowState, RowStream, RowVerdict, StreamNode, Uncovered, UnitOutcome,
-    UnitVerdict, UnknownReason, compare, first_difference, row_stream, unit_outcome,
+    Comparison, EditSide, EntityInfo, NoRowStream, NodeInfo, NodeKind, OrderEventKind,
+    OrderSequence, OrderStep, OutcomeBytesError, OutcomeMap, RowKind, RowState, RowStream,
+    RowVerdict, StreamNode, Uncovered, UnitOutcome, UnitVerdict, UnknownReason, compare,
+    first_difference, first_order_difference, order_sequence, row_stream, unit_outcome,
     walker_config_of,
 };
 use kiln_driver::{DeclIdentityMove, NamespaceRename, UnkeyableReason};
@@ -29,6 +30,7 @@ const _: () = {
     const fn leaves_the_run<T: Send + Sync + 'static>() {}
     leaves_the_run::<UnitOutcome>();
     leaves_the_run::<RowStream>();
+    leaves_the_run::<OrderSequence>();
 };
 
 /// A fresh temporary directory, removed when dropped.
@@ -1045,5 +1047,166 @@ fn an_absent_child_is_a_difference_of_its_parent() {
         assert_eq!(kinds(&found.after)[1..], around, "{present}");
         let back = first_difference(&with, &without).unwrap();
         assert_eq!((back.before, back.after), (found.after, found.before));
+    }
+}
+
+/// Check a listing against the digest of the same run, including when
+/// the first unequal event is present on just one side.
+fn listed(path: &str, map: OutcomeMap<'_>) -> (UnitOutcome, OrderSequence) {
+    on(&["-std=c++20", "-fkiln-decl-extents", path], FrontEndOptions::default(), |fe| {
+        (unit_outcome(fe, map), order_sequence(fe, map).unwrap())
+    })
+}
+
+fn order_diff(
+    a: &(UnitOutcome, OrderSequence),
+    b: &(UnitOutcome, OrderSequence),
+) -> Option<kiln_driver::outcome::OrderDifference> {
+    let diff = first_order_difference(&a.1, &b.1);
+    assert_eq!(diff.is_none(), a.0.order.sequence == b.0.order.sequence);
+    if let Some(d) = &diff {
+        let reverse = first_order_difference(&b.1, &a.1).unwrap();
+        assert_eq!(d.index, reverse.index);
+        assert_eq!(d.before, reverse.after);
+        assert_eq!(d.after, reverse.before);
+    }
+    diff
+}
+
+fn check_step(step: &OrderStep, kind: OrderEventKind, file: &str, line: u32, column: u32) {
+    assert_eq!(step.event.kind, kind);
+    assert!(step.event.key.is_some());
+    let pos = step.position.as_ref().unwrap();
+    assert!(Path::new(pos.file.as_ref()).ends_with(file), "{pos:?}");
+    assert_eq!((pos.line, pos.column), (line, column));
+}
+
+#[test]
+fn order_compares_mapped_keys_and_ignores_their_positions() {
+    let s = Scratch::new("order-move");
+    let old = "namespace old {\nint z;\nint x;\nint y;\n}";
+    let new = format!("\n{}", old.replace("old", "app"));
+    let a = listed(&s.write("old.cpp", old), OutcomeMap::Namespace(OLD_TO_APP));
+    let same = listed(&s.write("same.cpp", &new), OutcomeMap::Identity);
+    assert!(order_diff(&a, &same).is_none());
+    let edit = new.replace("int x;\nint y;", "int y;\nint x;");
+    let b = listed(&s.write("new.cpp", &edit), OutcomeMap::Identity);
+    let d = order_diff(&a, &b).unwrap();
+    assert_eq!(d.index, 1);
+    let (x, y) = (d.before.unwrap(), d.after.unwrap());
+    check_step(&x, OrderEventKind::Definition, "old.cpp", 3, 5);
+    check_step(&y, OrderEventKind::Definition, "new.cpp", 4, 5);
+    assert_eq!(x.event.declaration, Some(DeclKind::Var));
+    assert_ne!(x.event.key, y.event.key);
+    assert_eq!(x.event, b.1.events[2].event);
+    assert_eq!(y.event, a.1.events[2].event);
+    let bad = s.write("bad.cpp", "int x = missing;");
+    on(&[&bad], FrontEndOptions::default(), |fe| {
+        assert_eq!(
+            order_sequence(fe, OutcomeMap::Identity).unwrap_err(),
+            UnknownReason::UnitHasErrors
+        );
+    });
+}
+
+#[test]
+fn directives_and_late_definitions_name_the_explicit_instantiation() {
+    let s = Scratch::new("order-explicit");
+    let side = |file: &str, text: &str| listed(&s.write(file, text), OutcomeMap::Identity);
+    let head = "template<class T> struct S { void a(){} void b(){} };\nS<int> s;\n";
+    let a = side("a.cpp", &format!("{head}template void S<int>::a();\ntemplate void S<int>::b();"));
+    let b = side("b.cpp", &format!("{head}template void S<int>::b();\ntemplate void S<int>::a();"));
+    let d = order_diff(&a, &b).unwrap();
+    assert_eq!(d.index, 1);
+    let (x, y) = (d.before.unwrap(), d.after.unwrap());
+    check_step(&x, OrderEventKind::Directive, "a.cpp", 3, 1);
+    check_step(&y, OrderEventKind::Directive, "b.cpp", 3, 1);
+    assert_eq!(x.event.before, Some(1));
+    assert_eq!(y.event.before, Some(1));
+    assert_ne!(x.event.key, y.event.key);
+    assert_eq!(x.event.key, b.1.events[3].event.key);
+    assert_eq!(y.event.key, a.1.events[3].event.key);
+    assert_eq!(a.1.events[2].event.kind, OrderEventKind::Declaration);
+    assert_eq!(a.1.events[2].event.key, x.event.key);
+    // Only the first needs to hand over the definition at the end.
+    let a = side(
+        "late.cpp",
+        "template<int> void f();\ntemplate void f<1>();\ntemplate<int> void f(){}",
+    );
+    let b = side(
+        "early.cpp",
+        "template<int> void f();\ntemplate<int> void f(){}\ntemplate void f<1>();",
+    );
+    let d = order_diff(&a, &b).unwrap();
+    assert_eq!(d.index, 1);
+    assert!(d.after.is_none());
+    let x = d.before.unwrap();
+    check_step(&x, OrderEventKind::Late, "late.cpp", 2, 1);
+    assert_eq!(x.event.before, Some(1));
+    assert_eq!(x.event.key, a.1.events[0].event.key);
+}
+
+#[test]
+fn the_first_order_difference_in_the_pair_directories() {
+    use OrderEventKind as K;
+    let pair = |name| {
+        let dir = format!("{}/../../tests/outcome/sequence-{name}", env!("CARGO_MANIFEST_DIR"));
+        ["before", "after"].map(|file| listed(&format!("{dir}/{file}.cpp"), OutcomeMap::Identity))
+    };
+    let [a, b] = pair("name-taken");
+    assert!(order_diff(&a, &b).is_none());
+    assert!(a.1.events.iter().all(|s| s.event.kind != K::Name));
+    for (name, kind, index, left, right, counts) in [
+        ("split-directive", K::Definition, 1, (2, 19), (2, 19), Some((0, 1))),
+        ("split-static-member", K::AtReference, 5, (7, 30), (11, 30), Some((2, 4))),
+        ("name-asm-label", K::Name, 10, (11, 14), (11, 14), Some((4, 5))),
+        ("unused-instantiates", K::AtEnd, 3, (3, 25), (2, 32), None),
+    ] {
+        let [a, b] = pair(name);
+        let d = order_diff(&a, &b).unwrap();
+        assert_eq!(d.index, index);
+        let (x, y) = (d.before.unwrap(), d.after.unwrap());
+        check_step(&x, kind, "before.cpp", left.0, left.1);
+        check_step(&y, kind, "after.cpp", right.0, right.1);
+        assert_eq!(x.event.before.zip(y.event.before), counts);
+        assert_eq!(x.event.key == y.event.key, counts.is_some());
+    }
+    let [a, b] = pair("split-class");
+    let d = order_diff(&a, &b).unwrap();
+    assert_eq!(d.index, 4);
+    assert!(d.before.is_none());
+    let y = d.after.unwrap();
+    check_step(&y, K::Completeness, "after.cpp", 4, 6);
+    assert_eq!(b.0.rows[&y.event.key.unwrap()].kind, RowKind::Variable);
+    assert_eq!(b.0.rows[&y.event.class.unwrap()].kind, RowKind::Class);
+}
+
+#[test]
+fn recorded_symbol_text_and_assembly_keep_the_name_even_without_a_literal_reference() {
+    let s = Scratch::new("order-pragma");
+    for (item, keep) in [
+        ("#pragma weak __kiln_const_0", true),
+        ("#pragma weak other = __kiln_const_0", true),
+        ("#pragma redefine_extname other __kiln_const_0", true),
+        ("#pragma weak other", false),
+        // Assembly can construct a name from pieces. Its text is opaque.
+        (r#"asm("");"#, true),
+        (r#"void live() { asm(""); }"#, true),
+        (r#"inline void unused() { asm(""); }"#, false),
+    ] {
+        let [a, b] = ["before", "after"].map(|side| {
+            let file = format!(
+                "{}/../../tests/outcome/sequence-name-taken/{side}.cpp",
+                env!("CARGO_MANIFEST_DIR")
+            );
+            let code = format!("{}\n{item}\n", std::fs::read_to_string(file).unwrap());
+            listed(&s.write("pragma.cpp", &code), OutcomeMap::Identity)
+        });
+        let diff = order_diff(&a, &b);
+        assert_eq!(diff.is_some(), keep, "{item}");
+        if let Some(d) = diff {
+            assert_eq!(d.before.unwrap().event.kind, OrderEventKind::Name);
+            assert_eq!(d.after.unwrap().event.kind, OrderEventKind::Name);
+        }
     }
 }

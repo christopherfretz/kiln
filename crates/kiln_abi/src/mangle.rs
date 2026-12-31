@@ -80,6 +80,18 @@ pub struct NameTrace {
     pub unresolved: bool,
 }
 
+const ANONYMOUS_PREFIX: &str = "$_";
+const CONST_OBJECT_PREFIX: &str = "__kiln_const_";
+
+/// Could a literal symbol name observe a number assigned on first mangling?
+/// Check the prefixes anywhere in the name, including in template arguments.
+#[must_use]
+pub fn may_name_numbered_local(text: &[u8]) -> bool {
+    [ANONYMOUS_PREFIX, CONST_OBJECT_PREFIX]
+        .iter()
+        .any(|prefix| text.windows(prefix.len()).any(|w| w == prefix.as_bytes()))
+}
+
 /// The ids of unnamed classes that have no mangling number (`$_N`; clang
 /// `getAnonymousStructId`), handed out in first-mangle order: per function
 /// for a class whose context is a function, else from one module-wide
@@ -4152,7 +4164,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
             self.no_marker = true;
         }
         let n = self.anon.id(ast.first(d), func.map(|f| ast.first(f)));
-        self.source_name(&format!("$_{n}"));
+        self.source_name(&format!("{ANONYMOUS_PREFIX}{n}"));
     }
 
     /// <lambda-sig> (clang `mangleLambdaSig`) of a lambda with call
@@ -4667,7 +4679,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
                 "synthetic TU-local const object name reached while mangling an externally visible entity"
             );
             let n = self.anon.const_object_id(c);
-            let tag = format!("__kiln_const_{n}");
+            let tag = format!("{CONST_OBJECT_PREFIX}{n}");
             let _ = write!(self.out, "_Z{}{tag}", tag.len());
         }
     }
@@ -6575,6 +6587,51 @@ mod tests {
     use kiln_source::symbol::Interner;
 
     use super::*;
+
+    /// Every counter kept between manglings is relevant to the outcome
+    /// sequence until shown independent of the first use of a symbol.
+    #[test]
+    fn first_mangling_counters_have_a_numbered_local_spelling() {
+        let source = include_str!("mangle.rs");
+        let (_, fields) = source.split_once("pub struct AnonIds {").unwrap();
+        let fields: Vec<_> = fields
+            .lines()
+            .take_while(|l| *l != "}")
+            .map(str::trim)
+            .filter(|l| !l.starts_with("//"))
+            .filter_map(|l| l.split_once(':').map(|p| p.0))
+            .collect();
+        assert_eq!(
+            fields,
+            [
+                "trace",
+                "ids",
+                "per_fn",
+                "settled",
+                "doubts",
+                "gnu_qualifiers",
+                "gnu",
+                "local_tags",
+                "unnamed_tags",
+                "abi_tags",
+                "refl_literals",
+                "refl_mode",
+                "unmangleable",
+                "unlaid_mptrs",
+                "compat19",
+                "untagged",
+                "const_objects",
+                "facts",
+            ]
+        );
+        // Only ids (including per_fn) and const_objects count in first-use
+        // order. The tag tables count in declaration order. refl_literals
+        // counts work and contributes no number to a symbol.
+        for prefix in [ANONYMOUS_PREFIX, CONST_OBJECT_PREFIX] {
+            assert!(may_name_numbered_local(format!("_Z3fooI{prefix}12E").as_bytes()));
+        }
+        assert!(!may_name_numbered_local(b"_ZSt21ios_base_library_initv"));
+    }
 
     /// WP-4286: `Vis` (`is_internal_symbol`) must memoize `TemplateParamObject`
     /// declarations and `ConstValueId`s so a 30-level shared pointer DAG takes

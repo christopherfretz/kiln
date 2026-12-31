@@ -18,11 +18,13 @@ use kiln_source::{FileId, SourceManager};
 
 pub use kiln_sema::outcome::{
     Comparison, Components, Digest, EditSide, EntityInfo, Exempt, Fault, Gap, NoRowStream,
-    NodeInfo, NodeKind, Order, OutcomeBytesError, OutcomeMap, Place, Row, RowKind, RowPair,
+    NodeInfo, NodeKind, Order, OrderDifference, OrderEvent, OrderEventKind, OrderPosition,
+    OrderSequence, OrderStep, OutcomeBytesError, OutcomeMap, Place, Row, RowKind, RowPair,
     RowState, RowStream, RowVerdict, SCHEME, StreamDifference, StreamNode, Touch, TouchedReport,
     Uncovered, UnitOutcome, UnitVerdict, UnknownReason, Use, compare, first_difference,
+    first_order_difference,
 };
-use kiln_sema::outcome::{OutcomeConfig, check_touched, unit_outcome as walk};
+use kiln_sema::outcome::{OutcomeConfig, check_touched, unit_outcome_with_pragmas as walk};
 
 use crate::args::{Args, PredefArgs};
 use crate::constexpr_opts::ConstexprOpts;
@@ -63,7 +65,7 @@ pub fn unit_outcome(fe: &FrontEnd<'_, '_>, map: OutcomeMap<'_>) -> UnitOutcome {
             },
         };
     }
-    let mut out = walk(fe.ast, fe.sm, &walker_config(fe, &options), map);
+    let mut out = walk(fe.ast, fe.sm, &walker_config(fe, &options), map, fe.ordered_pragmas);
     // What the walker's holds is in this one.
     out.config = config;
     if let RowState::Digest(items) = &mut out.unit {
@@ -73,6 +75,23 @@ pub fn unit_outcome(fe: &FrontEnd<'_, '_>, map: OutcomeMap<'_>) -> UnitOutcome {
         }
     }
     out
+}
+
+/// Lists the events for [`first_order_difference`] under the same map as
+/// [`unit_outcome`]. The result can outlive the front-end run.
+///
+/// # Errors
+///
+/// The reason the unit or its sequence is unknown.
+pub fn order_sequence(
+    fe: &FrontEnd<'_, '_>,
+    map: OutcomeMap<'_>,
+) -> Result<OrderSequence, UnknownReason> {
+    if let Some(r) = unknown(fe) {
+        return Err(r);
+    }
+    let cfg = walker_config(fe, &codegen_options(fe));
+    kiln_sema::outcome::order_sequence(fe.ast, fe.sm, &cfg, map, fe.ordered_pragmas)
 }
 
 /// The stream of one row of `fe` under `map`, by its key
