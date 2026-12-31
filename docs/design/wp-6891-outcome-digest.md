@@ -343,7 +343,7 @@ Row level:
 | `DuplicateKey` | two entities of one unit have the same row key |
 | `Reflection` | the stream meets a reflection node, a reflection value or a string made by a reflection query (section 6.1) |
 | `ErrorNode` | the stream meets a recovery node or a dependent-only node kind outside a pattern |
-| `SymbolNameString` | a symbol string does not resolve uniquely, or a move or rename makes a symbol spelling unsafe to compare (section 4.5) |
+| `SymbolNameString` | a symbol is ambiguous, an `alias` or `ifunc` target is missing, or a move or rename makes a symbol spelling unsafe to compare (section 4.5) |
 | `NotCovered(kind)` | the row's kind or a construct in it is not implemented yet; the first units use this for everything they leave out. For `unit`: a pragma that names a symbol changed no declaration and was not recorded |
 
 A new reason is a change of this table. No code path turns a failure into an
@@ -698,13 +698,12 @@ typedef-name with written facts (section 2) keeps its type in `core`.
   `asm-name-unused-extern` and `asm-name-unused-inline`. A pragma label
   is a unit item even if the declaration is unused.
 - `alias("name")`, `ifunc("name")` and `weakref("name")` name *another*
-  entity by its symbol. Code generation finds the target by that string in
-  the module (`crates/kiln_codegen/src/alias.rs`). If the edit moves the
-  target and the string is unchanged, the strings are equal and the target is
-  not. So the string is never compared as text: the walker resolves it
-  through `kiln_abi::unit_symbols` to the entity of this unit that has the
-  symbol, and writes that entity's reference. A string that names no symbol
-  of the unit makes the row `SymbolNameString`. `alias` and `ifunc` define an
+  entity by its symbol. If an edit moves that entity, the same string can
+  refer to a different target. The walker writes a reference to the entity
+  that `kiln_abi::unit_symbols` finds for the symbol. When the symbol is absent,
+  a `weakref` target that passes the assembly text check contributes its
+  bytes to the core under a separate tag. Ambiguous symbols and all other
+  unresolved targets give `SymbolNameString`. `alias` and `ifunc` define an
   entity that has no body and no initializer: it has a function or variable
   row all the same, and is a root.
   `cpu_dispatch` emits a resolver: the declared row is a root. `#pragma weak
