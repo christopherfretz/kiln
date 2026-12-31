@@ -2878,18 +2878,21 @@ fn the_live_rows_without_a_digest_are_counted() {
         let unkeyed = o.unkeyed.iter().filter(|r| r.live).count();
         (o.live_unknown(), unkeyed)
     };
-    // Internal names and pointers have keys and values here. An unnamed
-    // class has no key, and the variable that names it has no digest.
+    // Internal names, pointers and the unnamed class declared with
+    // `obj` have keys and values here.
     assert_eq!(count("int o; int g() { return o; }"), (0, 0));
     assert_eq!(count("int o; int *v = &o;"), (0, 0));
     assert_eq!(count("__attribute__((used)) static void s() {}"), (0, 0));
     assert_eq!(count("unsigned long f() { return sizeof([] { return 1; }); }"), (1, 0));
     let used = "struct { int a; } obj __attribute__((used));";
-    assert_eq!(count(used), (2, 1));
+    assert_eq!(count(used), (0, 0));
     assert_eq!(
         count(&format!("{used} unsigned long f() {{ return sizeof([] {{ return 1; }}); }}")),
-        (3, 1)
+        (1, 0)
     );
+    // An anonymous union still has no declarator to give it a key.
+    let union = "static union { int u; long q; }; int get() { return u; }";
+    assert_eq!(count(union), (2, 1));
     assert_eq!(count("int o; int *v = &o; static void s() {} void f() { s(); }"), (0, 0));
     assert_eq!(count("static void t() {}"), (0, 0));
 }
@@ -4783,15 +4786,12 @@ fn an_unnamed_member_type_moves_with_its_class() {
 }
 
 #[test]
-fn a_namespace_variable_does_not_name_its_type_for_linkage() {
+fn a_namespace_variable_names_its_type_in_unit_keys() {
     for text in [
         "struct { int a; } obj; int f() { return obj.a; }",
         "static union { int a; long b; } u; int f() { return u.a; }",
     ] {
-        assert_eq!(
-            verdict_text(verdicts(&[(text, text)])[0]),
-            "unknown RefersToUnkeyable(UnnamedClass)"
-        );
+        assert_eq!(verdicts(&[(text, text)])[0], RowVerdict::Equal);
     }
 }
 

@@ -1,0 +1,4 @@
+# Reduced from real code. A function writes an array of unnamed structs.
+move lib -> app
+unit equal
+equal lib::f

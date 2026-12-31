@@ -16391,6 +16391,21 @@ against the edited parse even when the plan succeeds.
 A digest has the components `core`, `position`, `name_text` and
 `spelled_text`; section 8d says what the last three hold.
 
+**Unnamed types declared with a variable (WP-6962).** At namespace
+scope the first variable can supply the unit key of its unnamed type
+(spec/ast.md §18.12.10). In `tests/outcome/unit-tag-table`, moving
+`static struct { int a; int b; } table[4];` with the function that
+writes `table[0].a` gives *unit equal*. The same holds for an empty
+enumeration read by a function in `unit-tag-empty-enum`.
+
+In `unit-tag-stay`, two declarations of the form
+`static struct { int n; } a;` name separate types. The first variable
+stays and the second, `b`, moves with its own definition. The unit reads
+*equal*. Giving `b` the type `decltype(lib::a)` instead removes the second
+class row and changes the variable row. Changing its field to `long`
+changes the class row. Exchanging two fields in `unit-tag-order` also
+changes the class row even though the reader's row stays equal.
+
 **Anonymous member objects (WP-6921).** A unit key identifies an anonymous
 union or struct in a class by its enclosing class and its position among
 unnamed member tags (spec/ast.md §18.12.10). The implicit object shares the

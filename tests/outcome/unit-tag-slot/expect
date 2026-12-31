@@ -1,0 +1,4 @@
+move lib -> app
+unit equal
+equal lib::reset
+equal main
