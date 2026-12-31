@@ -182,6 +182,78 @@ int main() {{
     }
 }
 
+/// [class.temporary]/6. Each instantiation has to define the destructor
+/// for its own extended temporary. Compile each form alone so no other
+/// expression can request the definition for it.
+#[test]
+fn an_extended_temporary_in_an_instantiation_runs_its_destructor() {
+    let dir = scratch("extended-temporary");
+    for body in [
+        "auto&& r = mk();",
+        "for (auto&& r = mk(); false; ) {}",
+        "switch (auto&& r = mk(); 1) { default: break; }",
+        "V<int>&& r{mk()};",
+        "auto&& [x] = mk();",
+        "if constexpr (true) { auto&& r = mk(); }",
+    ] {
+        let src = format!(
+            "int n;
+template<class T> struct V {{ T x{{}}; constexpr ~V() {{ ++n; }} }};
+V<int> mk() {{ return {{}}; }}
+template<class X> void t() {{ {body} }}
+int main() {{ t<int>(); return n != 1; }}
+"
+        );
+        std::fs::write(dir.join("t.cpp"), src).unwrap();
+        for level in ["-fclang-compat=19", "-fclang-compat=22"] {
+            let out = kiln_in(&dir, &[level, "-std=c++23", "t.cpp", "-o", "prog"]);
+            assert!(
+                out.status.success() && out.stderr.is_empty(),
+                "{level} {body}: {}",
+                text(&out.stderr)
+            );
+            let status = Command::new(dir.join("prog")).status().unwrap();
+            assert_eq!(status.code(), Some(0), "{level} {body}");
+        }
+    }
+}
+
+#[test]
+fn an_extended_temporary_requires_the_check_even_when_the_default_is_unused() {
+    for use_site in [
+        "auto&& r = mk();",
+        "U<B>&& r = mk();",
+        "U<B>&& r = U<B>();",
+        "static U<B>&& r = mk();",
+        "if (U<B>&& r = mk(); r.p) {}",
+    ] {
+        let src = format!(
+            "{HEADER}U<B> mk();
+template<class X> void t() {{ {use_site} }}
+void h() {{ t<int>(); }}"
+        );
+        required(&src, "B", &[DELETE, DTOR, FORWARD]);
+    }
+    for use_site in [
+        "void h() { [](auto) { auto&& r = mk(); }(1); }",
+        "template<class X> U<B>&& r = mk(); auto& x = r<int>;",
+    ] {
+        required(&format!("{HEADER}U<B> mk(); {use_site}"), "B", &[DELETE, DTOR, FORWARD]);
+    }
+}
+
+#[test]
+fn an_extended_unique_ptr_in_an_instantiation_requires_its_deleter() {
+    for use_site in ["auto&& r = mk();", "if (auto&& p = mk()) {}"] {
+        let src = format!(
+            "{MEMORY}std::unique_ptr<B> mk();
+template<class X> void t() {{ {use_site} }}
+void h() {{ t<int>(); }}"
+        );
+        required(&src, "B", &["default_delete", "~unique_ptr", FORWARD]);
+    }
+}
+
 /// Check the primary diagnostic and the relevant instantiation notes from
 /// the ordinary end-of-unit drain, both before and during a compile.
 fn required(src: &str, ty: &str, notes: &[&str]) {
