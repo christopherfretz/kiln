@@ -3448,7 +3448,7 @@ impl<'a> Cg<'a> {
         {
             let note =
                 Diag::new(DiagId::note_instantiation_required_here, Span::empty(check.request))
-                    .arg(false);
+                    .arg(0_u32);
             self.diags.push(
                 Diag::new(DiagId::sema_sizeof_incomplete, Span::empty(check.at))
                     .arg("sizeof")

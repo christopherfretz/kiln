@@ -1766,6 +1766,51 @@ int main() {
         }
     }
 
+    /// A header can end with a check whose only request is a default.
+    /// Restore its direct referrer and look up its final use mark.
+    #[test]
+    fn default_checks_survive_restore() {
+        let d = scratch("default-checks");
+        let header =
+            include_str!("../../../tests/conformance/dcl.fct.default/Inputs/unused-check.h");
+        std::fs::write(d.join("h.h"), header).unwrap();
+        let flags = ["-std=c++20", "-v", "-Wall", "-Wextra"];
+        let build = ok(&d, &[&flags[..], &["-x", "c++-header", "h.h", "-o", "h.pch"]].concat());
+        assert_eq!(note(&build), "written", "{}", build.stderr);
+        // Completing B supplies a definition in the AST. It appears in
+        // the IR only if something uses the referring destructor too.
+        for (src, expected, emitted) in [
+            ("", 0, 0),
+            ("struct B {};", 0, 0),
+            ("void use() { f(); }", 1, 0),
+            ("void use() { U<B> u; }", 1, 0),
+            ("struct B { ~B(); }; void use() { f(); }", 0, 1),
+        ] {
+            std::fs::write(d.join("t.cpp"), src).unwrap();
+            let run = |inc: &[&str]| {
+                kiln(&d, &[&flags[..], inc, &["-S", "-emit-llvm", "t.cpp", "-o", "-"]].concat())
+            };
+            let restored = run(&["-include-pch", "h.pch"]);
+            assert_eq!(note(&restored), USED, "{}", restored.stderr);
+            assert_eq!(restored.code, expected, "{src}: {}", restored.stderr);
+            assert!(!restored.stderr.contains("[-Wundefined-inline]"), "{}", restored.stderr);
+            if expected == 1 {
+                assert!(
+                    restored.stderr.contains("invalid application of 'sizeof'"),
+                    "{}",
+                    restored.stderr
+                );
+            } else {
+                assert_eq!(restored.stdout, run(&["-include", "h.h"]).stdout);
+                let definitions = restored
+                    .stdout
+                    .lines()
+                    .filter(|l| l.starts_with("define ") && l.contains("1DI1BEclE"));
+                assert_eq!(definitions.count(), emitted, "{}", restored.stdout);
+            }
+        }
+    }
+
     /// [temp.point]/7: both calls precede the definition of P. The first
     /// body is needed for constant initialization after restore. The other
     /// has only its original request, drained at the end of the unit.
@@ -1918,6 +1963,8 @@ struct P {};
         // 362: the last without the candidates of successful calls (WP-5763).
         for (name, edit, why) in [
             other_format(cur + 1),
+            // 418: the last without direct referrers (WP-6973).
+            other_format(418),
             // 417: the last without held constexpr requests (WP-6967).
             other_format(417),
             other_format(362),

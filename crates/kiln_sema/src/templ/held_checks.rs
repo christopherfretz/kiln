@@ -60,9 +60,11 @@ impl Sema<'_, '_> {
             .and_then(|()| self.incomplete_operand(f).ok_or("class complete"))
         {
             Ok(operand) => Some(operand),
-            Err(_reason) => {
+            Err(reason) => {
+                #[cfg(not(debug_assertions))]
+                let _ = reason;
                 #[cfg(debug_assertions)]
-                self.trace_held_constexpr(f, &format!("kept {_reason}"));
+                self.trace_held_constexpr(f, &format!("kept {reason}"));
                 None
             }
         }
