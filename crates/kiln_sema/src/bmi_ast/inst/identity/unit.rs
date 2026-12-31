@@ -166,6 +166,27 @@ mod tests {
     }
 
     #[test]
+    fn builtin_template_declarations_have_no_unit_key() {
+        use crate::templ::builtins::{COMMON_TYPE, MAKE_INTEGER_SEQ, TYPE_PACK_ELEMENT};
+
+        let mut ast = arena();
+        let tu = ast.tu;
+        for (name, kind) in [
+            ("__make_integer_seq", MAKE_INTEGER_SEQ),
+            ("__type_pack_element", TYPE_PACK_ELEMENT),
+            ("__builtin_common_type", COMMON_TYPE),
+        ] {
+            let id = DeclName::ident(ast.symbols().intern(name));
+            let builtin = ast.builder().builtin_template(tu, id, kind);
+            assert_eq!(
+                key(&ast, Map::Identity, Subject::Decl(builtin)),
+                Err(UnkeyableReason::Unsupported),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
     fn internal_overloads_keep_the_signature_and_linkage() {
         let mut ast = arena();
         let tu = ast.tu;
