@@ -504,21 +504,7 @@ fn judge(
         if let Some(why) = &f.no_pairs {
             *t.no_pairs.entry(why.clone()).or_default() += 1;
         }
-        for p in &f.pairs {
-            t.pairs += 1;
-            *t.verdicts.entry(p.verdict.clone()).or_default() += 1;
-            for r in p.reasons.split(';').filter(|_| p.verdict == "unknown") {
-                *t.unknown.entry(r.to_owned()).or_default() += 1;
-            }
-            t.ir_differs += usize::from(p.ir_differs);
-            t.functions += p.functions;
-            t.undecided += p.undecided;
-            if verbose {
-                let ir = if p.ir_differs { ", other IR" } else { "" };
-                notes.push(format!("pair {file} {generator} {}: {}{ir}", p.edit, p.verdict));
-            }
-        }
-        count_attributes(place, f, t, verbose.then_some(&mut notes));
+        count_pairs(place, f, t, verbose, &mut notes);
         for v in &f.violations {
             let Violation { assertion, row, edit, detail } = v;
             t.violations += 1;
@@ -541,7 +527,9 @@ fn judge(
             t.computed += 1;
             values.insert(key(edit));
             if !computed.contains_key(&key(edit)) {
-                bad.push(format!("computed: {file} {generator} {edit} # value computed from a text"));
+                bad.push(format!(
+                    "computed: {file} {generator} {edit} # value computed from a text"
+                ));
             }
         }
         for (edit, rows) in &f.misses {
@@ -599,6 +587,31 @@ fn judge(
     let verdict = if bad.is_empty() { "ok" } else { "FAILED" };
     let _ = writeln!(text, "outcome-diff: {verdict}, {} problems", bad.len());
     Report { text, failed: !bad.is_empty() }
+}
+
+fn count_pairs(
+    place: (&str, &str),
+    f: &Findings,
+    t: &mut Totals,
+    verbose: bool,
+    notes: &mut Vec<String>,
+) {
+    let (file, generator) = place;
+    for p in &f.pairs {
+        t.pairs += 1;
+        *t.verdicts.entry(p.verdict.clone()).or_default() += 1;
+        for r in p.reasons.split(';').filter(|_| p.verdict == "unknown") {
+            *t.unknown.entry(r.to_owned()).or_default() += 1;
+        }
+        t.ir_differs += usize::from(p.ir_differs);
+        t.functions += p.functions;
+        t.undecided += p.undecided;
+        if verbose {
+            let ir = if p.ir_differs { ", other IR" } else { "" };
+            notes.push(format!("pair {file} {generator} {}: {}{ir}", p.edit, p.verdict));
+        }
+    }
+    count_attributes(place, f, t, verbose.then_some(notes));
 }
 
 fn key_of((file, generator): (&str, &str), row: &str) -> Key {
@@ -751,7 +764,9 @@ fn write_touched(text: &mut String, t: &Totals) {
 
 fn execute(root: &Path, opts: &Options) -> Result<Report, String> {
     let lists = Lists {
-        computed: if opts.plain { BTreeMap::new() } else {
+        computed: if opts.plain {
+            BTreeMap::new()
+        } else {
             read_list(root, opts.computed.as_ref(), COMPUTED)?
         },
         known: read_list(root, opts.known.as_ref(), KNOWN)?,
@@ -766,6 +781,7 @@ fn execute(root: &Path, opts: &Options) -> Result<Report, String> {
     let (mut units, left_out) = units(root, &inputs)?;
     for unit in &mut units {
         unit.args.retain(|a| a != "-fkiln-builtin-literals");
+        unit.args.push("-fkiln-reproducible-time".to_owned());
         if !opts.plain {
             unit.args.push("-fkiln-builtin-literals".to_owned());
         }
@@ -868,7 +884,12 @@ unequal\tM\tunknown NoKey function f
     }
 
     fn lists(known: &str, misses: &str, touched: &str) -> Lists {
-        Lists { computed: BTreeMap::new(), known: list(known), misses: list(misses), touched: list(touched) }
+        Lists {
+            computed: BTreeMap::new(),
+            known: list(known),
+            misses: list(misses),
+            touched: list(touched),
+        }
     }
 
     fn judged(said: &str, known: &str, misses: &str) -> Report {

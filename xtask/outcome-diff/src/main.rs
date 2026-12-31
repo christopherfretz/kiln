@@ -391,13 +391,13 @@ fn pair(
         violations.push([assertion.to_owned(), row, detail]);
     }
     if c.unit == UnitVerdict::EqualInCore {
-        let result = components::check(
-            &c, unit, source, &edit.map, (before, &after), (&items, &new_items),
-        )?;
+        let result =
+            components::check(&c, unit, source, &edit.map, (before, &after), (&items, &new_items))?;
         if result.computed {
             report(&[&["computed", label]])?;
         }
-        violations.extend(result.violations.into_iter().map(|(row, why)| ["7".to_owned(), row, why]));
+        violations
+            .extend(result.violations.into_iter().map(|(row, why)| ["7".to_owned(), row, why]));
     }
     let f = functions(&c, before, &after, &edit.map, (&items, &new_items));
     violations.extend(f.wrong.into_iter().map(|(row, detail)| ["2".to_owned(), row, detail]));

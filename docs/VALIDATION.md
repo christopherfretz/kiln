@@ -914,17 +914,81 @@ changed, by full path, and of a move only the declarations that it names, or
 all but the ones that stay. Two symbols of one side that get one name by that
 are an error, and so is a map whose names the check cannot read.
 
-Two pinned lists hold what is known. `xtask/outcome-diff-known.txt` has the
-violations of 1, 2 and 4, each with its cause. `xtask/outcome-diff-misses.txt`
+### Pairs equal in core
+
+7. For each of the five generators, every differing IR item of a unit
+   that is `equal-in-core` must be accounted for by a live row that is
+   itself `equal-in-core`. The worker uses the same name map and item
+   comparison as for the other assertions. With the builtin literal table
+   it also checks the kind of change, as described below.
+
+An item is accounted for in the following cases.
+
+- The item has the row's symbol. For a private constant, follow its
+  references back to the first live rows that own it. All must account
+  for the change. For example, a change to the string in `order_table`
+  in `tests/outcome/x-table-pieces` changes a private constant.
+- The item belongs to an entity inside such a row. For example, in
+  `dcl.fct.def.general/predefined-enclosing-params-written-run.cpp` the
+  local member `L::m` is inside `fp`.
+- An equal row's item changes only through its references to such items.
+  The worker matches the item that supplied a content hash before it
+  accepts the changed reference. In
+  `dcl.fct.def.general/predefined-class-scope-args.cpp` this happens in
+  `main` after a change to the names printed by its callees.
+- A changed annotation line belongs to the annotated declaration.
+  For a field, the worker checks the line operand of
+  `llvm.ptr.annotation` against the annotation text and the presumed
+  declaration line on each side. They must identify the same field of a
+  live class row that differs in `position`. In
+  `dcl.attr/clang-attr-valid-forms-run.cpp`, shifting the source moves
+  the annotation on `AC::x` from line 42 to 45. The constructor row
+  is equal and the class row differs in `position`. In
+  `dcl.attr/annotate-run-O2.cpp` field accesses in `main` carry the lines.
+
+By default, both parses use `-fkiln-builtin-literals`. A row that differs
+in `spelled_text` must have a change in string tokens classified as
+`Text` by the literal table. The worker checks the spellings of those
+tokens in the row's written declarations. A `position` difference can
+change a file string, a line or column operand, or the source location
+metadata of an assembly statement. The check uses positions recorded in
+the unit. It cannot distinguish a folded integer from a line or column
+of the same value in the same operand. As in assertion 2, a dependency
+that leaves no reference in the IR cannot be traced through symbols.
+
+For `spelled_text` and `name_text`, a change to the bytes of a string
+constant and references to it is the ordinary case. The run counts other
+changes inside items accounted for by these rows as **values computed
+from text**. This is a classification for inspection. For example,
+stringizing `9` and then `10` can change the result of
+`__builtin_strlen` from 1 to 2. Each generator reports its count.
+`xtask/outcome-diff-computed.txt` lists each such pair by file, generator
+and edit, with a cause. A missing or stale entry fails the run. A listed
+pair still has to pass the ownership check.
+
+With `--plain` only ownership is checked. In this mode `spelled_text`
+also covers values made by builtin macros or pasted tokens. Measured
+with `#define JOIN(a,b) a##b`, editing `JOIN(1,2)` to `JOIN(2,2)`
+changes `ret i32 12` to `ret i32 22` and gives `equal-in-core` with
+`spelled_text`. Shifting `return __LINE__;` by three lines gives the same
+verdict. With the table, the first pair is different and the second
+differs only in `position`. Both modes use `-fkiln-reproducible-time`
+so that the clock cannot change between the two parses.
+
+### Reports and known results
+
+The lists are exact for the files and generators run. `xtask/outcome-diff-known.txt` has the
+violations of 1, 2, 4 and 7, each with its cause. `xtask/outcome-diff-misses.txt`
 has the pairs that miss 3: the digest says less than it could, which is no
 error. A run fails on a finding outside its list, and on a listed one that no
 longer occurs, so that a cure also shortens the list. A line of the first
-list can name the assertion after the generator (`swap:4`) and is then for
+list can name the assertion after the generator (`swap:4` or `shift:7`) and is then for
 that one only; a line without one is for all of them. The output names each
 finding in the form of the lists. `-v` lists every pair, and `differ in function
 attributes only` counts the pairs whose IR differs in nothing else.
 
 ```
+cargo xtask outcome-diff --plain tests/outcome           # without the literal table
 cargo xtask outcome-diff --shard 3/8                      # one shard, all generators
 cargo xtask outcome-diff --generator swap --filter dcl.asm # some files, one generator
 cargo xtask outcome-diff --generator touched              # the touched set of every file
