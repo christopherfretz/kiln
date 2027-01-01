@@ -1,0 +1,5 @@
+# The local method crosses the enum and the site of the reservation.
+identity
+unit unknown
+unknown NotCovered(emitted block-scope definition held by no row) (lambda at after.cpp:8:20)::operator()() const::(unnamed struct at after.cpp:8:25)
+unknown NotCovered(emitted block-scope definition held by no row) (lambda at before.cpp:7:20)::operator()() const::(unnamed struct at before.cpp:7:25)

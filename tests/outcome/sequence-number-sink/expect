@@ -1,0 +1,4 @@
+# The forward declaration of Sink takes no step.
+move lib -> app
+stay Sink
+unit equal

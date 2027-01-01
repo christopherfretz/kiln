@@ -1,0 +1,5 @@
+# Both names finish before the end of the unit. Moving the assertion past
+# Sink adds no step. The later instantiation of S<int>::m changes neither count.
+identity
+args -std=c++20
+unit equal

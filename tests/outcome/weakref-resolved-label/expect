@@ -1,0 +1,4 @@
+# Reserving T must leave the existing reference to f intact.
+identity
+unit equal
+equal w()

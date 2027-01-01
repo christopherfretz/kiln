@@ -1,0 +1,5 @@
+# Both targets resolve to the same entity under the move.
+move legacy -> acme
+unit equal
+equal ref
+equal legacy::f

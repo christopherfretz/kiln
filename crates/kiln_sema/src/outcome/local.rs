@@ -524,14 +524,16 @@ impl Walker<'_, '_> {
             list.extend(
                 ast.lists
                     .iter::<AttrId>(ast.attrs.of_decl(d))
-                    .filter(|&a| counts(ast.attrs.get(a))),
+                    .filter(|&a| counts(ast.attrs.get(a)))
+                    .map(|a| (d, a)),
             );
         }
         self.count(list.len());
         let mut annotated = false;
-        for a in list {
-            annotated |= ast.attrs.get(a).kind == AttrKind::ANNOTATE;
-            self.attr(a)?;
+        for (d, a) in list {
+            let node = *ast.attrs.get(a);
+            annotated |= node.kind == AttrKind::ANNOTATE;
+            self.attr_node(node, Some(d))?;
         }
         // Code generation asks the latest declaration for its place.
         match decls.last() {
@@ -555,11 +557,11 @@ impl Walker<'_, '_> {
 
     /// One attribute: its kind, the flags of its kind, its words.
     pub(super) fn attr(&mut self, a: AttrId) -> Written {
-        self.attr_node(*self.ast.attrs.get(a))
+        self.attr_node(*self.ast.attrs.get(a), None)
     }
 
-    /// [`Self::attr`] by its node.
-    pub(super) fn attr_node(&mut self, n: AttrNode) -> Written {
+    /// [`Self::attr`] by its node and, for a declaration attribute, its owner.
+    pub(super) fn attr_node(&mut self, n: AttrNode, owner: Option<DeclId>) -> Written {
         // Spelling: the syntax. Location: the token's. Flags outside the
         // kind's own say where the attribute came from.
         let AttrNode { kind, syntax, flags, loc: _, a, b } = n;
@@ -579,7 +581,12 @@ impl Walker<'_, '_> {
             if syntax == AttrSyntax::Pragma && kind == AttrKind::ALIAS {
                 self.names.check_asm_text(self.ast.strings.bytes(target))?;
             }
-            return self.symbol_name(target);
+            // Sema stores weakref("x") as alias("x") and a bare weakref.
+            // Use the same target as code generation, including redeclarations.
+            let weakref = kind == AttrKind::WEAKREF
+                || (kind == AttrKind::ALIAS
+                    && owner.and_then(|d| self.ast.weakref_target(d)) == Some(target));
+            return self.symbol_name(target, weakref);
         }
         let Some(roles) = attr_roles(kind) else {
             return Err(UnknownReason::NotCovered(Uncovered::Attr(kind)));
