@@ -3508,6 +3508,7 @@ fn asm_statement_places_follow_the_emitted_metadata() {
     for (stmt, kept) in [
         (r#"asm("")"#, false),
         (r#"asm volatile("" "" ::: "memory")"#, false),
+        (r#"asm volatile("" ::: "memory", "memory")"#, false),
         (r#"SYNC("")"#, false),
         (r#"PASS(asm volatile("" ::: "memory"))"#, false),
         (r#"asm("nop")"#, true),
@@ -7439,6 +7440,18 @@ fn debug_imports_keep_their_linkage_names_after_a_reservation() {
             let ir = ir_of(&input).unwrap();
             assert!(ir.contains(&format!("linkageName: \"{symbol}\"")), "{suffix}");
         }
+    }
+}
+
+#[test]
+fn a_declaration_that_declares_nothing_leaves_a_reservation_unreached() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/outcome/sequence-count-declares-nothing");
+    for compat in [22, 19] {
+        let mut e = expect_of(&dir);
+        e.args.push(format!("-fclang-compat={compat}"));
+        assert_eq!(pair(&dir, &e).unwrap(), "", "level {compat}");
+        assert_eq!(ir_agrees(&dir, &e).unwrap(), "", "level {compat}");
     }
 }
 

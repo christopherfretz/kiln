@@ -1,0 +1,6 @@
+# The decltype finishes the name of t<B> but declares no member.
+# Only the added static_assert reaches its block before emission ends.
+identity
+args -std=c++20
+unit unknown
+ir differs

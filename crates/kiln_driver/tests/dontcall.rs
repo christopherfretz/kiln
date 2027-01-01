@@ -112,3 +112,15 @@ fn empty_asm_with_an_invalid_input_reports_its_place() {
         assert!(err.contains(&format!("constraint 'i' at line {place}")), "{flags:?}: {err}");
     }
 }
+
+#[test]
+fn an_invalid_asm_instruction_reports_its_place() {
+    let src = r#"void f() { __asm__ volatile ("bogus_insn" : : : "memory"); }"#;
+    let place = src.find('"').unwrap() + 2;
+    for flags in llvms() {
+        let d = scratch("asm-instruction");
+        let (code, err) = compile(&d, src, flags);
+        assert_ne!(code, 0, "{flags:?}: {err}");
+        assert!(err.contains(&format!("!srcloc = {place}")), "{flags:?}: {err}");
+    }
+}
