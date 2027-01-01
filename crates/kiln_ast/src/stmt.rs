@@ -530,6 +530,23 @@ pub struct AsmData {
     pub srclocs: ListId,
 }
 
+impl AsmData {
+    /// Whether the back end needs a diagnostic location for this statement.
+    /// An empty barrier has neither instructions nor operands to diagnose.
+    /// The outcome digest records exactly the locations code generation emits.
+    #[must_use]
+    pub fn needs_srcloc(&self, ast: &crate::Ast) -> bool {
+        !ast.strings.bytes(self.string).is_empty()
+            || self.num_outputs != 0
+            || self.num_inputs != 0
+            || !ast.lists.get(self.labels).is_empty()
+            || ast
+                .lists
+                .iter::<StringLitId>(self.clobbers)
+                .any(|id| ast.strings.bytes(id) != b"memory")
+    }
+}
+
 /// `GCCAsmStmt` `aux` bits.
 pub mod asm_bits {
     /// `asm volatile`.

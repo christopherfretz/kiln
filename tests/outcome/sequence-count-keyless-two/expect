@@ -1,0 +1,8 @@
+# Neither specialization has a key or is live. With two such names the order is unknown.
+identity
+args -std=c++20
+unit unknown
+unknown Unkeyable(Local) t<(lambda at before.cpp:1:20)>()
+unknown Unkeyable(Local) t<(lambda at before.cpp:2:20)>()
+unknown Unkeyable(Local) t<(lambda at after.cpp:1:20)>()
+unknown Unkeyable(Local) t<(lambda at after.cpp:2:20)>()

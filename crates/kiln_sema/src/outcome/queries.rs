@@ -29,6 +29,7 @@ impl<'a> Queries<'a> {
     pub(super) fn new(ast: &'a Ast, cfg: OutcomeConfig) -> Self {
         let OutcomeConfig {
             literal_table: _,
+            reflection_mangling: _,
             node_places: _,
             ordered_pragmas: _,
             visibility,

@@ -362,6 +362,7 @@ mod tests {
             "bytes.rs",
             "compare.rs",
             "cover.rs",
+            "events.rs",
             "mod.rs",
             "place.rs",
             "queries.rs",
