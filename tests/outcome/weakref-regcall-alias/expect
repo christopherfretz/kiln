@@ -1,0 +1,5 @@
+# The alias has the regcall prefix in its symbol but not its identifier.
+identity
+args --target=x86_64-linux-gnu
+unit unknown
+unknown SymbolNameString w()

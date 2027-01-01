@@ -1,0 +1,8 @@
+move old -> app: pkg
+stay pkg::(anonymous namespace)::local()
+# The live rows and the call in main differ.
+unit different
+different main()
+ir differs
+removed old::pkg::(anonymous namespace)::local()
+added app::pkg::(anonymous namespace)::local()

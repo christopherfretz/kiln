@@ -16391,6 +16391,32 @@ against the edited parse even when the plan succeeds.
 A digest has the components `core`, `position`, `name_text` and
 `spelled_text`; section 8d says what the last three hold.
 
+**Unnamed types declared with a variable (WP-6962).** At namespace
+scope the first variable can supply the unit key of its unnamed type
+(spec/ast.md §18.12.10). In `tests/outcome/unit-tag-table`, moving
+`static struct { int a; int b; } table[4];` with the function that
+writes `table[0].a` gives *unit equal*. The same holds for an empty
+enumeration read by a function in `unit-tag-empty-enum`. In
+`static struct { struct Q *p; } x;` with a reader of `x.p`, the unit
+compared with itself reads *unknown* if the field first declares `Q`
+and *equal* if `struct Q;` precedes the declaration of `x`.
+
+In `unit-tag-c-typeid`, changing the namespace of
+`extern "C" struct { int n; } x;` from `lib` to `app` changes the type
+name read by `typeid`. The variable has C linkage, so its key omits the
+namespace. The type key records the namespace as placed by the map for
+`x`. In `unit-tag-c-partial` moving both `x` and its reader `g` when the
+map selects only `g` reads *different*. Selecting both reads *equal* in
+`unit-tag-c-select`.
+
+In `unit-tag-stay`, two declarations of the form
+`static struct { int n; } a;` name separate types. The first variable
+stays and the second, `b`, moves with its own definition. The unit reads
+*equal*. Giving `b` the type `decltype(lib::a)` instead removes the second
+class row and changes the variable row. Changing its field to `long`
+changes the class row. Exchanging two fields in `unit-tag-order` also
+changes the class row even though the reader's row stays equal.
+
 **Anonymous member objects (WP-6921).** A unit key identifies an anonymous
 union or struct in a class by its enclosing class and its position among
 unnamed member tags (spec/ast.md §18.12.10). The implicit object shares the
@@ -16580,15 +16606,62 @@ to what code generation asks about a place beside that:
 
 - what an explicit instantiation definition instantiates, and a live variable
   instantiated at a reference, is emitted before the top-level block around it:
-  each with the number of declarations before that block. The name of a
-  `constexpr` instantiation with internal linkage is taken there, too, and
-  numbers the types without a name. When two of these have no key and are not
-  live, `sequence` is unknown;
+  each with the number of declarations before that block;
+- an early name of an internal `constexpr` instantiation whose mangling
+  takes a number in order of first use (`$_N` or `__kiln_const_N`). The
+  entry holds its key and the number of steps before the top-level block
+  in which it was instantiated. The entry holds a marker (`u64::MAX`)
+  if no member reaches that block or the name was finished at the end
+  of the unit, even when a member follows the last top-level end.
+  A declaration or definition above counts as a step except for a
+  non-defining class or enumeration declaration.
+  Each hand-over (`Directive`, `AtReference`, `Late`) also counts as a step.
+  Reserving a name without a first-use number changes no numbering and
+  adds no entry. Two numbered entries without keys for entities that are
+  not live make the sequence unknown.
 - the live instantiations made at the end of the unit, in order: a function
   that nothing uses can have asked for them first;
 - each emitted function or variable with each class that it, or something that
   it names, names and that is not complete where the top-level block around it
   ends. The type of a function that returns such a class is written another way.
+
+In `sequence-count-unreached`, adding `static_assert(t<B>() == 1);`
+before the trailing `class Sink;` changes the marker to a count. The
+class declaration adds no step. The comparison reports unknown.
+In `sequence-count-trailing-member`, instantiating `S<int>::m` adds a
+member after the last top-level end. The same edit still changes the
+marker to a count and the comparison reports unknown.
+In `sequence-sink-stay`, keeping `Sink` in `lib` puts the enumeration that
+calls `f(2)` in a new block in `app`. The name of `f<int>` takes no
+number. In `sequence-number-sink` the name of `t<B>` takes a number,
+but only `class Sink;` stands between the two places of the block.
+Both edits give equal units. In `sequence-name-asm-label` a definition
+of `h<A>` stands between those places. The label of `r` names another
+specialization, the programs return 2 and 1 and the comparison reports
+unknown.
+
+The comparison does not always distinguish which closure type or
+unnamed entity gets a first-use number. A program that observes the
+number through an asm label, an alias target or `typeid(...).name()`
+can give different results even when the units compare equal. In
+`sequence-count-keyless-other`, switching the assertion from `t<A>`
+to `t<B>` changes the key and the comparison reports unknown (the
+programs return 1 and 2). In a C++23 example, changing
+`return x;` in `template<class T> static constexpr int t(int x = 1)`
+to `return c(x);` for a `consteval` identity function `c` makes the
+specialization immediate. The count stays at 5, the units compare
+equal and the same asm label selects bodies returning 2 and 1.
+
+Measured with `-g` in `sequence-number-using` and `sequence-number-using-free`,
+the function imported by a using-declaration gets its linkage name
+after the member walk on both sides. The names agree and the units
+are equal. In `sequence-number-alias` and `sequence-number-alias-free`
+a number is taken at the closure type of an alias-declaration, which
+has no place in the sequence. The local class's method does have a
+place. Its definition changes order with the enumeration and the
+comparison reports unknown. In `block-forced-alias` the closure type
+also takes a number without a place. The unit is unknown because
+no row holds the block-scope definition it emits.
 
 When two or more entities have a local class that was made by instantiation and
 has a member that is `used`, `constructor` or `destructor`, `sequence` is
@@ -16869,11 +16942,10 @@ list with its length:
   writes but the evaluation and the initializer; of a class the attributes;
   of an enumeration what its row writes but the enumerators.
 - `alias` and `ifunc` define a function without a body and `alias` a variable
-  that is only declared: they have a function or variable row. The string of
-  `alias`, `ifunc` and `weakref` is not written, since the entity it names has
-  another symbol after the edit: `kiln_abi::unit_symbols` gives the function or
-  variable of the unit with that symbol, and the row refers to it and says
-  which symbol of a constructor or destructor it is.
+  that is only declared. They have a function or variable row. When
+  `kiln_abi::unit_symbols` identifies the entity named by an `alias`,
+  `ifunc` or `weakref`, the row refers to that entity. See **Strings that
+  name symbols** for a target the table does not resolve.
 - `__builtin_operator_new` and `__builtin_operator_delete` call a global
   allocation function that no node names. `Ast::builtin_allocation_function`
   selects it for code generation and for the walk.
@@ -16911,7 +16983,7 @@ header word that must hold an id and holds none is an `ErrorNode`.
 | `DuplicateKey` | two entities of the unit have one row key |
 | `Reflection` | a reflection expression or value |
 | `ErrorNode` | a recovery node, or a dependent one outside a pattern. A reference that has only the mark `ExprDeps::LOCAL` in an instantiated body is one, but for a reference to an init-capture: the call operators instantiated from one generic lambda share its variable with the pattern, so in `[m = n](auto x) { return m + x; }`, `[&m = n](auto x) { return m + x; }` and `[...m = a](auto x) { return (m + ... + x); }` the reference to `m` keeps the mark, and it is no dependent node (WP-6919). A limit: a call of a friend of a class template specialization that a block-scope declaration declared first keeps a dependence flag, so the row of its caller is unknown too |
-| `SymbolNameString` | a symbol string has no unique target in the unit, or the map meets a spelling covered by the rules under **Strings that name symbols** |
+| `SymbolNameString` | a symbol cannot be resolved or compared by spelling under **Strings that name symbols**, or the map meets an unsafe spelling there |
 | `NotCovered(what)` | a construct the walk has no rule for, see below |
 
 **The order of initialization.** `init_order` lists the row keys of the
@@ -17092,7 +17164,12 @@ core*, and the comparison names the components.
   initialized from `__LINE__` holds a plain integer.
 - The last four sites are the places that code generation takes from a node
   itself and writes without debug information. `!srcloc` is an offset in the
-  file, so any text put in before it changes it. An `error` attribute on a
+  file, so any text put in before it changes it. An asm statement with a
+  zero-byte template, no operands or goto labels and no clobbers other than
+  `memory` contributes no place to `position`. In `asm-empty-barrier-move`,
+  qualifying `vend::Date` shifts the invocation of `WRITE_SYNC()`, but
+  `Control::clear(int)` and the unit still compare equal. The statement and
+  its clobbers remain in the core. An `error` attribute on a
   constructor, a destructor or an allocation function makes a row that names
   it `NotCovered`: the place reported is that of a node around the call. The
   annotation of a field that a function accesses is part of the class's row,
@@ -17134,11 +17211,27 @@ kiln does not apply the labels on the explicit specialization at namespace
 scope and on the friend declaration. Both moves give equal IR under the map
 and read equal.
 
-For `alias`, `ifunc` and `weakref`, `kiln_abi::unit_symbols` gives the
-function or variable of the unit that has the symbol. The row holds a
-reference to it and which of the symbols of a constructor or destructor it
-is. A string that is the symbol of none, or of more than one, makes the row
-`SymbolNameString`. A function that `alias` or `ifunc` defines has a
+For `alias`, `ifunc` and `weakref`, a unique function or variable in
+`kiln_abi::unit_symbols` gives a reference to the entity and, for a
+constructor or destructor, the variant. The table can omit a definition.
+For a missing entry, kiln writes the target bytes in the core under a
+separate tag only for a `weakref` to a plain ASCII identifier that does
+not start with `_Z` or `__regcall`, passes the assembly text check and
+matches neither an unmangled identifier nor an assembly label that kiln
+applies to a function or variable of the unit. Ambiguous entries and
+all other unresolved targets give `SymbolNameString`.
+
+In `weakref-specialization-label`, kiln does not apply the label on the
+explicit specialization `template<> int v<int> asm("T") = 2;`. The
+digest writes the spelling of the `weakref` target `T`.
+
+In `weakref-absent-move`, moving `legacy` to `acme` reads equal when
+neither side declares `__pthread_key_create`. Changing the spelling in
+`weakref-absent-changed` reads different. In `weakref-alias-c` the weak
+target `T` names an alias. In `weakref-local` it names a static local by
+its mangled name. Both read unknown.
+
+A function that `alias` or `ifunc` defines has a
 function row without a body. One with `cpu_dispatch` has a declared row
 and is a root. `#pragma weak f` gives an attribute and `#pragma weak a = b`
 declares an alias. The assembly text check applies to the target of that

@@ -343,7 +343,7 @@ Row level:
 | `DuplicateKey` | two entities of one unit have the same row key |
 | `Reflection` | the stream meets a reflection node, a reflection value or a string made by a reflection query (section 6.1) |
 | `ErrorNode` | the stream meets a recovery node or a dependent-only node kind outside a pattern |
-| `SymbolNameString` | a symbol string does not resolve uniquely, or a move or rename makes a symbol spelling unsafe to compare (section 4.5) |
+| `SymbolNameString` | a symbol cannot be resolved or compared by spelling, or a namespace edit makes a spelling unsafe (section 4.5) |
 | `NotCovered(kind)` | the row's kind or a construct in it is not implemented yet; the first units use this for everything they leave out. For `unit`: a pragma that names a symbol changed no declaration and was not recorded |
 
 A new reason is a change of this table. No code path turns a failure into an
@@ -698,15 +698,17 @@ typedef-name with written facts (section 2) keeps its type in `core`.
   `asm-name-unused-extern` and `asm-name-unused-inline`. A pragma label
   is a unit item even if the declaration is unused.
 - `alias("name")`, `ifunc("name")` and `weakref("name")` name *another*
-  entity by its symbol. Code generation finds the target by that string in
-  the module (`crates/kiln_codegen/src/alias.rs`). If the edit moves the
-  target and the string is unchanged, the strings are equal and the target is
-  not. So the string is never compared as text: the walker resolves it
-  through `kiln_abi::unit_symbols` to the entity of this unit that has the
-  symbol, and writes that entity's reference. A string that names no symbol
-  of the unit makes the row `SymbolNameString`. `alias` and `ifunc` define an
-  entity that has no body and no initializer: it has a function or variable
-  row all the same, and is a root.
+  entity by its symbol. If an edit moves that entity, the same string can
+  refer to a different target. The walker writes a reference to the entity
+  that `kiln_abi::unit_symbols` finds for the symbol. For a missing entry,
+  only a `weakref` can contribute its target bytes under a separate tag.
+  The target must be an ASCII identifier outside the `_Z` prefix, pass the
+  assembly text check and match no unmangled identifier or assembly
+  label of a function or variable. A reference to the alias `T` in
+  `weakref-alias-c` stays unknown even though the table omits it. Ambiguous
+  symbols and all other unresolved targets give `SymbolNameString`.
+  The entity defined by `alias` or `ifunc` has no body or initializer.
+  It has a function or variable row and is a root.
   `cpu_dispatch` emits a resolver: the declared row is a root. `#pragma weak
   a = b` declares an alias of a function or variable. The same assembly
   text check applies to its target and to the target of an `alias` or
@@ -1071,9 +1073,11 @@ among the enclosing class's unnamed member tags.
 An unnamed namespace is a unit-scope key
 (3.3). A class without a name that has a typedef name for linkage, and an
 unnamed enumeration with an enumerator, have keys today
-(`identity/written.rs`, `step_written_name`). Any other unnamed class at
-namespace scope is `Unkeyable(UnnamedClass)`, and so is every row that
-refers to it. How often that occurs is an open measurement (section 11).
+(`identity/written.rs`, `step_written_name`). For other unnamed types at
+namespace scope the unit key can use the first variable declared with
+the type, including a pointer or an array (spec/ast.md §18.12.10).
+A namespace-scope anonymous union without a declarator still has no
+key (`Unkeyable(UnnamedClass)`).
 
 ### 6.6 C
 

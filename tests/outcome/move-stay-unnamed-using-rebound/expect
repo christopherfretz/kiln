@@ -1,0 +1,7 @@
+move legacy -> acme
+stay (anonymous namespace)::k
+unit different
+live-on-one-side legacy::(anonymous namespace)::k
+equal acme::k
+different client::r()
+ir differs

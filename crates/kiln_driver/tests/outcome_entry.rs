@@ -16,9 +16,10 @@ use kiln_ast::expr::ExprKind;
 use kiln_ast::stmt::StmtKind;
 use kiln_driver::front_end::{FrontEnd, FrontEndOptions, UnitEnd, run_front_end};
 use kiln_driver::outcome::{
-    Comparison, EditSide, EntityInfo, NoRowStream, NodeInfo, NodeKind, OutcomeBytesError,
-    OutcomeMap, RowKind, RowState, RowStream, RowVerdict, StreamNode, Uncovered, UnitOutcome,
-    UnitVerdict, UnknownReason, compare, first_difference, row_stream, unit_outcome,
+    Comparison, EditSide, EntityInfo, NoRowStream, NodeInfo, NodeKind, OrderEventKind,
+    OrderSequence, OrderStep, OutcomeBytesError, OutcomeMap, RowKind, RowState, RowStream,
+    RowVerdict, StreamNode, Uncovered, UnitOutcome, UnitVerdict, UnknownReason, compare,
+    first_difference, first_order_difference, order_sequence, row_stream, unit_outcome,
     walker_config_of,
 };
 use kiln_driver::{DeclIdentityMove, NamespaceRename, UnkeyableReason};
@@ -29,6 +30,7 @@ const _: () = {
     const fn leaves_the_run<T: Send + Sync + 'static>() {}
     leaves_the_run::<UnitOutcome>();
     leaves_the_run::<RowStream>();
+    leaves_the_run::<OrderSequence>();
 };
 
 /// A fresh temporary directory, removed when dropped.
@@ -1045,5 +1047,253 @@ fn an_absent_child_is_a_difference_of_its_parent() {
         assert_eq!(kinds(&found.after)[1..], around, "{present}");
         let back = first_difference(&with, &without).unwrap();
         assert_eq!((back.before, back.after), (found.after, found.before));
+    }
+}
+
+/// Check a listing against the digest of the same run, including when
+/// the first unequal event is present on just one side.
+fn listed(path: &str, map: OutcomeMap<'_>) -> (UnitOutcome, OrderSequence) {
+    on(&["-std=c++20", "-fkiln-decl-extents", path], FrontEndOptions::default(), |fe| {
+        (unit_outcome(fe, map), order_sequence(fe, map).unwrap())
+    })
+}
+
+fn order_diff(
+    a: &(UnitOutcome, OrderSequence),
+    b: &(UnitOutcome, OrderSequence),
+) -> Option<kiln_driver::outcome::OrderDifference> {
+    let diff = first_order_difference(&a.1, &b.1);
+    assert_eq!(diff.is_none(), a.0.order.sequence == b.0.order.sequence);
+    if let Some(d) = &diff {
+        let reverse = first_order_difference(&b.1, &a.1).unwrap();
+        assert_eq!(d.index, reverse.index);
+        assert_eq!(d.before, reverse.after);
+        assert_eq!(d.after, reverse.before);
+    }
+    diff
+}
+
+fn check_step(step: &OrderStep, kind: OrderEventKind, file: &str, line: u32, column: u32) {
+    assert_eq!(step.event.kind, kind);
+    assert!(step.event.key.is_some());
+    let pos = step.position.as_ref().unwrap();
+    assert!(Path::new(pos.file.as_ref()).ends_with(file), "{pos:?}");
+    assert_eq!((pos.line, pos.column), (line, column));
+}
+
+#[test]
+fn order_compares_mapped_keys_and_ignores_their_positions() {
+    let s = Scratch::new("order-move");
+    let old = "namespace old {\nint z;\nint x;\nint y;\n}";
+    let new = format!("\n{}", old.replace("old", "app"));
+    let a = listed(&s.write("old.cpp", old), OutcomeMap::Namespace(OLD_TO_APP));
+    let same = listed(&s.write("same.cpp", &new), OutcomeMap::Identity);
+    assert!(order_diff(&a, &same).is_none());
+    let edit = new.replace("int x;\nint y;", "int y;\nint x;");
+    let b = listed(&s.write("new.cpp", &edit), OutcomeMap::Identity);
+    let d = order_diff(&a, &b).unwrap();
+    assert_eq!(d.index, 1);
+    let (left_step, right_step) = (d.before.unwrap(), d.after.unwrap());
+    check_step(&left_step, OrderEventKind::Definition, "old.cpp", 3, 5);
+    check_step(&right_step, OrderEventKind::Definition, "new.cpp", 4, 5);
+    assert_eq!(left_step.event.declaration, Some(DeclKind::Var));
+    assert_ne!(left_step.event.key, right_step.event.key);
+    assert_eq!(left_step.event, b.1.events[2].event);
+    assert_eq!(right_step.event, a.1.events[2].event);
+    let bad = s.write("bad.cpp", "int x = missing;");
+    on(&[&bad], FrontEndOptions::default(), |fe| {
+        assert_eq!(
+            order_sequence(fe, OutcomeMap::Identity).unwrap_err(),
+            UnknownReason::UnitHasErrors
+        );
+    });
+}
+
+#[test]
+fn directives_and_late_definitions_name_the_explicit_instantiation() {
+    let s = Scratch::new("order-explicit");
+    let side = |file: &str, text: &str| listed(&s.write(file, text), OutcomeMap::Identity);
+    let head = "template<class T> struct S { void a(){} void b(){} };\nS<int> s;\n";
+    let a = side("a.cpp", &format!("{head}template void S<int>::a();\ntemplate void S<int>::b();"));
+    let b = side("b.cpp", &format!("{head}template void S<int>::b();\ntemplate void S<int>::a();"));
+    let d = order_diff(&a, &b).unwrap();
+    assert_eq!(d.index, 1);
+    let (left_step, right_step) = (d.before.unwrap(), d.after.unwrap());
+    check_step(&left_step, OrderEventKind::Directive, "a.cpp", 3, 1);
+    check_step(&right_step, OrderEventKind::Directive, "b.cpp", 3, 1);
+    assert_eq!(left_step.event.before, Some(1));
+    assert_eq!(right_step.event.before, Some(1));
+    assert_ne!(left_step.event.key, right_step.event.key);
+    assert_eq!(left_step.event.key, b.1.events[3].event.key);
+    assert_eq!(right_step.event.key, a.1.events[3].event.key);
+    assert_eq!(a.1.events[2].event.kind, OrderEventKind::Declaration);
+    assert_eq!(a.1.events[2].event.key, left_step.event.key);
+    // Only the first needs to hand over the definition at the end.
+    let a = side(
+        "late.cpp",
+        "template<int> void f();\ntemplate void f<1>();\ntemplate<int> void f(){}",
+    );
+    let b = side(
+        "early.cpp",
+        "template<int> void f();\ntemplate<int> void f(){}\ntemplate void f<1>();",
+    );
+    let d = order_diff(&a, &b).unwrap();
+    assert_eq!(d.index, 1);
+    assert!(d.after.is_none());
+    let left_step = d.before.unwrap();
+    check_step(&left_step, OrderEventKind::Late, "late.cpp", 2, 1);
+    assert_eq!(left_step.event.before, Some(1));
+    assert_eq!(left_step.event.key, a.1.events[0].event.key);
+}
+
+#[test]
+fn the_first_order_difference_in_the_pair_directories() {
+    use OrderEventKind as K;
+    let pair = |name| {
+        let dir = format!("{}/../../tests/outcome/sequence-{name}", env!("CARGO_MANIFEST_DIR"));
+        ["before", "after"].map(|file| listed(&format!("{dir}/{file}.cpp"), OutcomeMap::Identity))
+    };
+    let [a, b] = pair("name-taken");
+    assert!(order_diff(&a, &b).is_none());
+    assert!(a.1.events.iter().all(|s| s.event.kind != K::Name));
+    for (name, kind, index, left, right, counts) in [
+        ("split-directive", K::Definition, 1, (2, 19), (2, 19), Some((0, 1))),
+        ("split-static-member", K::AtReference, 5, (7, 30), (11, 30), Some((2, 4))),
+        ("name-asm-label", K::Name, 10, (11, 14), (11, 14), Some((4, 5))),
+        ("unused-instantiates", K::AtEnd, 3, (3, 25), (2, 32), None),
+    ] {
+        let [a, b] = pair(name);
+        let d = order_diff(&a, &b).unwrap();
+        assert_eq!(d.index, index);
+        let (left_step, right_step) = (d.before.unwrap(), d.after.unwrap());
+        check_step(&left_step, kind, "before.cpp", left.0, left.1);
+        check_step(&right_step, kind, "after.cpp", right.0, right.1);
+        assert_eq!(left_step.event.before.zip(right_step.event.before), counts);
+        assert_eq!(left_step.event.key == right_step.event.key, counts.is_some());
+    }
+    let [a, b] = pair("split-class");
+    let d = order_diff(&a, &b).unwrap();
+    assert_eq!(d.index, 4);
+    assert!(d.before.is_none());
+    let right_step = d.after.unwrap();
+    check_step(&right_step, K::Completeness, "after.cpp", 4, 6);
+    assert_eq!(right_step.row, right_step.event.key);
+    assert_eq!(b.0.rows[&right_step.event.key.unwrap()].kind, RowKind::Variable);
+    assert_eq!(b.0.rows[&right_step.event.class.unwrap()].kind, RowKind::Class);
+}
+
+#[test]
+fn unnumbered_reservations_stay_out_even_with_symbol_text_or_assembly() {
+    let s = Scratch::new("order-pragma");
+    for item in [
+        "#pragma weak __kiln_const_0",
+        "#pragma weak other = __kiln_const_0",
+        "#pragma redefine_extname other __kiln_const_0",
+        "#pragma weak other",
+        r#"asm("");"#,
+        r#"void live() { asm(""); }"#,
+        r#"inline void unused() { asm(""); }"#,
+    ] {
+        let [a, b] = ["before", "after"].map(|side| {
+            let file = format!(
+                "{}/../../tests/outcome/sequence-name-taken/{side}.cpp",
+                env!("CARGO_MANIFEST_DIR")
+            );
+            let code = format!("{}\n{item}\n", std::fs::read_to_string(file).unwrap());
+            listed(&s.write("pragma.cpp", &code), OutcomeMap::Identity)
+        });
+        assert!(order_diff(&a, &b).is_none(), "{item}");
+        assert!(a.1.events.iter().all(|s| s.event.kind != OrderEventKind::Name));
+    }
+}
+
+#[test]
+fn order_steps_link_to_rows_without_comparing_the_links() {
+    use OrderEventKind as K;
+    let s = Scratch::new("order-rows");
+    for (text, map, expected) in [
+        (
+            "namespace old {\nint f();\nint f() { return 1; }\nint x = f();\n}",
+            OutcomeMap::Namespace(OLD_TO_APP),
+            &[2, 2, 4][..],
+        ),
+        (
+            "struct S { int a; };\nextern int x;\nint g(S s) { return x + s.a; }",
+            OutcomeMap::Identity,
+            &[1, 2, 3],
+        ),
+        (
+            "template<class T> static constexpr int f(T x) { return x; }\nnamespace lib {\nclass Sink;\nenum Mode { A = f(2) };\n}",
+            OutcomeMap::Identity,
+            &[0, 4],
+        ),
+    ] {
+        let file = s.write("rows.cpp", text);
+        on(&["-std=c++20", &file], FrontEndOptions::default(), |fe| {
+            let out = unit_outcome(fe, map);
+            let seq = order_sequence(fe, map).unwrap();
+            let mut lines = Vec::new();
+            for step in &seq.events {
+                if step.event.kind == K::Completeness {
+                    assert_eq!(step.row, step.event.key);
+                    continue;
+                }
+                let Some(key) = step.row else {
+                    lines.push(0);
+                    continue;
+                };
+                let row = &out.rows[&key];
+                assert_eq!(row.decl, fe.ast.first(row.decl));
+                let loc = fe.ast.decls.get(row.decl).loc();
+                lines.push(fe.sm.line_col(loc).unwrap().line);
+                if step.event.declaration == Some(DeclKind::Enum) {
+                    assert_eq!(row.kind, RowKind::Enumeration);
+                    assert_ne!(Some(key), step.event.key);
+                    row_stream(fe, map, key).unwrap();
+                }
+            }
+            assert_eq!(lines, expected, "{text}: {:?}", seq.events);
+            let mut without = seq.clone();
+            for step in &mut without.events {
+                step.row = None;
+            }
+            assert!(first_order_difference(&seq, &without).is_none());
+        });
+    }
+    let keyless = listed(
+        concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../tests/outcome/sequence-number-using-free/before.cpp"
+        ),
+        OutcomeMap::Identity,
+    );
+    let name = keyless.1.events.iter().find(|s| s.event.kind == K::Name).unwrap();
+    assert_eq!((name.event.key, name.row), (None, None));
+}
+
+/// Only the level-22 spelling of the member-like friend includes the closure.
+#[test]
+fn a_friends_early_name_uses_the_units_compatibility_level() {
+    let scratch = Scratch::new("friend-name");
+    let file = scratch.write(
+        "friend.cpp",
+        "static auto aa = []{ return 1; };
+         using A = decltype(aa);
+         struct Tag {};
+         namespace { struct Q {}; }
+         template<class T> struct S : Tag {
+             template<class U> friend constexpr int f(Tag*, U)
+                 requires (sizeof(T) > 0) { return 1; }
+         };
+         namespace lib { enum Mode { M = f((S<A>*)nullptr, Q{}) }; }
+         int main() { return 0; }",
+    );
+    for (level, count) in [(22, 1), (19, 0)] {
+        let flag = format!("-fclang-compat={level}");
+        let sequence = on(&["-std=c++20", &flag, &file], FrontEndOptions::default(), |fe| {
+            order_sequence(fe, OutcomeMap::Identity).unwrap()
+        });
+        let names = sequence.events.iter().filter(|s| s.event.kind == OrderEventKind::Name);
+        assert_eq!(names.count(), count, "level {level}");
     }
 }

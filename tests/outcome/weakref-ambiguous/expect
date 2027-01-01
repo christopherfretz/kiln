@@ -1,0 +1,5 @@
+# Two declarations use the same label. There is no unique target.
+identity
+args -std=gnu++23
+unit unknown
+unknown SymbolNameString ref()

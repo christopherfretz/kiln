@@ -21,6 +21,19 @@ fn lex_phases_2_splice_crlf_and_cr() {
     assert_eq!(lex("a\\\rb").idents, ["ab"]);
 }
 
+/// The example of spec/lex.md "Phases 1–2": a token's span starts at the
+/// splice directly before it, and `skip_line_splices` gives its first byte.
+#[test]
+fn lex_phases_2_first_byte_after_a_splice() {
+    let src = "x \\\nname";
+    let l = lex(src);
+    let (x, name) = (l.tokens[0].span, l.tokens[1].span);
+    let lo = (name.lo.to_raw() - x.lo.to_raw()) as usize;
+    assert_eq!((lo, name.hi.to_raw() - name.lo.to_raw()), (2, 6));
+    let first = kiln_lex::skip_line_splices(src, lo, false);
+    assert_eq!((first, &src[first..]), (4, "name"));
+}
+
 /// [lex.phases]/1.2: splices inside punctuators and pp-numbers.
 #[test]
 fn lex_phases_2_splice_inside_punct_and_number() {

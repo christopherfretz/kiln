@@ -1,0 +1,4 @@
+move lib -> app
+unit equal
+equal lib::g
+equal lib::mode

@@ -227,6 +227,7 @@ impl Walker<'_, '_> {
         let ast = self.ast;
         // Derived: where the operands start in their arena. Locations: the
         // template and the closing parenthesis.
+        let data = ast.stmts.asm_data(s);
         let AsmData {
             string,
             string_loc: _,
@@ -237,16 +238,18 @@ impl Walker<'_, '_> {
             labels,
             rparen: _,
             srclocs,
-        } = *ast.stmts.asm_data(s);
+        } = *data;
         self.out.u32(u32::from(n.aux()));
-        self.masked(Site::Asm, |w| {
-            let places = ast.lists.get(srclocs);
-            w.count(places.len());
-            for &at in places {
-                w.out.u32(at);
-            }
-            Ok(())
-        })?;
+        if data.needs_srcloc(ast) {
+            self.masked(Site::Asm, |w| {
+                let places = ast.lists.get(srclocs);
+                w.count(places.len());
+                for &at in places {
+                    w.out.u32(at);
+                }
+                Ok(())
+            })?;
+        }
         self.asm_string(string)?;
         self.out.u32(num_outputs);
         self.out.u32(num_inputs);

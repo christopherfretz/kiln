@@ -6604,8 +6604,8 @@ impl Substituter<'_, '_, '_> {
         }))
     }
 
-    /// `src`, or `peeled` (its written operand) when `src` is a temporary
-    /// the pattern's variable extends: that is the pattern's own object,
+    /// An initializer without the pattern variable's lifetime extension.
+    /// The materialized temporary belongs to the pattern alone,
     /// so the instantiated variable binds a temporary of its own, rebuilt
     /// as clang strips the materialization ([class.temporary]/6;
     /// `template <class> constexpr const int &v = 1;`, WP-1468).
@@ -6614,7 +6614,17 @@ impl Substituter<'_, '_, '_> {
         if ex.get(src).kind() == ExprKind::MaterializeTemporaryExpr
             && ex.lifetime_extended_temporary(src).is_some()
         {
-            peeled
+            // Rebuild the materialization for this variable, but keep the
+            // binding of a shared prvalue. Its destructor is a use of the
+            // instantiation too ([class.temporary]/6). Peeling that node
+            // would leave only the pattern's use.
+            let bound = ex.operand(src);
+            if ex.get(bound).kind() == ExprKind::CXXBindTemporaryExpr && ex.operand(bound) == peeled
+            {
+                bound
+            } else {
+                peeled
+            }
         } else {
             src
         }

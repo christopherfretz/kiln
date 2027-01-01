@@ -430,6 +430,9 @@ pub struct CodegenOptions {
     /// it was used, must not answer `NotUsed`. Each fault is an error
     /// `drv_verify_odr_uses`.
     pub verify_odr_uses: bool,
+    /// Check the use marks of on-use instantiations against the module,
+    /// including constructors and destructors. Implied by `verify_odr_uses`.
+    pub verify_use_marks: bool,
     /// Return with the module which entities of the unit it was made from
     /// ([`Touched`], [`emit_recording`]). Nothing that is emitted changes.
     pub record_touched: bool,
@@ -936,6 +939,7 @@ impl Default for CodegenOptions {
             lto_module_flags: true,
             mason_meta: None,
             verify_odr_uses: false,
+            verify_use_marks: false,
             record_touched: false,
         }
     }

@@ -154,6 +154,7 @@ pub(crate) struct Cg<'a> {
     pub m: Module,
     /// First declaration → function.
     pub fns: FxHashMap<DeclId, FuncId>,
+    reported_checks: FxHashSet<DeclId>,
     /// The C redeclaration whose own type a function was created with
     /// ([`Cg::decl_sig_at`]); its definition keeps those parameter
     /// attributes (clang sets them once, in `GetOrCreateLLVMFunction`).
@@ -462,6 +463,7 @@ impl<'a> Cg<'a> {
                 m
             },
             fns: FxHashMap::default(),
+            reported_checks: FxHashSet::default(),
             c_sig_decl: FxHashMap::default(),
             nounwind: FxHashMap::default(),
             optnone_fns: FxHashSet::default(),
@@ -634,6 +636,9 @@ impl<'a> Cg<'a> {
         mut self,
     ) -> (R<Module>, Vec<Diag>, Option<crate::MasonDefStats>, Option<Touched>) {
         let r = self.run_tu();
+        if (self.opts.verify_use_marks || self.opts.verify_odr_uses) && r.is_ok() {
+            self.verify_use_marks();
+        }
         if self.opts.verify_odr_uses && r.is_ok() {
             self.verify_odr_uses();
         }
@@ -799,7 +804,20 @@ impl<'a> Cg<'a> {
             if !ast.templates.is_late_explicit_inst(ast.first(d)) {
                 let at = self.prev_position(ctx, &members[..i]);
                 let saved = self.explicit_anchor.replace(at);
+                let before = self.touched.as_ref().map(|_| self.anon.numbers_taken());
                 self.emit_member(d)?;
+                // A scope's children have their own measurements. Attribute
+                // the growth only to the member that took the number.
+                if let (Some(before), Some(touched)) = (before, &mut self.touched)
+                    && self.anon.numbers_taken() > before
+                    && !matches!(
+                        ast.decls.get(d).kind(),
+                        DeclKind::Namespace | DeclKind::LinkageSpec | DeclKind::Export
+                    )
+                    && !kiln_abi::emission::has_numbering_step(ast, d)
+                {
+                    touched.unplaced_numbers.push(d);
+                }
                 self.explicit_anchor = saved;
             }
             if !epochs.is_empty() {
@@ -1644,14 +1662,7 @@ impl<'a> Cg<'a> {
             && self.fn_internal(m)
         {
             let first = ast.first(m);
-            let _ = if matches!(
-                ast.decls.get(m).kind(),
-                DeclKind::CXXConstructor | DeclKind::CXXDestructor
-            ) {
-                mangle::mangle_structor(ast, &mut self.anon, first, mangle::Structor::Base)
-            } else {
-                mangle::mangle_decl(ast, &mut self.anon, first)
-            };
+            let _ = mangle::reserved_name(ast, &mut self.anon, first);
         }
     }
 
@@ -1677,7 +1688,13 @@ impl<'a> Cg<'a> {
                 .is_some_and(|x| x.spec.constexpr_kind() == ConstexprKind::Constexpr)
             && !self.held.contains(&ast.first(f))
         {
+            let before = self.touched.as_ref().map(|_| self.anon.numbers_taken());
             self.reserve_internal_inline_name(f);
+            if let (Some(before), Some(touched)) = (before, &mut self.touched)
+                && self.anon.numbers_taken() > before
+            {
+                touched.numbered_early += 1;
+            }
         }
     }
 
@@ -3436,6 +3453,24 @@ impl<'a> Cg<'a> {
     }
 
     // ---- functions -----------------------------------------------------
+
+    /// Even if a use was missed, never leave an undefined symbol for a
+    /// completeness check. Diagnose the original assertion once.
+    pub(crate) fn check_skipped(&mut self, first: DeclId) {
+        if let Some((leaf, check)) = self.ast.templates.skipped_for(first)
+            && self.reported_checks.insert(leaf)
+        {
+            let note =
+                Diag::new(DiagId::note_instantiation_required_here, Span::empty(check.request))
+                    .arg(0_u32);
+            self.diags.push(
+                Diag::new(DiagId::sema_sizeof_incomplete, Span::empty(check.at))
+                    .arg("sizeof")
+                    .arg(check.ty.clone())
+                    .with_note(note),
+            );
+        }
+    }
 
     /// The (possibly declaration-only) function for `d` (clang
     /// `GetOrCreateLLVMFunction`).

@@ -1,0 +1,7 @@
+move old -> app: pkg
+stay pkg::(anonymous namespace)::local()
+# Neither row is live. The declaration sequence detects the moved stayer.
+unit unknown
+non-live-unequal 2
+removed old::pkg::(anonymous namespace)::local()
+added app::pkg::(anonymous namespace)::local()

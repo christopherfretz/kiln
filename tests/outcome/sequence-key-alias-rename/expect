@@ -1,0 +1,4 @@
+rename lib -> app
+unit equal
+equal pick<2>
+equal main

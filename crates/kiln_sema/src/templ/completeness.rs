@@ -12,6 +12,14 @@ use kiln_ast::{DeclId, ExprId, QualType, StmtId};
 use super::args::ArgLookup;
 use crate::Sema;
 
+/// The parameter named by sizeof and the expression to diagnose.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Operand {
+    depth: u16,
+    index: u16,
+    expr: ExprId,
+}
+
 impl Sema<'_, '_> {
     /// Called for an instantiated function without a definition. Match
     /// the pattern and levels used by `instantiate_function_definition_inner`.
@@ -38,8 +46,14 @@ impl Sema<'_, '_> {
         {
             return false;
         }
-        let Some(pattern) = self.ast.instantiated_from(f) else { return false };
-        let Some(body) = self.defined_body(pattern) else { return false };
+        self.incomplete_operand(f).is_some()
+    }
+
+    /// Repeat the argument lookup at the drain. The pattern cache is
+    /// transient, so a restored request can be its first user.
+    pub(super) fn incomplete_operand(&mut self, f: DeclId) -> Option<(kiln_source::Loc, QualType)> {
+        let pattern = self.ast.instantiated_from(f)?;
+        let body = self.defined_body(pattern)?;
         if !self.inst.completeness_params.contains_key(&body) {
             let params = self.completeness_assert_params(body);
             self.inst.completeness_params.insert(body, params);
@@ -47,17 +61,18 @@ impl Sema<'_, '_> {
         let params = &self.inst.completeness_params[&body];
         // An explicit instantiation declaration does not suppress a constexpr definition.
         if params.is_empty() || self.suppressed_by_explicit_inst_declaration(f, pattern) {
-            return false;
+            return None;
         }
         let owner = if self.is_function_spec(f) { Some(f) } else { self.inst_owner(f) };
-        let Some((_, args)) = owner.and_then(|d| self.spec_args(d)) else { return false };
-        params.iter().any(|&(depth, index)| {
+        let (_, args) = self.spec_args(owner?)?;
+        params.iter().find_map(|&Operand { depth, index, expr }| {
             let ArgLookup::Arg(arg) =
                 args.lookup(depth, index, |list, i| self.ast.types.args(list).get(i).copied())
             else {
-                return false;
+                return None;
             };
-            matches!(arg.view(), ArgView::Type(q) if self.unavailable_class_definition(q))
+            let ArgView::Type(q) = arg.view() else { return None };
+            self.unavailable_class_definition(q).then(|| (self.ast.exprs.get(expr).loc(), q))
         })
     }
 
@@ -96,7 +111,7 @@ impl Sema<'_, '_> {
 
     /// Each qualifying assertion suffices independently. Other assertions
     /// (for example, a separate check for void) need no interpretation.
-    fn completeness_assert_params(&self, body: StmtId) -> Vec<(u16, u16)> {
+    fn completeness_assert_params(&self, body: StmtId) -> Vec<Operand> {
         let st = &self.ast.stmts;
         if st.get(body).kind() != StmtKind::CompoundStmt {
             return Vec::new();
@@ -123,7 +138,7 @@ impl Sema<'_, '_> {
         params
     }
 
-    fn assertion_operands(&self, cond: ExprId, params: &mut Vec<(u16, u16)>) -> bool {
+    fn assertion_operands(&self, cond: ExprId, params: &mut Vec<Operand>) -> bool {
         let ex = &self.ast.exprs;
         let mut stack = vec![cond];
         while let Some(e) = stack.pop() {
@@ -138,7 +153,7 @@ impl Sema<'_, '_> {
                     if p.pack {
                         return false;
                     }
-                    params.push((p.depth, p.index));
+                    params.push(Operand { depth: p.depth, index: p.index, expr: e });
                 }
                 ExprKind::IntegerLiteral
                 | ExprKind::CXXBoolLiteralExpr

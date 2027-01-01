@@ -2,11 +2,58 @@
 //! All cross-unit entry points start with an entity tag. Reserve zero for
 //! this separate domain, then distinguish declaration and type roots.
 
+use kiln_ast::decl::{DeclFlags, DeclKind};
 use kiln_ast::ids::ArgListId;
 use kiln_ast::{Ast, DeclId, QualType};
 
 use super::{IdentityCx, UnkeyableReason, Work, checked_rename};
 use crate::outcome::{Ordinals, OutcomeMap as Map};
+
+/// The first variable declared with an unnamed namespace-scope tag.
+/// Follow the lexical list as in `subst_unnamed_tag_owner`. Do not search
+/// later uses of the type if this declaration has no such declarator.
+pub(super) fn first_variable(ast: &Ast, tag: DeclId) -> Option<DeclId> {
+    let node = ast.decls.get(tag);
+    if !matches!(node.kind(), DeclKind::CXXRecord | DeclKind::Enum)
+        || !node.name().is_empty()
+        || node.has(DeclFlags::IMPLICIT)
+        || ast.decls.typedef_for_anon(tag).is_some()
+        || !matches!(
+            ast.decls.get(ast.semantic_parent(tag)?).kind(),
+            DeclKind::TranslationUnit | DeclKind::Namespace
+        )
+        || ast.is_anonymous_record(tag)
+        || ast.closure_lambda(tag).is_some()
+        || (node.kind() == DeclKind::Enum
+            && (ast.is_scoped_enum(tag)
+                || ast
+                    .decls
+                    .members(tag)
+                    .any(|d| ast.decls.get(d).kind() == DeclKind::EnumConstant)))
+    {
+        return None;
+    }
+    let variable = std::iter::successors(node.next(), |&d| ast.decls.get(d).next())
+        .take(super::MAX_CLIENT_WORK_STEPS)
+        .find(|&d| !ast.decls.get(d).has(DeclFlags::IMPLICIT))?;
+    let v = ast.decls.get(variable);
+    if v.kind() != DeclKind::Var
+        || v.name().is_empty()
+        || ast.semantic_parent(variable) != ast.semantic_parent(tag)
+    {
+        return None;
+    }
+    let mut ty = v.ty()?;
+    for _ in 0..super::MAX_CLIENT_WORK_STEPS {
+        if let Some(inner) = ast.types.pointee(ty).or_else(|| ast.types.element(ty)) {
+            ty = inner;
+        } else {
+            let found = ast.types.as_record(ty).or_else(|| ast.types.as_enum(ty))?;
+            return (ast.first(found) == tag).then_some(variable);
+        }
+    }
+    None
+}
 
 /// Unit identity of a declaration under either kind of map.
 pub(crate) fn encode_decl_mapped(
@@ -116,6 +163,27 @@ mod tests {
         let h = head(ast, owner, "f");
         let ty = ast.types.function(QualType::VOID, &[param], FuncInfo::default(), ExcSpec::None);
         ast.builder().function(h, DeclKind::Function, ty, spec, None)
+    }
+
+    #[test]
+    fn builtin_template_declarations_have_no_unit_key() {
+        use crate::templ::builtins::{COMMON_TYPE, MAKE_INTEGER_SEQ, TYPE_PACK_ELEMENT};
+
+        let mut ast = arena();
+        let tu = ast.tu;
+        for (name, kind) in [
+            ("__make_integer_seq", MAKE_INTEGER_SEQ),
+            ("__type_pack_element", TYPE_PACK_ELEMENT),
+            ("__builtin_common_type", COMMON_TYPE),
+        ] {
+            let id = DeclName::ident(ast.symbols().intern(name));
+            let builtin = ast.builder().builtin_template(tu, id, kind);
+            assert_eq!(
+                key(&ast, Map::Identity, Subject::Decl(builtin)),
+                Err(UnkeyableReason::Unsupported),
+                "{name}"
+            );
+        }
     }
 
     #[test]

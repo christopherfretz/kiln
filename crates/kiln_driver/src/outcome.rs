@@ -18,9 +18,11 @@ use kiln_source::{FileId, SourceManager};
 
 pub use kiln_sema::outcome::{
     Comparison, Components, Digest, EditSide, EntityInfo, Exempt, Fault, Gap, NoRowStream,
-    NodeInfo, NodeKind, Order, OutcomeBytesError, OutcomeMap, Place, Row, RowKind, RowPair,
+    NodeInfo, NodeKind, Order, OrderDifference, OrderEvent, OrderEventKind, OrderPosition,
+    OrderSequence, OrderStep, OutcomeBytesError, OutcomeMap, Place, Row, RowKind, RowPair,
     RowState, RowStream, RowVerdict, SCHEME, StreamDifference, StreamNode, Touch, TouchedReport,
     Uncovered, UnitOutcome, UnitVerdict, UnknownReason, Use, compare, first_difference,
+    first_order_difference,
 };
 use kiln_sema::outcome::{OutcomeConfig, check_touched, unit_outcome as walk};
 
@@ -75,6 +77,23 @@ pub fn unit_outcome(fe: &FrontEnd<'_, '_>, map: OutcomeMap<'_>) -> UnitOutcome {
     out
 }
 
+/// Lists the events for [`first_order_difference`] under the same map as
+/// [`unit_outcome`]. The result can outlive the front-end run.
+///
+/// # Errors
+///
+/// The reason the unit or its sequence is unknown.
+pub fn order_sequence(
+    fe: &FrontEnd<'_, '_>,
+    map: OutcomeMap<'_>,
+) -> Result<OrderSequence, UnknownReason> {
+    if let Some(r) = unknown(fe) {
+        return Err(r);
+    }
+    let cfg = walker_config(fe, &codegen_options(fe));
+    kiln_sema::outcome::order_sequence(fe.ast, fe.sm, &cfg, map)
+}
+
 /// The stream of one row of `fe` under `map`, by its key
 /// ([`RowPair::key`]), written again with the node that wrote each part:
 /// one side of a [`first_difference`].
@@ -121,6 +140,10 @@ pub struct TouchedSet {
     /// The functions whose exception specification code generation read
     /// while it was deferred.
     pub deferred_specs: Vec<String>,
+    /// Members that assigned first-use numbers without a numbering step.
+    pub unplaced_numbers: Vec<kiln_ast::DeclId>,
+    /// Early reservations that assigned at least one new number.
+    pub numbered_early: usize,
 }
 
 /// The touched set of `tu`, which has no error and is complete.
@@ -136,8 +159,17 @@ pub(crate) fn touched_set(
     let Emitted { module, touched, .. } =
         kiln_codegen::emit_recording(ast, oven, fe.target, &options, Some(fe.sm));
     module?;
-    let Touched { functions, variables, vtables, layouts, own, unaccounted, deferred_specs } =
-        touched.unwrap_or_default();
+    let Touched {
+        functions,
+        variables,
+        vtables,
+        layouts,
+        own,
+        unaccounted,
+        deferred_specs,
+        unplaced_numbers,
+        numbered_early,
+    } = touched.unwrap_or_default();
     let mut all: Vec<Touch> = Vec::new();
     let vtables = vtables.into_iter().map(|d| (d, None)).collect();
     for (what, set) in [
@@ -154,6 +186,8 @@ pub(crate) fn touched_set(
     }
     let names = AstNames::for_keys(ast, fe.sm);
     Ok(TouchedSet {
+        unplaced_numbers,
+        numbered_early,
         unknown: out.unknown,
         touched,
         report: check_touched(ast, fe.sm, &fe.config, out, &all),
@@ -198,6 +232,7 @@ pub(crate) fn walker_config(fe: &FrontEnd<'_, '_>, options: &CodegenOptions) -> 
     let reports = kinds.intersect(SanitizerSet::TRAPPING_SUPPORTED).without(trap);
     OutcomeConfig {
         literal_table: fe.args.builtin_literals,
+        reflection_mangling: options.reflection_mangling,
         // The metadata's options are not in `options`: code generation gets
         // them from the end of the parse.
         node_places: !reports.is_empty()
@@ -279,6 +314,7 @@ fn config(fe: &FrontEnd<'_, '_>, options: &CodegenOptions) -> u128 {
         ordered_pragmas,
         // From `options`, which `code_generation` reads.
         visibility: _,
+        reflection_mangling: _,
         emission: _,
         static_destructors: _,
     } = walker_config(fe, options);
@@ -610,6 +646,7 @@ fn code_generation(s: &mut Settings, o: &CodegenOptions) {
         // Checks of kiln itself.
         check_start_order: _,
         verify_odr_uses: _,
+        verify_use_marks: _,
         record_touched: _,
     } = o;
     read!(s: c, exceptions, bad_array_new_length, rtti_local_name_marker, check_new);
