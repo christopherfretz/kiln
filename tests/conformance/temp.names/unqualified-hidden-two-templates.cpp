@@ -1,6 +1,6 @@
 // [basic.lookup.elab] The member hides B before the type-only ambiguity check.
 //@ expect: compile-fail
-//@ skip(clang): clang reports an unknown template name in the local base-specifier
+//@ skip(clang): clang 22 and 19 report "reference to 'B' is ambiguous" at both declarations in this test
 //@ strict-diags
 //@ diag: 15:26 error "explicit specialization of non-template struct 'B'"
 //@ diag: 15:26 error "template 'B' cannot be referenced with the 'struct' specifier"
