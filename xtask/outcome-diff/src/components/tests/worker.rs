@@ -82,6 +82,22 @@ fn an_equal_function_is_reported_only_by_two() {
 }
 
 #[test]
+fn pair_feeds_the_position_rule() {
+    let src = "int value() {  return __LINE__; }";
+    let moved = "int value() {\n return __LINE__; }"; // same length
+    let longer = "\n\nint value() {  return __LINE__; }";
+    for (text, generator, n) in [
+        (moved, Generator::Literal, 1),
+        (moved, Generator::Rename, 1),
+        (longer, Generator::Literal, 0),
+        (longer, Generator::Shift, 0),
+    ] {
+        let lines = run(src, text.to_owned(), Map::Identity, generator, |_| {});
+        assert_eq!(findings(&lines).len(), n, "{lines:?}");
+    }
+}
+
+#[test]
 fn fixed_width_edits_leave_positions_alone() {
     let source = "namespace abc {const char *f(){return __PRETTY_FUNCTION__;} }";
     let map = Map::Rename { from: vec!["abc".into()], to: vec!["qqq".into()] };

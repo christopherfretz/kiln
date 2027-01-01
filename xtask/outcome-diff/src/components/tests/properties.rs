@@ -252,6 +252,26 @@ fn a_use_does_not_excuse_a_one_sided_strong_definition() {
     }
 }
 
+// The unchanged initializer of b trades names with the changed one of a.
+// Each dispatcher calls only b's initializer on its own side.
+#[test]
+fn a_dispatcher_needs_a_changed_initializer_on_its_own_side() {
+    let helper = |suffix: &str, value: i32, target: &str| {
+        format!(
+            "define internal void @__cxx_global_var_init{suffix}() {{\n store i32 {value}, ptr @{target}\n ret void\n}}\n"
+        )
+    };
+    let dispatcher =
+        |calls: &str| format!("define internal void @_GLOBAL__sub_I_f() {{\n{calls} ret void\n}}");
+    let old = format!("{FIRST}{SECOND}{}", dispatcher(B));
+    let new = helper("", 2, "b")
+        + &helper(".1", 3, "a")
+        + &dispatcher(&format!("{A} call void @extra()\n"));
+    let open = owners(&["a"], 8);
+    let report = items(&open, &ir::items(&old, &Names::Same), &ir::items(&new, &Names::Same));
+    assert_eq!(report.violations.len(), 2, "{report:?}");
+}
+
 #[test]
 fn startup_names_and_numbered_initializers() {
     use super::super::{dispatcher, initializer};
