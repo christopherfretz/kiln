@@ -1894,3 +1894,34 @@ fn snapshot_checks_reflection_scalars() {
     let Err(err) = restore(&missing) else { panic!("an invalid reflection id survived") };
     assert!(err.to_string().contains("constant reflection id out of range"));
 }
+
+#[test]
+fn record_type_ignores_array_qualifiers_without_interning() {
+    use kiln_ast::consts::{RecordType, record_type};
+    use kiln_ast::types::{Quals, TypeContext};
+
+    let mut types = TypeContext::default();
+    let cv = [Quals::NONE, Quals::CONST, Quals::VOLATILE, Quals::CV];
+    let mut arrays = Vec::new();
+    for inner in cv {
+        let elem = types.qualify(QualType::INT, inner);
+        let row = types.constant_array(elem, 3, None);
+        for outer in cv {
+            let qualified = types.qualify(row, outer);
+            let array = types.constant_array(qualified, 2, None);
+            arrays.push(array);
+            arrays.push(types.qualify(array, outer));
+        }
+    }
+    let class = QualType::unqual(types.record_type(DeclId::new(1)));
+    let incomplete = types.incomplete_array(QualType::INT);
+    let count = types.len();
+    let expected = RecordType { bounds: vec![2, 3], elem: QualType::INT };
+    for array in arrays {
+        assert_eq!(record_type(&types, array), expected);
+    }
+    for ty in [class, incomplete, QualType::INT] {
+        assert_eq!(record_type(&types, ty), RecordType { bounds: vec![], elem: ty });
+    }
+    assert_eq!(types.len(), count);
+}

@@ -16361,7 +16361,7 @@ through `kiln_driver::outcome` (spec/driver.md "Outcome entry").
 **What is computed.** `unit_outcome(ast, sm, cfg, map)` gives a
 `UnitOutcome`:
 
-- `scheme`, the name of the stream format (`"kiln-outcome-1"`), and `config`,
+- `scheme`, the name of the stream format (`"kiln-outcome-2"`), and `config`,
   a digest of `OutcomeConfig` and of the settings the `Ast` holds
   (freestanding, contract semantic). The rest of the command line and the
   target come from the caller, in `OutcomeConfig`; the driver's entry fills
@@ -16788,6 +16788,7 @@ list with its length:
 | 39 | a default argument or default member initializer whose tree the uses share | the `core` of the tree as a stream of its own |
 | 40 | one written at its use | whether sema rebuilt it, the tree |
 | 41 | in place of a masked value | the kind of the site and its detail (section 8d) |
+| 42 | constant array type of an aggregate value or designated by a pointer | list length (tag 9), each bound as a `u64` outermost first, element type |
 | 64 | class row | its facts |
 | 65, 66 | field, member function in a class row | its facts |
 | 67 | an anonymous struct or union as a type | its qualifiers, its path |
@@ -16799,6 +16800,14 @@ list with its length:
 | 129 | an entity with an `alias` or `ifunc` attribute, in `unit` | its key, 1 for `ifunc`, the target |
 | 130 | a library of `#pragma comment(lib)`, in `unit` | its string |
 | 131 | an attribute that a pragma gave a declaration, in `unit` | the key, the attribute's kind, the new name if it has one |
+
+For the aggregate type in tag 36 and the designated type in tag 34,
+a constant array uses tag 42. Its bounds and innermost element come from
+`kiln_ast::consts::record_type` (spec/ast.md §9.1), which removes
+top-level qualifiers at each array level and on the final element.
+Qualifiers behind a pointer stay. Other types retain their usual encoding
+and an absent designated type still uses tag 0. The type and declaration
+keys, including the keys of template arguments, still use the stored types.
 
 - A function row reserves the indices of its parameters before writing
   attributes. A parameter in an earlier declaration of that function
