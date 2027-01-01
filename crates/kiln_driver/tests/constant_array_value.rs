@@ -40,7 +40,7 @@ fn read(path: &Path, src: &str, name: &str, odr_uses: bool, expected: &str) -> U
         let ty = match ast.consts.get(v) {
             ConstValue::Scalar(Scalar::Pointer { designated: Some(ty), .. }) => ty,
             ConstValue::Aggregate(image) => image.ty,
-            _ => panic!("no recorded array type for {name}"),
+            ConstValue::Scalar(_) => panic!("no recorded array type for {name}"),
         };
         assert_eq!(ast.types.canonical(ty), ty);
         assert_eq!(
