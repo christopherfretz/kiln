@@ -914,17 +914,100 @@ changed, by full path, and of a move only the declarations that it names, or
 all but the ones that stay. Two symbols of one side that get one name by that
 are an error, and so is a map whose names the check cannot read.
 
-Two pinned lists hold what is known. `xtask/outcome-diff-known.txt` has the
-violations of 1, 2 and 4, each with its cause. `xtask/outcome-diff-misses.txt`
+### Pairs equal in core
+
+A unit reads `equal-in-core` when something in it differs in a component
+only: a live row, the order of initialization, or the unit's own items. A
+caller that accepts such a unit trusts everything else in it to be unchanged.
+Assertion 7 holds the IR to that, for every generator:
+
+7. In a pair that reads `equal-in-core`, an IR item that differs between the
+   two sides, and that assertion 2 does not already hold, is the item of
+   something that does not read `equal`, or names such a thing. Any other
+   differing item is a violation.
+
+What a row that is not `equal` changed inside its own items is not examined:
+a value computed from a text or from a position can change any instruction of
+the code that computes it. That such a row is not `different` is held by the
+pinned verdicts of `tests/outcome` and of the worker's tests, not by the IR.
+
+An item is accounted for as follows. The worker uses the same name map and
+item comparison as for the other assertions.
+
+- It has the symbol of a live row that does not read `equal`, or of an entity
+  inside such a row (a member of a local class, a closure's call operator, a
+  static local). In `int v(){ return x + __LINE__; }`, shifting the source by
+  three lines changes the body of `v`. Its row differs in `position`.
+- It is content that the compiler numbered (a string constant, an attribute
+  group, metadata): it is compared as part of every item that refers to it,
+  never on its own. Two rows that share one string, or a string that one side
+  keeps once and the other twice, need no pairing. With `#define S(x) #x`,
+  changing `S(9)` to
+  `S(10)` in `void g(){ f(S(9)); f("9"); }` splits a shared constant.
+  Both sides count the body of `g` as owned.
+- It has no row and names such a symbol: the initialization function of a
+  variable, a list of symbols. An item that has a row which reads `equal` is
+  accounted for by a reference only when what it refers to is numbered
+  content, such as a closure. For
+  `struct A{ A(const char*); }; A a(S(9));`, the same edit changes the
+  initialization function that names `a` and the dispatcher that calls it.
+- It is a start-up function or a list of constructors or destructors.
+  Either the order of initialization differs, or the item names an
+  initialization function that differs and both sides have the same number
+  of initialization functions.
+- It is module-level assembly or named metadata, and the unit's own items
+  differ.
+- It exists on one side only, the unit holds it only for a use (a
+  declaration, a definition with `linkonce` linkage, an internal one), and an
+  item that is accounted for on that side names it. A definition that the
+  unit emits whatever uses it and that exists on one side only is a
+  violation, except that the start-up rule above decides start-up functions
+  and lists of constructors or destructors. A one-sided function held for a
+  use and judged by assertion 2 passes on references when reached this way,
+  without being counted or reported again by assertion 7.
+
+Beside a type or a constant that does not read `equal` (a class, an
+enumeration, a member initializer, a constexpr function, a const or reference
+variable) any code may have read it, and the worker cannot tell which did. An
+item that only this could explain is counted as undecided and does not fail
+the run. For each generator the run counts items on each side as owned,
+reached by a reference, or undecided.
+
+Two rules look at the verdict alone:
+
+- With the builtin literal table on both sides, a live row may differ in
+  `spelled_text` only when a token of class `Text` of the unit changed. The
+  token may be written anywhere in the unit (a template pattern, a default
+  argument, a default member initializer). Measured: with
+  `#define JOIN(a,b) a##b`, the edit of `JOIN(1,2)` to `JOIN(2,2)` reads
+  `different` with the table and `equal-in-core` with `spelled_text` without
+  it.
+- A `rename`, and a `literal` edit that keeps the length of its token, move no
+  place: no live row may then differ in `position`.
+
+Stated limits. An initialization function that names two variables is
+accounted for by either. A list of symbols is one item. A function that has
+its own row is held by assertion 2, with that assertion's allowance.
+
+With `--plain` the driver does not add the table; a file that requests it in
+its own arguments keeps it. Without a table the rule on `Text` tokens does
+not apply. Both modes use `-fkiln-reproducible-time`, so that the clock
+cannot change between the two parses.
+
+### Reports and known results
+
+The lists are exact for the files and generators run. `xtask/outcome-diff-known.txt` has the
+violations of 1, 2, 4 and 7, each with its cause. `xtask/outcome-diff-misses.txt`
 has the pairs that miss 3: the digest says less than it could, which is no
 error. A run fails on a finding outside its list, and on a listed one that no
 longer occurs, so that a cure also shortens the list. A line of the first
-list can name the assertion after the generator (`swap:4`) and is then for
+list can name the assertion after the generator (`swap:4` or `shift:7`) and is then for
 that one only; a line without one is for all of them. The output names each
 finding in the form of the lists. `-v` lists every pair, and `differ in function
 attributes only` counts the pairs whose IR differs in nothing else.
 
 ```
+cargo xtask outcome-diff --plain tests/outcome           # keep each file’s choice of literal table
 cargo xtask outcome-diff --shard 3/8                      # one shard, all generators
 cargo xtask outcome-diff --generator swap --filter dcl.asm # some files, one generator
 cargo xtask outcome-diff --generator touched              # the touched set of every file

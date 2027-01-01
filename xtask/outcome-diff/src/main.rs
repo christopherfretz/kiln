@@ -12,6 +12,7 @@
 //!
 //! ```text
 //! pair <label> <verdict> <reasons> <ir> <functions> <undecided>
+//! accounted <label> <owned> <reached> <undecided>
 //! violation <assertion> <row> <label> <detail>
 //! unequal <label> <verdict and row>...
 //! ```
@@ -26,6 +27,7 @@
 //! ```
 #![forbid(unsafe_code)]
 
+mod components;
 mod generate;
 mod ir;
 
@@ -157,6 +159,7 @@ struct Facts {
 struct Side {
     outcome: UnitOutcome,
     facts: HashMap<DeclId, Facts>,
+    table: bool,
 }
 
 fn side(fe: &FrontEnd<'_, '_>, map: OutcomeMap<'_>) -> Side {
@@ -167,7 +170,7 @@ fn side(fe: &FrontEnd<'_, '_>, map: OutcomeMap<'_>) -> Side {
         .filter(|r| r.live)
         .map(|r| (r.decl, facts(fe.ast, &mut ids, r.kind, r.decl)))
         .collect();
-    Side { outcome, facts }
+    Side { outcome, facts, table: kiln_driver::outcome::walker_config_of(fe).literal_table }
 }
 
 fn facts(ast: &Ast, ids: &mut AnonIds, kind: RowKind, d: DeclId) -> Facts {
@@ -248,7 +251,7 @@ fn run(generator: Generator, source: &Path, scratch: &Path, args: &[String]) -> 
         let label = edit.label.replace(['\t', '\n'], " ");
         match side {
             Err(why) => report(&[&["pair", &label, "map-refused", &why, "-", "0", "0"]])?,
-            Ok(b) => pair(&unit, generator, edit, &label, &b, &first)?,
+            Ok(b) => pair(&unit, generator, edit, &label, &b, (&text, &first), report)?,
         }
     }
     Ok(())
@@ -346,16 +349,22 @@ fn report(lines: &[&[&str]]) -> Result<(), String> {
     out.write_all(text.as_bytes()).and_then(|()| out.flush()).map_err(|e| e.to_string())
 }
 
+fn fixed(generator: Generator, source: &str, edited: &str) -> bool {
+    matches!(generator, Generator::Rename)
+        || matches!(generator, Generator::Literal) && source.len() == edited.len()
+}
+
 fn pair(
     unit: &Unit,
     generator: Generator,
     edit: &Edit,
     label: &str,
     before: &Side,
-    before_ir: &str,
+    (source, before_ir): (&str, &str),
+    mut report: impl FnMut(&[&[&str]]) -> Result<(), String>,
 ) -> Result<(), String> {
     unit.write(&edit.text)?;
-    let skipped = |why: &str| report(&[&["pair", label, why, "", "-", "0", "0"]]);
+    let mut skipped = |why: &str| report(&[&["pair", label, why, "", "-", "0", "0"]]);
     let Some(after) = unit.parse(false, |fe| side(fe, OutcomeMap::Identity))? else {
         return skipped("errors");
     };
@@ -388,6 +397,26 @@ fn pair(
         violations.push([assertion.to_owned(), row, detail]);
     }
     let f = functions(&c, before, &after, &edit.map, (&items, &new_items));
+    if c.unit == UnitVerdict::EqualInCore {
+        let result = components::check(
+            &c,
+            unit,
+            source,
+            &edit.map,
+            (before, &after),
+            (&items, &new_items),
+            (f.judged, fixed(generator, source, &edit.text)),
+        )?;
+        report(&[&[
+            "accounted",
+            label,
+            &result.owned.to_string(),
+            &result.reached.to_string(),
+            &result.undecided.to_string(),
+        ]])?;
+        violations
+            .extend(result.violations.into_iter().map(|(row, why)| ["7".to_owned(), row, why]));
+    }
     violations.extend(f.wrong.into_iter().map(|(row, detail)| ["2".to_owned(), row, detail]));
     let (verdict, reasons) = verdict(&c);
     let ir = if differs { "differs" } else { "same" };
@@ -475,6 +504,7 @@ fn unequal(c: &Comparison, before: &Side, after: &Side) -> Vec<String> {
 
 #[derive(Default)]
 struct Functions {
+    judged: BTreeSet<String>,
     checked: usize,
     /// An item differs under an equal row, beside a row that is not equal
     /// and that the function may refer to.
@@ -521,6 +551,7 @@ fn functions(
         let Some(f) = p.before.and_then(|d| before.facts.get(&d)) else { continue };
         for s in &f.symbols {
             let Some(&item) = by_symbol.get(format!("@{}", new_name(s)).as_str()) else { continue };
+            out.judged.insert(item.compared_name.clone());
             let same = by_name.get(item.compared_name.as_str()).unwrap_or(&NONE);
             if same.iter().any(|a| a.compared == item.compared) {
                 out.checked += 1;

@@ -34,6 +34,7 @@ options:
   --shard K/N            only the files of shard K of N
   --filter <substr>      only the files whose path contains <substr>
   --worker <program>     the worker to run (default: build kiln_outcome_diff)
+  --plain                do not add the builtin literal table to the file's options
   --known <file>         the known violations (default: xtask/outcome-diff-known.txt)
   --misses <file>        the shift and rename pairs known not to be equal
                          (default: xtask/outcome-diff-misses.txt)
@@ -64,6 +65,7 @@ struct Options {
     shard: Option<Shard>,
     filter: Option<String>,
     worker: Option<PathBuf>,
+    plain: bool,
     known: Option<PathBuf>,
     misses: Option<PathBuf>,
     touched: Option<PathBuf>,
@@ -97,6 +99,7 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Option<Options>,
             "--worker" => o.worker = Some(value()?.into()),
             "--known" => o.known = Some(value()?.into()),
             "--misses" => o.misses = Some(value()?.into()),
+            "--plain" => o.plain = true,
             "--touched" => o.touched = Some(value()?.into()),
             "-j" | "--jobs" => {
                 let v = value()?;
@@ -265,7 +268,7 @@ fn parse_list(name: &str, text: &str) -> Result<BTreeMap<Key, String>, String> {
             return Err(bad("`<file> <generator> <row> # <cause>`"));
         };
         let (name, assertion) = generator.split_once(':').unwrap_or((generator, "2"));
-        if !GENERATORS.contains(&name) || !["1", "2", "4"].contains(&assertion) {
+        if !GENERATORS.contains(&name) || !["1", "2", "4", "7"].contains(&assertion) {
             return Err(bad(&format!("no generator `{generator}`")));
         }
         let key = (file.to_owned(), generator.to_owned(), row.trim().to_owned());
@@ -304,6 +307,7 @@ struct Findings {
     no_pairs: Option<String>,
     pairs: Vec<Pair>,
     violations: Vec<Violation>,
+    accounted: [usize; 3],
     /// Shift and rename pairs that are not equal: the edit, and its first
     /// rows.
     misses: Vec<(String, String)>,
@@ -376,6 +380,11 @@ fn parse_findings(text: &str) -> Result<Findings, String> {
                     undecided: count(undecided)?,
                 });
             }
+            ["accounted", _, owned, reached, undecided] => {
+                for (total, n) in out.accounted.iter_mut().zip([owned, reached, undecided]) {
+                    *total += n.parse::<usize>().map_err(|_| format!("bad count in `{line}`"))?;
+                }
+            }
             ["violation", assertion, row, edit, detail] => out.violations.push(Violation {
                 assertion: assertion.to_owned(),
                 row: row.to_owned(),
@@ -440,6 +449,7 @@ struct Totals {
     /// and by verdict and attribute.
     attributes: BTreeMap<String, usize>,
     attribute_names: BTreeMap<(String, String), usize>,
+    accounted: [usize; 3],
     violations: usize,
     known: usize,
     misses: usize,
@@ -491,21 +501,7 @@ fn judge(
         if let Some(why) = &f.no_pairs {
             *t.no_pairs.entry(why.clone()).or_default() += 1;
         }
-        for p in &f.pairs {
-            t.pairs += 1;
-            *t.verdicts.entry(p.verdict.clone()).or_default() += 1;
-            for r in p.reasons.split(';').filter(|_| p.verdict == "unknown") {
-                *t.unknown.entry(r.to_owned()).or_default() += 1;
-            }
-            t.ir_differs += usize::from(p.ir_differs);
-            t.functions += p.functions;
-            t.undecided += p.undecided;
-            if verbose {
-                let ir = if p.ir_differs { ", other IR" } else { "" };
-                notes.push(format!("pair {file} {generator} {}: {}{ir}", p.edit, p.verdict));
-            }
-        }
-        count_attributes(place, f, t, verbose.then_some(&mut notes));
+        count_pairs(place, f, t, verbose, &mut notes);
         for v in &f.violations {
             let Violation { assertion, row, edit, detail } = v;
             t.violations += 1;
@@ -523,6 +519,9 @@ fn judge(
                 "violation of assertion {assertion}: {file} {} {row}\n    edit: {edit}\n    {detail}",
                 exact.1
             ));
+        }
+        for (total, n) in t.accounted.iter_mut().zip(f.accounted) {
+            *total += n;
         }
         for (edit, rows) in &f.misses {
             t.misses += 1;
@@ -576,6 +575,31 @@ fn judge(
     let verdict = if bad.is_empty() { "ok" } else { "FAILED" };
     let _ = writeln!(text, "outcome-diff: {verdict}, {} problems", bad.len());
     Report { text, failed: !bad.is_empty() }
+}
+
+fn count_pairs(
+    place: (&str, &str),
+    f: &Findings,
+    t: &mut Totals,
+    verbose: bool,
+    notes: &mut Vec<String>,
+) {
+    let (file, generator) = place;
+    for p in &f.pairs {
+        t.pairs += 1;
+        *t.verdicts.entry(p.verdict.clone()).or_default() += 1;
+        for r in p.reasons.split(';').filter(|_| p.verdict == "unknown") {
+            *t.unknown.entry(r.to_owned()).or_default() += 1;
+        }
+        t.ir_differs += usize::from(p.ir_differs);
+        t.functions += p.functions;
+        t.undecided += p.undecided;
+        if verbose {
+            let ir = if p.ir_differs { ", other IR" } else { "" };
+            notes.push(format!("pair {file} {generator} {}: {}{ir}", p.edit, p.verdict));
+        }
+    }
+    count_attributes(place, f, t, verbose.then_some(notes));
 }
 
 fn key_of((file, generator): (&str, &str), row: &str) -> Key {
@@ -653,6 +677,11 @@ fn write_totals(text: &mut String, generator: &str, t: &Totals) {
         verdict("different"),
         verdict("unknown"),
     );
+    let [owned, reached, undecided] = t.accounted;
+    let _ = writeln!(
+        text,
+        "{generator}: items in pairs equal in core: {owned} owned, {reached} reached, {undecided} undecided"
+    );
     for (why, n) in &t.no_pairs {
         let _ = writeln!(text, "{generator}: no pair of {n} files: {why}");
     }
@@ -725,6 +754,18 @@ fn write_touched(text: &mut String, t: &Totals) {
     );
 }
 
+/// Plain mode leaves the file's own choice of literal table intact.
+fn configure(units: &mut [Unit], plain: bool) {
+    const TABLE: &str = "-fkiln-builtin-literals";
+    for unit in units {
+        unit.args.push("-fkiln-reproducible-time".to_owned());
+        let requested = unit.args.iter().any(|arg| arg == TABLE);
+        if !requested && !plain {
+            unit.args.push(TABLE.to_owned());
+        }
+    }
+}
+
 fn execute(root: &Path, opts: &Options) -> Result<Report, String> {
     let lists = Lists {
         known: read_list(root, opts.known.as_ref(), KNOWN)?,
@@ -746,6 +787,7 @@ fn execute(root: &Path, opts: &Options) -> Result<Report, String> {
     if units.is_empty() {
         return Err("no file to edit".to_owned());
     }
+    configure(&mut units, opts.plain);
     let worker = match &opts.worker {
         // A relative path is the caller's; the worker runs in the root.
         Some(w) => std::path::absolute(w).map_err(|e| format!("{}: {e}", w.display()))?,
@@ -841,6 +883,40 @@ unequal\tM\tunknown NoKey function f
     fn judged(said: &str, known: &str, misses: &str) -> Report {
         let results = [("a.cpp", "rename", parse_findings(said).unwrap())];
         judge(&results, &lists(known, misses, ""), false)
+    }
+
+    #[test]
+    fn plain_respects_the_literal_table_in_the_files_own_arguments() {
+        let table = "-fkiln-builtin-literals".to_owned();
+        for plain in [true, false] {
+            let mut units = [
+                Unit { name: "a.cpp".into(), args: vec![table.clone()] },
+                Unit { name: "b.cpp".into(), args: vec![] },
+            ];
+            configure(&mut units, plain);
+            assert!(units.iter().all(|u| u.args.iter().any(|a| a == "-fkiln-reproducible-time")));
+            assert_eq!(units[0].args.iter().filter(|&a| a == &table).count(), 1);
+            assert_eq!(units[1].args.contains(&table), !plain);
+        }
+    }
+
+    #[test]
+    fn a_component_finding_is_for_its_assertion_only() {
+        let problem = "violation\t7\t@f\tN\tcallee changed\n";
+        let line = "a.cpp rename:7 @f # measured\n";
+        assert!(!judged(problem, line, "").failed);
+        assert!(judged(&problem.replace('7', "2"), line, "").failed);
+        assert!(judged("", line, "").failed);
+    }
+
+    #[test]
+    fn accounted_items_add_across_edits_and_files() {
+        let a = parse_findings("accounted\ta\t1\t2\t3\naccounted\tb\t3\t0\t1\n").unwrap();
+        let b = parse_findings("accounted\tc\t2\t1\t4\n").unwrap();
+        let r =
+            judge(&[("a.cpp", "literal", a), ("b.cpp", "literal", b)], &lists("", "", ""), false);
+        assert!(!r.failed && r.text.contains("6 owned, 3 reached, 8 undecided"), "{}", r.text);
+        assert!(parse_findings("accounted\ta\t1\t?\t3\n").is_err());
     }
 
     #[test]
