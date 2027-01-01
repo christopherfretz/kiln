@@ -619,6 +619,13 @@ pub trait SemaBridge {
         None
     }
 
+    /// The canonical array type without element qualifiers, for a frozen
+    /// value. A bridge with a mutable type context can intern it on demand.
+    /// The default declines the fold if the type is not already available.
+    fn unqualified_array(&mut self, t: QualType) -> Option<QualType> {
+        self.ast().types.find_unqualified(t)
+    }
+
     fn lvalue_ref_to(&mut self, t: QualType) -> Option<QualType> {
         let _ = t;
         None

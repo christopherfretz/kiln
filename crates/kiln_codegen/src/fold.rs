@@ -312,6 +312,10 @@ impl SemaBridge for Bridge<'_> {
         let _ = self.ast.decls.set_lifetime_extended_value(t, v);
     }
 
+    fn unqualified_array(&mut self, t: QualType) -> Option<QualType> {
+        Some(self.ast.types.unqualified(t))
+    }
+
     fn lvalue_ref_to(&mut self, t: QualType) -> Option<QualType> {
         Some(self.ast.types.lvalue_ref_to(t))
     }

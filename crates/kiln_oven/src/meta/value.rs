@@ -197,8 +197,9 @@ impl MetaError {
 }
 
 impl Oven {
-    /// The element type of the range argument of the value op running
-    /// with `ctx` (`range_value_t`, cv-unqualified).
+    /// The evaluator's name for the range element. For an array element,
+    /// strip qualifiers through all dimensions before forming the reflected
+    /// type or its replay key.
     #[must_use]
     pub fn meta_elem(&self, ctx: &MetaCtx) -> QualType {
         self.types.info(ctx.elem).q
