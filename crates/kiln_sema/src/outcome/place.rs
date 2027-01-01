@@ -50,6 +50,13 @@ pub(super) struct Places<'a> {
 }
 
 impl<'a> Places<'a> {
+    #[expect(clippy::disallowed_methods, reason = "position: emission order report")]
+    pub(super) fn order_position(&mut self, loc: Loc) -> Option<super::OrderPosition> {
+        let at = self.sm.line_col(loc)?;
+        let file = self.of(loc)?.file;
+        Some(super::OrderPosition { file, line: at.line, column: at.col })
+    }
+
     pub(super) fn new(sm: &'a SourceManager) -> Self {
         Self { sm, files: FxHashMap::default() }
     }

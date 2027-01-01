@@ -1,0 +1,5 @@
+# The local method and the enum change order inside the block.
+identity
+unit unknown
+unknown NotCovered(emitted block-scope definition held by no row) lib::(lambda at after.cpp:9:20)::operator()() const::(unnamed struct at after.cpp:9:24)
+unknown NotCovered(emitted block-scope definition held by no row) lib::(lambda at before.cpp:8:20)::operator()() const::(unnamed struct at before.cpp:8:24)

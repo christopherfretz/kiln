@@ -16606,15 +16606,62 @@ to what code generation asks about a place beside that:
 
 - what an explicit instantiation definition instantiates, and a live variable
   instantiated at a reference, is emitted before the top-level block around it:
-  each with the number of declarations before that block. The name of a
-  `constexpr` instantiation with internal linkage is taken there, too, and
-  numbers the types without a name. When two of these have no key and are not
-  live, `sequence` is unknown;
+  each with the number of declarations before that block;
+- an early name of an internal `constexpr` instantiation whose mangling
+  takes a number in order of first use (`$_N` or `__kiln_const_N`). The
+  entry holds its key and the number of steps before the top-level block
+  in which it was instantiated. The entry holds a marker (`u64::MAX`)
+  if no member reaches that block or the name was finished at the end
+  of the unit, even when a member follows the last top-level end.
+  A declaration or definition above counts as a step except for a
+  non-defining class or enumeration declaration.
+  Each hand-over (`Directive`, `AtReference`, `Late`) also counts as a step.
+  Reserving a name without a first-use number changes no numbering and
+  adds no entry. Two numbered entries without keys for entities that are
+  not live make the sequence unknown.
 - the live instantiations made at the end of the unit, in order: a function
   that nothing uses can have asked for them first;
 - each emitted function or variable with each class that it, or something that
   it names, names and that is not complete where the top-level block around it
   ends. The type of a function that returns such a class is written another way.
+
+In `sequence-count-unreached`, adding `static_assert(t<B>() == 1);`
+before the trailing `class Sink;` changes the marker to a count. The
+class declaration adds no step. The comparison reports unknown.
+In `sequence-count-trailing-member`, instantiating `S<int>::m` adds a
+member after the last top-level end. The same edit still changes the
+marker to a count and the comparison reports unknown.
+In `sequence-sink-stay`, keeping `Sink` in `lib` puts the enumeration that
+calls `f(2)` in a new block in `app`. The name of `f<int>` takes no
+number. In `sequence-number-sink` the name of `t<B>` takes a number,
+but only `class Sink;` stands between the two places of the block.
+Both edits give equal units. In `sequence-name-asm-label` a definition
+of `h<A>` stands between those places. The label of `r` names another
+specialization, the programs return 2 and 1 and the comparison reports
+unknown.
+
+The comparison does not always distinguish which closure type or
+unnamed entity gets a first-use number. A program that observes the
+number through an asm label, an alias target or `typeid(...).name()`
+can give different results even when the units compare equal. In
+`sequence-count-keyless-other`, switching the assertion from `t<A>`
+to `t<B>` changes the key and the comparison reports unknown (the
+programs return 1 and 2). In a C++23 example, changing
+`return x;` in `template<class T> static constexpr int t(int x = 1)`
+to `return c(x);` for a `consteval` identity function `c` makes the
+specialization immediate. The count stays at 5, the units compare
+equal and the same asm label selects bodies returning 2 and 1.
+
+Measured with `-g` in `sequence-number-using` and `sequence-number-using-free`,
+the function imported by a using-declaration gets its linkage name
+after the member walk on both sides. The names agree and the units
+are equal. In `sequence-number-alias` and `sequence-number-alias-free`
+a number is taken at the closure type of an alias-declaration, which
+has no place in the sequence. The local class's method does have a
+place. Its definition changes order with the enumeration and the
+comparison reports unknown. In `block-forced-alias` the closure type
+also takes a number without a place. The unit is unknown because
+no row holds the block-scope definition it emits.
 
 When two or more entities have a local class that was made by instantiation and
 has a member that is `used`, `constructor` or `destructor`, `sequence` is
@@ -17117,7 +17164,12 @@ core*, and the comparison names the components.
   initialized from `__LINE__` holds a plain integer.
 - The last four sites are the places that code generation takes from a node
   itself and writes without debug information. `!srcloc` is an offset in the
-  file, so any text put in before it changes it. An `error` attribute on a
+  file, so any text put in before it changes it. An asm statement with a
+  zero-byte template, no operands or goto labels and no clobbers other than
+  `memory` contributes no place to `position`. In `asm-empty-barrier-move`,
+  qualifying `vend::Date` shifts the invocation of `WRITE_SYNC()`, but
+  `Control::clear(int)` and the unit still compare equal. The statement and
+  its clobbers remain in the core. An `error` attribute on a
   constructor, a destructor or an allocation function makes a row that names
   it `NotCovered`: the place reported is that of a node around the call. The
   annotation of a field that a function accesses is part of the class's row,
