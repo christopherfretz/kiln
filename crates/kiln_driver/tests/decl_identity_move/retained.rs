@@ -321,3 +321,60 @@ A<int*> implicit;
         });
     }
 }
+
+// [temp.friend] A namespace declaration names the friend, but only its
+// enclosing class template or a containing namespace can keep it in place.
+fn friend_grid(fe: &FrontEnd<'_, '_>) {
+    let ast = fe.ast;
+    let root = lookup(ast, ast.tu, "legacy");
+    let lib = lookup(ast, root, "lib");
+    let local = ast.decls.ids().find(|&d| ast.is_anonymous_namespace(d)).unwrap();
+    let class = lookup(ast, local, "H");
+    let friend = ast
+        .decls
+        .members(local)
+        .find(|&d| {
+            ast.decls.get(d).kind() == kiln_ast::decl::DeclKind::FunctionTemplate
+                && ast.decls.get(d).name().as_ident() == ast.symbols().get("g")
+                && ast.decls.lexical_ctx(d) == Some(local)
+        })
+        .unwrap();
+    let spec = explicit(ast, "g");
+    assert_eq!(Move::selection_entry(ast, friend), Ok(None));
+    for (stay, owner_stays) in [(friend, false), (class, true), (lib, true)] {
+        let old =
+            Move::with_stays_selectable_retained(ast, fe.sm, RENAME, &[root], &[stay], &[spec]);
+        assert_eq!(old.unwrap_err(), Error::InvalidRetainedSpecialization(spec));
+        let plan = |retained: &[DeclId]| with_stays_checked(fe, RENAME, &[root], &[stay], retained);
+        let omitted = plan(&[]).unwrap();
+        let retained = plan(&[spec]);
+        if owner_stays {
+            same(retained, Ok(omitted));
+        } else {
+            assert_eq!(retained.unwrap_err(), Error::InvalidRetainedSpecialization(spec));
+        }
+    }
+}
+
+#[test]
+fn a_retained_friend_follows_its_class_template() {
+    let dir = scratch("retained-friend");
+    let primary = "
+namespace legacy { namespace lib { namespace {
+template<class T> struct H {
+  template<class U> friend int g(H, U) { return 1; }
+};
+H<int> h;
+template<class U> int g(H<int>, U);
+template<> int g<long>(H<int>, long) { return 2; }
+} } }
+int main() { return legacy::lib::g(legacy::lib::h, 0L) - 2; }";
+    let partial = primary
+        .replace("struct H {", "struct H;\ntemplate<class T> struct H<T*> {")
+        .replace("H<int>", "H<int*>");
+    for compat in [22, 19] {
+        for source in [primary, &partial] {
+            parse(&dir.join("friend.cpp"), source, compat, friend_grid);
+        }
+    }
+}

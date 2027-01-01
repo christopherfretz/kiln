@@ -225,7 +225,10 @@ impl<'a> Selection<'a> {
                             .filter(|d| d.index() as usize <= ast.decls.len())
                             .map(|d| canonical_selection(ast, d))
                             .filter(|&d| {
-                                namespace_level(ast, d) && specialization_owner(ast, d).is_none()
+                                // A friend bound to its class has no stay of its own.
+                                namespace_level(ast, d)
+                                    && specialization_owner(ast, d).is_none()
+                                    && listed(ast, d) == Ok(Some(d))
                             })
                             .collect()
                     });
