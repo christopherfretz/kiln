@@ -70,7 +70,8 @@
 //! compared; an `equal` line says that there is such a live row. In a pair
 //! of directories a row of an entity written outside them, in a system
 //! header, may be unknown. A name is the one before the edit; an added row
-//! has only the one after it.
+//! has only the one after it. When the removed and added rows print
+//! the same name, give both lines. Each must match its own direction.
 #![forbid(unsafe_code)]
 
 #[path = "../../../xtask/outcome-diff/src/ir.rs"]
@@ -842,12 +843,23 @@ fn check(
     if e.unit != unit_text(unit) {
         let _ = writeln!(wrong, "unit {} ({unit:?}), expected {}", unit_text(unit), e.unit);
     }
+    // A return type can change the key without changing the printed name.
+    let both_directions = |name: &str| {
+        let has = |v: &str| e.lines.iter().any(|l| l.name == name && l.verdict == v);
+        has("added") && has("removed")
+    };
     let mut used = vec![false; e.lines.len()];
     for (name, verdict, live) in rows {
         let may_be_unknown = verdict.starts_with("unknown ") && foreign.contains(name.as_str());
         let as_found = may_be_unknown || verdict == "not-compared";
-        let mut expected = if as_found { verdict } else { "equal" };
+        let both = e.lines.iter().any(|l| is_named(name, &l.name) && both_directions(&l.name));
+        let mut expected = if as_found && !both { verdict } else { "equal" };
         for (l, used) in e.lines.iter().zip(&mut used).filter(|(l, _)| is_named(name, &l.name)) {
+            // Each stated verdict needs a matching row. A liveness
+            // expectation still applies to every row of that name.
+            if both_directions(&l.name) && l.verdict != "not-live" && l.verdict != *verdict {
+                continue;
+            }
             *used = true;
             if l.verdict == "not-live" {
                 expected = verdict;
@@ -866,6 +878,60 @@ fn check(
         let _ = writeln!(wrong, "no row for: {} {}", l.verdict, l.name);
     }
     wrong
+}
+
+#[test]
+fn a_shared_printed_name_requires_both_directions() {
+    let c = Comparison {
+        unit: UnitVerdict::Different,
+        rows: Vec::new(),
+        non_live_unequal: 0,
+        init_order: RowVerdict::Equal,
+    };
+    let rows = ["added", "removed"].map(|v| ("f()".to_owned(), v.to_owned(), true));
+    let expect = |lines: &str| parse_expect(&format!("identity\nunit different\n{lines}"), false);
+    let foreign = BTreeSet::new();
+    for (i, (first, second)) in [("added", "removed"), ("removed", "added")].into_iter().enumerate()
+    {
+        let both = expect(&format!("{first} f()\n{second} f()"));
+        assert!(check(&both, &c, &rows, &foreign).is_empty());
+        let missing = check(&both, &c, &rows[i..=i], &foreign);
+        assert!(missing.contains(&format!("no row for: {second} f()")), "{missing}");
+        let one = expect(&format!("{first} f()"));
+        let mismatch = check(&one, &c, &rows, &foreign);
+        assert!(mismatch.contains(&format!("{second} f()\n    expected {first}")), "{mismatch}");
+    }
+}
+
+#[test]
+fn a_shared_printed_name_checks_each_additional_verdict() {
+    let c = Comparison {
+        unit: UnitVerdict::Different,
+        rows: Vec::new(),
+        non_live_unequal: 0,
+        init_order: RowVerdict::Equal,
+    };
+    let row = |v: &str| ("f()".to_owned(), v.to_owned(), true);
+    let directions = [row("added"), row("removed")];
+    let foreign = BTreeSet::from(["f()"]);
+    let expect = |lines: &str| parse_expect(&format!("identity\nunit different\n{lines}"), false);
+    for v in ["different", "equal"] {
+        let rows = [row("added"), row("removed"), row(v)];
+        for lines in
+            [format!("{v} f()\nadded f()\nremoved f()"), format!("removed f()\nadded f()\n{v} f()")]
+        {
+            let e = expect(&lines);
+            let missing = check(&e, &c, &directions, &foreign);
+            assert!(missing.contains(&format!("no row for: {v} f()")), "{lines}: {missing}");
+            assert_eq!(check(&e, &c, &rows, &foreign), "", "{lines}");
+        }
+    }
+    let both = expect("added f()\nremoved f()");
+    for v in ["not-compared", "unknown X"] {
+        let rows = [row("added"), row("removed"), row(v)];
+        let unexpected = check(&both, &c, &rows, &foreign);
+        assert!(unexpected.contains(&format!("{v} f()\n    expected equal")), "{unexpected}");
+    }
 }
 
 /// The pairs of which [`model_objects`] holds though their IR is the same.
