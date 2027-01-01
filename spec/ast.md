@@ -19165,10 +19165,27 @@ independently. Selecting the same entity to move and stay,
 including through redeclarations, or moving part of a staying namespace
 gives `ConflictingSelection`. Individual specializations belong in
 `retained_specializations` as before (`StayIsSpecialization` if passed
-in `stays`). In the measured case of an explicit specialization of
-`C<int>` inside an unnamed namespace, listing it in
-`retained_specializations` gives `InvalidRetainedSpecialization`.
-Leave that specialization unlisted.
+in `stays`).
+
+Under the source namespace, a retained explicit member specialization or
+an explicit specialization of a template in an unnamed namespace can
+already have its placement fixed by its owner (WP-6988, [temp.expl.spec]).
+When the template stays, listing the specialization has exactly the
+effect of omitting it, including the same errors and keys. The template
+can itself be a stay, lie inside a stay, or lie outside the selection.
+For a member, the class template and every template on the path to it
+must stay. If the owner moves, Kiln gives `InvalidRetainedSpecialization`
+even if the specialization is written in a staying scope. This rule
+does not alter retention of an independently selectable specialization.
+
+In `decl_identity_move/retained.cpp`, a macro specializes
+`Clock<Tag>::probe` and an unnamed namespace's `Touch<Tag>` in
+`legacy::lib`. The edit moves `legacy::proj::Tag` to `acme::proj::Tag`.
+Retaining both specializations gives an equal outcome when the caller
+keeps `lib` as a whole, keeps `Probe` and `Clock` with the unnamed
+namespace, or keeps `Probe`, `Clock` and `Touch`. With just `Probe` and `Clock` staying,
+retaining only `probe` gives a different outcome for the same edit.
+Listing `Touch<Tag>` as well would be refused.
 
 `DeclIdentityMove::new` keeps its single-error
 `DeclIdentityMoveError::SpecializationWithoutTemplate(DeclId)` result
