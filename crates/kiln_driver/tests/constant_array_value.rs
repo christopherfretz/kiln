@@ -61,7 +61,7 @@ fn check_pattern(path: &Path, src: &str, name: &str, expected: &str) {
     let off = read(path, src, name, false, expected);
     let on = read(path, src, name, true, expected);
     assert_eq!(compare(&off, &on).unit, UnitVerdict::Equal);
-    assert_eq!(off, on);
+    assert_eq!(off.to_bytes(), on.to_bytes());
 }
 
 fn check_array(
@@ -138,7 +138,18 @@ fn pointer_to_void_designates_an_array() {
 #[test]
 fn unqualified_type_not_used_in_the_source() {
     let dir = scratch::scratch("array-alone");
-    read(&dir.join("a.cpp"), "constexpr const int a[3] = {1, 2, 3};", "a", false, "int[3]");
+    let path = dir.join("a.cpp");
+    for odr_uses in [false, true] {
+        read(&path, "constexpr const int a[3] = {1, 2, 3};", "a", odr_uses, "int[3]");
+        read(&path, r#"constexpr char str[] = "hey";"#, "str", odr_uses, "char[4]");
+        read(
+            &path,
+            r#"constexpr const char *const t[3] = {"a", "b", "c"};"#,
+            "t",
+            odr_uses,
+            "const char *[3]",
+        );
+    }
 }
 
 // The reflection holds a pointer to a separate constant. Its type comes
@@ -191,5 +202,40 @@ static_assert(__is_same(decltype([:r:]), const int[2][3]));";
         .unwrap();
         assert_eq!(report.errors, 0, "{:?}", report.first_error);
         assert_eq!(report.value.unwrap(), "int[2][3]", "pattern={pattern} odr_uses={odr_uses}");
+    }
+}
+
+#[test]
+fn array_value_survives_pch_restore() {
+    use std::process::Command;
+
+    let dir = scratch::scratch("array-pch");
+    std::fs::write(
+        dir.join("prefix.h"),
+        "struct S { int m[3]; };
+        template <class T> int f(T, S *s) { const int &n = s->m[1]; return n; }
+        constexpr int a[3] = {1, 2, 3};
+        int g(int i) { return a[i]; }",
+    )
+    .unwrap();
+    std::fs::write(dir.join("use.cpp"), "static_assert(a[1] == 2);").unwrap();
+    for odr_uses in [false, true] {
+        let run = |args: &[&str]| {
+            let mut cmd =
+                Command::new(Path::new(env!("CARGO_BIN_EXE_kiln")).with_file_name("kiln++"));
+            cmd.current_dir(&dir).env_remove("KILN_VERIFY_ODR_USES").args(["-std=c++17", "-v"]);
+            if odr_uses {
+                cmd.arg("-fkiln-odr-uses");
+            }
+            let output = cmd.args(args).output().unwrap();
+            let log = String::from_utf8_lossy(&output.stderr);
+            assert!(output.status.success(), "{log}");
+            log.into_owned()
+        };
+        let built =
+            run(&["-fkiln-pch-snapshot", "-x", "c++-header", "prefix.h", "-o", "prefix.pch"]);
+        assert!(built.contains("': snapshot written"), "{built}");
+        let used = run(&["-include-pch", "prefix.pch", "-fsyntax-only", "use.cpp"]);
+        assert!(used.contains("': snapshot matches; restoring it"), "{used}");
     }
 }

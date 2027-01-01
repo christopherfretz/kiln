@@ -16,18 +16,13 @@ fn dcl_constexpr_recursion() {
         static_assert(fib(10) == 55);");
 }
 
-/// A bridge that cannot intern types can only record a value once the
-/// unqualified array type is available.
+/// [dcl.constexpr] Only the qualified array is spelled. The bridge must
+/// supply the type of the stored image even on the first evaluation.
 #[test]
-fn default_bridge_looks_up_the_unqualified_array() {
-    use kiln_ast::QualType;
-    use kiln_ast::types::Quals;
-    use kiln_oven::SemaBridge;
-
-    let mut tu = Tu::new("");
-    let elem = tu.ast.types.qualify(QualType::INT, Quals::CONST);
-    let array = tu.ast.types.constant_array(elem, 3, None);
-    assert_eq!(tu.bridge().unqualified_array(array), None);
-    let plain = tu.ast.types.constant_array(QualType::INT, 3, None);
-    assert_eq!(tu.bridge().unqualified_array(array), Some(plain));
+fn frozen_string_has_an_unqualified_array_type() {
+    let tu = ok(r#"constexpr char str[] = "hey";"#);
+    let image = tu.ast.consts.aggregate(tu.value("str")).unwrap();
+    let ty = &tu.ast.types;
+    assert_eq!(ty.array_size(image.ty), Some(4));
+    assert_eq!(ty.element(image.ty), Some(kiln_ast::QualType::CHAR));
 }
