@@ -1,0 +1,11 @@
+# Each return type names the first user template in its own parse.
+identity
+args -std=gnu++23
+unit different
+ir differs
+non-live-unequal 2
+removed A<char>
+added B<char>
+removed pick<char>()
+added pick<char>()
+different main
