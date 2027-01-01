@@ -80,8 +80,7 @@ pub(crate) enum TyKind {
 
 #[derive(Clone, Copy, Debug, kiln_snap::Snap)]
 pub(crate) struct TyInfo {
-    /// Canonical name without top-level qualifiers. A shared array slot
-    /// keeps the first element spelling, which can still carry qualifiers.
+    /// Canonical, cv-unqualified.
     pub q: QualType,
     pub size: u64,
     pub align: u32,

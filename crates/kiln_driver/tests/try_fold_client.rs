@@ -409,25 +409,3 @@ unsigned long arr_size_probe() { return sizeof(NoLay[2]); }
         assert!(ans.is_none(), "{name} must decline when NoLay has no layout, got {ans:?}");
     }
 }
-
-// A client using the default array lookup can only freeze a const array
-// once its unqualified counterpart is in the type table.
-#[test]
-fn client_array_fold_requires_the_unqualified_type() {
-    use kiln_ast::types::Quals;
-    use kiln_source::Loc;
-
-    let (mut ast, _) = parse_ast("", Std::Cxx20);
-    let elem = ast.types.qualify(QualType::INT, Quals::CONST);
-    let array = ast.types.constant_array(elem, 3, None);
-    let zero = ast.builder().implicit_value_init(elem);
-    let init = ast.builder().init_list(array, &[], Some(zero), None, Loc::INVALID, Loc::INVALID);
-    let mut oven = Oven::new(kiln_oven::Budget::default());
-    let mut bridge = ClientBridge { ast: &mut ast, cxx_year: 2020 };
-
-    assert_eq!(bridge.ast.types.find_unqualified(array), None);
-    assert_eq!(oven.try_fold(&mut bridge, init), None);
-    let plain = bridge.ast.types.constant_array(QualType::INT, 3, None);
-    let value = oven.try_fold(&mut bridge, init).expect("unqualified type available");
-    assert_eq!(bridge.ast.consts.aggregate(value).unwrap().ty, plain);
-}

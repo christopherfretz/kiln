@@ -29,7 +29,7 @@ use std::collections::HashMap;
 use kiln_abi::Target;
 use kiln_ast::consts::{ConstStore, Scalar};
 use kiln_ast::types::RecordLayout;
-use kiln_ast::{Ast, ConstValueId, DeclId, ExprId, QualType, StmtId};
+use kiln_ast::{Ast, ConstValueId, DeclId, ExprId, StmtId};
 use kiln_diag::Diag;
 use kiln_oven::{
     Budget, EvalContext, EvalFailure, EvalKind, FailKind, Oven, SemaBridge, Subobject, SubobjectId,
@@ -76,9 +76,6 @@ impl SemaBridge for Bridge<'_> {
     fn subobjects(&mut self, record: DeclId) -> &[Subobject] {
         let first = self.ast.first(record);
         self.ast.virtuals.get(first).map_or(&[], |v| &v.subobjects)
-    }
-    fn unqualified_array(&mut self, t: QualType) -> Option<QualType> {
-        Some(self.ast.types.unqualified(t))
     }
     fn consts(&mut self) -> &mut ConstStore {
         &mut self.ast.consts

@@ -340,10 +340,6 @@ impl SemaBridge for Bridge<'_, '_, '_> {
         self.sema.srcloc_object_at(own, at)
     }
 
-    fn unqualified_array(&mut self, t: QualType) -> Option<QualType> {
-        Some(self.sema.ast.types.unqualified(t))
-    }
-
     fn lvalue_ref_to(&mut self, t: QualType) -> Option<QualType> {
         Some(self.sema.ast.types.lvalue_ref_to(t))
     }

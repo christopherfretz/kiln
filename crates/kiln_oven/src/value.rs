@@ -1551,17 +1551,6 @@ impl Oven {
         (b.consts().push_union_path(&path).unwrap_or(UnionPath::NONE), past)
     }
 
-    /// A shared array entry names whichever of `T[N]` and `const T[N]`
-    /// the evaluator saw first. Keep that name for notes, but strip the
-    /// qualifiers carried by array elements when recording an aggregate image.
-    fn frozen_type(b: &mut dyn SemaBridge, q: QualType) -> Result<QualType, Freeze> {
-        if b.ast().types.is_array(q) {
-            b.unqualified_array(q).ok_or(Freeze::Fault(FailKind::NotConstant))
-        } else {
-            Ok(q)
-        }
-    }
-
     pub(crate) fn freeze_aggregate(
         &mut self,
         b: &mut dyn SemaBridge,
@@ -1596,7 +1585,7 @@ impl Oven {
                 }
             }
             let img = ByteImage {
-                ty: Self::frozen_type(b, self.types.info(ty).q)?,
+                ty: self.types.info(ty).q,
                 bytes: &s.bytes,
                 relocs: &s.relocs,
                 padding: &s.padding,

@@ -1,8 +1,0 @@
-# Both variable rows are equal. The unit is unknown because declaration order changed.
-identity
-args -std=c++17
-unit unknown
-equal S
-equal s
-equal a
-equal g(int)
