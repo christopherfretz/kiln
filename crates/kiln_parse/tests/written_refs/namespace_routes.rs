@@ -1993,41 +1993,34 @@ template <class T> class legacy::List {};
 }
 
 #[test]
-fn type_only_template_names_keep_the_directive_past_a_hidden_name() {
-    let src = "namespace n { template<class> struct B {}; }
+fn friend_template_ids_with_and_without_a_directive() {
+    let via = "namespace n { template<class> struct B {}; }
 using namespace n;
-struct Plain { friend struct B<int>; struct B<int> x; };
-struct Data { int B; friend struct B<int>; struct B<int> x; };
-struct Function { void B(); friend struct B<int>; struct B<int> x; };
-struct Enum { enum { B }; friend struct B<int>; struct B<int> x; };
-struct Base : B<int> {};
-void f() {
-  int B = 0;
-  struct Local { friend struct B<int>; struct B<int> x; };
-  struct D : B<int> {};
-}
-";
-    with_ast(src, |ast, sm| {
-        let refs = &ast.written_refs;
-        let members = [3, 4, 5, 6, 10]
-            .into_iter()
-            .flat_map(|line| [(line, RefRole::Elaborated), (line, RefRole::Template)]);
-        for (line, role) in members.chain([(7, RefRole::Base), (11, RefRole::Base)]) {
+struct G { friend struct B<int>; };";
+    let direct = "template<class> struct C {};
+struct G { friend struct C<int>; };";
+    for (src, spelling, entity) in [(via, "B", "n::B"), (direct, "C", "C")] {
+        with_ast(src, |ast, sm| {
+            let refs = &ast.written_refs;
             let (id, r) = refs
                 .iter()
                 .find(|(_, r)| {
-                    r.role == role
-                        && line_col(sm, r.range.lo).0 == line
-                        && sm.span_text(r.range) == Some("B")
+                    r.role == RefRole::Elaborated && sm.span_text(r.range) == Some(spelling)
                 })
-                .unwrap_or_else(|| panic!("missing {role:?} on line {line}"));
-            assert_eq!(name(ast, r.entity.unwrap()), "n::B");
-            assert_eq!(refs.route_state(id), RouteState::Complete);
-            let [route] = refs.routes(id) else { panic!("expected one directive route") };
-            assert!(refs.route_selected(id, route));
-            let [dir] = refs.route_udirs(route) else { panic!("expected one directive") };
-            assert_eq!(refs.using_directive(id), Some(*dir));
-            assert_eq!(line_col(sm, ast.decls.get(*dir).loc()).0, 2);
-        }
-    });
+                .unwrap();
+            assert_eq!(name(ast, r.entity.unwrap()), entity);
+            if src == via {
+                let route = only_route(ast, id);
+                assert!(refs.route_selected(id, route));
+                let [dir] = refs.route_udirs(route) else { panic!("expected one directive") };
+                assert_eq!(line_col(sm, ast.decls.get(*dir).loc()).0, 2);
+                assert_eq!(refs.using_directive(id), Some(*dir));
+                assert_eq!(ast.udir_path(id), &[*dir]);
+            } else {
+                assert!(refs.routes(id).is_empty());
+                assert_eq!(refs.using_directive(id), None);
+                assert!(ast.udir_path(id).is_empty());
+            }
+        });
+    }
 }

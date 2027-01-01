@@ -2776,26 +2776,16 @@ impl Parser<'_, '_> {
         }
     }
 
-    /// The committed unqualified class-name of a base, mem-initializer
-    /// or elaborated type ([class.derived.general], [class.base.init],
-    /// [basic.lookup.elab]). A mem-initializer uses ordinary lookup for
-    /// selection so a member can hide the template. Only type templates
-    /// compete here. Injected names of one template denote it [temp.local]/4.
-    pub(crate) fn class_template_name(
-        &mut self,
-        name: Symbol,
-        loc: Loc,
-        type_only: bool,
-    ) -> NameClass {
-        let class = if type_only {
-            self.s.classify_base_class_name(name, None)
-        } else {
-            self.s.classify_name(name, None)
-        };
+    /// The class ordinary lookup gives the unqualified name before `<` in
+    /// a base-specifier, a mem-initializer or after a class-key. A type
+    /// template is also checked for ambiguity by a type-only lookup, except
+    /// injected-class-names of one template ([temp.local]/4).
+    pub(crate) fn class_template_name(&mut self, name: Symbol, loc: Loc) -> NameClass {
+        let class = self.s.classify_name(name, None);
         if matches!(class, NameClass::TypeTemplate(_))
             && self.s.ambiguous_injected_class(name).is_none()
         {
-            self.s.diagnose_base_class_ambiguity(name, None, loc);
+            self.s.diagnose_class_template_name_ambiguity(name, loc);
         }
         class
     }
@@ -2824,7 +2814,7 @@ impl Parser<'_, '_> {
                 let name_span = self.bump().span;
                 let name_loc = name_span.lo;
                 let class = if self.base_type_name {
-                    self.class_template_name(name, name_loc, self.base_specifier)
+                    self.class_template_name(name, name_loc)
                 } else {
                     self.s.classify_name(name, None)
                 };
@@ -2860,9 +2850,7 @@ impl Parser<'_, '_> {
                         name_span,
                         ty,
                         tmpl,
-                        // Capture the base's type-only lookup before a member
-                        // or local variable can hide the template on the re-walk.
-                        if self.base_specifier { RefRole::Base } else { RefRole::Template },
+                        RefRole::Template,
                         RefQualifier::NONE,
                         Some((name, None)),
                     ) {

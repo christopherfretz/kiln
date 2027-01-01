@@ -1,18 +1,17 @@
-// [class.derived.general], [basic.lookup.elab] Type-only lookup finds
-// the class template whichever declaration ordinary lookup sees first.
+// [temp.names] Ordinary lookup finds the class or alias template first.
 //@ expect: compile-ok
 //@ args: -std=gnu++23
 //@ skip(clang): clang diagnoses the function template as a second candidate
 
 namespace acme {
   template<class T> int Box(T);
-  template<class T> struct Item {};
+  template<class T> int Parent(T);
 }
 template<class T> struct Box {};
-template<class T> int Item(T);
+struct Base { Base() {} };
+template<class T> using Parent = Base;
 using namespace acme;
-
 struct D : Box<int> {};
-struct E : Item<int> {};
 struct Box<int> x;
-struct Item<int> y;
+struct G { friend struct Box<int>; };
+struct F : Base { F() : Parent<int>() {} };

@@ -19349,6 +19349,21 @@ impl Sema<'_, '_> {
         true
     }
 
+    /// Diagnoses an ambiguous unqualified type template name:
+    /// [`Sema::diagnose_base_class_ambiguity`] without a qualifier and with
+    /// `LookupKind::Type` at every compatibility level. True if it reported.
+    pub fn diagnose_class_template_name_ambiguity(&mut self, name: Symbol, loc: Loc) -> bool {
+        let found = self.lookup_name(name, LookupKind::Type);
+        if self.diagnose_member_ambiguity(&found, DeclName::ident(name), loc) {
+            return true;
+        }
+        if !self.is_ambiguous_lookup(&found) {
+            return false;
+        }
+        self.diagnose_ambiguous_reference(DeclName::ident(name), &found.decls, true, loc);
+        true
+    }
+
     /// The using-declaration selected by the ordinary lookup used to
     /// diagnose the committed type-name of a friend declaration.
     pub fn diagnose_friend_type_name(

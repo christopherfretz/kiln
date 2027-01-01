@@ -1384,20 +1384,6 @@ impl Parser<'_, '_> {
         )
     }
 
-    /// A base-specifier can name a type template even when
-    /// ordinary lookup found a function template first. Lookahead does
-    /// not diagnose the name.
-    fn at_base_template_name(&self) -> bool {
-        self.at_template_type_name(DeclaratorContext::TypeName)
-            || self.ident().is_some_and(|n| {
-                self.peek_is(1, Punct::Less)
-                    && matches!(
-                        self.s.classify_base_class_name(n, None),
-                        NameClass::TypeTemplate(_)
-                    )
-            })
-    }
-
     fn parse_mem_initializer(&mut self) -> (Option<MemInitInfo>, bool) {
         if self.at_template_type_name(DeclaratorContext::TypeName) {
             return self.parse_template_mem_initializer();
@@ -3996,7 +3982,7 @@ impl Parser<'_, '_> {
         }
         // A simple-template-id or dependent class-name ([class.derived.general]/1,
         // [temp.res.general]/4: implicitly a type here).
-        if self.at_base_template_name() {
+        if self.at_template_type_name(DeclaratorContext::TypeName) {
             let scanned =
                 self.scan_name_at(self.pos()).and_then(|(end, split, ..)| (!split).then_some(end));
             let wmark = self.s.written_ref_mark();

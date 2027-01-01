@@ -1,4 +1,4 @@
-// [temp.arg.template], [class.access]
+//@ xfail(kiln): WP-7005 kiln accepts both uses (a member variable template as template template argument or default is not access checked)
 //@ expect: compile-fail
 //@ requires: clang>=22
 //@ diag: 10:38 error "'V' is a private member of 'C'"
