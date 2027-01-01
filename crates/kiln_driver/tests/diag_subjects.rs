@@ -331,6 +331,36 @@ fn ambiguous_lookup_subject_is_the_name() {
 }
 
 #[test]
+fn ambiguous_template_expression_records_both_candidates() {
+    let src = "namespace acme { template<class> struct Box { static constexpr int v = 9; }; }\n\
+               template<class> struct Box { static constexpr int v = 1; };\n\
+               using namespace acme;\nint x = Box<int>::v;\n";
+    for flag in ["-fclang-compat=22", "-fclang-compat=19"] {
+        let (r, _s) = compile("template-lookup", src, &[], &[flag], |_| {});
+        let rec = record(&r, DiagId::sema_ambiguous_reference);
+        assert_eq!(rec.location.as_ref().unwrap().offset, offset(src, "Box<int>"));
+        let candidates: Vec<_> = rec
+            .notes
+            .iter()
+            .map(|note| (note.message.as_str(), note.location.as_ref().unwrap().offset))
+            .collect();
+        assert_eq!(
+            candidates,
+            [
+                (
+                    "candidate found by name lookup is 'Box'",
+                    offset(src, "Box { static constexpr int v = 1")
+                ),
+                (
+                    "candidate found by name lookup is 'acme::Box'",
+                    offset(src, "Box { static constexpr int v = 9")
+                ),
+            ]
+        );
+    }
+}
+
+#[test]
 fn redefinition_and_kind_conflict_are_about_the_declarator() {
     let src = "int v = 1;\nint v = 2;\nint k;\nvoid k();\n";
     let (r, _s) = compile("redef", src, &[], &[], |_| {});

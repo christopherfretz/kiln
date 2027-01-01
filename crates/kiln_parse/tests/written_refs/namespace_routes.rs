@@ -1991,3 +1991,36 @@ template <class T> class legacy::List {};
         }
     });
 }
+
+#[test]
+fn friend_template_ids_with_and_without_a_directive() {
+    let via = "namespace n { template<class> struct B {}; }
+using namespace n;
+struct G { friend struct B<int>; };";
+    let direct = "template<class> struct C {};
+struct G { friend struct C<int>; };";
+    for (src, spelling, entity) in [(via, "B", "n::B"), (direct, "C", "C")] {
+        with_ast(src, |ast, sm| {
+            let refs = &ast.written_refs;
+            let (id, r) = refs
+                .iter()
+                .find(|(_, r)| {
+                    r.role == RefRole::Elaborated && sm.span_text(r.range) == Some(spelling)
+                })
+                .unwrap();
+            assert_eq!(name(ast, r.entity.unwrap()), entity);
+            if src == via {
+                let route = only_route(ast, id);
+                assert!(refs.route_selected(id, route));
+                let [dir] = refs.route_udirs(route) else { panic!("expected one directive") };
+                assert_eq!(line_col(sm, ast.decls.get(*dir).loc()).0, 2);
+                assert_eq!(refs.using_directive(id), Some(*dir));
+                assert_eq!(ast.udir_path(id), &[*dir]);
+            } else {
+                assert!(refs.routes(id).is_empty());
+                assert_eq!(refs.using_directive(id), None);
+                assert!(ast.udir_path(id).is_empty());
+            }
+        });
+    }
+}

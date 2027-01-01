@@ -1205,6 +1205,56 @@ translation unit that fails costs about what it costs clang:
   templates. Class template specializations do the same. The body of an
   ambiguous explicit or partial class specialization is checked as an
   invalid recovery class that belongs to neither primary template.
+  Kiln also reports an ambiguous unqualified template-name in the
+  positions below (WP-6998). A report does not change how the name is
+  classified.
+  In a base-specifier, in a mem-initializer and after a class-key, a
+  name that ordinary lookup classifies as a type template is reported
+  when a type-only lookup of it is ambiguous
+  (`Sema::diagnose_class_template_name_ambiguity`, `LookupKind::Type` at
+  compatibility levels 22 and 19). For example, with a class template
+  `Box` declared in a namespace and `acme::Box` made visible by a
+  using-directive, `struct D : Box<int> {};`, `struct Box<int>* x;` and
+  `friend struct Box<int>;` are reported when `acme::Box` is a class
+  template (`temp.names/ambiguous-unqualified-class.cpp`). The base, the
+  friend and `struct Box<int> x;` are accepted when `acme::Box` is a
+  function template or a namespace
+  (`temp.names/unqualified-type-template-only.cpp`,
+  `temp.names/unqualified-namespace-beside.cpp`). Member class templates
+  `V` of two base classes are reported in `struct X : V<int> {};` and
+  `struct V<int>* p;` as
+  `member 'V' found in multiple base classes of different types`
+  (`temp.names/ambiguous-unqualified-member-class.cpp`).
+  The check does not run for a name that ordinary lookup does not
+  classify as a type template, and the template-id is refused in these
+  measured forms: `struct E : Item<int> {};` and `struct Item<int> y;`
+  with a function template `Item` declared in the namespace and the
+  class template `acme::Item` made visible by a using-directive
+  (`temp.names/unqualified-function-first.cpp`); `struct D : B<int> {};`
+  with a local variable `B`; `struct B<int> x;`, `friend struct B<int>;`
+  and the mem-initializer `D() : B<int>() {}` with a data member `B`
+  (`temp.names/unqualified-hidden-refused.cpp`,
+  `temp.names/unqualified-hidden-initializer.cpp`).
+  For the placeholder of a deduced class type, a template template
+  argument and a template template parameter's default, the report is
+  the ordinary lookup's (`Sema::diagnose_ambiguous_template_name`). For
+  example, a function template `acme::Box` beside the class template
+  `Box` is reported in `Use<Box> u;` and `Box b{1};`
+  (`temp.names/ambiguous-unqualified-mixed.cpp`). At compatibility level
+  22, two variable templates `V` and two concepts `K` found through two
+  using-directives are reported in `Use<V>`, `Use<K>` and in the
+  defaults `= V` and `= K` (`temp.names/unqualified-variable.cpp`,
+  `temp.names/unqualified-concept.cpp`,
+  `temp.names/unqualified-variable-default.cpp`,
+  `temp.names/unqualified-concept-default.cpp`). A template template
+  argument or default that is reported as ambiguous is not access
+  checked (`temp.names/ambiguous-unqualified-private.cpp`).
+  Injected-class-names of specializations of one class template found in
+  two base classes are not reported in `struct X : V<char> {};`,
+  `X() : V<char>() {}`, `struct V<char>* p;`, `friend struct V<char>;`
+  and `Use<V> u;` ([temp.local]/4;
+  `temp.names/unqualified-injected-class.cpp`,
+  `temp.names/unqualified-injected-argument.cpp`).
   In expression position (`Parser::template_id_expr`, WP-4809, WP-4901), an
   ambiguous variable-template-id, function-template-id, or concept-id
   lookup (`[basic.lookup.general]/1`, `[namespace.udir]/6`,

@@ -1500,6 +1500,7 @@ impl Parser<'_, '_> {
                         NameClass::VarTemplate(d) | NameClass::Concept(d)
                             if self.s.ttp_kind(p) != TtpKind::Type =>
                         {
+                            self.s.check_template_name_access(n, qual.map(|q| q.ctx), d, nl);
                             Some(self.s.template_name_for(d))
                         }
                         NameClass::VarTemplate(d) | NameClass::Concept(d)
@@ -2043,11 +2044,8 @@ impl Parser<'_, '_> {
                 .template_name(TemplateName::DependentIdentifier { nns: qual.nns, name: n });
             return Some(TemplateArg::template(tn));
         };
-        // [class.access]/4: a class or alias template named as the
-        // argument is access-checked where it is written.
-        if matches!(class, NameClass::TypeTemplate(_))
-            && let Some(n) = self.ident_of(self.tok_at(end - 1))
-        {
+        // Check the resolved template name where the argument is written.
+        if let Some(n) = self.ident_of(self.tok_at(end - 1)) {
             let at = self.tok_at(end - 1).span.lo;
             self.s.check_template_name_access(n, qual, d, at);
         }
@@ -2778,6 +2776,20 @@ impl Parser<'_, '_> {
         }
     }
 
+    /// The class ordinary lookup gives the unqualified name before `<` in
+    /// a base-specifier, a mem-initializer or after a class-key. A type
+    /// template is also checked for ambiguity by a type-only lookup, except
+    /// injected-class-names of one template ([temp.local]/4).
+    pub(crate) fn class_template_name(&mut self, name: Symbol, loc: Loc) -> NameClass {
+        let class = self.s.classify_name(name, None);
+        if matches!(class, NameClass::TypeTemplate(_))
+            && self.s.ambiguous_injected_class(name).is_none()
+        {
+            self.s.diagnose_class_template_name_ambiguity(name, loc);
+        }
+        class
+    }
+
     /// A type-name spelled with a template-id or a dependent qualifier in
     /// a decl-specifier-seq: `X<args>`, `N::X<args>::Y`, `T::type`. A
     /// dependent qualified name without `typename` is a type only where
@@ -2801,7 +2813,11 @@ impl Parser<'_, '_> {
                 };
                 let name_span = self.bump().span;
                 let name_loc = name_span.lo;
-                let class = self.s.classify_name(name, None);
+                let class = if self.base_type_name {
+                    self.class_template_name(name, name_loc)
+                } else {
+                    self.s.classify_name(name, None)
+                };
                 let cap = self.s.capture_template_id_from_class(class, None, None);
                 if let (Some(via), NameClass::TypeTemplate(d)) = (friend_via, class) {
                     *via = self.s.friend_type_name_via(name, None, d);
