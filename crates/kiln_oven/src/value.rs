@@ -990,10 +990,7 @@ impl Oven {
                 }
             },
             TyKind::Ptr(pointee) => {
-                let desig = self
-                    .void_designated(pointee, (v >> 64) as u32)
-                    .map(|q| Self::frozen_type(b, q))
-                    .transpose()?;
+                let desig = self.void_designated(pointee, (v >> 64) as u32);
                 // The union members its designator names (`vm/udesig.rs`)
                 // are kept as the constant's union path (WP-2200).
                 let ud = crate::vm::udesig::desig_of(v);
@@ -1137,17 +1134,6 @@ impl Oven {
             && ast.decls.var(v).is_some_and(|x| x.spec.is_constexpr())
             && ctx.is_some_and(|c| ast.decls.get(c).kind().is_function())
             && ast.decls.get(v).ctx() == ctx
-    }
-
-    /// A shared array entry names whichever of `T[N]` and `const T[N]`
-    /// the evaluator saw first. Keep that name for notes, but strip the
-    /// qualifiers carried by array elements when recording a value.
-    fn frozen_type(b: &mut dyn SemaBridge, q: QualType) -> Result<QualType, Freeze> {
-        if b.ast().types.is_array(q) {
-            b.unqualified_array(q).ok_or(Freeze::Fault(FailKind::NotConstant))
-        } else {
-            Ok(q)
-        }
     }
 
     /// The designated type a frozen `void *` keeps ([`Scalar::Pointer`]
@@ -1563,6 +1549,17 @@ impl Oven {
         let (path, past) =
             kiln_ast::consts::canonical_union_pointer(ast, root, offset, pointee, past, &sel);
         (b.consts().push_union_path(&path).unwrap_or(UnionPath::NONE), past)
+    }
+
+    /// A shared array entry names whichever of `T[N]` and `const T[N]`
+    /// the evaluator saw first. Keep that name for notes, but strip the
+    /// qualifiers carried by array elements when recording an aggregate image.
+    fn frozen_type(b: &mut dyn SemaBridge, q: QualType) -> Result<QualType, Freeze> {
+        if b.ast().types.is_array(q) {
+            b.unqualified_array(q).ok_or(Freeze::Fault(FailKind::NotConstant))
+        } else {
+            Ok(q)
+        }
     }
 
     pub(crate) fn freeze_aggregate(

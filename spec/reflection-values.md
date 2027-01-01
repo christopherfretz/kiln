@@ -96,10 +96,8 @@ shape, so a public name would claim the library template itself.
    passed by reference (the argument is the literal's array itself) is
    not taken in first ([meta.define.static]/4; WP-1462): a `string_view`
    whose size covers the literal's terminator keeps it as a character. The result is `Reflectee::Object` of a `PtrBase::Const`
-   constant array of the elements. Its type and the replay key use the
-   unqualified element type through every array dimension. The array
-   is interned by content, so equal contents give one object and one
-   reflection. An empty
+   constant array of the elements, interned by content, so equal
+   contents give one object and one reflection. An empty
    `reflect_constant_array` reflects a `const std::array<T, 0>` object,
    as the IS and GCC 16.1 (`meta.reflection.result/real-meta-empty-const.cpp`).
 

@@ -512,14 +512,14 @@ pays nothing for it.
   EvalFailure>`: a manifestly constant-evaluated context; recorded in the
   stats and the report. `EvalContext::init(var, loc)` marks a variable's
   initializer (its object is under construction, `RESOLVING`).
-  - A frozen array image and a frozen pointer to void that designates
-    an array record the canonical, cv-unqualified array type. An array
-    carries its qualifiers on its elements, through all dimensions.
-    Qualifiers behind a pointer stay. The shared evaluator entry may
-    name either qualified or unqualified elements. When freezing a
-    value, `SemaBridge::unqualified_array` supplies the unqualified
-    type. Sema and code generation intern it on demand. The default
-    bridge looks it up and declines the evaluation if it is absent.
+  - A frozen array image records the canonical, cv-unqualified array
+    type. An array carries its qualifiers on its elements, through all
+    dimensions. Qualifiers behind a pointer stay. The shared evaluator
+    entry may name either qualified or unqualified elements. When
+    freezing an array, `SemaBridge::unqualified_array` supplies the
+    unqualified type. Sema and code generation intern it on demand.
+    The default bridge looks it up and declines the evaluation if it
+    is absent.
   - **A variable's own name in its initializer** (WP-1100): while a class
     or array variable's initializer runs into its object (`eval_at` with
     an object: a static, constexpr or constexpr-local variable, through

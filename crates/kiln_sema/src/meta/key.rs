@@ -254,7 +254,7 @@ impl Sema<'_, '_> {
                 }
             }
             Operand::Elems { string } => {
-                let e = self.ast.types.unqualified(oven.meta_elem(ctx));
+                let e = self.unqual(oven.meta_elem(ctx));
                 k.push(u128::from(e.to_raw()));
                 if self.elems_type_error(e, string).is_some() {
                     k.push(EMPTY);
