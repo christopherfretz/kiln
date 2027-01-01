@@ -1,0 +1,14 @@
+# Moving F selects acme::shift_of and changes Mask from 8 to 16. The clear row stays equal.
+move legacy -> acme: F
+unit different
+live-on-one-side acme::shift_of(other::Tag, legacy::F)
+equal legacy::F
+equal legacy::F::F()
+not-live lib::Impl<legacy::F, unsigned int>
+different lib::Impl<legacy::F, unsigned int>::Mask
+equal lib::Impl<legacy::F, unsigned int>::clear(unsigned int)
+equal other::Tag
+equal other::Tag::Tag()
+removed other::shift_of<legacy::F>(other::Tag, legacy::F)
+equal use(unsigned int)
+ir differs

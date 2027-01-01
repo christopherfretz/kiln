@@ -1,0 +1,12 @@
+# ADL also finds acme::shift_of after F moves, but Mask still uses other::shift_of and stays 8.
+move legacy -> acme: F
+unit equal
+equal legacy::F
+equal legacy::F::F()
+not-live lib::Impl<legacy::F, unsigned int>
+equal lib::Impl<legacy::F, unsigned int>::Mask
+equal lib::Impl<legacy::F, unsigned int>::clear(unsigned int)
+equal other::Tag
+equal other::Tag::Tag()
+equal other::shift_of<legacy::F>(other::Tag, legacy::F)
+equal use(unsigned int)
