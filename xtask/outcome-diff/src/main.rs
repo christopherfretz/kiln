@@ -349,6 +349,11 @@ fn report(lines: &[&[&str]]) -> Result<(), String> {
     out.write_all(text.as_bytes()).and_then(|()| out.flush()).map_err(|e| e.to_string())
 }
 
+fn fixed(generator: Generator, source: &str, edited: &str) -> bool {
+    matches!(generator, Generator::Rename)
+        || matches!(generator, Generator::Literal) && source.len() == edited.len()
+}
+
 fn pair(
     unit: &Unit,
     generator: Generator,
@@ -393,8 +398,6 @@ fn pair(
     }
     let f = functions(&c, before, &after, &edit.map, (&items, &new_items));
     if c.unit == UnitVerdict::EqualInCore {
-        let fixed = matches!(generator, Generator::Rename)
-            || matches!(generator, Generator::Literal) && source.len() == edit.text.len();
         let result = components::check(
             &c,
             unit,
@@ -402,7 +405,7 @@ fn pair(
             &edit.map,
             (before, &after),
             (&items, &new_items),
-            (f.judged, fixed),
+            (f.judged, fixed(generator, source, &edit.text)),
         )?;
         report(&[&[
             "accounted",

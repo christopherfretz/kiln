@@ -92,3 +92,62 @@ fn fixed_width_edits_leave_positions_alone() {
         assert!(findings(&lines).is_empty(), "{lines:?}");
     }
 }
+
+// Only x's initializer changes. The ordinary dispatcher calls y's and z's.
+fn startup_change(inject: impl FnOnce(&mut String), item: &str) {
+    let source = r#"#define S(x) #x
+struct A { A(const char*); };
+void extra() {}
+__attribute__((init_priority(200))) A x(S(9));
+A y("a");
+A z("b");"#;
+    let lines =
+        run(source, source.replace("S(9)", "S(10)"), Map::Identity, Generator::Literal, inject);
+    only(&lines, &format!("violation\t7\t{item}"));
+}
+
+#[test]
+fn swapping_unrelated_startup_calls_is_reported() {
+    startup_change(
+        |ir| {
+            let a = "call void @__cxx_global_var_init.1()";
+            let b = "call void @__cxx_global_var_init.3()";
+            *ir = ir.replace(&format!("{a}\n  {b}"), &format!("{b}\n  {a}"));
+        },
+        "@_GLOBAL__sub_I_",
+    );
+}
+
+#[test]
+fn an_extra_call_in_an_unrelated_dispatcher_is_reported() {
+    startup_change(
+        |ir| {
+            let call = "call void @__cxx_global_var_init.1()";
+            *ir = ir.replace(call, &format!("{call}\n  call void @_Z5extrav()"));
+        },
+        "@_GLOBAL__sub_I_",
+    );
+}
+
+#[test]
+fn changing_an_unrelated_constructor_priority_is_reported() {
+    startup_change(|ir| *ir = ir.replace("i32 65535,", "i32 101,"), "@llvm.global_ctors");
+}
+
+#[test]
+fn adding_an_unrelated_destructor_list_is_reported() {
+    const LIST: &str = "\n@llvm.global_dtors = appending global [1 x { i32, ptr, ptr }] \
+        [{ i32, ptr, ptr } { i32 65535, ptr @_Z5extrav, ptr null }]\n";
+    startup_change(|ir| ir.push_str(LIST), "@llvm.global_dtors");
+}
+
+#[test]
+fn only_renames_and_same_length_literal_edits_are_fixed() {
+    use crate::fixed;
+    assert!(fixed(Generator::Rename, "abc", "def"));
+    assert!(fixed(Generator::Literal, "9", "8"));
+    assert!(!fixed(Generator::Literal, "9", "10"));
+    for generator in [Generator::Shift, Generator::Swap, Generator::Wrap] {
+        assert!(!fixed(generator, "a", "b"));
+    }
+}

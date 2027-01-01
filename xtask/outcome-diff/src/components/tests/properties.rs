@@ -228,3 +228,66 @@ fn text_and_position_have_independent_witnesses() {
         );
     }
 }
+
+#[test]
+fn a_use_does_not_excuse_a_one_sided_strong_definition() {
+    let open = owners(&["k"], 8);
+    for definition in [
+        "define void @ctor() {\n ret void\n}",
+        "@ctor = dso_local global i32 1",
+        "@ctor = weak global i32 1",
+        "@ctor = weak_odr global i32 1",
+    ] {
+        let caller = if definition.starts_with("define ") {
+            USE.to_owned()
+        } else {
+            USE.replace("call void @ctor()", "%v = load i32, ptr @ctor")
+        };
+        let present = ir::items(&format!("{caller}{definition}"), &Names::Same);
+        let absent = ir::items(EMPTY, &Names::Same);
+        for (left, right) in [(&present, &absent), (&absent, &present)] {
+            let r = items(&open, left, right);
+            assert_eq!(r.violations, [("@ctor".into(), "on one side only".into())], "{definition}");
+        }
+    }
+}
+
+#[test]
+fn startup_names_and_numbered_initializers() {
+    use super::super::{dispatcher, initializer};
+    for name in [
+        "@_GLOBAL__sub_I_main.cpp",
+        "@_GLOBAL__I_000200",
+        "@__tls_init",
+        "@llvm.global_ctors",
+        "@llvm.global_dtors",
+    ] {
+        assert!(dispatcher(name), "{name}");
+        assert!(!initializer(name), "{name}");
+    }
+    for name in ["@__cxx_global_var_init", "@__cxx_global_var_init.17"] {
+        assert!(initializer(name), "{name}");
+        assert!(!dispatcher(name), "{name}");
+    }
+    for name in ["@__cxx_global_var_init.x", "@__tls_init_extra", "@llvm.global_ctors.1"] {
+        assert!(!initializer(name) && !dispatcher(name), "{name}");
+    }
+}
+
+#[test]
+fn declarations_and_linkages_held_for_use() {
+    for text in [
+        "declare void @f()",
+        "@f = external global i32",
+        "@f = extern_weak global i32",
+        "@f = linkonce global i32 1",
+        "@f = linkonce_odr global i32 1",
+        "define available_externally void @f() {\n ret void\n}",
+        "define internal void @f() {\n ret void\n}",
+        "@f = private global i32 1",
+    ] {
+        let parsed = ir::items(text, &Names::Same);
+        assert_eq!(parsed.len(), 1, "{text}");
+        assert!(super::super::held_for_use(&parsed[0]), "{text}");
+    }
+}

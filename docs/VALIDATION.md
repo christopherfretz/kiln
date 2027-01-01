@@ -951,18 +951,20 @@ item comparison as for the other assertions.
   content, such as a closure. For
   `struct A{ A(const char*); }; A a(S(9));`, the same edit changes the
   initialization function that names `a` and the dispatcher that calls it.
-- It is the unit's start-up function or its list of constructors: the order
-  of initialization differs, or an initialization function differs and both
-  sides have the same number of them.
+- It is a start-up function or a list of constructors or destructors.
+  Either the order of initialization differs, or the item names an
+  initialization function that differs and both sides have the same number
+  of initialization functions.
 - It is module-level assembly or named metadata, and the unit's own items
   differ.
 - It exists on one side only, the unit holds it only for a use (a
   declaration, a definition with `linkonce` linkage, an internal one), and an
   item that is accounted for on that side names it. A definition that the
   unit emits whatever uses it and that exists on one side only is a
-  violation. A one-sided function held for a use and judged by assertion 2
-  passes on references when reached this way, without being counted or
-  reported again by assertion 7.
+  violation, except that the start-up rule above decides start-up functions
+  and lists of constructors or destructors. A one-sided function held for a
+  use and judged by assertion 2 passes on references when reached this way,
+  without being counted or reported again by assertion 7.
 
 Beside a type or a constant that does not read `equal` (a class, an
 enumeration, a member initializer, a constexpr function, a const or reference

@@ -139,7 +139,8 @@ fn items(open: &Open, old: &[Item], new: &[Item]) -> Report {
         let there: BTreeSet<_> = other.iter().map(|i| &i.compared_name).collect();
         let numbered: BTreeSet<_> =
             here.iter().filter(|i| i.unnamed).filter_map(|i| i.name.strip_prefix('@')).collect();
-        let helper_differs = differing.iter().any(|i| initializer(&i.name));
+        let changed_helpers: BTreeSet<_> =
+            differing.iter().filter(|i| initializer(&i.name)).map(|i| &i.name[1..]).collect();
         let mut named = BTreeSet::<String>::new();
         let mut held = Vec::new();
         for i in differing {
@@ -162,11 +163,13 @@ fn items(open: &Open, old: &[Item], new: &[Item]) -> Report {
             if dispatcher(&i.name) {
                 if open.start {
                     report.owned += 1;
-                } else if helper_differs && same_helpers {
+                } else if same_helpers
+                    && i.symbols.iter().any(|s| changed_helpers.contains(s.as_str()))
+                {
                     report.reached += 1;
                 } else {
                     fail(
-                        "start-up code differs without a change of order or a matching set of changed initializers",
+                        "start-up code differs without a change of order or a reference to a changed initializer with matching initializer counts",
                     );
                     continue;
                 }
