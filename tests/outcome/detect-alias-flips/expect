@@ -1,0 +1,17 @@
+# Moving K makes detection succeed and changes pick from returning 5 to calling acme::first.
+move legacy -> acme: K
+unit different
+equal acme::first(other::Os, legacy::K &)
+equal legacy::K
+equal legacy::K::K()
+different lib::HasFirst<legacy::K>
+not-live lib::detector<void, lib::has_first, legacy::K>
+not-live lib::no
+live-on-one-side lib::no::value
+different lib::pick<legacy::K>(legacy::K &)
+not-live lib::yes
+live-on-one-side lib::yes::value
+equal other::Os
+added other::Os::Os()
+equal use()
+ir differs

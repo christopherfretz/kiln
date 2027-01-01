@@ -1,0 +1,16 @@
+# ADL also finds acme::first after K moves, but detection still succeeds and pick still calls other::first.
+move legacy -> acme: K
+unit equal
+equal legacy::K
+equal legacy::K::K()
+equal lib::HasFirst<legacy::K>
+not-live lib::detector<void, lib::has_first, legacy::K>
+not-live lib::no
+not-live lib::no::value
+equal lib::pick<legacy::K>(legacy::K &)
+not-live lib::yes
+equal lib::yes::value
+equal other::Os
+equal other::Os::Os()
+equal other::first<legacy::K>(other::Os, legacy::K &)
+equal use()
