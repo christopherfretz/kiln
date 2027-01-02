@@ -409,3 +409,28 @@ unsigned long arr_size_probe() { return sizeof(NoLay[2]); }
         assert!(ans.is_none(), "{name} must decline when NoLay has no layout, got {ans:?}");
     }
 }
+
+// The record form does not require a client to intern the corresponding
+// unqualified array type in order to fold an initializer.
+#[test]
+fn client_folds_a_const_array_without_an_unqualified_array_type() {
+    use kiln_ast::consts::record_type;
+    use kiln_ast::types::Quals;
+    use kiln_source::Loc;
+
+    let (mut ast, _) = parse_ast("", Std::Cxx20);
+    let elem = ast.types.qualify(QualType::INT, Quals::CONST);
+    let array = ast.types.constant_array(elem, 3, None);
+    let zero = ast.builder().implicit_value_init(elem);
+    let init = ast.builder().init_list(array, &[], Some(zero), None, Loc::INVALID, Loc::INVALID);
+    let mut oven = Oven::new(kiln_oven::Budget::default());
+    let mut bridge = ClientBridge { ast: &mut ast, cxx_year: 2020 };
+
+    assert_eq!(bridge.ast.types.find_unqualified(array), None);
+    let value = oven.try_fold(&mut bridge, init).expect("array initializer");
+    let image = bridge.ast.consts.aggregate(value).unwrap();
+    let record = record_type(&bridge.ast.types, image.ty);
+    assert_eq!(record.bounds, [3]);
+    assert_eq!(record.elem, QualType::INT);
+    assert_eq!(bridge.ast.types.find_unqualified(array), None);
+}

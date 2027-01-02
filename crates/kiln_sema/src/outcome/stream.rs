@@ -53,6 +53,7 @@ pub(super) mod tag {
     pub(in crate::outcome) const AGGREGATE: u8 = 36;
     pub(in crate::outcome) const OBJECT: u8 = 37;
     pub(in crate::outcome) const OBJECT_AGAIN: u8 = 38;
+    pub(in crate::outcome) const ARRAY_VALUE_TYPE: u8 = 42;
     // Default arguments and default member initializers.
     pub(in crate::outcome) const SHARED: u8 = 39;
     pub(in crate::outcome) const AT_USE: u8 = 40;

@@ -9,6 +9,7 @@
 use std::fmt;
 
 use crate::ids::{ConstValueId, DeclId, ExprId, QualType, ReflectionId, StringLitId};
+use crate::types::{TypeContext, TypeView};
 
 /// Two's-complement integer bits of a fixed width (1 to
 /// [`IntBits::MAX_WIDTH`] bits), little-endian `u64` words.
@@ -463,12 +464,17 @@ pub enum Scalar<'a> {
         offset: u64,
         /// For a `cv void *`: the type of the object it designates, the
         /// subobject its conversion from `T *` named (`T`, canonical and
-        /// cv-unqualified), which a cast back to `U *` checks
+        /// without top-level qualifiers), which a cast back to `U *` checks
         /// ([expr.static.cast]/14). `None` for every other pointer, whose
         /// designated object follows from its type and offset, and for a
         /// `void *` whose designator is unknown. Part of the value's
         /// identity: `(void *)&s` and `(void *)&s.first` are different
         /// pointer values ([temp.type]/2.4).
+        /// For an array this is one of the array types that differ only
+        /// in element qualifiers at any array level. Which one is
+        /// unspecified and can depend on evaluation order. The outcome
+        /// digest and the mangled name of a template argument write
+        /// this type as stored.
         designated: Option<QualType>,
         /// One past the end of the object it designates ([basic.compound]/3):
         /// `offset` is that object's end, which may coincide with the start
@@ -567,6 +573,33 @@ pub struct UnionMember {
     pub field: DeclId,
 }
 
+/// The type of a stored value for records and digests. See [`record_type`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RecordType {
+    /// The constant array bounds, outermost first. Empty for other types.
+    pub bounds: Vec<u64>,
+    /// The canonical innermost element without top-level qualifiers.
+    pub elem: QualType,
+}
+
+/// The answer depends on the type alone, independently of the parse options
+/// and of what was evaluated before. The outcome digest writes exactly this
+/// form for the type of an aggregate value.
+///
+/// Peel constant arrays and remove top-level qualifiers at each step.
+/// Qualifiers behind a pointer stay. This reads the type table without
+/// interning an unqualified array type.
+#[must_use]
+pub fn record_type(types: &TypeContext, ty: QualType) -> RecordType {
+    let mut elem = types.canonical(ty).without_quals();
+    let mut bounds = Vec::new();
+    while let TypeView::ConstantArray(array) = types.view(elem.ty()) {
+        bounds.push(array.size);
+        elem = types.canonical(array.elem).without_quals();
+    }
+    RecordType { bounds, elem }
+}
+
 /// An aggregate value (class, array, union, `_Complex`, vector) as the
 /// Oven freezes it: the object's bytes in target layout plus side tables.
 ///
@@ -589,7 +622,12 @@ pub struct UnionMember {
 /// expression is fully initialized, [expr.const]).
 #[derive(Clone, Copy, PartialEq, Eq, Debug, kiln_snap::Describe)]
 pub struct ByteImage<'a> {
-    /// The aggregate's canonical, cv-unqualified type.
+    /// The aggregate's canonical type without top-level qualifiers. For
+    /// an array it is one of the array types that differ only in the
+    /// qualifiers of their elements at any array level. Which one is
+    /// unspecified and can depend on evaluation order. Records and
+    /// digests use [`record_type`], the same for all of them. The outcome
+    /// digest writes exactly that form.
     pub ty: QualType,
     /// The object representation.
     pub bytes: &'a [u8],

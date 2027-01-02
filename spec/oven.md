@@ -246,6 +246,11 @@ fault counts and trap ids unchanged.
   WP-1944; `expr.add/pointer-past-end-first-not-constant.cpp`).
 
 ### Abstract memory — normative for M2
+- Arrays that differ only in element qualifiers share an evaluator entry
+  named by the first type met, and a frozen array image and a frozen
+  `void *` that designates the array carry that name. The outcome digest
+  uses `record_type` for the image's type and writes the pointer's
+  designated type as stored.
 - **Pointers** are one `u64`: offset (32 bits) | past-the-end (1) | slot
   (22) | generation (9). Slot `FN_SLOT` encodes function pointers; slots
   with bit 21 (`STATIC_BIT`) set are in the static space. Null is 0.
