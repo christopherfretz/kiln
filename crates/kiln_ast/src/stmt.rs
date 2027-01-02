@@ -533,7 +533,8 @@ pub struct AsmData {
 impl AsmData {
     /// Whether the back end needs a diagnostic location for this statement.
     /// An empty barrier has neither instructions nor operands to diagnose.
-    /// The outcome digest records exactly the locations code generation emits.
+    /// Code generation alone asks: the outcome digest writes no location of an
+    /// `asm` statement.
     #[must_use]
     pub fn needs_srcloc(&self, ast: &crate::Ast) -> bool {
         !ast.strings.bytes(self.string).is_empty()

@@ -68,7 +68,7 @@ pub use trace::{
 
 /// The name of the stream format. Digests are comparable only between
 /// outcomes of one kiln build with the same scheme.
-pub const SCHEME: &str = "kiln-outcome-1";
+pub const SCHEME: &str = "kiln-outcome-3";
 
 /// How the names of one parse correspond to those of the other: the unit
 /// before an edit is digested with the edit's map, the unit after it with

@@ -13087,9 +13087,20 @@ struct Reloc { at: u32, value: ConstValueId }       // pointer-like subobject
 struct ByteRange { start: u32, len: u32 }           // padding run
 struct UnionMember { at: u32, field: DeclId }       // active member of the union at `at`
 ```
-- **Types.** Every value carries its canonical, cv-unqualified type; the
-  store does not canonicalize. The same bits with different types are
-  different values.
+- **Types.** Every value carries its canonical type without top-level
+  qualifiers. The store does not canonicalize. The same bits with
+  different types are different values. For an array in `ByteImage::ty`
+  or `Pointer::designated`, the qualifiers of the elements at any array
+  level can depend on evaluation order. The outcome digest and a
+  template argument's mangled name use the designated type as stored.
+- **Records.** `consts::record_type(&TypeContext, QualType)` gives a
+  `RecordType { bounds: Vec<u64>, elem: QualType }` without interning
+  anything. Start with the canonical type without top-level qualifiers.
+  While it is a constant array, append its bound and take the canonical
+  element type without top-level qualifiers. The bounds are outermost
+  first and `elem` is the final type. Qualifiers behind a pointer stay.
+  A type other than a constant array has no bounds. The outcome digest
+  writes this form for the type of an aggregate value (spec/sema.md §8c).
 - **Integers** are two's-complement `IntBits` (normalized `u64` words,
   bits above the width zero) plus `signed`. Widths up to 64 bits are inline.
   Wider ones (`__int128`, `_BitInt(N)` up to 2^24−1 bits) go to a word pool.

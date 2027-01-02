@@ -60,7 +60,8 @@
 //! ```
 //!
 //! Of a pair whose unit is equal the LLVM IR is compared too, item by item
-//! at `-O0`, and then the order of its definitions. In the names of the first side the map is applied to full
+//! at `-O0` and without the `!srcloc` of its `asm` calls, and then the order
+//! of its definitions. In the names of the first side the map is applied to full
 //! paths, and only to what moves: a rename to what is below the namespace, a
 //! move to the declarations that it names, or to all but the ones that stay,
 //! with what is in them. No other name is changed, none of the second side
@@ -3455,6 +3456,8 @@ fn inline_pair(before: &str, after: &str, expect: &str) -> String {
     if wrong.is_empty() { wrong } else { format!("{before}\n{after}\n{wrong}\n") }
 }
 
+/// Two units whose `asm` statement is at another place give `expect`, and the
+/// same IR but for the `!srcloc`, which it has when `kept` says so.
 fn check_asm_places(dir: &Path, expect: &str, kept: bool) {
     for target in TARGETS {
         for level in [19, 22] {
@@ -3472,9 +3475,10 @@ fn check_asm_places(dir: &Path, expect: &str, kept: bool) {
                         assert!(call.contains(r#"asm sideeffect """#), "{ir}");
                     }
                 }
-                if !kept {
-                    assert_eq!(ir_difference(&before, &after, &e.map), "");
+                if kept {
+                    assert_ne!(before, after, "the `!srcloc` did not move");
                 }
+                assert_eq!(ir_difference(&before, &after, &e.map), "");
             }
         }
     }
@@ -3503,7 +3507,7 @@ fn empty_asm_barrier_in_a_member() {
 }
 
 #[test]
-fn asm_statement_places_follow_the_emitted_metadata() {
+fn the_place_of_an_asm_statement_is_not_compared() {
     let dir = scratch::scratch("asm-places");
     for (stmt, kept) in [
         (r#"asm("")"#, false),
@@ -3527,12 +3531,7 @@ fn asm_statement_places_follow_the_emitted_metadata() {
              int f(int x) {{ {stmt}; return x; }}"
         );
         write_pair(&dir, &[("before.cpp", &src), ("after.cpp", &format!("  {src}"))]);
-        let verdict = if kept {
-            "unit equal-in-core\nequal-in-core f position"
-        } else {
-            "unit equal\nequal f"
-        };
-        check_asm_places(&dir, &format!("identity\n{verdict}"), kept);
+        check_asm_places(&dir, "identity\nunit equal\nequal f", kept);
     }
 }
 
@@ -7419,8 +7418,6 @@ fn a_numbered_reservation_crossing_a_definition_changes_the_sequence() {
                     "{suffix}"
                 );
                 assert!(matches!(rows.unit, UnitVerdict::Unknown(_)));
-            } else if suffix == "statement-asm" {
-                assert_eq!(rows.unit, UnitVerdict::EqualInCore);
             } else {
                 assert_eq!(rows.unit, UnitVerdict::Equal);
             }

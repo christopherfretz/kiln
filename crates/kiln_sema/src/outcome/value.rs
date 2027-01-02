@@ -1,8 +1,10 @@
 //! Stored constant values.
 
-use kiln_ast::consts::{ByteImage, ByteRange, ConstValue, PtrBase, Reloc, Scalar, UnionMember};
+use kiln_ast::consts::{
+    ByteImage, ByteRange, ConstValue, PtrBase, Reloc, Scalar, UnionMember, record_type,
+};
 use kiln_ast::decl::LetData;
-use kiln_ast::{ConstValueId, DeclId};
+use kiln_ast::{ConstValueId, DeclId, QualType};
 use kiln_source::fx::FxHashMap;
 
 use super::UnknownReason;
@@ -106,6 +108,21 @@ impl Walker<'_, '_> {
         }
     }
 
+    /// The stored array name can depend on which element qualifiers the
+    /// evaluator met first. Keep every other type's original encoding.
+    fn record_ty(&mut self, q: QualType) -> Written {
+        let ty = record_type(&self.ast.types, q);
+        if ty.bounds.is_empty() {
+            return self.ty(q);
+        }
+        self.out.byte(tag::ARRAY_VALUE_TYPE);
+        self.count(ty.bounds.len());
+        for bound in ty.bounds {
+            self.out.u64(bound);
+        }
+        self.ty(ty.elem)
+    }
+
     /// The bytes of a class, array, union, complex or vector value, which
     /// of them hold no value, the members of its unions that are active,
     /// and its pointers. `site` masks the bytes.
@@ -117,7 +134,7 @@ impl Walker<'_, '_> {
     ) -> Written {
         let ByteImage { ty, bytes, relocs, padding, unions } = image;
         self.out.byte(tag::AGGREGATE);
-        self.ty(ty)?;
+        self.record_ty(ty)?;
         match site {
             Some(site) => self.masked(site, |w| {
                 w.out.text(bytes);
@@ -231,5 +248,76 @@ impl Walker<'_, '_> {
         self.out.byte(u8::from(value.is_some()));
         todo.extend(value);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use kiln_ast::Ast;
+    use kiln_ast::consts::UnionPath;
+    use kiln_ast::types::{Quals, TypeContext};
+    use kiln_source::SourceManager;
+    use kiln_source::symbol::Interner;
+
+    use super::*;
+    use crate::outcome::masks::Sites;
+    use crate::outcome::names::Names;
+    use crate::outcome::queries::Queries;
+    use crate::outcome::{OutcomeConfig, OutcomeMap};
+
+    #[test]
+    fn stored_arrays_write_the_bounds_and_element_of_record_type() {
+        let mut ast = Ast::new(Arc::new(Interner::new()), TypeContext::default());
+        let elem = ast.types.qualify(QualType::INT, Quals::CONST);
+        let row = ast.types.constant_array(elem, 3, None);
+        let ty = ast.types.constant_array(row, 2, None);
+        let ptr = ast.types.pointer_to(QualType::VOID);
+        let sm = SourceManager::new();
+        let cfg = OutcomeConfig::default();
+        let queries = Queries::new(&ast, cfg);
+        let sites = Sites::new(&ast, &sm, cfg);
+        let mut names = Names::new(&ast, &queries, OutcomeMap::Identity, sites);
+
+        // The stored array type in the stream (spec/sema.md §8c, tag 42).
+        let record = record_type(&ast.types, ty);
+        let mut expected = vec![42, tag::LIST];
+        expected.extend_from_slice(&(record.bounds.len() as u64).to_le_bytes());
+        for bound in record.bounds {
+            expected.extend_from_slice(&bound.to_le_bytes());
+        }
+        expected.push(tag::TYPE);
+        expected.extend_from_slice(&names.type_key(record.elem).unwrap().to_le_bytes());
+        expected.push(0); // No additional facts for the canonical int.
+
+        let image = ByteImage { ty, bytes: &[0; 24], relocs: &[], padding: &[], unions: &[] };
+        let mut w = Walker::new(&queries, &mut names, ast.tu).indexed();
+        w.aggregate(image, None, &mut Vec::new()).unwrap();
+        let bytes = w.out.into_side().bytes;
+        assert_eq!(bytes[0], tag::AGGREGATE);
+        assert!(bytes[1..].starts_with(&expected));
+
+        let p = Scalar::Pointer {
+            ty: ptr,
+            base: PtrBase::Absolute,
+            offset: 1,
+            designated: Some(ty),
+            past: false,
+            unions: UnionPath::NONE,
+        };
+        let mut w = Walker::new(&queries, &mut names, ast.tu).indexed();
+        w.scalar(p, &mut Vec::new()).unwrap();
+        let bytes = w.out.into_side().bytes;
+        // A pointer's designated type can distinguish template parameter
+        // objects with different symbols. Write the stored type itself.
+        let mut raw = Walker::new(&queries, &mut names, ast.tu).indexed();
+        raw.out.bytes(&[tag::POINTER, 0]);
+        raw.ty(ptr).unwrap();
+        raw.out.u64(1);
+        raw.ty(ty).unwrap();
+        raw.count(0);
+        raw.out.byte(7); // Absolute address.
+        assert_eq!(bytes, raw.out.into_side().bytes);
     }
 }

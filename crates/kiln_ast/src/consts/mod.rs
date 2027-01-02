@@ -59,7 +59,8 @@ pub use upath::{
 };
 pub use value::{
     ByteImage, ByteRange, ConstError, ConstValue, FloatKind, IntBits, MemberKind, NullKind,
-    PtrBase, Reloc, Scalar, ShadowKind, ShadowRun, UnionMember, UnionPath, ValueKind,
+    PtrBase, RecordType, Reloc, Scalar, ShadowKind, ShadowRun, UnionMember, UnionPath, ValueKind,
+    record_type,
 };
 
 use std::fmt;
