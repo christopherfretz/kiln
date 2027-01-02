@@ -862,6 +862,19 @@ fn unsized_object_size(
 }
 
 impl Oven {
+    /// Recognize the code for an aggregate member initialized with
+    /// &name. The address passes through a move into a pointer store,
+    /// with no intervening read. A later load goes through `loaded_pointer`.
+    /// Check the actual destination too: a nested call may still have
+    /// the caller's binding in effect.
+    fn stores_address(&self, pc: usize, fb: usize) -> bool {
+        let Some((g, _)) = self.bound_obj else { return false };
+        let GState::Bound(p) = self.globals[g as usize].state else { return false };
+        let Some((place, ty)) = crate::kbc::address_store(&self.code[pc..]) else { return false };
+        matches!(self.types.kind(OTy(ty)), TyKind::Ptr(_))
+            && Ptr::alloc_key(self.regs[fb + place as usize] as u64) == Ptr::alloc_key(p)
+    }
+
     /// clang's `warn_is_constant_evaluated_always_true_constexpr`: the
     /// builtin called directly by the top-level expression, or through
     /// `std::is_constant_evaluated` (`aux` = 1) called directly by it,
@@ -2080,7 +2093,8 @@ impl Oven {
                 }
                 Op::GlobalAddr => {
                     let (d, g) = (fb + arg!(0), arg!(1));
-                    let p = match self.globals[g].state {
+                    let state = self.globals[g].state;
+                    let p = match state {
                         GState::Resolved(p) => {
                             if !self.run.nesting_provisional.is_empty()
                                 && let Some(&prov_depth) =
@@ -2111,6 +2125,16 @@ impl Oven {
                             // The object under construction: a call that
                             // names it is not memoized (WP-1100).
                             self.run.impure += 1;
+                            p
+                        }
+                        // Storing &name in the object under construction
+                        // needs no value. Re-entering another initializer
+                        // here can repeatedly invalidate the caller's slot
+                        // when bind_object restores a suspended binding.
+                        GState::Unresolved
+                            if self.stores_address(pc, fb)
+                                && let Some(p) = self.reserve_pointee(b, g as u32) =>
+                        {
                             p
                         }
                         GState::Unresolved => {

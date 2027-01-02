@@ -3314,13 +3314,14 @@ impl Oven {
         t
     }
 
-    /// A relocation in a frozen aggregate needs the target's identity,
-    /// layout and extent. Following the pointers in its value here would
+    /// A pointer stored in an aggregate, whether initialized directly or
+    /// thawed from a relocation, needs the target's identity, layout and
+    /// extent. Following the pointers in its value here would
     /// recursively thaw the entire graph, including cycles. Reserve the
     /// ordinary initializer slot and leave the global unresolved until a
     /// name or a loaded pointer needs it. Scalar pointer variables use
     /// the eager path (WP-7020).
-    fn reserve_pointee(&mut self, b: &mut dyn SemaBridge, g: u32) -> Option<u64> {
+    pub(crate) fn reserve_pointee(&mut self, b: &mut dyn SemaBridge, g: u32) -> Option<u64> {
         let GKind::Var(d) = self.globals[g as usize].kind else { return None };
         let info = var_info(b.ast(), d);
         if !(info.usable || info.lax)
