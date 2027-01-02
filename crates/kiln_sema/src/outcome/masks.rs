@@ -49,8 +49,6 @@ pub(super) enum Site {
     /// The file and line that code generation writes beside an `annotate`
     /// attribute.
     Annotation,
-    /// The `!srcloc` of an `asm` statement.
-    Asm,
     /// The line and column of a contract assertion.
     ContractPlace,
     /// The `!srcloc` of a call of a function with `error` or `warning`.
@@ -87,7 +85,8 @@ impl Site {
             Self::Place(k, shape) => (6, (k as u8) << 2 | shape as u8),
             Self::Spelled => (7, 0),
             Self::Annotation => (8, 0),
-            Self::Asm => (9, 0),
+            // 9 was the `!srcloc` of an `asm` statement, which the digest no
+            // longer writes. The number is retired: no site takes it again.
             Self::ContractPlace => (10, 0),
             Self::Call => (11, 0),
         };
@@ -102,7 +101,6 @@ impl Site {
             | Self::SourceLoc(SrcLocRole::File | SrcLocRole::FileName)
             | Self::Place(_, _)
             | Self::Annotation
-            | Self::Asm
             | Self::ContractPlace
             | Self::Call => Component::Position,
             Self::SourceLoc(SrcLocRole::Function | SrcLocRole::PrettyFunction)

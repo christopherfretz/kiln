@@ -1,8 +1,9 @@
-# The `!srcloc` of an `asm` statement holds where its text is.
+# The digest does not write where an `asm` statement is. The `!srcloc` in the
+# IR has it.
 identity
 unit different
 equal first
-equal-in-core moved position
-equal-in-core lines position
+equal moved
+equal lines
 different changed
 equal none
