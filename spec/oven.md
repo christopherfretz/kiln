@@ -369,9 +369,9 @@ fault counts and trap ids unchanged.
   holds pointers needs the target's identity and layout to restore its
   address, offset and past-the-end bit. When the target has an initializer
   still to resolve, the Oven reserves its static slot and leaves the
-  global unresolved (WP-7016). The first use of its name or load of the
-  pointer into a register resolves the global. Thus a list of addresses
-  can point back into a table without recursively evaluating that table.
+  global unresolved (WP-7016). Loading the pointer into a register or
+  reading the global directly resolves it. Thus a list of addresses can
+  point back into a table without recursively evaluating that table.
   A reserved address alone does not make the table provisional. A
   load through it during construction uses the current binding and
   prevents memoization of the call. For example, in
@@ -379,6 +379,21 @@ fault counts and trap ids unchanged.
   table entry against null. Its Boolean result enters the cache only
   when called after construction. `EvalStats::array_thaws()` counts
   restorations of frozen arrays into static storage, including repeats.
+  The same reservation applies when an initializer stores a global's
+  address directly in the aggregate under construction (WP-7024,
+  [expr.unary.op], [basic.start.static]). The Oven follows the register
+  holding the result of `GlobalAddr` through `Mov` to `InitStore`.
+  It checks that the store writes a pointer into the bound object.
+  An intervening read, a different destination or an ineligible target
+  keeps the ordinary resolution. Rebinding the object after a nested
+  evaluation still invalidates provisional entries.
+  For example, take three records in a namespace, each initialized with
+  the other two addresses and `int(d)` for `const double d = 1;`.
+  The strict evaluation cannot read `d`. When the fallback folds run at
+  the end of the namespace, the addresses no longer keep restarting
+  pending initializers. Each integer is 1. The same holds with an array
+  of two pointers in each record. These measured examples are not a
+  complete list.
   The limit of 512 nested initializer evaluations still applies to
   reads of values. A chain through scalar pointer variables still
   resolves them recursively (WP-7020). In a measured chain of

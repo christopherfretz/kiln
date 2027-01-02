@@ -1034,6 +1034,22 @@ pub(crate) fn unpad(code: &mut Vec<u32>, padded: &mut usize) {
     *padded = 0;
 }
 
+/// The destination register and type of a direct address initializer.
+/// The compiler emits GlobalAddr for the name, Mov for unary & and
+/// InitStore for the member. Follow both register uses. Neither write
+/// may change the register holding the destination address.
+pub(crate) fn address_store(code: &[u32]) -> Option<(u32, u32)> {
+    let &[op, r, _, mov, dst, src, store, place, val, ty, ..] = code else { return None };
+    (op as u8 == Op::GlobalAddr as u8
+        && mov == Op::Mov as u32
+        && src == r
+        && store == Op::InitStore as u32
+        && val == dst
+        && place != r
+        && place != dst)
+        .then_some((place, ty))
+}
+
 /// The fetch window at `pc` when fewer than [`WINDOW`] words follow it
 /// (code read before its unit is padded): the instruction's own words,
 /// zero-filled after. Panics, as indexing the code does, when the
@@ -1205,6 +1221,25 @@ mod tests {
             pc += 1 + Op::from_u8(code[pc] as u8).operands();
         }
         out
+    }
+
+    #[test]
+    fn only_an_address_stored_directly() {
+        // GlobalAddr has no aux flag. A nonzero high word cannot turn a
+        // read or an unrelated store into a direct address initializer.
+        for aux in [0, 1] {
+            let op = Op::GlobalAddr as u32 | aux << 8;
+            let code = [op, 1, 0, Op::Mov as u32, 2, 1, Op::InitStore as u32, 0, 2, 3];
+            assert_eq!(address_store(&code), Some((0, 3)));
+            assert_eq!(address_store(&code[..9]), None);
+            for (at, word) in
+                [(3, Op::Load as u32), (5, 0), (6, Op::Store as u32), (7, 1), (7, 2), (8, 1)]
+            {
+                let mut other = code;
+                other[at] = word;
+                assert_eq!(address_store(&other), None, "{other:?}");
+            }
+        }
     }
 
     #[test]
