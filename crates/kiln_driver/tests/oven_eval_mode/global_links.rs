@@ -334,7 +334,7 @@ int main() { printf("%d %d\n", f(), g()); }
 /// With both compatibility levels main printed 2 2 2 at -O0 and 2 2 102
 /// at -O2. Both now print 2 2 102. The hundreds digit records the builtin
 /// answer, and the rest must equal x0.v when the builtin answers one.
-/// With rt(), both builds print 7 2 0: x2 sees the zero-initialized x0
+/// With `rt()`, both builds print 7 2 0: x2 sees the zero-initialized x0
 /// before its dynamic initialization and the builtin answers zero.
 #[test]
 fn constant_probe_of_a_later_initializer() {
