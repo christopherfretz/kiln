@@ -1,0 +1,9 @@
+# What an `asm` statement says stays in the core. Only where it is does not.
+identity
+unit different
+different text
+different qualifier
+different operand
+different constraint
+different clobber
+equal layout

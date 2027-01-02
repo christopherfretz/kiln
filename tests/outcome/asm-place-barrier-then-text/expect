@@ -1,0 +1,6 @@
+# An empty barrier from a macro of a header without an edit, then a statement
+# with text. The move shifts both.
+move old_ns -> app
+unit equal
+equal old_ns::lib::Wait::idle(unsigned long)
+equal spin(unsigned long)
