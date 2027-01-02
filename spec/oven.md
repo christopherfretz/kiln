@@ -374,7 +374,10 @@ fault counts and trap ids unchanged.
   can point back into a table without recursively evaluating that table.
   A reserved address alone does not make the table provisional. A
   load through it during construction uses the current binding and
-  prevents memoization of the call. `EvalStats::array_thaws()` counts
+  prevents memoization of the call. For example, in
+  `bound_table_load_does_not_memoize_the_call`, a function tests a
+  table entry against null. Its Boolean result enters the cache only
+  when called after construction. `EvalStats::array_thaws()` counts
   restorations of frozen arrays into static storage, including repeats.
   The limit of 512 nested initializer evaluations still applies to
   reads of values. A chain through scalar pointer variables still
@@ -387,7 +390,9 @@ fault counts and trap ids unchanged.
   22 and 19 illustrate the effect. In
   `inline_objects_read_their_addresses_and_siblings`, two inline
   objects compare their addresses through a table and the second reads
-  the first. Their payloads are 111 and 111011, previously 1 and 1011.
+  the first. The first object already held 111 before WP-7016.
+  A return of that field used to fold to 1 and now folds to 111.
+  The second object holds 111011, previously 1011.
   With `d` inline and `inline const int k = tab[1]->v;` after the
   definitions, a return of `k` now folds to 111011 instead of loading
   the variable. In `constant_probe_of_a_later_initializer` at `-O0`,
@@ -395,6 +400,17 @@ fault counts and trap ids unchanged.
   and the program both read 2. At `-O2` the answer was already 1.
   With a call to `rt()` in that later initializer the probe gives 0
   at both optimization levels.
+
+  Two further examples found in review give the same results at
+  `-O0` and `-O2`. In `pointer_initialized_through_an_earlier_table_read`,
+  a static assertion reads a table before the two nodes are defined.
+  The pointer initialized from `tab[0]->next` now points to the second
+  node (value 2). It used to be null. In
+  `constant_probe_of_a_copy_from_the_table`, `sel(0)` copies the first
+  node and returns its value. When that value comes from `tab[1]->v`,
+  `__builtin_constant_p(sel(0))` now gives 1 instead of 0. The fold and
+  the program both read 7. The probe still gives 1 for a literal 5 and
+  0 for a call to `rt()`. These are a few of the affected cases.
 - **String literals**: each evaluated `StringLiteral` expression is its own
   object ([lex.string]/9: distinct evaluations need not share), so
   `"a" == "a"` is unspecified and diagnosed as clang does. Thawed literal
