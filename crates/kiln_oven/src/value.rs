@@ -3095,6 +3095,9 @@ impl Oven {
             self.thaw_scalar(b, cv, aty, base, top);
             return;
         }
+        if matches!(self.types.kind(aty), TyKind::Array { .. }) {
+            self.stats.note_array_thaw();
+        }
         let (relocs, unions): (Vec<Reloc>, Vec<UnionMember>) = {
             let st = b.consts();
             let Some(img) = st.aggregate(cv) else { return };
@@ -3315,8 +3318,8 @@ impl Oven {
     /// layout and extent. Following the pointers in its value here would
     /// recursively thaw the entire graph, including cycles. Reserve the
     /// ordinary initializer slot and leave the global unresolved until a
-    /// name or a loaded pointer needs it. Only aggregates with pointers
-    /// can continue the walk.
+    /// name or a loaded pointer needs it. Scalar pointer variables use
+    /// the eager path (WP-7020).
     fn reserve_pointee(&mut self, b: &mut dyn SemaBridge, g: u32) -> Option<u64> {
         let GKind::Var(d) = self.globals[g as usize].kind else { return None };
         let info = var_info(b.ast(), d);
@@ -3345,8 +3348,8 @@ impl Oven {
 
     /// When a stored pointer enters a register, make its target available
     /// to all the operations that can use it (including builtins and
-    /// aggregate copies). A reference back to an initializer already on
-    /// the stack keeps its placeholder.
+    /// aggregate copies). During initialization the object's current
+    /// binding takes precedence over its reserved address.
     pub(crate) fn loaded_pointer(&mut self, b: &mut dyn SemaBridge, v: u128, fb: usize) -> u128 {
         let p = Ptr::decode(v as u64);
         let Ok(a) = self.mem.alloc_of(p) else { return v };
@@ -3364,7 +3367,12 @@ impl Oven {
             // A trial can resolve the object into fresh storage. The
             // list still holds the reserved address on subsequent loads.
             GState::Resolved(addr) => addr,
-            GState::Bound(_) => return v,
+            GState::Bound(addr) => {
+                // As for GlobalAddr, a read during construction sees the
+                // current object and cannot be memoized across bindings.
+                self.run.impure += 1;
+                addr
+            }
         };
         v & !u128::from(u64::MAX) | u128::from(Ptr::with_off(addr, u64::from(p.off), p.past))
     }
@@ -3416,7 +3424,10 @@ impl Oven {
                         (p, true)
                     }
                     GState::Unresolved if stored && let Some(p) = self.reserve_pointee(b, g) => {
-                        (p, true)
+                        // The reservation is stable. The table stores no
+                        // value or binding of the target: loaded_pointer
+                        // follows the current binding at each use.
+                        (p, false)
                     }
                     GState::Unresolved => (self.resolve_global(b, g, top), true),
                 };

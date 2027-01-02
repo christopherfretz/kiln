@@ -159,6 +159,7 @@ pub(crate) struct RunState {
     /// `thaw`): while `> 0`, newly resolved entries are collected below so an
     /// ephemeral pointer (`GState::Bound` stack object, `flags::RESOLVING`
     /// placeholder, or provisional global) marks the whole wave provisional.
+    /// A reserved address followed at load time is stable across evaluations.
     pub thaw_depth: u32,
     pub thaw_ephemeral: bool,
     pub thaw_bound: bool,

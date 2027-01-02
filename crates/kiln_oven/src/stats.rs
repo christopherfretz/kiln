@@ -111,6 +111,7 @@ pub struct EvalStats {
     totals: EvalTotals,
     jobs: JobTotals,
     read_inits: u64,
+    array_thaws: u64,
 }
 
 impl EvalStats {
@@ -160,6 +161,17 @@ impl EvalStats {
     /// part of the reading context, so no job counts them.
     pub fn read_inits(&self) -> u64 {
         self.read_inits
+    }
+
+    pub(crate) fn note_array_thaw(&mut self) {
+        self.array_thaws += 1;
+    }
+
+    /// Times a frozen array was restored into static storage. A repeat
+    /// restoration of the same table counts again, even if none of its
+    /// element reads evaluate an initializer.
+    pub fn array_thaws(&self) -> u64 {
+        self.array_thaws
     }
 
     /// Every context's totals.

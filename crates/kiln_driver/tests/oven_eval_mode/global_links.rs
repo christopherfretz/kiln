@@ -235,3 +235,150 @@ static_assert(links[1]->next->n == 1);
         ir(src, level);
     }
 }
+
+/// Each static assertion is a separate evaluation. The pointer table is
+/// the only array. Resolving one element must leave the table available
+/// to all subsequent evaluations, even with the other nodes unresolved.
+#[test]
+fn one_thaw_for_many_reads() {
+    use kiln_driver::front_end::{FrontEndOptions, run_front_end};
+    let dir = super::scratch::scratch("one-thaw");
+    for n in [8, 64] {
+        let mut src =
+            String::from("struct N { const N *next; int v; }; constexpr N leaf{nullptr, -1};\n");
+        for i in 0..n {
+            writeln!(src, "extern const N n{i};").unwrap();
+        }
+        src.push_str("constexpr const N *tab[] = {");
+        for i in 0..n {
+            write!(src, "&n{i},").unwrap();
+        }
+        src.push_str("};\n");
+        for i in 0..n {
+            writeln!(src, "constexpr N n{i}{{&leaf, {i}}};").unwrap();
+        }
+        let reads = "static_assert(tab[0]->v == 0);\n".repeat(n);
+        let m = dir.join("m.cppm");
+        let pcm = dir.join("m.pcm");
+        std::fs::write(&m, format!("export module m;\nexport {{\n{src}}}\n")).unwrap();
+        let out = Command::new(Path::new(env!("CARGO_BIN_EXE_kiln")).with_file_name("kiln++"))
+            .args(["-std=gnu++23", "--precompile"])
+            .arg(&m)
+            .arg("-o")
+            .arg(&pcm)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        for import in [false, true] {
+            let file = dir.join("use.cpp");
+            let mut args = vec!["-std=gnu++23".to_owned(), "-fsyntax-only".to_owned()];
+            let decls = if import {
+                args.push(format!("-fmodule-file=m={}", pcm.display()));
+                "import m;\n"
+            } else {
+                &src
+            };
+            std::fs::write(&file, format!("{decls}{reads}")).unwrap();
+            args.push(file.display().to_string());
+            let r = run_front_end("kiln++", &args, FrontEndOptions::default(), |fe| {
+                fe.oven.stats().array_thaws()
+            })
+            .unwrap();
+            assert_eq!(r.errors, 0, "{:?}", r.first_error);
+            assert_eq!(r.value, Some(1), "n={n}, import={import}");
+        }
+    }
+}
+
+fn run_values(src: &str, level: &str, opt: &str, want: &str) {
+    let dir = super::scratch::scratch("links-values");
+    std::fs::write(dir.join("links.cpp"), src).unwrap();
+    let out = Command::new(Path::new(env!("CARGO_BIN_EXE_kiln")).with_file_name("kiln++"))
+        .current_dir(&dir)
+        .args(["-std=gnu++23", level, opt, "links.cpp", "-o", "run"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let r = Command::new(dir.join("run")).output().unwrap();
+    assert!(r.status.success(), "{level} {opt}: {r:?}");
+    assert_eq!(String::from_utf8(r.stdout).unwrap().trim(), want, "{level} {opt}");
+}
+
+/// [basic.life], [basic.start.static]. At both levels and optimization
+/// settings main printed 1 1011. The table now designates the object
+/// under construction for the self comparison, and the initialized
+/// sibling for the read. The program prints 111 111011.
+#[test]
+fn inline_objects_read_their_addresses_and_siblings() {
+    let src = r#"
+const double d = 1;
+struct S { const S *const *tab; int v; };
+namespace n {
+inline extern const S a, b;
+static constexpr const S *tab[] = {&a, &b};
+inline const S a = {tab, int(d) + (tab[0] == &a) * 10 + (tab[1] == &b) * 100};
+inline const S b = {tab, int(d) + (tab[1] == &b) * 10 + tab[0]->v * 1000};
+}
+int f() { return n::a.v; }
+int g() { return n::b.v; }
+extern "C" int printf(const char *, ...);
+int main() { printf("%d %d\n", f(), g()); }
+"#;
+    for level in ["-fclang-compat=22", "-fclang-compat=19"] {
+        for opt in ["-O0", "-O2"] {
+            run_values(src, level, opt, "111 111011");
+        }
+    }
+}
+
+/// With both compatibility levels main printed 2 2 2 at -O0 and 2 2 102
+/// at -O2. Both now print 2 2 102. The hundreds digit records the builtin
+/// answer, and the rest must equal x0.v when the builtin answers one.
+/// With rt(), both builds print 7 2 0: x2 sees the zero-initialized x0
+/// before its dynamic initialization and the builtin answers zero.
+#[test]
+fn constant_probe_of_a_later_initializer() {
+    let src = r#"
+struct S { const S *next; int v; };
+extern const S x0, x1, x2;
+constexpr const S *tab[] = {&x0, &x1, &x2};
+const S x2 = {nullptr, __builtin_constant_p(tab[0]->v) * 100 + tab[0]->v};
+const S x1 = {&x0, 2};
+const S x0 = {nullptr, tab[1]->v};
+extern "C" int printf(const char *, ...);
+int main() { printf("%d %d %d\n", x0.v, x1.v, x2.v); }
+"#;
+    let dynamic = src.replace(
+        "const S x0 = {nullptr, tab[1]->v};",
+        "extern int rt(); const S x0 = {nullptr, rt()}; int rt() { return 7; }",
+    );
+    for level in ["-fclang-compat=22", "-fclang-compat=19"] {
+        for opt in ["-O0", "-O2"] {
+            run_values(src, level, opt, "2 2 102");
+            run_values(&dynamic, level, opt, "7 2 0");
+        }
+    }
+}
+
+/// A further use of the sibling's payload. Both main and the first
+/// implementation loaded k. The return now folds at -O0.
+#[test]
+fn inline_constant_from_the_second_node() {
+    let src = r"
+inline const double d = 1;
+struct S { const S *const *tab; int v; };
+namespace n {
+inline extern const S a, b;
+static constexpr const S *tab[] = {&a, &b};
+inline const S a = {tab, int(d) + (tab[0] == &a) * 10 + (tab[1] == &b) * 100};
+inline const S b = {tab, int(d) + (tab[1] == &b) * 10 + tab[0]->v * 1000};
+inline const int k = tab[1]->v;
+}
+int f() { return n::k; }
+";
+    for level in ["-fclang-compat=22", "-fclang-compat=19"] {
+        let text = ir(src, level);
+        let body = text.split_once("@_Z1fv(").unwrap().1.split_once('}').unwrap().0;
+        assert!(body.contains("ret i32 111011"), "{body}");
+    }
+}
