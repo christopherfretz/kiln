@@ -864,7 +864,7 @@ fn unsized_object_size(
 impl Oven {
     /// Recognize the code for an aggregate member initialized with
     /// &name. The address passes through a move into a pointer store,
-    /// with no intervening read. A later load goes through loaded_pointer.
+    /// with no intervening read. A later load goes through `loaded_pointer`.
     /// Check the actual destination too: a nested call may still have
     /// the caller's binding in effect.
     fn stores_address(&self, pc: usize, fb: usize) -> bool {

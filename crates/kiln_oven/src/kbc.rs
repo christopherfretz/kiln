@@ -1035,8 +1035,8 @@ pub(crate) fn unpad(code: &mut Vec<u32>, padded: &mut usize) {
 }
 
 /// The destination register and type of a direct address initializer.
-/// The compiler emits GlobalAddr for the name, Mov for unary & and
-/// InitStore for the member. Follow both register uses. Neither write
+/// The compiler emits `GlobalAddr` for the name, `Mov` for unary `&` and
+/// `InitStore` for the member. Follow both register uses. Neither write
 /// may change the register holding the destination address.
 pub(crate) fn address_store(code: &[u32]) -> Option<(u32, u32)> {
     let &[op, r, _, mov, dst, src, store, place, val, ty, ..] = code else { return None };
