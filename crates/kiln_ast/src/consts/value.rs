@@ -470,10 +470,11 @@ pub enum Scalar<'a> {
         /// `void *` whose designator is unknown. Part of the value's
         /// identity: `(void *)&s` and `(void *)&s.first` are different
         /// pointer values ([temp.type]/2.4).
-        /// For an array, the element qualifiers at any array level can
-        /// depend on evaluation order, as for [`ByteImage::ty`]. The
-        /// outcome digest writes [`record_type`]. The mangled name of a
-        /// template argument still writes this type as stored.
+        /// For an array this is one of the array types that differ only
+        /// in element qualifiers at any array level. Which one is
+        /// unspecified and can depend on evaluation order. The outcome
+        /// digest and the mangled name of a template argument write
+        /// this type as stored.
         designated: Option<QualType>,
         /// One past the end of the object it designates ([basic.compound]/3):
         /// `offset` is that object's end, which may coincide with the start
@@ -583,8 +584,7 @@ pub struct RecordType {
 
 /// The answer depends on the type alone, independently of the parse options
 /// and of what was evaluated before. The outcome digest writes exactly this
-/// form for the type of an aggregate value and for the type a pointer
-/// designates.
+/// form for the type of an aggregate value.
 ///
 /// Peel constant arrays and remove top-level qualifiers at each step.
 /// Qualifiers behind a pointer stay. This reads the type table without

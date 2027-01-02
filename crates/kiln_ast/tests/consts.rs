@@ -1925,3 +1925,17 @@ fn record_type_ignores_array_qualifiers_without_interning() {
     }
     assert_eq!(types.len(), count);
 }
+
+#[test]
+fn record_type_spellings() {
+    use kiln_ast::consts::{RecordType, record_type};
+    use kiln_ast::types::{Quals, TypeContext};
+
+    let mut types = TypeContext::default();
+    let cint = types.qualify(QualType::INT, Quals::CONST);
+    let td = QualType::unqual(types.typedef_type(DeclId::new(2), cint));
+    let row = types.constant_array(td, 3, None);
+    let alias = QualType::unqual(types.typedef_type(DeclId::new(3), row));
+    assert_eq!(record_type(&types, cint), RecordType { bounds: vec![], elem: QualType::INT });
+    assert_eq!(record_type(&types, alias), RecordType { bounds: vec![3], elem: QualType::INT });
+}

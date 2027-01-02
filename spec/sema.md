@@ -16788,7 +16788,7 @@ list with its length:
 | 39 | a default argument or default member initializer whose tree the uses share | the `core` of the tree as a stream of its own |
 | 40 | one written at its use | whether sema rebuilt it, the tree |
 | 41 | in place of a masked value | the kind of the site and its detail (section 8d) |
-| 42 | constant array type of an aggregate value or designated by a pointer | list length (tag 9), each bound as a `u64` outermost first, element type |
+| 42 | constant array type of an aggregate value | list length (tag 9), each bound as a `u64` outermost first, element type |
 | 64 | class row | its facts |
 | 65, 66 | field, member function in a class row | its facts |
 | 67 | an anonymous struct or union as a type | its qualifiers, its path |
@@ -16801,13 +16801,14 @@ list with its length:
 | 130 | a library of `#pragma comment(lib)`, in `unit` | its string |
 | 131 | an attribute that a pragma gave a declaration, in `unit` | the key, the attribute's kind, the new name if it has one |
 
-For the aggregate type in tag 36 and the designated type in tag 34,
-a constant array uses tag 42. Its bounds and innermost element come from
+For the aggregate type in tag 36, a constant array uses tag 42.
+Its bounds and innermost element come from
 `kiln_ast::consts::record_type` (spec/ast.md §9.1), which removes
 top-level qualifiers at each array level and on the final element.
-Qualifiers behind a pointer stay. Other types retain their usual encoding
-and an absent designated type still uses tag 0. The type and declaration
-keys, including the keys of template arguments, still use the stored types.
+Qualifiers behind a pointer stay. Other types retain their usual encoding.
+Tag 34 writes the designated type as stored, or tag 0 if absent. Type and
+declaration keys, including those of template arguments, still use the
+stored types.
 
 - A function row reserves the indices of its parameters before writing
   attributes. A parameter in an earlier declaration of that function

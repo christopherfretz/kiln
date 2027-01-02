@@ -213,17 +213,77 @@ fn array_of_arrays() {
     }
 }
 
+fn live_verdict(before: &UnitOutcome, c: &Comparison, name: &str) -> RowVerdict {
+    let mut rows = c
+        .rows
+        .iter()
+        .filter(|row| row.live && row.before.is_some_and(|d| before.entities[&d].name == name));
+    let row = rows.next().unwrap_or_else(|| panic!("no live row for {name}: {c:?}"));
+    assert!(rows.next().is_none(), "multiple rows for {name}: {c:?}");
+    row.verdict
+}
+
 #[test]
 fn designated_array() {
-    swapped(
-        "",
-        "struct S { int m[3]; }; constexpr S s{};",
-        "constexpr int a[3] = {1,2,3}; constexpr const void *p = &a;",
-        "const void *g() { return p; }",
-        "p",
-        &[3],
-        "int",
-    );
+    // By design p records the stored designated type. Its element qualifiers
+    // can depend on which array was evaluated first.
+    let dir = scratch::scratch("designated-array");
+    let path = dir.join("a.cpp");
+    let twin = "struct S { int m[3]; }; constexpr S s{};";
+    let array = "constexpr int a[3] = {1,2,3}; constexpr const void *p = &a;";
+    let g = "const void *g() { return p; }";
+    for level in LEVELS {
+        let parse = |src: &str| read(&path, src, "p", level, false, &[3], "int").0;
+        let a = parse(&format!("{twin}\n{array}\n{g}"));
+        let b = parse(&format!("{array}\n{twin}\n{g}"));
+        let c = compare(&a, &b);
+        assert_eq!(live_verdict(&a, &c, "p"), RowVerdict::Different);
+    }
+}
+
+fn outcome26(path: &Path, text: &str, level: &str) -> UnitOutcome {
+    std::fs::write(path, text).unwrap();
+    let line = [level, "-std=c++26", "-fsyntax-only", path.to_str().unwrap()].map(str::to_owned);
+    let report = run_front_end("kiln++", &line, FrontEndOptions::default(), |fe| {
+        unit_outcome(fe, OutcomeMap::Identity)
+    })
+    .unwrap();
+    assert_eq!(report.errors, 0, "{:?}", report.first_error);
+    report.value.unwrap()
+}
+
+#[test]
+fn pointer_to_template_parameter_object() {
+    // Both specializations occur on both sides. Only the choice in pick
+    // changes. The designated type distinguishes the two objects' symbols.
+    let dir = scratch::scratch("parameter-object");
+    let path = dir.join("a.cpp");
+    let source = |arg: &str| {
+        format!(
+            "struct W {{ const void *p; }};
+        template <W w> constexpr const W *addr() {{ return &w; }}
+        struct T {{ int m[3]; }};
+        extern T t;
+        #define P1 W{{static_cast<const void *>(&t.m)}}
+        #define P2 W{{static_cast<const void *>(static_cast<const int (*)[3]>(&t.m))}}
+        constexpr const W *pick() {{ return addr<{arg}>(); }}
+        constexpr const W *u1 = addr<P1>();
+        constexpr const W *u2 = addr<P2>();
+        constexpr const W *q = pick();
+        const void *g() {{ return q; }}"
+        )
+    };
+    for level in LEVELS {
+        let a = outcome26(&path, &source("P1"), level);
+        let b = outcome26(&path, &source("P2"), level);
+        let c = compare(&a, &b);
+        assert_eq!(c.unit, UnitVerdict::Different);
+        assert_eq!(live_verdict(&a, &c, "q"), RowVerdict::Different);
+        assert_eq!(live_verdict(&a, &c, "pick()"), RowVerdict::Different);
+        // As on main, g() names q without recording its value. The
+        // difference is carried by q's row and the unit.
+        assert_eq!(live_verdict(&a, &c, "g()"), RowVerdict::Equal);
+    }
 }
 
 #[test]
@@ -279,14 +339,7 @@ fn template_argument_keeps_the_designated_type() {
     let path = dir.join("a.cpp");
     for level in LEVELS {
         let parse = |text: &str| {
-            std::fs::write(&path, text).unwrap();
-            let line =
-                [level, "-std=c++26", "-fsyntax-only", path.to_str().unwrap()].map(str::to_owned);
-            let report = run_front_end("kiln++", &line, FrontEndOptions::default(), |fe| {
-                unit_outcome(fe, OutcomeMap::Identity)
-            })
-            .unwrap();
-            assert_eq!(report.errors, 0, "{:?}", report.first_error);
+            let outcome = outcome26(&path, text, level);
             let out = Command::new(Path::new(env!("CARGO_BIN_EXE_kiln")).with_file_name("kiln++"))
                 .current_dir(&dir)
                 .args([level, "-std=c++26", "-S", "-emit-llvm", "a.cpp", "-o", "-"])
@@ -298,7 +351,7 @@ fn template_argument_keeps_the_designated_type() {
                 .lines()
                 .find(|l| l.starts_with("define ") && l.contains("@_Z1h"))
                 .expect("definition of h");
-            (report.value.unwrap(), symbol.to_owned())
+            (outcome, symbol.to_owned())
         };
         let (a, one) = parse(src);
         let (b, two) =

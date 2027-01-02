@@ -84,11 +84,7 @@ impl Walker<'_, '_> {
                 self.out.bytes(&[tag::POINTER, u8::from(past)]);
                 self.ty(ty)?;
                 self.out.u64(offset);
-                if let Some(q) = designated {
-                    self.record_ty(q)?;
-                } else {
-                    self.none();
-                }
+                self.opt_ty(designated)?;
                 let ast = self.ast;
                 let path = ast.consts.union_path(unions);
                 self.count(path.len());
@@ -313,6 +309,15 @@ mod tests {
         let mut w = Walker::new(&queries, &mut names, ast.tu).indexed();
         w.scalar(p, &mut Vec::new()).unwrap();
         let bytes = w.out.into_side().bytes;
-        assert!(bytes.windows(expected.len()).any(|window| window == expected));
+        // A pointer's designated type can distinguish template parameter
+        // objects with different symbols. Write the stored type itself.
+        let mut raw = Walker::new(&queries, &mut names, ast.tu).indexed();
+        raw.out.bytes(&[tag::POINTER, 0]);
+        raw.ty(ptr).unwrap();
+        raw.out.u64(1);
+        raw.ty(ty).unwrap();
+        raw.count(0);
+        raw.out.byte(7); // Absolute address.
+        assert_eq!(bytes, raw.out.into_side().bytes);
     }
 }
