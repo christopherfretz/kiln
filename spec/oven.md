@@ -360,6 +360,16 @@ fault counts and trap ids unchanged.
   `(DeclId | StringLitId | ConstValueId, offset)`). Reading a `constexpr`
   variable thaws its value into the static space once (copy-on-read,
   cached by `ConstValueId`), marked `CONST`.
+  An aggregate's stored pointer to a global aggregate that itself
+  holds pointers needs the target's identity and layout to restore its
+  address, offset and past-the-end bit. When the target has an initializer
+  still to resolve, the Oven reserves its static slot and leaves the
+  global unresolved (WP-7016). The first use of its name or load of the
+  pointer into a register resolves the global. Thus a list of addresses
+  can point back into a table without recursively evaluating that table.
+  A pointer to the object under construction still uses its current
+  binding. The limit of 512 nested initializer evaluations still applies
+  to reads of values.
 - **String literals**: each evaluated `StringLiteral` expression is its own
   object ([lex.string]/9: distinct evaluations need not share), so
   `"a" == "a"` is unspecified and diagnosed as clang does. Thawed literal

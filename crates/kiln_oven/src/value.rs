@@ -3140,7 +3140,7 @@ impl Oven {
                 self.mem.stat.set_init(base + at, n, false);
                 continue;
             }
-            let v = self.thaw_ptr(b, r.value, ty, top);
+            let v = self.thaw_pointer(b, r.value, ty, top, true);
             self.put_thawed_ptr(base + at, v);
         }
         for u in unions {
@@ -3229,6 +3229,17 @@ impl Oven {
         ty: OTy,
         top: u32,
     ) -> u128 {
+        self.thaw_pointer(b, cv, ty, top, false)
+    }
+
+    fn thaw_pointer(
+        &mut self,
+        b: &mut dyn SemaBridge,
+        cv: ConstValueId,
+        ty: OTy,
+        top: u32,
+        stored: bool,
+    ) -> u128 {
         let Some(Scalar::Pointer { ty: sty, base, offset, designated, past, unions }) =
             b.consts().scalar(cv)
         else {
@@ -3238,7 +3249,7 @@ impl Oven {
             Some(d) => u128::from(self.types.intern(b, d).0 + 1) << 64,
             None => 0,
         };
-        let raw = self.thaw_ptr_raw(b, base, offset, past, ty, top);
+        let raw = self.thaw_ptr_raw(b, base, (offset, past), ty, top, stored);
         let v = u128::from(raw) | tag;
         // A pointer into an object holding a union is tagged with every
         // union member its designator enters, the default ones too: a
@@ -3300,14 +3311,69 @@ impl Oven {
         t
     }
 
+    /// A relocation in a frozen aggregate needs the target's identity,
+    /// layout and extent. Following the pointers in its value here would
+    /// recursively thaw the entire graph, including cycles. Reserve the
+    /// ordinary initializer slot and leave the global unresolved until a
+    /// name or a loaded pointer needs it. Only aggregates with pointers
+    /// can continue the walk.
+    fn reserve_pointee(&mut self, b: &mut dyn SemaBridge, g: u32) -> Option<u64> {
+        let GKind::Var(d) = self.globals[g as usize].kind else { return None };
+        let info = var_info(b.ast(), d);
+        if !(info.usable || info.lax)
+            || info.init.is_none()
+            || info.init_final
+            || matches!(info.state, VarEvalState::Evaluating)
+        {
+            return None;
+        }
+        let ty = self.types.intern(b, info.ty);
+        if !self.types.info(ty).has_ptr {
+            return None;
+        }
+        let slot = self.globals[g as usize].slot;
+        if slot != 0
+            && self
+                .mem
+                .alloc_of(Ptr::decode(slot))
+                .is_ok_and(|a| a.ty == ty && a.flags & flags::RESOLVING != 0)
+        {
+            return Some(slot);
+        }
+        Some(self.placeholder(g, ty, d))
+    }
+
+    /// When a stored pointer enters a register, make its target available
+    /// to all the operations that can use it (including builtins and
+    /// aggregate copies). A reference back to an initializer already on
+    /// the stack keeps its placeholder.
+    pub(crate) fn loaded_pointer(&mut self, b: &mut dyn SemaBridge, v: u128, fb: usize) -> u128 {
+        let p = Ptr::decode(v as u64);
+        let Ok(a) = self.mem.alloc_of(p) else { return v };
+        if a.flags & flags::RESOLVING == 0 {
+            return v;
+        }
+        let Origin::Global(d) = a.origin else { return v };
+        let g = self.global_map[&d];
+        let addr = match self.globals[g as usize].state {
+            GState::Unresolved => {
+                let cur = self.stack.last().unwrap().func;
+                let top = fb + self.funcs[cur as usize].nregs as usize + 1;
+                self.resolve_global(b, g, top as u32)
+            }
+            GState::Bound(_) | GState::Resolved(_) => return v,
+        };
+        v & !u128::from(u64::MAX) | u128::from(Ptr::with_off(addr, u64::from(p.off), p.past))
+    }
+
     fn thaw_ptr_raw(
         &mut self,
         b: &mut dyn SemaBridge,
         base: PtrBase,
-        offset: u64,
-        past: bool,
+        (offset, past): (u64, bool),
         ty: OTy,
         top: u32,
+        stored: bool,
     ) -> u64 {
         let pointee = match self.types.kind(ty) {
             TyKind::Ptr(p) => Some(p),
@@ -3320,7 +3386,8 @@ impl Oven {
             }
             PtrBase::Decl(d) => {
                 let g = self.global_index(b.ast(), d);
-                let (p, check_eph) = match self.globals[g as usize].state {
+                let state = self.globals[g as usize].state;
+                let (p, check_eph) = match state {
                     GState::Bound(p) => {
                         self.run.impure += 1;
                         self.note_thaw_ephemeral(true);
@@ -3343,6 +3410,9 @@ impl Oven {
                         } else {
                             p
                         };
+                        (p, true)
+                    }
+                    GState::Unresolved if stored && let Some(p) = self.reserve_pointee(b, g) => {
                         (p, true)
                     }
                     GState::Unresolved => (self.resolve_global(b, g, top), true),

@@ -1834,6 +1834,13 @@ impl Oven {
                     let ty = OTy(arg!(2) as u32);
                     let raw = reg!(1) as u64;
                     match self.load_desig_in(raw, udesig::desig_of(reg!(1)), ty, aux, spl) {
+                        Ok(v)
+                            if Ptr::decode(v as u64).is_static()
+                                && matches!(self.types.kind(ty), TyKind::Ptr(_)) =>
+                        {
+                            let dst = fb + arg!(0);
+                            self.regs[dst] = self.loaded_pointer(b, v, fb);
+                        }
                         Ok(v) => reg!(0) = v,
                         Err(f) => fail!(f),
                     }
