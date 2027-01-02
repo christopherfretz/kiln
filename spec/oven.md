@@ -365,6 +365,36 @@ fault counts and trap ids unchanged.
   `(DeclId | StringLitId | ConstValueId, offset)`). Reading a `constexpr`
   variable thaws its value into the static space once (copy-on-read,
   cached by `ConstValueId`), marked `CONST`.
+  An aggregate's stored pointer to a global aggregate that itself
+  holds pointers needs the target's identity and layout to restore its
+  address, offset and past-the-end bit. When the target has an initializer
+  still to resolve, the Oven reserves its static slot and leaves the
+  global unresolved (WP-7016). The first use of its name or load of the
+  pointer into a register resolves the global. Thus a list of addresses
+  can point back into a table without recursively evaluating that table.
+  A reserved address alone does not make the table provisional. A
+  load through it during construction uses the current binding and
+  prevents memoization of the call. `EvalStats::array_thaws()` counts
+  restorations of frozen arrays into static storage, including repeats.
+  The limit of 512 nested initializer evaluations still applies to
+  reads of values. A chain through scalar pointer variables still
+  resolves them recursively (WP-7020). In a measured chain of
+  `constexpr` nodes where each nonterminal node points to a pointer
+  variable naming the next node, 100,000 nodes compiled with the
+  default driver stack.
+
+  Measured examples in `oven_eval_mode/global_links.rs` at levels
+  22 and 19 illustrate the effect. In
+  `inline_objects_read_their_addresses_and_siblings`, two inline
+  objects compare their addresses through a table and the second reads
+  the first. Their payloads are 111 and 111011, previously 1 and 1011.
+  With `d` inline and `inline const int k = tab[1]->v;` after the
+  definitions, a return of `k` now folds to 111011 instead of loading
+  the variable. In `constant_probe_of_a_later_initializer` at `-O0`,
+  `__builtin_constant_p(tab[0]->v)` gives 1 where it gave 0. The fold
+  and the program both read 2. At `-O2` the answer was already 1.
+  With a call to `rt()` in that later initializer the probe gives 0
+  at both optimization levels.
 - **String literals**: each evaluated `StringLiteral` expression is its own
   object ([lex.string]/9: distinct evaluations need not share), so
   `"a" == "a"` is unspecified and diagnosed as clang does. Thawed literal
