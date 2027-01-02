@@ -1,5 +1,5 @@
 # The early name changes which h the literal symbol names. The sequence differs.
+# The assembler resolves the .set after IR generation. The exits are 2 and 1.
 identity
 unit unknown
-ir differs
 equal m()
