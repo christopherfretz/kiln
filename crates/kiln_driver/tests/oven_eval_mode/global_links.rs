@@ -443,7 +443,7 @@ int main() { printf("%d\n", n::h ? n::h->v : -1); }
 /// Found in review. At levels 22 and 19 with -O0 and -O2, g1 changed
 /// from 1 to 101 when x0 reads x1 through the table. With a literal 5
 /// both builds printed 101, and with `rt()` both printed 1. A second
-/// probe reports the selected value, or -1 for a dynamic initializer.
+/// probe reports the selected value, or -1 when `__builtin_constant_p(sel(0))` answers 0.
 #[test]
 fn constant_probe_of_a_copy_from_the_table() {
     let src = r#"

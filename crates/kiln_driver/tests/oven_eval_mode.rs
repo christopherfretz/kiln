@@ -1530,6 +1530,8 @@ static_assert(fib_nonconst(22) == 17711);
     });
 }
 
+#[path = "oven_eval_mode/direct_links.rs"]
+mod direct_links;
 #[path = "oven_eval_mode/global_links.rs"]
 mod global_links;
 mod scratch;
