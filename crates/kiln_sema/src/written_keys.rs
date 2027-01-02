@@ -50,6 +50,7 @@ use crate::templ::stack::FrameKind;
 
 mod guide;
 mod late;
+mod left_arguments;
 mod skips;
 pub(crate) use late::{LateBits, LateEdge, LateNode, push_edge as push_late_edge};
 
