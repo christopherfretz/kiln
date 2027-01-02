@@ -216,3 +216,22 @@ static_assert(__builtin_constant_p(copy.next->payload));
         ir(src, level);
     }
 }
+
+/// A speculative evaluation can put a stored value in a different slot
+/// from its reserved address. Both loads must find the same object.
+#[test]
+fn repeated_load_in_a_trial() {
+    let src = r"
+struct S { const S *next; int n; };
+extern const S a, b;
+constexpr S a = {&b, 1}, b = {&a, 2};
+constexpr const S *links[] = {&a, &b};
+static_assert(__builtin_constant_p(links[0]->n + links[0]->n));
+static_assert(__builtin_constant_p(links[1]->next->n + links[1]->next->n));
+static_assert(links[0]->next == &b);
+static_assert(links[1]->next->n == 1);
+";
+    for level in ["-fclang-compat=22", "-fclang-compat=19"] {
+        ir(src, level);
+    }
+}

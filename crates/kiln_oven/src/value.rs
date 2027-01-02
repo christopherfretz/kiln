@@ -3361,7 +3361,10 @@ impl Oven {
                 let top = fb + self.funcs[cur as usize].nregs as usize + 1;
                 self.resolve_global(b, g, top as u32)
             }
-            GState::Bound(_) | GState::Resolved(_) => return v,
+            // A trial can resolve the object into fresh storage. The
+            // list still holds the reserved address on subsequent loads.
+            GState::Resolved(addr) => addr,
+            GState::Bound(_) => return v,
         };
         v & !u128::from(u64::MAX) | u128::from(Ptr::with_off(addr, u64::from(p.off), p.past))
     }
