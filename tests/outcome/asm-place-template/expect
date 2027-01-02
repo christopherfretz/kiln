@@ -1,0 +1,6 @@
+# Two instantiations of one template: only the place of the statement moves.
+identity
+unit equal
+equal idle<int>(int)
+equal idle<long>(long)
+equal use

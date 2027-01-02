@@ -226,8 +226,8 @@ impl Walker<'_, '_> {
     fn asm(&mut self, s: StmtId, n: &StmtNode) -> Written {
         let ast = self.ast;
         // Derived: where the operands start in their arena. Locations: the
-        // template and the closing parenthesis.
-        let data = ast.stmts.asm_data(s);
+        // template, the closing parenthesis and the `!srcloc` values, which
+        // only place a diagnostic of the back end.
         let AsmData {
             string,
             string_loc: _,
@@ -237,19 +237,9 @@ impl Walker<'_, '_> {
             clobbers,
             labels,
             rparen: _,
-            srclocs,
-        } = *data;
+            srclocs: _,
+        } = *ast.stmts.asm_data(s);
         self.out.u32(u32::from(n.aux()));
-        if data.needs_srcloc(ast) {
-            self.masked(Site::Asm, |w| {
-                let places = ast.lists.get(srclocs);
-                w.count(places.len());
-                for &at in places {
-                    w.out.u32(at);
-                }
-                Ok(())
-            })?;
-        }
         self.asm_string(string)?;
         self.out.u32(num_outputs);
         self.out.u32(num_inputs);

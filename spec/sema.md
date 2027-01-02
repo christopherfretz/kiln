@@ -16361,7 +16361,7 @@ through `kiln_driver::outcome` (spec/driver.md "Outcome entry").
 **What is computed.** `unit_outcome(ast, sm, cfg, map)` gives a
 `UnitOutcome`:
 
-- `scheme`, the name of the stream format (`"kiln-outcome-2"`), and `config`,
+- `scheme`, the name of the stream format (`"kiln-outcome-3"`), and `config`,
   a digest of `OutcomeConfig` and of the settings the `Ast` holds
   (freestanding, contract semantic). The rest of the command line and the
   target come from the caller, in `OutcomeConfig`; the driver's entry fills
@@ -17147,7 +17147,6 @@ core*, and the comparison names the components.
 | with the literal table: a token of class `Text` | the literal table | `spelled_text` |
 | without the literal table: a token spelled in the scratch space | the source manager | `spelled_text` |
 | the file and line beside an `annotate` attribute of a function, a parameter or a variable | the attribute; the place is that of the entity's latest declaration | `position` |
-| the `!srcloc` of an `asm` statement | `AsmData::srclocs` | `position` |
 | the line and column of a contract assertion | `Ast::contract_sites` | `position` |
 | the `!srcloc` of a call of a function with `error` or `warning` | the attribute on the callee, or a callee that is not known in a unit with such an attribute | `position` |
 
@@ -17222,18 +17221,22 @@ core*, and the comparison names the components.
   argument has no record and is in the core.
 - A value *computed* from a site is not masked: a `constexpr` variable
   initialized from `__LINE__` holds a plain integer.
-- The last four sites are the places that code generation takes from a node
+- The last three sites are the places that code generation takes from a node
   itself and writes without debug information. `!srcloc` is an offset in the
-  file, so any text put in before it changes it. An asm statement with a
-  zero-byte template, no operands or goto labels and no clobbers other than
-  `memory` contributes no place to `position`. In `asm-empty-barrier-move`,
-  qualifying `vend::Date` shifts the invocation of `WRITE_SYNC()`, but
-  `Control::clear(int)` and the unit still compare equal. The statement and
-  its clobbers remain in the core. An `error` attribute on a
+  file, so any text put in before it changes it. An `error` attribute on a
   constructor, a destructor or an allocation function makes a row that names
   it `NotCovered`: the place reported is that of a node around the call. The
   annotation of a field that a function accesses is part of the class's row,
   and so is its place.
+- The digest does not write where an `asm` statement is. Its `!srcloc`
+  metadata, which names the statement to the back end for a diagnostic, can
+  therefore differ between two units that read equal. The template, the
+  qualifiers, the operands, the constraints, the clobbers and the goto labels
+  are in the core. Measured for the program of `asm-place-move` before its
+  move, with the statement on another line or in another column and no name
+  changed: the objects are byte-identical at `-O0` and `-O2`. The move itself
+  also changes the symbol of `Wait::idle`. An empty memory barrier, as in
+  `asm-empty-barrier-move`, has no `!srcloc` in the IR (spec/codegen.md).
 - UBSan checks that report, a coverage mapping and the link-time metadata
   have the place of any node or definition. The `Ast` does not say that they
   are on: a caller whose command line asks for one of them sets

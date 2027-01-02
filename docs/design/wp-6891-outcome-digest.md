@@ -562,12 +562,12 @@ the row different.
 | a string the compiler made for a file name, wherever a pointer to it ends up (in a stored constant too) | `ColdExprData::string_maker` on the literal that is the pointer's origin: `StringMaker::SourceLoc` with role `File` or `FileName` | same |
 | `__LINE__`, `__FILE__`, `__FILE_NAME__`, `__BASE_FILE__`, `__INCLUDE_LEVEL__` as tokens | `Ast::literal_builtin(e)`, when the unit was parsed with `builtin_literals` | spec/ast.md §22 |
 | the file and line beside an `annotate` attribute | the attribute on the entity, and its latest declaration | `crates/kiln_codegen/src/annotate.rs` |
-| the `!srcloc` of an `asm` statement | `AsmData::srclocs` | `crates/kiln_codegen/src/asm.rs` |
 | the line and column of a contract assertion | `Ast::contract_sites` | `crates/kiln_codegen/src/contracts.rs` |
 | the `!srcloc` of a call of a function with `error` or `warning` | the attribute on the callee | `crates/kiln_codegen/src/eh.rs`, `call_srcloc` |
 
-The last four are written by code generation itself, without debug
-information. The list is closed by a lint: every decoding of a position in
+The last three are written by code generation itself, without debug
+information. So is the `!srcloc` of an `asm` statement, which the digest does
+not write. The list is closed by a lint: every decoding of a position in
 `kiln_codegen` and `kiln_oven` carries an `expect` with its reason
 (`xtask/position-disallowed-expects.txt`), and the two that only take the
 offset in the file are the `!srcloc`s. What is left there besides debug

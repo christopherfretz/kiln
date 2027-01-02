@@ -1,0 +1,6 @@
+# Reduced from real code. The longer name of the namespace shifts the
+# statement in the header. Nothing else differs.
+move old_ns -> new_namespace
+unit equal
+equal old_ns::lib::Wait::idle(unsigned long)
+equal spin(unsigned long)

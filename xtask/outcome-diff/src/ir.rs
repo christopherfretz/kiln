@@ -8,6 +8,7 @@
 //!
 //! This file is also a module of `crates/kiln_driver/tests/outcome_pairs.rs`.
 
+use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::Write as _;
@@ -337,6 +338,39 @@ fn without_comment(line: &str) -> &str {
     line.trim_end()
 }
 
+/// The item without the `!srcloc` of its inline `asm` calls, which the
+/// outcome digest does not write (spec/sema.md, section 8d). That of a call
+/// of a function with `error` or `warning` stays: the digest has it.
+fn without_asm_places(text: &str) -> Cow<'_, str> {
+    if !text.contains(" asm ") {
+        return Cow::Borrowed(text);
+    }
+    let (mut out, mut in_asm) = (String::with_capacity(text.len()), false);
+    for (i, line) in text.split('\n').enumerate() {
+        if i != 0 {
+            out.push('\n');
+        }
+        // An `invoke` or a `callbr` has its metadata on its second line.
+        if !line.trim_start().starts_with("to label ") {
+            let head = line.split('"').next().unwrap_or_default();
+            in_asm = head.contains(" asm ")
+                && ["call ", "invoke ", "callbr "].iter().any(|op| head.contains(op));
+        }
+        // Behind the last string: the template can hold any text.
+        let strings = line.rfind('"').map_or(0, |q| q + 1);
+        let place = line[strings..].find(", !srcloc !").filter(|_| in_asm).map(|at| at + strings);
+        if let Some(at) = place {
+            let number = at + ", !srcloc !".len();
+            let rest = line[number..].trim_start_matches(|c: char| c.is_ascii_digit());
+            out.push_str(&line[..at]);
+            out.push_str(rest);
+        } else {
+            out.push_str(line);
+        }
+    }
+    Cow::Owned(out)
+}
+
 #[derive(Debug)]
 enum Token<'a> {
     /// A name after its sigil `@`, `%`, `$`, `#` or `!`.
@@ -554,7 +588,7 @@ impl<'a> Module<'a> {
         let mut out = String::with_capacity(r.text.len());
         let own = r.name.get(1..).unwrap_or_default();
         let type_name = r.name.starts_with("@_ZTS");
-        for t in tokens(&r.text) {
+        for t in tokens(&without_asm_places(&r.text)) {
             match t {
                 Token::Text(t) if type_name && let Names::Moved(map) = self.names => {
                     out.push_str(&type_name_text(t, map));
@@ -702,6 +736,20 @@ attributes #1 = { nounwind }
         let renumbered = loops.replace("!3", "!7").replace("!4", "!9");
         assert_eq!(differ(loops, &renumbered, &Names::Same), None);
         assert!(differ(loops, &loops.replace("\"x\"", "\"y\""), &Names::Same).is_some());
+    }
+
+    #[test]
+    fn the_place_of_an_asm_call_does_not_count() {
+        let ir = "define void @f() {\n  \
+                  call void asm sideeffect \"nop, !srcloc !3\", \"~{memory}\"() #1, !srcloc !3\n  \
+                  callbr void asm \"\", \"!i\"()\n          to label %1 [label %2], !srcloc !3\n  \
+                  call void @g(), !srcloc !4\n  ret void\n}\n!3 = !{i64 20}\n!4 = !{i64 90}\n";
+        assert_eq!(differ(ir, &ir.replace("i64 20", "i64 25"), &Names::Same), None);
+        // The text, and the place of a call of a function, do.
+        for (from, to) in [("nop, !srcloc !3", "nop, !srcloc !5"), ("i64 90", "i64 95")] {
+            let found = differ(ir, &ir.replace(from, to), &Names::Same).expect(from);
+            assert!(found.starts_with("@f: "), "{found}");
+        }
     }
 
     #[test]
