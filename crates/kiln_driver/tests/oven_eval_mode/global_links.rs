@@ -127,6 +127,11 @@ fn read_through_list_during_initialization() {
 fn one_read_per_node() {
     for n in [8, 64] {
         let mut src = graph(n).replace("extern const S node", "extern inline const S node");
+        // Measure the declarations alone. Checking a return expression
+        // can itself try to fold its operands during parsing.
+        with_sema(&src, Std::Cxx23, |sema| {
+            assert_eq!(sema.oven().stats().read_inits(), 1);
+        });
         for i in 0..n {
             let list = (i + 1) % n;
             let at = if i < list { i } else { i - 1 };
@@ -134,8 +139,6 @@ fn one_read_per_node() {
             writeln!(src, "int read{i}() {{return {field} + {field};}}").unwrap();
         }
         with_sema(&src, Std::Cxx23, |sema| {
-            // Restoring the lists at parse time needed only d.
-            assert_eq!(sema.oven().stats().read_inits(), 1);
             let mut oven = Oven::new(Budget::default());
             let mut b = ClientBridge { ast: &mut sema.ast };
             for i in 0..n {
