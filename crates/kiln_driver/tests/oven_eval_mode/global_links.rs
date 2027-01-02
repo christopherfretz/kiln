@@ -382,3 +382,95 @@ int f() { return n::k; }
         assert!(body.contains("ret i32 111011"), "{body}");
     }
 }
+
+/// A scalar-returning function can observe a bound object by loading a
+/// pointer, without taking a pointer argument or returning one.
+#[test]
+fn bound_table_load_does_not_memoize_the_call() {
+    let src = r"
+struct S { const S *next; bool present; };
+extern const S a;
+constexpr const S *tab[] = {&a, nullptr};
+constexpr bool present(int i) { return tab[i] != nullptr; }
+constexpr S a = {nullptr, present(0)};
+bool warm() { return tab[1] == nullptr; }
+bool after() { return present(0); }
+";
+    with_sema(src, Std::Cxx23, |sema| {
+        let mut oven = Oven::new(Budget::default());
+        let mut b = ClientBridge { ast: &mut sema.ast };
+        let (a, init) = super::global_var(b.ast, "a");
+        let warm = fn_return_expr(b.ast, "warm");
+        let after = fn_return_expr(b.ast, "after");
+        // Thaw the table while the first entry is still a reservation.
+        let v = oven.fold_manifest(&mut b, warm).unwrap();
+        assert_eq!(scalar_int(&b.ast.consts, v), Some(1));
+        assert_eq!(oven.memo_len(), 0);
+        oven.fold_constant_init(&mut b, init, a).unwrap();
+        assert_eq!(oven.memo_len(), 0, "present(0) observed a under construction");
+        let v = oven.fold_manifest(&mut b, after).unwrap();
+        assert_eq!(scalar_int(&b.ast.consts, v), Some(1));
+        assert_eq!(oven.memo_len(), 1, "the same call after construction");
+    });
+}
+
+/// Found in review. At levels 22 and 19 with -O0 and -O2, the compiler
+/// before WP-7016 emitted a null h without a dynamic initializer and
+/// printed -1. The stored address now names x1 and the program prints 2.
+#[test]
+fn pointer_initialized_through_an_earlier_table_read() {
+    let src = r#"
+const double d = 1;
+struct S { const S *next; int v; };
+namespace n {
+extern const S x0, x1;
+constexpr const S *tab[] = {&x0, &x1};
+static_assert(tab[0] != nullptr);
+const S x0 = {tab[1], (int)d};
+const S x1 = {tab[0], (int)d + 1};
+const S *h = tab[0]->next;
+}
+extern "C" int printf(const char *, ...);
+int main() { printf("%d\n", n::h ? n::h->v : -1); }
+"#;
+    for level in ["-fclang-compat=22", "-fclang-compat=19"] {
+        for opt in ["-O0", "-O2"] {
+            run_values(src, level, opt, "2");
+        }
+    }
+}
+
+/// Found in review. At levels 22 and 19 with -O0 and -O2, g1 changed
+/// from 1 to 101 when x0 reads x1 through the table. With a literal 5
+/// both builds printed 101, and with `rt()` both printed 1. A second
+/// probe reports the selected value, or -1 for a dynamic initializer.
+#[test]
+fn constant_probe_of_a_copy_from_the_table() {
+    let src = r#"
+struct S { const S *next; int v; };
+extern "C" int printf(const char *, ...);
+extern const S x0, x1;
+constexpr const S *tab[] = {&x0, &x1};
+constexpr int sel(int i) { S c = *tab[i]; return c.v; }
+int g1 = (tab[1]->next == nullptr) + __builtin_constant_p(sel(0)) * 100;
+const S x1 = {nullptr, 7};
+const S x0 = {&x1, tab[1]->v};
+int selected = __builtin_constant_p(sel(0)) ? sel(0) : -1;
+int main() {
+    const S *volatile actual = &x0;
+    printf("%d %d %d\n", g1, selected, actual->v);
+}
+"#;
+    let literal = src.replace("tab[1]->v", "5");
+    let dynamic = src.replace(
+        "const S x0 = {&x1, tab[1]->v};",
+        "extern int rt(); const S x0 = {&x1, rt()}; int rt() { return 9; }",
+    );
+    for level in ["-fclang-compat=22", "-fclang-compat=19"] {
+        for opt in ["-O0", "-O2"] {
+            run_values(src, level, opt, "101 7 7");
+            run_values(&literal, level, opt, "101 5 5");
+            run_values(&dynamic, level, opt, "1 -1 9");
+        }
+    }
+}
